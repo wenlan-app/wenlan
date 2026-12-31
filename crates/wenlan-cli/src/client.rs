@@ -1303,9 +1303,7 @@ impl WenlanClient {
     /// DELETE /api/spaces/{name} — remove the Space. Its pages and memories stay, unfiled.
     pub async fn delete_space(&self, name: &str) -> Result<()> {
         let url = self.team_url(&["api", "spaces", name], &[])?;
-        let path = url
-            .strip_prefix(&self.base_url)
-            .context("invalid Space URL")?;
+        let path = self.path_of(&url)?;
         let _: serde_json::Value = self.typed_json(reqwest::Method::DELETE, path).await?;
         Ok(())
     }
@@ -1480,10 +1478,7 @@ impl WenlanClient {
     /// The path of one memory's `tail`, with its id as one segment.
     pub(crate) fn memory_path(&self, id: &str, tail: &str) -> Result<String> {
         let url = self.team_url(&["api", "memory", id, tail], &[])?;
-        Ok(url
-            .strip_prefix(&self.base_url)
-            .context("invalid memory URL")?
-            .to_string())
+        Ok(self.path_of(&url)?.to_string())
     }
 
     /// GET /api/memory/{id}/detail — the assembled (chunks-joined) memory by source_id.
@@ -1492,9 +1487,7 @@ impl WenlanClient {
     pub async fn get_memory_detail(&self, source_id: &str) -> Result<MemoryDetailResponse> {
         // The id is one path segment: a "/" or "?" in it must not reshape the URL.
         let url = self.team_url(&["api", "memory", source_id, "detail"], &[])?;
-        let path = url
-            .strip_prefix(&self.base_url)
-            .context("invalid memory URL")?;
+        let path = self.path_of(&url)?;
         let resp = self
             .send(
                 self.page_request(reqwest::Method::GET, path).await?,
@@ -1758,9 +1751,7 @@ impl WenlanClient {
         id: &str,
     ) -> Result<wenlan_types::responses::ListPageRevisionsResponse> {
         let url = self.team_url(&["api", "pages", id, "revisions"], &[("include", "text")])?;
-        let path = url
-            .strip_prefix(&self.base_url)
-            .context("invalid page URL")?;
+        let path = self.path_of(&url)?;
         self.get_json(path, true).await
     }
 
@@ -2925,6 +2916,14 @@ impl WenlanClient {
         Ok(url.into())
     }
 
+    /// The path of a [`Self::team_url`]. `Url` may write the address another
+    /// way than the person did.
+    fn path_of<'a>(&self, url: &'a str) -> Result<&'a str> {
+        let base = self.team_url(&[], &[])?;
+        url.strip_prefix(base.trim_end_matches('/'))
+            .context("invalid address")
+    }
+
     async fn team_call<T: serde::de::DeserializeOwned>(
         &self,
         method: reqwest::Method,
@@ -3205,9 +3204,7 @@ impl WenlanClient {
         space: &str,
     ) -> Result<Option<wenlan_types::repo_wiki::RepoWikiBinding>> {
         let url = self.space_wiki_url(space, &["repo"])?;
-        let path = url
-            .strip_prefix(&self.base_url)
-            .context("invalid wiki URL")?;
+        let path = self.path_of(&url)?;
         let resp = self
             .send(
                 self.page_request(reqwest::Method::GET, path).await?,
@@ -3255,9 +3252,7 @@ impl WenlanClient {
         req: &wenlan_types::repo_wiki::RepoDocsRequest,
     ) -> Result<wenlan_types::repo_wiki::RepoDocsReply> {
         let url = self.space_wiki_url(space, &["docs"])?;
-        let path = url
-            .strip_prefix(&self.base_url)
-            .context("invalid wiki URL")?;
+        let path = self.path_of(&url)?;
         let resp = self
             .send(
                 self.page_request(reqwest::Method::POST, path)
@@ -3277,9 +3272,7 @@ impl WenlanClient {
         space: &str,
     ) -> Result<wenlan_types::repo_wiki::RepoWikiPublishResult> {
         let url = self.space_wiki_url(space, &["publish"])?;
-        let path = url
-            .strip_prefix(&self.base_url)
-            .context("invalid wiki URL")?;
+        let path = self.path_of(&url)?;
         let resp = self
             .send(
                 self.page_request(reqwest::Method::POST, path).await?,

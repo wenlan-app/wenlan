@@ -8,6 +8,7 @@ use std::io::IsTerminal;
 use anyhow::{anyhow, bail, Context, Result};
 use reqwest::Method;
 use serde_json::{json, Value};
+use wenlan_types::folder_space::FolderSpaceHint;
 use wenlan_types::page_files::{few_names, PageFile, PageFilesResponse};
 use wenlan_types::requests::{
     MovePageRequest, RefreshPageRequest, RenameKnowledgeFolderRequest, RenamePageRequest,
@@ -48,31 +49,48 @@ pub(super) fn takes_over(person: bool, said: &str) -> bool {
 }
 
 /// Named, set with WENLAN_DEFAULT_SPACE, or this folder's, as the tool finds it.
-fn this_folders_space(named: Option<String>) -> Result<Option<String>> {
-    Ok(crate::space_context::resolve_cli_space_offline(
+async fn this_folders_space(
+    client: &WenlanClient,
+    named: Option<String>,
+) -> Result<Option<String>> {
+    let set = crate::space_context::resolve_cli_space_offline(
         named,
         false,
-        std::env::current_dir().ok(),
+        None,
         crate::space_context::CliSpaceOperation::Read,
-    )?
-    .space)
+    )?;
+    match set.space {
+        Some(space) => Ok(Some(space)),
+        None => registered_space(client, &folder_hint()?).await,
+    }
 }
 
-/// This folder's Space as the tool finds it: one Wenlan has by that name, or
-/// the one of the person's own repository here, which may have a new name.
-async fn folder_space() -> Result<Option<String>> {
+fn folder_hint() -> Result<FolderSpaceHint> {
     let home = dirs::home_dir();
-    let hint = wenlan_types::folder_space::folder_space_hint(
+    Ok(wenlan_types::folder_space::folder_space_hint(
         &std::env::current_dir()?,
         home.as_ref()
             .map(|home| home.join(".wenlan/spaces.toml"))
             .as_deref(),
         home.as_deref(),
-    );
-    let client = WenlanClient::from_env_with_context(None, None)?;
+    ))
+}
+
+/// The folder settings can name a Space that is gone.
+async fn registered_space(client: &WenlanClient, hint: &FolderSpaceHint) -> Result<Option<String>> {
     let spaces = client.list_spaces().await?;
-    if let Some(name) = hint.registered(|name| spaces.iter().any(|space| space.name == name)) {
-        return Ok(Some(name.to_string()));
+    Ok(hint
+        .registered(|name| spaces.iter().any(|space| space.name == name))
+        .map(str::to_string))
+}
+
+/// This folder's Space as the tool finds it: one Wenlan has by that name, or
+/// the one of the person's own repository here, which may have a new name.
+async fn folder_space() -> Result<Option<String>> {
+    let hint = folder_hint()?;
+    let client = WenlanClient::from_env_with_context(None, None)?;
+    if let Some(name) = registered_space(&client, &hint).await? {
+        return Ok(Some(name));
     }
     // The tool looks no further in a folder the person gave a Space.
     if hint.mapped.is_some() {
@@ -387,7 +405,9 @@ async fn doc_fix(client: &WenlanClient, arguments: &Value) -> Result<String> {
         .get("space")
         .and_then(Value::as_str)
         .map(str::to_string);
-    let space = this_folders_space(named)?.context("Name the Space with --space.")?;
+    let space = this_folders_space(client, named)
+        .await?
+        .context("Name the Space with --space.")?;
     if text(arguments, "action")? == "follows" {
         let binding = client.repo_wiki_binding(&space).await?;
         let follows = binding.map(|binding| binding.follows).unwrap_or_default();
@@ -785,5 +805,44 @@ mod tests {
             seen[0].starts_with("get /api/spaces/demo/wiki/repo "),
             "{seen:?}"
         );
+    }
+
+    /// The folder settings name "Gone", which Wenlan no longer has.
+    #[tokio::test]
+    async fn a_folder_uses_its_repository_when_its_set_space_is_gone() {
+        let space = json!({
+            "id": "1", "name": "Atlas", "description": null, "suggested": false,
+            "starred": false, "is_default": false, "sort_order": 0, "memory_count": 0,
+            "entity_count": 0, "created_at": 0.0, "updated_at": 0.0,
+        });
+        let (base, served) = daemon_answering(vec![json!([space]).to_string()]);
+        let hint = FolderSpaceHint {
+            mapped: Some("Gone".into()),
+            repository: Some("Atlas".into()),
+        };
+        let found = registered_space(&WenlanClient::for_test(&base), &hint).await;
+        assert_eq!(found.unwrap().as_deref(), Some("Atlas"));
+        served.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_address_written_another_way_still_removes_a_space_and_lists_follows() {
+        let keys = tempfile::tempdir().unwrap();
+        std::fs::write(
+            wenlan_types::person_key::path_in(keys.path()),
+            format!("{}\n", "5e".repeat(32)),
+        )
+        .unwrap();
+        let (base, served) = daemon_answering(vec![
+            json!({ "deleted": "My Atlas" }).to_string(),
+            Value::Null.to_string(),
+        ]);
+        let client = WenlanClient::for_test(&base.replace("http://", "HTTP://"))
+            .with_person_key_root(keys.path());
+        client.delete_space("My Atlas").await.unwrap();
+        assert!(client.repo_wiki_binding("demo").await.unwrap().is_none());
+        let seen = served.join().unwrap();
+        assert!(seen[0].starts_with("delete /api/spaces/my%20atlas "));
+        assert!(seen[1].starts_with("get /api/spaces/demo/wiki/repo "));
     }
 }
