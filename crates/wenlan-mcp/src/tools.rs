@@ -3952,8 +3952,11 @@ struct RecallHit<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     supersedes: Option<&'a str>,
     /// Left out for a memory or page that never changed.
-    #[serde(skip_serializing_if = "never_changed")]
-    version: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<i64>,
+    /// Shown only when low, as a warning.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    confidence: Option<f32>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pending_revision: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3974,34 +3977,27 @@ fn is_empty_str(value: &&str) -> bool {
     value.is_empty()
 }
 
-fn never_changed(version: &i64) -> bool {
-    *version <= 1
-}
+/// Below this a memory's confidence is worth a warning.
+const LOW_CONFIDENCE: f32 = 0.5;
 
-/// `title`, or nothing when `content` opens with it (a title cut from the text
-/// ends in dots).
+/// `title`, or nothing when `content` opens with it. A title cut from the text
+/// ends in dots and may stop inside a word; any other has to match whole words.
 fn title_beyond<'a>(title: &'a str, content: &str) -> &'a str {
     let start = title.trim_end_matches(['.', '\u{2026}']).trim_end();
-    if content.starts_with(start) {
+    let cut = title.ends_with("...") || title.ends_with('\u{2026}');
+    let repeated = content
+        .strip_prefix(start)
+        .is_some_and(|rest| cut || !rest.starts_with(|next: char| next.is_alphanumeric()));
+    if repeated && !start.is_empty() {
         ""
     } else {
         title
     }
 }
 
-/// `items` as a JSON list with one item on each line: indenting every field
-/// costs the AI tool tokens in each later turn of the chat.
 fn json_lines<T: Serialize>(items: &[T]) -> Result<String, McpError> {
-    let lines = items
-        .iter()
-        .map(serde_json::to_string)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| McpError::internal_error(e.to_string(), None))?;
-    Ok(if lines.is_empty() {
-        "[]".to_string()
-    } else {
-        format!("[\n{}\n]", lines.join(",\n"))
-    })
+    crate::query_output::json_lines(items)
+        .map_err(|e| McpError::internal_error(e.to_string(), None))
 }
 
 impl<'a> RecallHit<'a> {
@@ -4033,7 +4029,9 @@ impl<'a> RecallHit<'a> {
             }),
             entity_name: hit.entity_name.as_deref(),
             supersedes: hit.supersedes.as_deref(),
-            version: hit.version,
+            version: (hit.version > 1 || hit.merged_from.as_ref().is_some_and(|m| !m.is_empty()))
+                .then_some(hit.version),
+            confidence: hit.confidence.filter(|c| *c < LOW_CONFIDENCE),
             pending_revision: hit.pending_revision,
             merged_from: hit.merged_from.as_deref(),
             last_delta_summary: hit.last_delta_summary.as_deref(),
@@ -15454,6 +15452,25 @@ mod tests {
         );
     }
 
+    /// The recall skill's "v1 (merged N memories)" line needs the version.
+    #[test]
+    fn a_recall_hit_keeps_a_merged_memorys_version_and_a_low_confidence() {
+        let shown = |confidence, merged_from| {
+            let hit = wenlan_types::SearchResult {
+                source: "memory".into(),
+                version: 1,
+                confidence: Some(confidence),
+                merged_from,
+                ..Default::default()
+            };
+            json_lines(&[RecallHit::of(&hit, "")]).unwrap()
+        };
+        let merged = shown(0.3, Some(vec!["mem_a".to_string()]));
+        assert!(merged.contains(r#""version":1"#) && merged.contains(r#""confidence":0.3"#));
+        let plain = shown(0.7, Some(vec![]));
+        assert!(!plain.contains("version") && !plain.contains("confidence"));
+    }
+
     #[test]
     fn a_recall_hit_says_nothing_twice() {
         let shown = |source: &str, title: &str, content: &str, version| {
@@ -15474,6 +15491,11 @@ mod tests {
         );
         assert!(shown("memory", "Pump hours", text, 2)
             .contains(r#""title":"Pump hours","content":"The pump runs at night.","version":2"#));
+        // "Release 1." is not how "Release 10" starts, and dots alone are a title.
+        let release = "Release 10 is out.";
+        assert!(shown("memory", "Release 1.", release, 1).contains(r#""title":"Release 1.""#));
+        assert!(!shown("memory", "Release 1...", release, 1).contains("title"));
+        assert!(shown("memory", "...", release, 1).contains(r#""title":"...""#));
         // A page is cited by its title, so it always has one.
         assert!(shown("page", "The pump", text, 1).contains(r#""title":"The pump""#));
         assert_eq!(json_lines::<RecallHit>(&[]).unwrap(), "[]");
