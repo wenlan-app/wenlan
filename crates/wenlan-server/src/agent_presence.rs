@@ -638,7 +638,7 @@ mod route_tests {
     }
 
     #[tokio::test]
-    async fn memory_search_with_a_body_source_agent_marks_it_seen() {
+    async fn memory_search_with_a_body_source_agent_marks_nothing_seen() {
         let (app, db, _dir) = app_with_db().await;
 
         let status = post(
@@ -650,7 +650,11 @@ mod route_tests {
         .await;
 
         assert!(status.is_success(), "search should succeed, got {status}");
-        assert!(wait_for_agent(&db, "body-reader").await.is_some());
+        // `source_agent` only filtered whose memories came back; nobody
+        // named themselves as the searcher, so no tool was seen. The
+        // presence write runs on a spawned task when one is due.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(db.list_agents().await.unwrap().is_empty());
     }
 
     #[tokio::test]
