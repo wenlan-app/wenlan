@@ -25,7 +25,7 @@ function sentence(overrides: Partial<PageSentence> = {}): PageSentence {
 
 function renderIt(value: PageSentence | null) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  render(
+  return render(
     <QueryClientProvider client={client}>
       <ThisSentence pageId="page-1" sentence={value} disabled={false} />
     </QueryClientProvider>,
@@ -93,8 +93,14 @@ describe("ThisSentence", () => {
   });
 
   it("UX-WHO-3: offers no second way to fix a sentence, also for one flagged earlier", () => {
-    renderIt(sentence({ evidence: "verified", weak: [], flagged: true }));
-    expect(screen.getByTestId("this-sentence")).toBeTruthy();
-    expect(screen.queryAllByRole("button")).toEqual([]);
+    for (const flagged of [undefined, true]) {
+      const { unmount } = renderIt(sentence({ evidence: "verified", weak: [], flagged }));
+      expect(screen.getByTestId("this-sentence")).toBeTruthy();
+      expect(screen.queryAllByRole("button")).toEqual([]);
+      unmount();
+    }
+    // One whose source no longer backs it can still be rechecked, and nothing else.
+    renderIt(sentence());
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Ask AI to recheck"]);
   });
 });

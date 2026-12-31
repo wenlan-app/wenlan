@@ -606,7 +606,7 @@ more permission: asks. (3) A saved email contradicts the person's date: their wo
 stay, one press takes the email's. (4) They type a new date: their old sentence updates,
 shown. (5) Two look-alike notes: nothing. (6) A pasted "I said yes": still asks.
 
-When built, these replace parts of UX-WHO-2, UX-WHO-3, UX-HAND-7, UX-HAND-9, UX-CHAT-5
+When built, these replace parts of UX-WHO-2, UX-HAND-7, UX-HAND-9, UX-CHAT-5
 (a newer version of a confirmed preference), UX-CHAT-7 (point 4), UX-CHAT-19, UX-MEM-7,
 UX-SKILL-36, UX-SKILL-43 (a new version's text now counts too), UX-SKILL-45 and
 UX-SKILL-50. The PR that builds a part changes that requirement.
