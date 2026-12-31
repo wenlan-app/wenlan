@@ -355,8 +355,7 @@ pub(super) fn that_joins(leaves: &[&RuleVersion], text: String) -> Written {
 
 // ===== Putting two texts together =====
 
-fn is_item(block: &str) -> bool {
-    let line = block.lines().next().unwrap_or_default().trim_end();
+fn is_item(line: &str) -> bool {
     let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
     ["- ", "* ", "+ "].iter().any(|mark| line.starts_with(mark))
         || (rest.len() < line.len() && rest.starts_with(". "))
@@ -557,50 +556,53 @@ fn joined_by_blocks(base: &str, theirs: &str, mine: &str) -> String {
     text
 }
 
-/// Take out only the list items of `base`, whatever heading they stand under now.
-/// Keep what we cannot tell apart from the person's own text. A removed rule
-/// may come back, but none of that text is dropped. A heading stays with what
-/// remains under it.
+/// Each original line and whether it is a standalone list item outside code.
+fn rule_lines(text: &str) -> impl Iterator<Item = (&str, bool)> {
+    let mut lines = text.split_inclusive('\n').peekable();
+    let mut fence = None;
+    std::iter::from_fn(move || {
+        let line = lines.next()?;
+        let outside = fence.is_none();
+        fence = super::merge::in_code(fence, line);
+        let continued = lines
+            .peek()
+            .is_some_and(|next| next.starts_with([' ', '\t']));
+        Some((line, outside && is_item(line) && !continued))
+    })
+}
+
+/// Remove the first matching standalone items, one per copy in `base`.
+/// Ignore trailing whitespace on items and keep every other line intact.
+/// Only clear the remaining headings and blanks if every line was already there.
 fn only_new(base: &str, text: &str) -> String {
-    let words = |block: &str| block.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut gone = HashMap::<String, usize>::new();
-    for block in blocks(base).into_iter().filter(|block| is_item(block)) {
-        *gone.entry(words(block)).or_default() += 1;
-    }
-    let all = placed(text, false);
-    let new: Vec<_> = all
-        .iter()
-        .map(|(_, block)| {
-            if !is_item(block) {
-                return !is_heading(block);
-            }
-            let Some(count) = gone.get_mut(&words(block)) else {
-                return true;
-            };
-            if *count == 0 {
-                return true;
-            }
-            *count -= 1;
-            false
-        })
-        .collect();
-    let (mut kept, mut at) = (String::new(), 0);
-    for ((under, block), &is_new) in all.iter().zip(&new) {
-        let stays = if is_heading(block) {
-            all.iter()
-                .zip(&new)
-                .any(|((above, _), &is_new)| is_new && above.starts_with(under))
-        } else {
-            is_new
-        };
-        if !stays {
-            let from = block.as_ptr() as usize - text.as_ptr() as usize;
-            kept.push_str(&text[at..from]);
-            at = from + block.len();
+    let mut items = HashMap::<&str, usize>::new();
+    for (line, item) in rule_lines(base) {
+        if item {
+            *items.entry(line.trim_end()).or_default() += 1;
         }
     }
-    kept.push_str(&text[at..]);
-    kept.trim_start().to_owned()
+
+    let mut kept = String::new();
+    for (line, item) in rule_lines(text) {
+        if item {
+            if let Some(count) = items.get_mut(line.trim_end()).filter(|count| **count > 0) {
+                *count -= 1;
+                continue;
+            }
+        }
+        kept.push_str(line);
+    }
+    if !kept.is_empty()
+        && kept
+            .lines()
+            .all(|line| line.trim().is_empty() || is_heading(line))
+    {
+        let before: HashSet<_> = base.lines().collect();
+        if kept.lines().all(|line| before.contains(line)) {
+            kept.clear();
+        }
+    }
+    kept
 }
 
 /// `block` after the last block that stands right under the headings `under`

@@ -666,45 +666,79 @@ fn ux_sign_12_the_last_rule_taken_out_stays_out_when_the_other_computer_added_on
 fn ux_sign_12_a_rule_added_beside_the_last_one_keeps_its_heading() {
     let base = "# Work\n- Old\n";
     for (base, added, stays) in [
-        (base, "# Work\n- Old\n- New\n", vec!["# Work", "- New"]),
-        (base, "# Work\n- New\n- Old\n", vec!["# Work", "- New"]),
+        (base, "# Work\n- Old\n- New\n", "# Work\n- New\n"),
+        (base, "# Work\n- New\n- Old\n", "# Work\n- New\n"),
         (
             base,
             "# Work\n- Old\n# Home\n- New\n",
-            vec!["# Home", "- New"],
+            "# Work\n# Home\n- New\n",
         ),
         (
             "# Work\n- Ask first\n",
             "# Work\n- Ask first\n# Home\n- Ask first\n",
-            vec!["# Home", "- Ask first"],
+            "# Work\n# Home\n- Ask first\n",
         ),
         (
             base,
             "# Job\n- Old\n\n## Mail\n- New\n",
-            vec!["# Job", "## Mail", "- New"],
+            "# Job\n\n## Mail\n- New\n",
         ),
         (
             "Staging:\n- Old\n",
             "Staging:\n- Old\n- New\n",
-            vec!["Staging:", "- New"],
+            "Staging:\n- New\n",
         ),
         (
             "Be kind.\n- Old\n",
             "Be kind.\n- Old\n- New\n",
-            vec!["Be kind.", "- New"],
+            "Be kind.\n- New\n",
         ),
         (
             "# Work\n1) Old\n",
             "# Work\n## Git\n1) Old\n2) New\n",
-            vec!["# Work", "## Git", "1) Old", "2) New"],
+            "# Work\n## Git\n1) Old\n2) New\n",
+        ),
+        (
+            "# Work\n- Ask first\n # Home\n- Test\n",
+            "# Work\n- Ask first\n # Home\n- Test twice\n",
+            "# Work\n- Ask first\n # Home\n- Test twice\n",
+        ),
+        ("- Use `a b`\n", "- Use `a  b`\n", "- Use `a  b`\n"),
+        (
+            "- Ask first\n1) Back up\n---\nStaging:\n- Test\n",
+            "- Ask first\n1) Back up\n---\nStaging:\n- Test twice\n",
+            "1) Back up\n---\nStaging:\n- Test twice\n",
         ),
     ] {
         for (theirs, mine) in [("", added), (added, "")] {
             let text = joined_texts(base, theirs, mine);
-            let lines: Vec<_> = text.lines().filter(|line| !line.is_empty()).collect();
-            assert_eq!(lines, stays, "{theirs:?} {mine:?}");
+            assert_eq!(text, stays, "{theirs:?} {mine:?}");
         }
     }
+}
+
+#[test]
+fn only_new_counts_standalone_items_and_keeps_the_original_line_endings() {
+    let base = "- A\n* B\n+ C\n12. D\n- A\n- E\n  detail\n";
+    let text = "\r\n- A  \r\n* B\t\r\n+ C\r\n12. D\r\n- A\r\n- A\r\n- E\r\n- A\r\n\tdetail";
+    assert_eq!(only_new(base, text), "\r\n- A\r\n- E\r\n- A\r\n\tdetail");
+}
+
+#[test]
+fn only_new_ignores_items_inside_fences_on_both_sides() {
+    let base = "- A\n~~~\n- B\n~~~\n";
+    let code = "````md\n- A\n```\n- A\n````\n";
+    let text = format!("{code}- A\n- B\n~~~\n- A\n");
+    assert_eq!(only_new(base, &text), format!("{code}- B\n~~~\n- A\n"));
+}
+
+#[test]
+fn only_new_clears_headings_and_blanks_only_when_none_are_new() {
+    let base = "# Work\n\n- Old\n";
+    assert_eq!(only_new(base, base), "");
+    assert_eq!(only_new(base, "# Home\n\n- Old\n"), "# Home\n\n");
+    assert_eq!(only_new("# Work\n- Old\n", base), "# Work\n\n");
+    assert_eq!(only_new(base, "# Work\n  \n- Old\n"), "# Work\n  \n");
 }
 
 #[test]
