@@ -915,7 +915,7 @@ Arguments:
 
 #### `wenlan pages unlock`
 
-Clear a page's review lock.
+Clear a page's review lock. Only you can, in your own terminal.
 
 ```text
 wenlan pages unlock [OPTIONS] <PAGE_ID>

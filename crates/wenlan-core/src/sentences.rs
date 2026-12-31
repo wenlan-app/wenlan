@@ -907,25 +907,30 @@ async fn propose_as(
 /// the change as it is. `after` carries no citation marker of its own: what
 /// it says is not backed by the sources the old sentence cited. When that one
 /// cited something, the new one cites `backed_by`, one of the page's `sources`,
-/// unless its number may already mean another source.
+/// unless its number may already mean another source. A memory in `replaced`,
+/// the ones `backed_by` replaced, is not another source: the page's list has
+/// `backed_by` in its place, and the sentences that cite it keep their records.
 pub fn body_with_replaced_sentence(
     page: &Page,
     hash: &str,
     after: &str,
     sources: &[String],
     backed_by: &str,
+    replaced: &[String],
 ) -> Result<(String, Option<(String, String)>), WenlanError> {
-    replace_sentence_in_context(page, hash, after, sources, backed_by, false, None)
+    replace_sentence_in_context(page, hash, after, sources, backed_by, replaced, false, None)
 }
 
 /// A block without its own marker can cite the decision beside the last
 /// marker of the AI's introduction. Check its position again after prior edits.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn replace_sentence_in_context(
     page: &Page,
     hash: &str,
     after: &str,
     sources: &[String],
     backed_by: &str,
+    replaced: &[String],
     in_block: bool,
     introduction: Option<&PageSentence>,
 ) -> Result<(String, Option<(String, String)>), WenlanError> {
@@ -996,7 +1001,13 @@ pub(crate) fn replace_sentence_in_context(
                 && others
                     .iter()
                     .filter(|(written, _)| written.trim() == number)
-                    .all(|(_, source)| source.map_or(same, |source| source == backed_by))
+                    .all(|(_, source)| {
+                        source.map_or(same, |source| {
+                            source == backed_by
+                                || (replaced.iter().any(|id| id == source)
+                                    && !sources.iter().any(|id| id == source))
+                        })
+                    })
         });
     let content = match (marker, append_at) {
         (Some(n), Some((at, place))) if !inline => {

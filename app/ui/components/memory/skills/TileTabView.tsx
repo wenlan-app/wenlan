@@ -16,7 +16,7 @@ import { DetailReadingFrame } from "../DetailLayout";
 import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } from "./FindSkillsView";
 import { skillBodyText } from "./RulesNeedYou";
 import { AutoShareNotice, InstalledParts, KeepOnlyAction, localSkillsByName, localSkillTag, SkillTags, skillOrigin, skillSetByText, toolNames, useInAllTools, usedNoteText, waitingReview, placed } from "./SkillsList";
-import { lockedLine, offerKey, offerRuleEntries, offersTouching, offerTouchLine, ReceivedStateLines, receivedRuleEntries, receivedUpdated, rulesStoreReadable, storeRuleEntries, teamRuleEntries, useReceivedTeamRules, receivedTeamUnreachable, useRulesOverview, useRulesStoreShown, useTeamRuleShare, rulePreview, ruleLayerText, ruleSetByText, sharedWithTeamText } from "./RulesStoreList";
+import { lockedLine, offerKey, offerRuleEntries, offersTouching, offerTouchLine, ReceivedStateLines, receivedRuleEntries, receivedUpdated, rulesStoreReadable, storeRuleEntries, teamRuleEntries, useReceivedTeamRules, receivedTeamUnreachable, useRulesOverview, useRulesStoreShown, useShownTeamRules, useTeamRulesSide, useTeamRuleShare, rulePreview, ruleLayerText, ruleSetByText, sharedWithTeamText } from "./RulesStoreList";
 import { LockCoveredText, teamLockLine, useTeamRuleLocks } from "./TeamRuleLocks";
 import { useOfferDecision } from "./TeamOfferTab";
 import { ReceivedEverywhereSwitch } from "./ReceivedEverywhereSwitch";
@@ -289,7 +289,15 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile,
   /** Opens another Rules tile as its tab: a team rule's tab opens the offer that changes it. */
   readonly onOpenTile?: (key: string, title: string) => void }) {
   const { t, i18n } = useTranslation();
-  const overview = useRulesOverview(true);
+  const teamTile = tileKey.startsWith("team-");
+  // A team rule this computer received (a teammate's computer): read only.
+  const receivedTile = tileKey.startsWith("received-");
+  // A change a teammate offers to the team's Rules this computer hosts (UX-RULE-SHARE-4).
+  const offerTile = tileKey.startsWith("offer-");
+  // On a team's side only that team's rules open, and they wait for no setup.
+  const side = useTeamRulesSide();
+  const onTeamSide = side !== null && (teamTile || receivedTile || offerTile);
+  const overview = useRulesOverview(true, onTeamSide && side.hosted);
   const shown = useRulesStoreShown();
   // The same condition as the Rules list: a setup read, with saved rules
   // that can be read. Until the setup is read, a team tile is still opening.
@@ -298,26 +306,22 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile,
   // A setup read that failed is not "gone": the tab says it could not load.
   const setupFailed = shown && !rulesRead.hasData && !rulesRead.loading;
   const storeKnown = rulesRead.hasData;
-  const showStore = shown && rulesStoreReadable(setup);
+  const showStore = onTeamSide || (shown && rulesStoreReadable(setup));
   const share = useTeamRuleShare(showStore);
+  const teamRules = useShownTeamRules(showStore, side);
   // Lock and Unlock on a team rule (UX-RULE-SHARE-8): the owner's, or an admin's.
   // Each says only what was done last: one clears the other's notice.
   const locks = useTeamRuleLocks(showStore, share.clearNotice);
-  const teamTile = tileKey.startsWith("team-");
-  // A team rule this computer received (a teammate's computer): read only.
-  const receivedTile = tileKey.startsWith("received-");
-  // A change a teammate offers to the team's Rules this computer hosts (UX-RULE-SHARE-4).
-  const offerTile = tileKey.startsWith("offer-");
   // What the owner's answer did: said in the tab, also once the offer has left the list.
   const [decided, setDecided] = useState<string | null>(null);
   const receivedRead = useReceivedTeamRules(showStore);
-  const received = receivedRead.received;
+  const received = teamRules.received;
   const entry = offerTile
-    ? share.offers ? offerRuleEntries(share.team, share.offers, t, i18n.resolvedLanguage).find((item) => item.key === tileKey) : undefined
+    ? teamRules.offers ? offerRuleEntries(teamRules.team, teamRules.offers, t, i18n.resolvedLanguage).find((item) => item.key === tileKey) : undefined
     : receivedTile
     ? received ? receivedRuleEntries(received, t).find((item) => item.key === tileKey) : undefined
     : teamTile
-    ? share.team ? teamRuleEntries(share.team, overview.data, t).find((item) => item.key === tileKey) : undefined
+    ? teamRules.team ? teamRuleEntries(teamRules.team, overview.data, t).find((item) => item.key === tileKey) : undefined
     : overview.data ? storeRuleEntries(overview.data, t, i18n.resolvedLanguage, undefined, share.team).find((item) => item.key === tileKey) : undefined;
   // A query that is off (a team's side, the example wiki) with nothing cached
   // never loads: that is "not here", not "loading".
@@ -325,10 +329,10 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile,
   const ownTile = !offerTile && !receivedTile && !teamTile;
   // The hosted team's Rules decide how the person's shared rules split into tiles, so those wait for them.
   const teamDecides = !ownTile || tileKey.startsWith("shared-");
-  const settled = !shown || !teamDecides || (storeKnown && (!showStore || (offerTile ? share.offersSettled : receivedTile ? receivedRead.settled : share.settled)));
+  const settled = !(shown || onTeamSide) || !teamDecides || ((storeKnown || onTeamSide) && (!showStore || (offerTile ? share.offersSettled : receivedTile ? receivedRead.settled : share.settled)));
   // What decides whether the tile exists could not be read: that is "could not load", never "gone".
   const storeUnreadable = shown && teamDecides && storeKnown && !!setup && !showStore;
-  const unread = shown && teamDecides && (setupFailed || storeUnreadable || (offerTile ? share.offersFailed || share.offersUnread
+  const unread = (shown || onTeamSide) && teamDecides && (setupFailed || storeUnreadable || (offerTile ? share.offersFailed || share.offersUnread
     : receivedTile ? receivedRead.failed || receivedTeamUnreachable(received, tileKey, "received-", "-")
     : share.failed || share.unread));
   const failed = !entry && (ownTile ? overview.isError || (overview.isSuccess && unread) : unread);
@@ -370,7 +374,7 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile,
       <TileFrame title={heading} notes={<>{received && <ReceivedStateLines received={received} teams={new Set([team.url])} />}{locked}{cannotLock && <p className="rules-received-line">{cannotLock}</p>}</>}
         chips={<><span className="skills-tile-tag" data-team>{entry.tag}</span>{[...entry.moreTags ?? [], ...updated ? [updated] : []].map((tag) => <span key={tag} className="skills-tile-tag">{tag}</span>)}</>}
         actions={everywhere || lockActions.length > 0 || notice ? <>
-          {everywhere && <ReceivedEverywhereSwitch team={team} received={received} />}
+          {everywhere && <ReceivedEverywhereSwitch team={team} received={receivedRead.received} />}
           {lockActions.map((action) => <button key={action.label} type="button" className="find-skills-link-button" disabled={action.disabled} onClick={action.run}>{action.label}</button>)}
           {notice}
         </> : undefined}>

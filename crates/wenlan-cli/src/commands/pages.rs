@@ -31,7 +31,7 @@ pub enum PagesAction {
         /// The page's id (see `wenlan pages <query> --resolve-id`).
         page_id: String,
     },
-    /// Clear a page's review lock.
+    /// Clear a page's review lock. Only you can, in your own terminal.
     Unlock {
         /// The page's id (see `wenlan pages <query> --resolve-id`).
         page_id: String,
@@ -69,7 +69,12 @@ pub async fn run_action(
         }
     };
     validate_page_id(&page_id)?;
-    let receipt = client.set_page_review_required(&page_id, required).await?;
+    let receipt = if required {
+        client.set_page_review_required(&page_id, true).await?
+    } else {
+        require_the_persons_terminal(client)?;
+        client.unlock_page_as_person(&page_id).await?
+    };
     if quiet {
         return Ok(());
     }
@@ -88,6 +93,29 @@ pub async fn run_action(
                 );
             }
         }
+    }
+    Ok(())
+}
+
+/// An AI tool that could unlock a page would let its own changes in, so only
+/// the person does, in a terminal they type in.
+fn require_the_persons_terminal(client: &WenlanClient) -> Result<()> {
+    use std::io::IsTerminal;
+    let person = client.is_the_persons_command();
+    if !super::page_tools::confirm_is_the_persons(
+        !person,
+        std::io::stdin().is_terminal(),
+        std::io::stdout().is_terminal(),
+    ) {
+        if person {
+            anyhow::bail!(
+                "Unlocking a page works only when you run it in a terminal, without a pipe or redirect. Nothing was changed."
+            );
+        }
+        anyhow::bail!(
+            "Only you can unlock a page: run `wenlan pages unlock` in your own terminal, or use the page's Lock switch in Wenlan. Nothing was changed.{}",
+            super::page_tools::opened_by_an_ai_tool()
+        );
     }
     Ok(())
 }

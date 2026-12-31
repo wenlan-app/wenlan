@@ -410,6 +410,28 @@ impl MemoryDB {
         }
     }
 
+    /// The pages still being written in a folder or one inside it. They have no
+    /// file yet, so reading the folder on disk does not find them.
+    pub async fn draft_ids_in_folder(&self, folder: &str) -> Result<Vec<String>, WenlanError> {
+        let conn = self.conn.lock().await;
+        let failed = |e: libsql::Error| WenlanError::VectorDb(format!("drafts in folder: {e}"));
+        let mut rows = conn
+            .query(
+                "SELECT p.id FROM pages p JOIN page_draft_create_requests r ON r.page_id = p.id
+                 WHERE p.status = 'draft'
+                   AND (r.folder_path = ?1 OR substr(r.folder_path, 1, length(?1) + 1) = ?1 || '/')
+                 ORDER BY p.id",
+                libsql::params![folder],
+            )
+            .await
+            .map_err(failed)?;
+        let mut ids = Vec::new();
+        while let Some(row) = rows.next().await.map_err(failed)? {
+            ids.push(row.get(0).map_err(failed)?);
+        }
+        Ok(ids)
+    }
+
     /// Pages not in a file yet, meant for a folder that is gone, go to the
     /// top level.
     pub async fn clear_initial_folder_paths(&self, folder: &str) -> Result<u64, WenlanError> {
