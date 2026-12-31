@@ -4590,10 +4590,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   happen in Wenlan. Setup is the only time Wenlan reads referenced rule
   sources. Those files stay in place. Codex's personal skills use
   `~/.agents/skills`. Wenlan continues to recognize older Codex copies
-  in `~/.codex/skills`. Cursor's own skills use `~/.cursor/skills`.
+  in `~/.codex/skills`: Codex reads both folders, so a skill that stands in the
+  older one stays there, changes land in it, and no second copy goes beside it.
+  Cursor's own skills use `~/.cursor/skills`.
   Tests `rulesync_adoption_without_a_shared_source_keeps_only_the_tool_files`,
   `rulesync_adoption_imports_claude_source_at_arbitrary_path`,
-  `rulesync_adoption_imports_codex_symlink_at_arbitrary_path`, and
+  `rulesync_adoption_imports_codex_symlink_at_arbitrary_path`,
+  `ux_skill_53_a_skill_in_codexs_older_folder_gets_no_second_copy`, and
   `ux_skill_26_share_offers_common_lines_from_different_imported_sources`.
   The preview shows which skills track a verified upstream and which
   become plain copies. `wenlan rules review` offers available
@@ -6354,7 +6357,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   no longer be undone. The reply says "Added <skill> to N tools. The person can
   undo it on the Skills page or with `wenlan rules review <id> undo`." for a new
   skill and "Updated <skill> in N tools. The person can undo it on the Skills
-  page or with `wenlan rules review <id> undo`." for a change. Leaving an AI tool's card out remembers its text the same way.
+  page or with `wenlan rules review <id> undo`. If they ask you to undo it, save
+  the earlier text with save_skill." for a change, so an undo asked for in the
+  chat is done there. Leaving an AI tool's card out remembers its text the same way.
   Remembered texts are short fingerprints, kept until the skill is removed. The tool name an AI tool
   gives is its own word, a guard against mistakes and not a security
   boundary. An AI tool's read of the list does not show these
@@ -6555,8 +6560,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_skill_53_two_different_edits_of_a_shared_skill_are_one_question`,
   `ux_skill_53_undo_keeps_a_header_wrapped_its_own_way`,
   `ux_skill_53_an_edit_is_not_sent_past_a_waiting_suggestion`,
-  `ux_skill_53_a_copy_left_out_before_is_not_replaced` and
-  `ux_skill_53_copies_taken_in_that_now_read_the_same_ask_nothing`. When every tool that holds the skill already has the
+  `ux_skill_53_a_copy_left_out_before_is_not_replaced`,
+  `ux_skill_53_a_pick_in_the_chat_leaves_folder_permissions_alone` and
+  `ux_skill_53_copies_taken_in_that_now_read_the_same_ask_nothing`. A pick
+  changes the text only, never who may open a tool's skill file or folder. When every tool that holds the skill already has the
   edit, so only Wenlan's own copy is behind, Wenlan takes it with nothing to
   send or list. The card for copies in several tools
   counts every tool that holds the skill, copies that read the same included
@@ -7302,7 +7309,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   (a link Wenlan updated after a rename is new text, so it has one). `wenlan undo CODE` runs the undo
   the item already had, with its questions and person-only checks, and prints a
   receipt ("page put back"). The code is made from the item and the change;
-  nothing new is stored. `wenlan undo` alone lists what can still be undone,
+  nothing new is stored. The code an AI tool's reply gives for a skill it saved is
+  the one the list shows. `wenlan undo` alone lists what can still be undone,
   newest first, with its name and how long; `--find TEXT` narrows it. It covers the
   100 pages changed last, forgotten memories, and the rules and skills changes
   `wenlan rules review` lists. A change that was already undone, changed again or
@@ -7321,6 +7329,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_cli_19_only_the_newest_page_change_is_undone`,
   `ux_cli_19_a_rename_a_move_and_an_accepted_change_offer_no_undo`,
   `ux_cli_19_forgotten_memory_is_listed_until_it_is_back`,
+  `ux_cli_19_a_skill_save_is_undone_by_the_code_its_reply_gave`,
   `ux_cli_19_codes_are_never_guessed_and_the_list_says_the_next_step`.
   原文：「Sounds good, let's go build, you as the lead」（2026-12-16，經協調者轉述）。
 - **UX-CLI-20** `shipped` `wenlan activity` shows in the terminal what the web

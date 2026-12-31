@@ -919,6 +919,10 @@ pub const MOST_WORDS_SHOWN: usize = 30;
 pub struct ToolChangeSentLine {
     /// Names this line for Undo.
     pub id: String,
+    /// The code the AI tool that made the change was given for it, which
+    /// `wenlan undo` lists and takes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_code: Option<String>,
     /// The command or subagent.
     pub name: String,
     /// The tool the edit was made in.
