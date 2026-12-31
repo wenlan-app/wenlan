@@ -448,8 +448,8 @@ async fn held_skill_a_refused_read_keeps_the_version_last_read() {
         // instead of the words for a file beside it.
         let said = text_of(&refused);
         assert_eq!(
-            said.contains("its SKILL.md is over 64 KiB")
-                && said.contains("shorten it in Wenlan or in the file"),
+            said.contains("most often because it is over 64 KiB")
+                && said.contains("The person can shorten the file"),
             name == "meeting-notes" && error.starts_with("held_skill_file_unreadable"),
             "{error}: {said}"
         );
