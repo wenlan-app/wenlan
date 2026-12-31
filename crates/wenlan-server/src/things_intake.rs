@@ -573,6 +573,7 @@ impl PointWriter for DaemonWriter {
                 crate::space_header::SpaceHeader(None),
                 axum::Json(request),
                 is_open_question,
+                true,
             )
             .await
             .map(|response| response.0.source_id)

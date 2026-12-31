@@ -4030,6 +4030,74 @@ async fn daemon_db() -> (Arc<MemoryDB>, DaemonWriter, tempfile::TempDir) {
     )
 }
 
+#[tokio::test]
+async fn a_night_never_claims_an_existing_memory_of_another_kind() {
+    struct NightWriter<'a>(&'a DaemonWriter);
+    impl PointWriter for NightWriter<'_> {
+        fn write(&self, request: StoreMemoryRequest, is_open_question: bool) -> Written<'_> {
+            self.0.write(request, is_open_question)
+        }
+    }
+    let (db, writer, _dir) = daemon_db().await;
+    let (thing, found) =
+        thing_for_links(&db, &["Use short reports", "The meeting is Friday"]).await;
+    for (id, text, kind) in [
+        ("prior", "Reports use long paragraphs", "decision"),
+        ("existing", "Reports use short paragraphs", "preference"),
+    ] {
+        db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+            source: "memory".into(),
+            source_id: id.into(),
+            content: text.into(),
+            memory_type: Some(kind.into()),
+            space: Some("wenlan".into()),
+            last_modified: chrono::Utc::now().timestamp(),
+            ..Default::default()
+        }])
+        .await
+        .unwrap();
+    }
+    db.record_dream(
+        &thing,
+        &["prior".into()],
+        &[],
+        &Default::default(),
+        &[],
+        &[],
+    )
+    .await
+    .unwrap();
+    let due = db
+        .things_to_dream(chrono::Utc::now().timestamp(), 10)
+        .await
+        .unwrap();
+    let night = Scripted::new(&[r#"{"points": [
+        {"text": "Reports use short paragraphs", "settled": true, "from": "C0", "replaces": "P0"},
+        {"text": "The meeting is on Friday", "settled": true, "from": "C0"}
+    ]}"#]);
+    let (_, written) = dream_with(
+        &db,
+        &due,
+        &found,
+        night.as_ref(),
+        "English",
+        &NightWriter(&writer),
+        None,
+        &no_teams(),
+        12345,
+    )
+    .await
+    .unwrap();
+    assert_eq!(written, 1);
+    let existing = db.get_memory_detail("existing").await.unwrap().unwrap();
+    assert!(!existing.confirmed);
+    assert!(existing.supersedes.is_none());
+    assert!(existing.session_id.is_none());
+    assert_eq!(db.undo_thing_dream(&thing).await.unwrap().len(), 1);
+    assert!(db.get_memory_detail("existing").await.unwrap().is_some());
+    assert!(db.get_memory_detail("prior").await.unwrap().is_some());
+}
+
 /// Through the real store: a live copy is "already kept" and linked; a
 /// memory that only starts the same way is its own memory and is written; a
 /// replaced one may be stated again; a forgotten one is still refused, since
