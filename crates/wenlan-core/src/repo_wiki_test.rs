@@ -706,7 +706,7 @@ fn daily_is_due_once_a_day_after_its_hour() {
 
 #[test]
 fn daily_agent_args_run_one_skill_non_interactively() {
-    let claude = daily_agent_args(RepoWikiAgent::Claude, "site", "wiki");
+    let claude = daily_agent_args(RepoWikiAgent::Claude, "site", "wiki", Path::new("/no/repo"));
     assert_eq!(
         &claude[..3],
         ["-p", "/wenlan wiki space:site", "--allowedTools"]
@@ -718,7 +718,7 @@ fn daily_agent_args_run_one_skill_non_interactively() {
     assert!(!claude
         .iter()
         .any(|arg| arg == "Bash" || arg == "Write" || arg == "Edit"));
-    let codex = daily_agent_args(RepoWikiAgent::Codex, "site", "steep");
+    let codex = daily_agent_args(RepoWikiAgent::Codex, "site", "steep", Path::new("/no/repo"));
     assert_eq!(
         codex,
         [
@@ -737,10 +737,15 @@ fn daily_agent_args_run_one_skill_non_interactively() {
     // The other tools write only through Wenlan: no --force, no write tool,
     // no approval beyond Wenlan's own tools.
     let skill = "Use the wenlan skill to run Wenlan: /wenlan wiki space:site";
-    let cursor = daily_agent_args(RepoWikiAgent::Cursor, "site", "wiki");
+    let cursor = daily_agent_args(RepoWikiAgent::Cursor, "site", "wiki", Path::new("/no/repo"));
     assert_eq!(&cursor[..2], ["-p", skill]);
     assert!(!cursor.iter().any(|arg| arg == "--force" || arg == "--yolo"));
-    let copilot = daily_agent_args(RepoWikiAgent::Copilot, "site", "wiki");
+    let copilot = daily_agent_args(
+        RepoWikiAgent::Copilot,
+        "site",
+        "wiki",
+        Path::new("/no/repo"),
+    );
     assert_eq!(&copilot[..2], ["-p", skill]);
     assert!(copilot.contains(&"--no-ask-user".to_owned()));
     let allowed = copilot
@@ -751,6 +756,52 @@ fn daily_agent_args_run_one_skill_non_interactively() {
         allowed.contains("wenlan") && !allowed.contains("write"),
         "{allowed}"
     );
+}
+
+#[test]
+fn ux_cli_5_a_daily_codex_run_may_save_its_wiki_pages() {
+    let allowed = |market: &str| {
+        vec![
+            "-c".to_owned(),
+            format!(
+                "plugins.wenlan@{market}.mcp_servers.wenlan.tools.write_page.approval_mode=\"approve\""
+            ),
+        ]
+    };
+    for market in ["7xuanlu", "7xuanlu-wenlan", "wenlan-local"] {
+        let on = format!("model = \"x\"\n[plugins.\"wenlan@{market}\"]\nenabled = true\n");
+        assert_eq!(codex_may_write_pages(&on, ""), allowed(market));
+        // Their own setting for the tool stays.
+        for own in [
+            "[plugins.\"wenlan@M\".mcp_servers.wenlan.tools.write_page]\napproval_mode = \"prompt\"\n",
+            "[plugins.\"wenlan@M\".mcp_servers.wenlan]\ndefault_tools_approval_mode = \"prompt\"\n",
+        ] {
+            let own = own.replace('M', market);
+            // In the repository's settings, and in the person's.
+            assert!(codex_may_write_pages(&on, &own).is_empty(), "{own}");
+            let own = format!("{on}{own}");
+            assert!(codex_may_write_pages(&own, "").is_empty(), "{own}");
+        }
+    }
+    for none in [
+        "",
+        "not toml [",
+        "[plugins.\"wenlan@7xuanlu\"]\nenabled = false\n",
+        "[plugins.\"wenlan@someone\"]\nenabled = true\n",
+        "[plugins.\"wenlan@wenlan-fork\"]\nenabled = true\n",
+        "[plugins.\"gmail@7xuanlu\"]\nenabled = true\n",
+    ] {
+        assert!(codex_may_write_pages(none, "").is_empty(), "{none}");
+    }
+}
+
+#[test]
+fn a_repositorys_codex_settings_that_cannot_be_read_are_not_taken_for_none() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(codex_project_config(dir.path()).as_deref(), Some(""));
+    // A folder in the file's place cannot be read as text.
+    std::fs::create_dir_all(dir.path().join(".codex/config.toml")).unwrap();
+    assert_eq!(codex_project_config(dir.path()), None);
 }
 
 #[test]
