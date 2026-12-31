@@ -562,7 +562,7 @@ fn unsuccessful_page_delete_and_memory_confirm_fail_even_when_quiet() {
                     &json!({"page":{"id":"page_a","title":"Notes","version":1},"sources":[]})
                         .to_string(),
                 ),
-                text("Page \"Notes\" is not active; nothing was archived."),
+                text("Page \"Notes\nwarning: test\" is not active; nothing was archived."),
             ],
         );
         let mut cmd = cli(&mcp);

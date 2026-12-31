@@ -911,22 +911,20 @@ pub fn run_pages(
                         "Only a person can delete a page that may hold their own writing. Run it again without {without}, in your own terminal. Nothing was changed."
                     )
                 })?;
-            eprint!("{}", warnings_in(&text));
-            let text: String = text
-                .split_inclusive('\n')
-                .filter(|line| !line.starts_with("warning: "))
-                .collect();
             // The reply starts with the page's title, so only its end tells.
-            if text
-                .trim_end()
-                .ends_with(" is not active; nothing was archived.")
-                || text.trim_end().ends_with(" is already archived.")
+            if text.ends_with(" is not active; nothing was archived.")
+                || text.ends_with(" is already archived.")
             {
                 if format == ResolvedFormat::Json {
                     show(format, quiet, &text)?;
                 }
                 bail!("{text}");
             }
+            eprint!("{}", warnings_in(&text));
+            let text: String = text
+                .split_inclusive('\n')
+                .filter(|line| !line.starts_with("warning: "))
+                .collect();
             if !quiet && format == ResolvedFormat::Table {
                 let code = undo_code_in(&text);
                 let undoable = code.is_some();
@@ -1645,13 +1643,13 @@ async fn delete_page_as_person(
     }
     let removed = client.delete_page_as_person(&id).await?;
     if removed.version.is_none() {
+        if !removed.restorable {
+            bail!("Page \"{title}\" is not active; nothing was archived.");
+        }
         if format == ResolvedFormat::Json {
             show(format, quiet, &serde_json::to_string(&removed)?)?;
         }
-        if removed.restorable {
-            bail!("Page \"{title}\" is already archived.");
-        }
-        bail!("Page \"{title}\" is not active; nothing was archived.");
+        bail!("Page \"{title}\" is already archived.");
     }
     if let Some(error) = &removed.projection_error {
         eprintln!("warning: The page's file could not be updated: {error}");

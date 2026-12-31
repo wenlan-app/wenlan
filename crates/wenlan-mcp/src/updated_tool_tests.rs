@@ -2611,7 +2611,7 @@ async fn ux_chat_31_what_did_not_happen_is_never_told_as_done() {
         .and(path("/api/pages/page_1/space"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "page_id":"page_1", "space":"work", "version":4,
-            "unreadable_source_positions":[], "projection_status":"synced"
+            "unreadable_source_positions":[], "projection_status":"pending"
         })))
         .mount(&mock)
         .await;
@@ -2664,7 +2664,7 @@ async fn ux_chat_31_what_did_not_happen_is_never_told_as_done() {
         if tool == "set_page_space" {
             assert_eq!(
                 said(&reply),
-                "The page is already in that Space. Nothing changed."
+                "The page is already in that Space. Nothing changed. The page's Markdown file has not caught up yet."
             );
         }
         assert_eq!(

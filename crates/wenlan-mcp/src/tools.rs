@@ -9093,9 +9093,11 @@ impl WenlanMcpServer {
             Err(error) => return Ok(tool_error(error, "set_page_space")),
         };
         if moved.version == request.expected_version {
-            return Ok(CallToolResult::success(vec![ContentBlock::text(
-                "The page is already in that Space. Nothing changed.",
-            )]));
+            let mut text = "The page is already in that Space. Nothing changed.".to_string();
+            if moved.projection_status != wenlan_types::responses::PageProjectionStatus::Synced {
+                text.push_str(" The page's Markdown file has not caught up yet.");
+            }
+            return Ok(CallToolResult::success(vec![ContentBlock::text(text)]));
         }
         crate::updated::note_change(crate::updated::CardNote::MovedToSpace {
             space: moved.space.clone(),
