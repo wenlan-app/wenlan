@@ -6914,6 +6914,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   which file it is, and when search works by exact words only because its model
   is missing. Tests `connect_errors_are_one_plain_line_across_cli_commands`,
   `ux_cli_4_the_terminal_gets_no_words_meant_for_an_ai_tool`,
+  `ux_cli_4_the_terminal_hears_why_another_computer_did_not_answer`,
+  `ux_cli_4_any_answer_from_another_program_is_called_that`,
+  `ux_cli_4_a_person_reads_a_refusal_without_its_code`,
   `ux_cli_4_connect_failure_line_for_each_chain_send_builds`,
   `ux_cli_4_a_bare_or_only_named_transport_error_gets_the_generic_line`,
   `ux_cli_4_an_error_that_is_not_a_connect_failure_keeps_its_chain`,

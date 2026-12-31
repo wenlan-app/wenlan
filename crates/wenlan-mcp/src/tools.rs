@@ -3232,19 +3232,27 @@ fn shown_in_terminal() -> bool {
     std::env::var_os("WENLAN_MCP_IN_TERMINAL").is_some()
 }
 
-/// The reply for a daemon that did not answer, for the AI tool to pass on.
-/// The terminal shows it too, where there is no one to pass it on to.
+/// The reply for a daemon that did not answer, for the AI tool to pass on. The
+/// terminal gets one line, as from every other command.
 fn daemon_not_running_message(address: &str, verb: &str, in_terminal: bool) -> String {
-    let tell = if in_terminal {
-        "Try again once it is running."
-    } else {
-        "Unless the person asked otherwise, your answer also tells them, in one short \
-         line of its own, that Wenlan did not answer and the first step below. Try again once it \
-         is running."
-    };
+    if in_terminal {
+        return if crate::client::is_local_url(address) {
+            format!(
+                "Wenlan is not running at {address}. `wenlan start` starts it; if that fails, \
+                 `wenlan doctor` says why."
+            )
+        } else {
+            format!(
+                "Cannot reach Wenlan at {address}. Check the address (WENLAN_HOST), or that \
+                 Wenlan is running there."
+            )
+        };
+    }
     format!(
-        "Wenlan is not running at {address} (retried 3x over ~6s). The {verb} was NOT done, so \
-         nothing was saved. {tell}\n\n{}",
+        "Wenlan is not running at {address} (tried 3 times over ~3s). The {verb} was NOT done, so \
+         nothing was saved. Unless the person asked otherwise, your answer also tells them, in \
+         one short line of its own, that Wenlan did not answer and the first step below. Try \
+         again once it is running.\n\n{}",
         daemon_setup_hint(address)
     )
 }
@@ -3886,6 +3894,10 @@ fn in_words(verb: &str) -> String {
 fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
     let verb = &*in_words(verb);
     let refused = match &e {
+        WenlanError::Api {
+            reason: Some(reason),
+            ..
+        } if reason == crate::client::ANOTHER_PROGRAM => true,
         WenlanError::Api { status, .. } => (400..500).contains(status) && *status != 408,
         WenlanError::Unreachable(_) | WenlanError::SourceScopeNotConfirmed => true,
         _ => false,
@@ -3899,6 +3911,14 @@ fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
             verb,
             shown_in_terminal(),
         ),
+        WenlanError::Api {
+            reason: Some(reason),
+            ..
+        } if reason == crate::client::ANOTHER_PROGRAM && shown_in_terminal() => {
+            "Another program is using Wenlan's address, so Wenlan is not running. Stop that \
+             program, then run `wenlan start`; `wenlan status` names the address."
+                .to_owned()
+        }
         WenlanError::Api {
             reason: Some(reason),
             ..
@@ -3938,8 +3958,9 @@ fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
             }
         }
         WenlanError::Deserialize => String::from(
-            "Failed to parse daemon response. \
-             This may indicate a version mismatch between wenlan-mcp and the daemon.",
+            "Wenlan's answer could not be read. Run `wenlan status`: it says whether another \
+             program is using Wenlan's address. If Wenlan is running there, its parts may be of \
+             different versions.",
         ),
         WenlanError::SourceScopeNotConfirmed => String::from(
             "The daemon did not confirm the requested source Space scope. No source text was returned; update/restart the daemon before retrying.",
@@ -16724,7 +16745,7 @@ mod tests {
         let text = |in_terminal| daemon_not_running_message("http://x:1", "save", in_terminal);
         assert!(text(false).contains("your answer also tells them"));
         assert!(!text(true).contains("the person"));
-        assert!(text(true).contains("First step: run `wenlan status`"));
+        assert!(text(true).lines().count() == 1);
     }
 
     /// An unmatched reason code still gets the step its status calls for,
