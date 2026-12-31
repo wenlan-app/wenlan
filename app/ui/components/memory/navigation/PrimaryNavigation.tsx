@@ -175,8 +175,9 @@ export function PrimaryNavigation({
     const listed = recentPages.filter(page => !pinnedPages.some(pin => pin.id === page.id));
     // None of them left means the window shows the other side now.
     const kept = clicked?.rows.flatMap(id => listed.find(page => page.id === id) ?? []) ?? [];
-    return kept.length > 0 ? kept
-      : listed.filter(page => !isPageOpen?.(page.id)).slice(0, SIDEBAR_RECENT_SHOWN);
+    if (kept.length > 0 && kept.length === clicked?.rows.length) return kept;
+    const available = listed.filter(page => !clicked?.rows.includes(page.id) && !isPageOpen?.(page.id));
+    return [...kept, ...available].slice(0, SIDEBAR_RECENT_SHOWN);
   };
   const recent = compact ? [] : newSidebar ? newRecent() : recentPages.slice(0, SIDEBAR_RECENT_LISTED);
   // An open page is lit in the list of pages, where it has a row or a folder.

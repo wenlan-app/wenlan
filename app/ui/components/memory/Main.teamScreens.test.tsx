@@ -3,7 +3,7 @@
 // showing nothing, or the person's own things, one screen at a time (#1915,
 // #1944, #1971, #2002, #2306), so this one table covers all of them. A new
 // screen does not compile until it says here what a team sees on it.
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
@@ -218,6 +218,26 @@ describe("UX-FIND-4: every screen with a team chosen shows that team's things an
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByText("This page is no longer shared with you.");
     expect(under("Recent")).not.toContain("Crew published");
+  }, 20_000);
+
+  it("Recent fills the third row when the team takes back the clicked page", async () => {
+    const client = open({ kind: "activity" }, "team:crew", false);
+    await waitFor(() => expect(under("Recent")).toContain("Crew list"));
+    const team_pages = ["Crew three", "Crew two", "Crew published"].map((title, index) => ({ id: `t${3 - index}`, title }));
+    const answer = library(false);
+    vi.mocked(invoke).mockImplementation((async (command: string, args?: unknown) =>
+      command === "team_joined_page" ? { state: "not_shared" } : answer(command, args)) as typeof invoke);
+    act(() => {
+      client.setQueryData(["team-joined-library"], { teams: [{ team: TEAM, library: { state: "ready", team_pages, spaces: [] } }] });
+      const now = Date.now();
+      for (const [index, one] of team_pages.entries()) {
+        recordRecentPageVisit({ ...one, id: recentTeamPageId("crew", one.id), status: "active" }, { now: now - 2 + index });
+      }
+    });
+    await waitFor(() => expect(under("Recent")).toBe("RecentCrew publishedCrew twoCrew three"));
+    await userEvent.click(within(screen.getByRole("group", { name: "Recent" })).getByRole("button", { name: "Crew published" }));
+    await screen.findByText("This page is no longer shared with you.");
+    expect(under("Recent")).toBe("RecentCrew twoCrew threeCrew list");
   }, 20_000);
 
   it("a row clicked in the team's Recent does not empty Private's", async () => {
