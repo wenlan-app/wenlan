@@ -398,7 +398,7 @@ pub async fn stage_page_revision_card_with_citations(
     citation_snapshots: &[crate::db::CitationSourceSnapshot],
     citations_json: Option<&str>,
     research_write: Option<&crate::db::research_write::ResearchWriteFence>,
-    restored_from: Option<i64>,
+    restored_from: Option<(i64, bool)>,
 ) -> Result<WriteResult, WenlanError> {
     stage_page_revision_card_inner(
         db,
@@ -536,7 +536,7 @@ fn stage_page_revision_card_inner<'a>(
     research_write: Option<&'a crate::db::research_write::ResearchWriteFence>,
     member_basis: Option<&'a BasisWrite>,
     steep_sources: Option<&'a crate::steep::SteepSources>,
-    restored_from: Option<i64>,
+    restored_from: Option<(i64, bool)>,
 ) -> BoxFuture<'a, Result<Option<WriteResult>, WenlanError>> {
     Box::pin(async move {
         let checked_scope = page
@@ -697,8 +697,9 @@ fn stage_page_revision_card_inner<'a>(
             structured["citation_body_digest"] =
                 serde_json::json!(crate::pdf_citations::body_digest(digest_body));
         }
-        if let Some(version) = restored_from {
+        if let Some((version, restore_links)) = restored_from {
             structured["restored_from"] = serde_json::json!(version);
+            structured["restore_links"] = serde_json::json!(restore_links);
         }
         if let Some(sources) = steep_sources {
             structured["steep_sources"] = serde_json::to_value(sources)?;
@@ -1827,7 +1828,7 @@ async fn update_page_db_impl(
                         basis.research_write.as_ref(),
                         basis.member_write.then_some(basis),
                         basis.steep_sources.as_ref(),
-                        basis.restored_from,
+                        basis.restored_from.map(|version| (version, true)),
                     )
                     .await?
                     .ok_or_else(|| match basis.space_guard {
@@ -1927,7 +1928,7 @@ async fn update_page_db_impl(
                     &basis.citation_snapshots,
                     citations.as_ref().map(|(json, _)| json.as_str()),
                     basis.research_write.as_ref(),
-                    basis.restored_from,
+                    basis.restored_from.map(|version| (version, true)),
                 )
                 .await;
             }

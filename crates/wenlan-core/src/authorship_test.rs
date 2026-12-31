@@ -229,6 +229,51 @@ fn after_undo(versions: &[VersionText<'_>], back: &[(i64, i64)]) -> Vec<Sentence
 }
 
 #[test]
+fn restore_matches_each_copy_including_one_already_on_the_page() {
+    let versions = [
+        v(1, "create", "See the list.\nGo."),
+        v(2, "manual_edit", "Go.\nSee the list.\nGo."),
+        v(3, "manual_edit", "See the list.\nGo."),
+        v(4, "manual_edit", "Go."),
+        v(5, "person_asked", "Go.\nSee the list.\nGo."),
+    ];
+    let none = HashMap::new();
+    let back = HashMap::from([(5, 2)]);
+    let rows = derive_authorship("p", "distilled", &versions, &none, &none, &back, false);
+    assert_eq!(authors(&rows), [Person, Ai, Ai]);
+    // A card edited down to one of two adjacent copies cannot distinguish them.
+    let versions = [
+        v(1, "create", "Go."),
+        v(2, "manual_edit", "Go.\nGo."),
+        v(3, "distill", "Wait."),
+        v(4, "person_asked", "Go."),
+    ];
+    let rows = derive_authorship(
+        "p",
+        "distilled",
+        &versions,
+        &none,
+        &none,
+        &HashMap::from([(4, 2)]),
+        false,
+    );
+    assert_eq!(authors(&rows), [Person]);
+}
+
+#[test]
+fn a_restore_leaves_a_persons_sentence_on_the_page_theirs() {
+    // The person took the AI's line out and wrote the same words themself.
+    let versions = [
+        v(1, "create", "See the list.\nGo."),
+        v(2, "manual_edit", "See the list."),
+        v(3, "manual_edit", "See the list.\nGo."),
+        v(4, "distill", "Go."),
+        v(5, "person_asked", "See the list.\nGo."),
+    ];
+    assert_eq!(after_undo(&versions, &[(5, 1)]), [Ai, Person]);
+}
+
+#[test]
 fn ux_who_2_what_an_undo_brings_back_has_the_writer_it_had_there() {
     // The same words twice: each copy keeps its own writer.
     let twice = "Go.\nSee the list.\nGo.";
