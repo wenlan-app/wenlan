@@ -1692,6 +1692,8 @@ fn ux_skill_14_an_everyday_request_holds_the_rule_it_asks_for() {
         "Add a rule: don't use metric units.",
         "When I travel, add a rule: use metric units.",
         "Add a rule for this project: use metric units.",
+        // Where it holds is part of what they said.
+        "Add a rule for every Space: use metric units.",
         "Add a rule: use metric units only when I travel.",
         "Should I add a rule to use metric units?",
         "Should I add a rule: use metric units?",

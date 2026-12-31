@@ -624,7 +624,11 @@ fn title(
         None => format!("{what}?"),
         // Where a new rule holds is part of what a yes says.
         Some(PersonalRuleLayer::Shared) if removed + reworded == 0 => {
-            format!("{what} for {}, in every Space?", who_gets_it(plan))
+            match who_gets_it(plan) {
+                // The short form leaves room for the rule itself.
+                all if all == ALL_TOOLS => format!("{what} for every Space?"),
+                some => format!("{what} for {some}, in every Space?"),
+            }
         }
         Some(PersonalRuleLayer::Shared) => format!("{what} for {}?", who_gets_it(plan)),
         Some(PersonalRuleLayer::Tool { tool }) => {
@@ -675,10 +679,12 @@ fn left_out(plan: &AiToolWaitingPlan) -> Vec<String> {
 }
 
 /// Who gets a change to the shared rules, in the same words everywhere.
+const ALL_TOOLS: &str = "all your AI tools";
+
 fn who_gets_it(plan: &AiToolWaitingPlan) -> String {
     match left_out(plan).as_slice() {
         _ if plan.left_out_tools.is_none() => "every tool that uses your shared rules".to_string(),
-        [] => "all your AI tools".to_string(),
+        [] => ALL_TOOLS.to_string(),
         names => format!("all your AI tools except {}", join_names(names)),
     }
 }

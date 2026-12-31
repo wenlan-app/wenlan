@@ -4474,7 +4474,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   listed as the tool submitted it. The words that only ask for the save and
   end in a colon, such as "also add a rule:", are no part of the rule and may stay
   out, whatever the message asks for before them. The rule is then the last thing
-  said, so a "don't", an "only" or a "when" is never lost (test
+  said, so nothing the person says after it is lost (test
   `ux_skill_14_an_everyday_request_holds_the_rule_it_asks_for`). An AI-proposed personal rule or change
   counts as authored by the person once the person confirms that exact change.
   Record the proposing tool and the person who confirmed it separately.

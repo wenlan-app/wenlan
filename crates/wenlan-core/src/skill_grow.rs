@@ -167,7 +167,7 @@ static REQUEST_OPENING: LazyLock<Regex> = LazyLock::new(|| {
     let asks = "(?:(?P<asks>(?:can|could|would|will) you (?:also |please )*)|i want you to |i'd like you to )?";
     let rule = "(?:an? |the |this |one |another |my |as )*(?:new |personal |shared |general )*\
                 (?:rule|preference)\
-                (?: for all (?:of )?my (?:ai )?tools| for every space| everywhere)?";
+                (?: for all (?:of )?my (?:ai )?tools)?";
     let save =
         "(?:add|make|save|create|set|set up|write|write down|store|note) (?:this |it |that )?";
     let zh_filler = "(?:(?:另外|也|還有|还有|順便|顺便|再|請|请|幫我|帮我|麻煩|麻烦|你)[，,]? ?)*";
