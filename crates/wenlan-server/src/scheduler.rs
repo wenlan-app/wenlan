@@ -434,36 +434,44 @@ pub(crate) fn light_background_may_run_now_for(
     .is_none()
 }
 
-/// UX-QUIET-1: what holds back even work the person asked for, read now. The
-/// import lane's check: a computer that is warm or short of memory.
-fn warm_or_short_of_memory(route_uses_on_device: bool) -> Option<ResourceBlockReason> {
+/// Why a Steep pass the person asked for may not start or go on right now
+/// (UX-QUIET-1). Read between phases and between pages; a step under way
+/// finishes.
+pub(crate) fn requested_steep_stop_reason(route_uses_on_device: bool) -> Option<String> {
     // The computer a test runs on must not decide what the test sees.
     if cfg!(test) {
         return None;
     }
-    import_priority_block_reason(
-        ResourceStatus {
-            admitted: true,
-            snapshot: Some(sample_memory()),
-            block_reason: None,
+    requested_steep_stop_words(sample_memory(), sample_host_activity(), route_uses_on_device)
+        .map(str::to_string)
+}
+
+/// UX-QUIET-1: only a warm computer or one short of memory holds back work
+/// the person asked for. A reading that cannot be taken holds nothing back,
+/// and the other one still applies.
+fn requested_steep_stop_words(
+    memory: ResourceSnapshot,
+    host_activity: HostActivitySnapshot,
+    route_uses_on_device: bool,
+) -> Option<&'static str> {
+    let policy = ResourcePolicy::conservative().with_additional_memory_headroom(
+        if route_uses_on_device {
+            ON_DEVICE_INFERENCE_HEADROOM_BYTES
+        } else {
+            0
         },
-        sample_host_activity(),
-        false,
-        route_uses_on_device,
-    )
-}
-
-/// Why a Steep pass the person asked for may not start or go on right now.
-pub(crate) fn requested_steep_stop_reason(route_uses_on_device: bool) -> Option<String> {
-    warm_or_short_of_memory(route_uses_on_device)
-        .map(|reason| requested_steep_stop_words(reason).to_string())
-}
-
-fn requested_steep_stop_words(reason: ResourceBlockReason) -> &'static str {
-    match reason {
-        ResourceBlockReason::ThermalPressure => "this computer is running hot",
-        ResourceBlockReason::MemoryPressure => "this computer is low on memory",
-        _ => "this computer's heat or free memory could not be read",
+    );
+    if matches!(
+        policy.block_reason(memory),
+        Some(ResourceBlockReason::MemoryPressure)
+    ) {
+        return Some("this computer is low on memory");
+    }
+    match host_activity {
+        HostActivitySnapshot::Observed { thermal_state, .. } if thermal_state != 0 => {
+            Some("this computer is running hot")
+        }
+        _ => None,
     }
 }
 
@@ -2962,18 +2970,14 @@ pub fn spawn_scheduler(
                             // The gate was read on entry; read it again before
                             // every later item (UX-QUIET-1).
                             if !std::mem::take(&mut first_item)
-                                && (!ambient_item_may_start(
+                                && !ambient_item_may_start(
                                     sample_host_activity(),
                                     sample_low_battery(),
                                     background_route_runs_here(everyday_pin),
-                                ) || warm_or_short_of_memory(matches!(
-                                    everyday_pin,
-                                    Some(wenlan_core::refinery::EverydaySource::OnDevice)
-                                ))
-                                .is_some())
+                                )
                             {
                                 tracing::info!(
-                                    "[scheduler] ambient lap stopped before job={job:?}: the computer is in use, warm, short of memory, or low on battery"
+                                    "[scheduler] ambient lap stopped before job={job:?}: the computer is in use, warm, or low on battery"
                                 );
                                 break;
                             }

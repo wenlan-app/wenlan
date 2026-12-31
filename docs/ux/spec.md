@@ -7787,7 +7787,10 @@ written by AI.
   when the computer is warm, short of memory, or low on battery. What you just
   asked for (an import, "steep now", a search, a save from your AI tool) runs
   at once and skips 2, 3 and 5, but still stops when the computer is warm or
-  short of memory. Keeping your computers the same (the library, shared Spaces)
+  short of memory. `wenlan steep run` checks before each step and
+  each page, finishes the one under way, starts nothing more and says which
+  of the two stopped it; heat or memory that cannot be read holds nothing
+  back. Keeping your computers the same (the library, shared Spaces)
   is not held back by heat or low memory: it copies changes, makes them
   findable and runs no language model, and such a computer would otherwise fall
   behind for hours without a word. There it goes easy: it takes the library's

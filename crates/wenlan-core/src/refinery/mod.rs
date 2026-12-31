@@ -644,8 +644,11 @@ pub async fn run_periodic_steep_with_api(
 }
 
 /// The full pass the person asked for (UX-QUIET-1). `stop_reason` is asked
-/// before every phase and between pages; once it gives a reason nothing more
-/// starts, and the result ends with a `steep` entry that says why.
+/// before every phase and between the pages of page writing and page
+/// refreshing. Once it gives a reason no further phase or page starts, also
+/// if the reason clears, and the result ends with a `steep` entry that says
+/// why. A phase under way finishes its own short list first (closest-page
+/// fixes, the refinement queue, entities, recaps and decision logs).
 #[allow(clippy::too_many_arguments)]
 pub async fn run_requested_steep_with_api(
     db: &MemoryDB,
@@ -4227,7 +4230,12 @@ pub(crate) mod tests {
         let distillation = crate::tuning::DistillationConfig::default();
         let data_dir = tempfile::tempdir().unwrap();
         let data_dir_var = data_dir.path().to_string_lossy().to_string();
-        let hot_from_the_start = || Some("hot".to_string());
+        // Warm at the first reading only: nothing may start again once it clears.
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        let hot_from_the_start = || {
+            (asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0)
+                .then(|| "hot".to_string())
+        };
         // The computer warms up while the first page is written.
         let hot_after_a_page = || {
             provider
@@ -4941,6 +4949,84 @@ pub(crate) mod tests {
             "md body should reflect LLM output, got: {}",
             content
         );
+    }
+
+    /// UX-QUIET-1: with two pages waiting for a refresh, the one under way is
+    /// finished and the second is not started once the computer turns warm.
+    #[tokio::test]
+    async fn ux_quiet_1_a_second_stale_page_is_not_started_after_a_stop() {
+        use crate::llm_provider::MockProvider;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct TurnsWarm(MockProvider, Arc<AtomicBool>);
+        #[async_trait::async_trait]
+        impl LlmProvider for TurnsWarm {
+            async fn generate(
+                &self,
+                request: crate::llm_provider::LlmRequest,
+            ) -> Result<String, crate::llm_provider::LlmError> {
+                self.1.store(true, Ordering::SeqCst);
+                self.0.generate(request).await
+            }
+            fn is_available(&self) -> bool {
+                true
+            }
+            fn name(&self) -> &str {
+                "mock"
+            }
+            fn backend(&self) -> LlmBackend {
+                LlmBackend::OnDevice
+            }
+            fn kind(&self) -> &'static str {
+                "mock"
+            }
+        }
+
+        let (db, _db_dir) = test_db().await;
+        let now = chrono::Utc::now().to_rfc3339();
+        let now_ts = chrono::Utc::now().timestamp();
+        {
+            let conn = db.test_primary_session().await;
+            conn.execute(
+                "INSERT INTO memories (id, source_id, title, content, chunk_index, chunk_type, memory_type, space, source_agent, created_at, last_modified, confirmed, stability, source) \
+                 VALUES (?1, ?1, ?1, 'refreshed body reference material', 0, 'text', 'fact', ?3, 'folder', ?2, ?2, 1, 'confirmed', 'memory')",
+                libsql::params!["docs::mem_seed".to_string(), now_ts, crate::db::UNFILED_SPACE_ID],
+            )
+            .await
+            .unwrap();
+        }
+        for id in ["page_one", "page_two"] {
+            db.insert_page(
+                id,
+                id,
+                None,
+                "original body",
+                None,
+                None,
+                &["docs::mem_seed"],
+                &now,
+            )
+            .await
+            .unwrap();
+            db.set_page_stale(id, "source_updated").await.unwrap();
+        }
+
+        let warm = Arc::new(AtomicBool::new(false));
+        let llm: Arc<dyn LlmProvider> = Arc::new(TurnsWarm(
+            MockProvider::new("refreshed body reference material [1]"),
+            warm.clone(),
+        ));
+        let prompts = PromptRegistry::default();
+        let recompiled =
+            re_distill_stale_pages(&db, Some(&llm), &prompts, None, &|| {
+                !warm.load(Ordering::SeqCst)
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(recompiled, 1, "the page under way is finished");
+        let still_stale = db.list_stale_pages("source_updated").await.unwrap();
+        assert_eq!(still_stale.len(), 1, "the second page waits");
     }
 
     /// A page the person edited is never overwritten by the staleness sweep:

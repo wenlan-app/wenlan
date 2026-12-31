@@ -584,7 +584,7 @@ pub(crate) fn steep_run_summary(report: &wenlan_types::responses::SteepResponse)
         .and_then(|phase| phase.error.as_deref());
     if let Some(reason) = stopped {
         out.push_str(&format!(
-            "Stopped early: {reason}. What is left waits; run `wenlan steep run` again later.\n"
+            "Stopped because {reason}. Run `wenlan steep run` again later.\n"
         ));
     }
     match report.distilled {
@@ -1804,7 +1804,7 @@ mod finish_tests {
         };
         assert_eq!(
             super::steep_run_summary(&report),
-            "Stopped early: this computer is running hot. What is left waits; run `wenlan steep run` again later.\nNo new pages yet.\n"
+            "Stopped because this computer is running hot. Run `wenlan steep run` again later.\nNo new pages yet.\n"
         );
     }
 
