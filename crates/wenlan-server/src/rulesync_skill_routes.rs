@@ -413,6 +413,19 @@ pub(crate) fn has_waiting_agent_save(data: &Path) -> Result<bool> {
         }))
 }
 
+/// Whether card `id` is the delivery to a tool whose folder was gone at a
+/// change: only the person's yes sends it.
+pub(crate) fn waits_for_the_persons_yes(data: &Path, id: &str) -> Result<bool> {
+    let state = SkillStore::open(data)?.state;
+    Ok(state.proposals.get(id).is_some_and(|draft| {
+        matches!(
+            (&draft.source, draft.scope),
+            (Candidate::Delivery, SavedSkillScope::Tool { tool })
+                if state.kept.get(&draft.name).is_some_and(|skill| skill.missed_tools.contains(&tool))
+        )
+    }))
+}
+
 /// The ids of every skill card still waiting for the person.
 pub(crate) fn skill_proposal_ids(data: &Path) -> Result<BTreeSet<String>> {
     if !data.try_exists()? {

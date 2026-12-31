@@ -7407,7 +7407,10 @@ impl Setup {
         // The person's own skill takes the place of an unchanged team copy
         // by itself, with no review.
         for (folder, id) in std::mem::take(&mut skills.deliveries) {
-            if path_blocked(&manifest.unmanaged_skills, &folder) || !team_copies.contains(&folder) {
+            if path_blocked(&manifest.unmanaged_skills, &folder)
+                || !team_copies.contains(&folder)
+                || rulesync_registry::waits_for_the_persons_yes(&self.data, &id)?
+            {
                 continue;
             }
             if let Some(replacements) = replacements.as_deref_mut() {
