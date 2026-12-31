@@ -7360,6 +7360,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   in no backup and stay as they are: rules sync that was turned off stays off,
   and so does a tool that was turned off, or whose notes Wenlan was told not to
   read; memories from those notes that the backup holds come back with it.
+  A skill copy gone from a tool since the backup goes back there too.
   Those settings go back only in an undo, or
   when the library that was there can't be read; the receipt says so. A backup that can't be used changes nothing
   and says why, and a restore that stopped part way keeps the library closed
@@ -7370,6 +7371,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_cli_22_a_damaged_library_comes_back_whole_and_the_restore_can_be_undone`,
   `going_back_keeps_which_tools_are_on_and_can_be_undone`,
   `going_back_keeps_what_the_person_stopped_wenlan_from_reading`,
+  `ux_cli_22_skills_gone_since_the_backup_go_back_to_the_tools`,
+  `team_skills_test_an_installed_skill_gone_since_the_backup_goes_back`,
   `a_restore_that_stopped_part_way_is_finished_by_running_it_again`,
   `a_backup_that_cannot_be_restored_changes_nothing`,
   `a_week_is_kept_and_a_shrunken_library_pushes_nothing_out`,
