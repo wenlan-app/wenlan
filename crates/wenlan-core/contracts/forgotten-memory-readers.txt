@@ -17,6 +17,7 @@ core/db.rs::entity_degrees  only entity ids and counts
 core/db.rs::entity_link_summary  only counts
 core/db.rs::evict_stale  every query leaves forgotten rows out
 core/db.rs::exact_text  duplicate write check returns only an id
+core/db.rs::extend_raw_import_memory  writes supplied text and skips forgotten chats, returns no memory text
 core/db.rs::fetch_last_distilled_at  only ids and timestamps
 core/db.rs::find_memories_without_entities  already filters forgotten rows
 core/db.rs::find_same_type_memories  every query leaves forgotten rows out
@@ -85,7 +86,7 @@ core/db.rs::search_facts_channel  every query leaves forgotten rows out
 core/db.rs::search_memory_with_cue  memory queries filter forgotten rows; graph observations are removed and graph-linked memory reads also filter forgotten rows
 core/db.rs::search_summary_nodes_scoped  every query leaves forgotten rows out
 core/db.rs::select_entity_enrichment_candidate  already filters forgotten rows
-core/db.rs::store_raw_import_memories_batch  inserts supplied text, reads stored space and version, returns count
+core/db.rs::store_raw_import_memories_batch_checked  inserts supplied text and skips forgotten chats, reads stored space and version, returns counts and ids
 core/db.rs::superseder_archives  SQL predicate checks archive state, returns no memory text
 core/db.rs::superseder_not_exists  SQL predicate checks replacement state, returns no memory text
 core/db.rs::try_update_page_content  every query leaves forgotten rows out
