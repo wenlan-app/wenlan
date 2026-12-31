@@ -59,7 +59,8 @@ test("UX-SKILL-25, UX-SKILL-42 the shared queue splits: Rules lists the rule row
   // The rule card and the settings change; a tool's edit of a command is on Skills.
   await expect(rows).toHaveCount(2);
   await expect(setup.locator(".rules-setup-line-toggle")).toContainText("2 need you");
-  await expect(setup).not.toContainText(/changes are waiting/);
+  // The status line and the one list, with no banner beside them.
+  await expect(setup.locator(":scope > *")).toHaveCount(2);
   await expect(setup.locator(".rules-setup-problems")).toHaveCount(0);
   await expect(list).not.toContainText(/skill|new version|command/i);
   // Each row opens its own card in place, one at a time.
@@ -97,7 +98,8 @@ test("UX-SKILL-25, UX-SKILL-42 the shared queue splits: Rules lists the rule row
   ]);
   // The tab starts at its filters and tiles, like Plugins and Connectors: no tools line and no pill.
   await expect(skills.locator(".rules-setup-line-toggle")).toHaveCount(0);
-  await expect(skills).not.toContainText(/changes are waiting/);
+  // The list is all that shows, with no banner beside it.
+  await expect(skills.locator(":scope > *:visible")).toHaveCount(1);
   // No on a tool's change asks first, then Restore puts the shared text back and the row leaves.
   const release = skillRows.filter({ hasText: "Cursor changed the command Release" });
   await release.getByRole("button", { name: "Review" }).click();

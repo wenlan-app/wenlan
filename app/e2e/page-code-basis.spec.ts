@@ -17,7 +17,7 @@ import type { Page as KnowledgePage } from "../ui/lib/tauri";
  *  2. Code that cannot be found: called out in plain words, only a way out.
  *  3. The dialog: the lines as cited next to the lines now.
  *  4. The Info rail lists the code and copies a location.
- *  5. Home shows one line, and the review has a group for it.
+ *  5. Home says nothing about changed code, and the review has a group for it.
  */
 
 const LOCALES: readonly AppLocale[] = ["en", "zh-Hant", "zh-Hans"];
@@ -412,13 +412,15 @@ for (const locale of LOCALES) {
 
       test("home says nothing about code that changed: the note that relies on it does (UX-HOME-4)", async ({ page }, testInfo) => {
         const errors = collectBrowserErrors(page);
-        await install(page, locale, { codeBasis: withFile([row("page-architecture")]) });
+        const controller = await install(page, locale, { codeBasis: withFile([row("page-architecture")]) });
         await page.goto("/");
 
+        await expect(page.locator('[data-home="true"]')).toBeVisible();
         await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
-        await expect(page.getByRole("list", { name: t("codeBasis.review.group") })).toHaveCount(0);
+        await expect(page.getByRole("region", { name: t("codeBasis.review.group") })).toHaveCount(0);
         await expect(page.locator(".note-review-notice")).toHaveCount(0);
         await page.screenshot({ path: testInfo.outputPath(`code-home-${locale}.png`) });
+        expect(callsOf(controller, "list_code_basis_pending")).toEqual([]);
 
         await openWikiNote(page, NOTE);
         await expect(page.getByText(t("codeBasis.notice.changedOne", { file: FILE }), { exact: true })).toBeVisible();
@@ -432,7 +434,7 @@ for (const locale of LOCALES) {
         await page.goto("/");
 
         await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
-        await expect(page.getByRole("list", { name: t("codeBasis.review.group") })).toHaveCount(0);
+        await expect(page.getByRole("region", { name: t("codeBasis.review.group") })).toHaveCount(0);
         expect(errors.pageErrors).toEqual([]);
         expect(errors.consoleErrors).toEqual([]);
       });
