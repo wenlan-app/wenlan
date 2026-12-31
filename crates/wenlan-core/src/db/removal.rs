@@ -10,8 +10,9 @@
 //!   (`not_self_archived`). The changelog keeps the mode each row had, so
 //!   [`MemoryDB::restore_forgotten_memory`] puts it back exactly.
 
-use super::MemoryDB;
+use super::{prefix_upper_bound, MemoryDB};
 use crate::error::WenlanError;
+use std::collections::HashMap;
 
 /// Who archived or deleted a page, for its `agent_activity` row.
 #[derive(Debug, Clone, Copy)]
@@ -37,6 +38,45 @@ pub enum ForgetOutcome {
 /// The changelog `retirement` a forget writes, and a restore looks for.
 const FORGET_RETIREMENT: &str = "forget";
 
+/// What a replacing save looks at to keep forgotten text forgotten.
+#[derive(Clone, Copy)]
+pub(super) enum StaysForgotten<'a> {
+    /// All parts of one note: ids are this prefix and a number.
+    NoteParts(&'a str),
+    /// One file under this one id.
+    WholeFile(&'a str),
+}
+
+/// How much of two parts must be the same text to count as the same part.
+const SAME_PART_SHARE: f64 = 0.75;
+
+/// The share of text two parts have in common, counted in runs of three
+/// letters, so it works without spaces between words too.
+fn same_text_share(a: &str, b: &str) -> f64 {
+    if a == b {
+        return 1.0;
+    }
+    let runs = |text: &str| {
+        let letters: Vec<char> = text
+            .chars()
+            .flat_map(char::to_lowercase)
+            .filter(|c| c.is_alphanumeric())
+            .collect();
+        let mut counts: HashMap<[char; 3], usize> = HashMap::new();
+        for run in letters.windows(3) {
+            *counts.entry([run[0], run[1], run[2]]).or_default() += 1;
+        }
+        counts
+    };
+    let (a, b) = (runs(a), runs(b));
+    let total = a.values().sum::<usize>() + b.values().sum::<usize>();
+    let common: usize = a
+        .iter()
+        .map(|(run, n)| *n.min(b.get(run).unwrap_or(&0)))
+        .sum();
+    2.0 * common as f64 / total.max(1) as f64
+}
+
 struct ForgetRow {
     id: String,
     version: i64,
@@ -54,6 +94,136 @@ pub const HELD_NEEDS_PERSON: &str =
     "Only you can decide a held memory. Ask to decide here, or run `wenlan memories decide` in your own terminal.";
 
 impl MemoryDB {
+    /// Whether a source has a row whose latest retirement is a person's forget.
+    pub(crate) async fn import_source_is_forgotten(
+        &self,
+        source_id: &str,
+    ) -> Result<bool, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT 1 FROM memories WHERE source = 'memory' AND source_id = ?1
+             AND supersede_mode = 'evicted' AND json_valid(changelog)
+             AND json_extract(changelog, '$[#-1].retirement') = 'forget' LIMIT 1",
+                libsql::params![source_id],
+            )
+            .await
+            .map_err(db_err("read forgotten import"))?;
+        Ok(rows
+            .next()
+            .await
+            .map_err(db_err("read forgotten import row"))?
+            .is_some())
+    }
+
+    /// Which of the `incoming` texts (by id) the person already forgot, each
+    /// with the changelog a restore needs, and the ids stored now. A note's
+    /// parts pair up one to one with the stored parts they are most like, so
+    /// one forgotten part never hides two.
+    pub(super) async fn parts_that_stay_forgotten(
+        conn: &libsql::Connection,
+        stays: StaysForgotten<'_>,
+        incoming: &HashMap<&str, String>,
+    ) -> Result<(Vec<(String, String)>, Vec<String>), WenlanError> {
+        let (StaysForgotten::NoteParts(first) | StaysForgotten::WholeFile(first)) = stays;
+        let mut rows = conn
+            .query(
+                "SELECT source_id, CAST(content AS BLOB), \
+                        CASE WHEN supersede_mode = 'evicted' AND json_valid(changelog) \
+                              AND json_extract(changelog, '$[#-1].retirement') = ?3 \
+                             THEN changelog END \
+                 FROM memories \
+                 WHERE source = 'memory' AND source_id >= ?1 \
+                   AND (?2 IS NULL OR source_id < ?2) \
+                 ORDER BY source_id, chunk_index",
+                libsql::params![first, prefix_upper_bound(first), FORGET_RETIREMENT],
+            )
+            .await
+            .map_err(db_err("read stored parts"))?;
+        let mut stored: HashMap<String, (String, Option<String>)> = HashMap::new();
+        while let Some(row) = rows.next().await.map_err(db_err("read stored part"))? {
+            let id: String = row.get(0).map_err(db_err("stored part id"))?;
+            let ours = match stays {
+                StaysForgotten::WholeFile(file) => id == file,
+                StaysForgotten::NoteParts(prefix) => id
+                    .strip_prefix(prefix)
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())),
+            };
+            if !ours {
+                continue;
+            }
+            let part = stored.entry(id).or_default();
+            // As bytes: reading damaged text as a string panics.
+            let text: Vec<u8> = row.get(1).map_err(db_err("stored part text"))?;
+            part.0.push_str(&String::from_utf8_lossy(&text));
+            if let Some(changelog) = row.get(2).map_err(db_err("stored part changelog"))? {
+                part.1 = Some(changelog);
+            }
+        }
+        let mut forgotten = Vec::new();
+        if stored.values().any(|(_, changelog)| changelog.is_some()) {
+            let mut new_left: Vec<_> = incoming.iter().collect();
+            let mut old_left: Vec<_> = stored.iter().collect();
+            // Unchanged parts pair up first, so only edited ones are compared.
+            for exact in [true, false] {
+                if old_left
+                    .iter()
+                    .all(|(_, (_, changelog))| changelog.is_none())
+                {
+                    break;
+                }
+                let mut pairs = Vec::new();
+                for (id, text) in &new_left {
+                    // Text most like a live part is that part's, even when that
+                    // one is already paired: hiding what nobody forgot is the
+                    // worse mistake.
+                    let nearest_live = if exact || matches!(stays, StaysForgotten::WholeFile(_)) {
+                        0.0
+                    } else {
+                        let live = stored.values().filter(|(_, changelog)| changelog.is_none());
+                        live.map(|(old, _)| same_text_share(text, old))
+                            .fold(0.0, f64::max)
+                    };
+                    for (old_id, (old, changelog)) in &old_left {
+                        let share = match stays {
+                            StaysForgotten::WholeFile(_) => 1.0,
+                            StaysForgotten::NoteParts(_) if *text == old => 1.0,
+                            StaysForgotten::NoteParts(_) if exact => continue,
+                            StaysForgotten::NoteParts(_) => same_text_share(text, old),
+                        };
+                        let live_is_nearer = changelog.is_some() && nearest_live > share;
+                        if share >= SAME_PART_SHARE && !live_is_nearer {
+                            pairs.push((share, **id, *old_id, changelog));
+                        }
+                    }
+                }
+                // Most alike first; on a tie the live part, then the same place.
+                pairs.sort_by(|a, b| {
+                    let rank = |p: &(f64, &str, &String, &Option<String>)| {
+                        (p.3.is_some(), p.1 != p.2.as_str())
+                    };
+                    b.0.total_cmp(&a.0)
+                        .then_with(|| rank(a).cmp(&rank(b)))
+                        .then_with(|| (a.1, a.2).cmp(&(b.1, b.2)))
+                });
+                for (_, id, old_id, changelog) in pairs {
+                    let (Some(new), Some(old)) = (
+                        new_left.iter().position(|(left, _)| **left == id),
+                        old_left.iter().position(|(left, _)| *left == old_id),
+                    ) else {
+                        continue;
+                    };
+                    new_left.swap_remove(new);
+                    old_left.swap_remove(old);
+                    if let Some(changelog) = changelog {
+                        forgotten.push((id.to_string(), changelog.clone()));
+                    }
+                }
+            }
+        }
+        Ok((forgotten, stored.into_keys().collect()))
+    }
+
     /// Count the same current memories as the held list, without loading their text.
     pub async fn held_memory_count(&self) -> Result<usize, WenlanError> {
         let sql = format!(

@@ -440,25 +440,17 @@ async fn sync_obsidian_source_locked(
         }
 
         let count = filtered.len();
-        let keep: HashSet<String> = filtered.iter().map(|d| d.source_id.clone()).collect();
         let defer_embedding = stored_notes >= inline_embed_notes;
-        let upserted = if defer_embedding {
-            db.upsert_documents_without_embeddings(filtered).await
-        } else {
-            db.upsert_documents(filtered).await
-        };
+        let prefix = note_chunk_prefix(&id, &file_key);
+        let upserted = db
+            .upsert_note_parts(filtered, &prefix, defer_embedding)
+            .await;
         match upserted {
             Ok(_) => {
                 ingested += count;
                 stored_notes += 1;
                 deferred_notes += usize::from(defer_embedding);
-                // Upsert first, then drop the old tail, so the note is never
-                // missing from search in between.
-                let failures = delete_note_chunks_except(&db, &id, &file_key, &keep).await;
-                errors += failures;
-                if failures == 0 {
-                    let _ = db.upsert_sync_state(&id, &file_key, mtime_ns, &hash).await;
-                }
+                let _ = db.upsert_sync_state(&id, &file_key, mtime_ns, &hash).await;
                 set_gate_rejected(&id, &file_key, None);
             }
             Err(e) => {

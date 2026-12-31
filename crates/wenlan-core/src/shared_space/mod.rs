@@ -128,7 +128,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
 use serde::{Deserialize, Serialize};
-use wenlan_types::shared_space::{SharedSyncCounts, SharedSyncRun, SharedSyncStatus};
+use wenlan_types::shared_space::{NotSynced, SharedSyncCounts, SharedSyncRun, SharedSyncStatus};
 
 use crate::db::{MemoryDB, UNFILED_SPACE_ID};
 use crate::error::WenlanError;
@@ -968,13 +968,7 @@ pub fn shares_at(path: &Path) -> Result<Vec<(Scope, ShareSettings)>, WenlanError
     Ok(read_settings(path)?.all())
 }
 
-/// Takes the settings file, changes it under its lock with `change`, and
-/// writes it back when `change` returns true.
-fn change_settings<T>(
-    path: &Path,
-    change: impl FnOnce(&mut SettingsStore) -> (bool, T),
-) -> Result<T, WenlanError> {
-    use std::io::Write;
+pub(crate) fn lock_settings(path: &Path) -> Result<std::fs::File, WenlanError> {
     let parent = path
         .parent()
         .ok_or_else(|| WenlanError::Validation(format!("no folder for {}", path.display())))?;
@@ -986,6 +980,18 @@ fn change_settings<T>(
         .write(true)
         .open(path.with_extension("lock"))?;
     fs2::FileExt::lock_exclusive(&lock)?;
+    Ok(lock)
+}
+
+/// Takes the settings file, changes it under its lock with `change`, and
+/// writes it back when `change` returns true.
+fn change_settings<T>(
+    path: &Path,
+    change: impl FnOnce(&mut SettingsStore) -> (bool, T),
+) -> Result<T, WenlanError> {
+    use std::io::Write;
+    let _lock = lock_settings(path)?;
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let mut store = read_settings(path)?;
     let (changed, out) = change(&mut store);
     if changed {
@@ -1604,6 +1610,18 @@ struct SpaceRun {
     last: std::sync::Mutex<Option<SharedSyncRun>>,
     /// The pass running now: pages done of all it goes through.
     progress: std::sync::Mutex<Option<wenlan_types::shared_space::SharedSyncProgress>>,
+    /// What does not come along, by who says so.
+    not_synced: std::sync::Mutex<BTreeMap<&'static str, Vec<NotSynced>>>,
+}
+
+/// Keep what one part of the library's sync found not to come along, in place
+/// of what it said before.
+pub fn say_not_synced(settings_path: &Path, by: &'static str, found: Vec<NotSynced>) {
+    space_run(settings_path, LIBRARY_KEY)
+        .not_synced
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(by, found);
 }
 
 /// How long a computer that is warm or short of memory takes the library's
@@ -1885,6 +1903,15 @@ fn status_of(
         },
         progress,
         folder_not_reachable,
+        not_synced: if library {
+            let said = run
+                .not_synced
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            said.values().flatten().cloned().collect()
+        } else {
+            Vec::new()
+        },
     }
 }
 
@@ -3078,10 +3105,17 @@ async fn pass(
         let names = texts
             .flat_map(crate::attachments::referenced_attachments)
             .collect();
+        // One only an archived page shows still travels, but is not worth a line.
+        let open = local.values().filter(|page| page.status == "active");
+        let shown = open
+            .flat_map(|page| crate::attachments::referenced_attachments(&page.content))
+            .collect();
         let (folder, root) = (ctx.folder.clone(), root.to_path_buf());
-        tokio::task::spawn_blocking(move || pictures::exchange(&folder, &root, &names))
+        let exchange = move || pictures::exchange(&folder, &root, &names, &shown);
+        let stay = tokio::task::spawn_blocking(exchange)
             .await
             .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))?;
+        say_not_synced(settings_path, "pictures", stay);
     }
     let heads: HashMap<String, String> = held
         .iter()

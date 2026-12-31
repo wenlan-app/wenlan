@@ -394,6 +394,8 @@ main|get|/api/library/shared|wenlan_server::spaces_routes::handle_library_shared
 main|delete|/api/library/shared|wenlan_server::spaces_routes::handle_library_shared_leave
 main|get|/api/team|wenlan_server::team_routes::handle_team_status
 main|put|/api/team|wenlan_server::team_routes::handle_rename_team
+main|post|/api/team/ai-tool/question|wenlan_server::team_routes::ai_tool::question
+main|post|/api/team/ai-tool/answer|wenlan_server::team_routes::ai_tool::answer
 main|post|/api/team/members|wenlan_server::team_routes::handle_add_member
 main|put|/api/team/members/{id}|wenlan_server::team_routes::handle_update_member
 main|delete|/api/team/members/{id}|wenlan_server::team_routes::handle_remove_member

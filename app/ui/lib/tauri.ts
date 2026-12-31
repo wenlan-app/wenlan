@@ -1903,6 +1903,16 @@ export interface SharedStatus {
   reading_copy_error?: string | null;
   /** Pages a pass running now has gone through, of all it goes through. */
   progress?: { done: number; total: number } | null;
+  /** Library only: what does not come along, or has not reached this computer yet. */
+  not_synced?: NotSynced[];
+}
+
+/** One thing that is not the same on the person's computers, and why. */
+export interface NotSynced {
+  kind: "picture" | "rules" | "skill";
+  /** A file, a skill, or which rules: `shared`, `tool-<tool>`, `when-<name>`; none for all that came from another computer. */
+  name?: string;
+  why: "too_large" | "no_room" | "not_from_wenlan" | "looks_like_key" | "hidden_characters" | "not_text" | "unsupported" | "needs_answer" | "not_written";
 }
 
 /** What a folder shares, before joining it. */
@@ -6804,6 +6814,7 @@ export interface ImportChatExportResponse {
   conversations_updated?: number;
   conversations_unreadable?: number;
   conversations_skipped_existing: number;
+  conversations_left_out?: number;
   memories_stored: number;
 }
 

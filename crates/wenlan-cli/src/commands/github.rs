@@ -18,6 +18,7 @@ use wenlan_types::github_folder::{
 };
 use wenlan_types::github_sign_in::{GithubSignInProblem, GithubSignInState, GithubSignInStatus};
 use wenlan_types::responses::{LinkedVaultEntry, LinkedVaultsResponse};
+use wenlan_types::shared_space::{NotSynced, NotSyncedKind, NotSyncedWhy};
 
 use super::account::{NOT_OPEN, OPEN};
 use super::skills::{one_line, only_the_person, person_says_yes};
@@ -120,6 +121,7 @@ pub async fn run(
             only_the_person(client, THE_PERSONS, "wenlan github sign-out")?;
             // Signing out does not wait for this.
             let library = library_stands(client).await.ok().flatten();
+            let library = library.map(|(library, _)| library);
             client.github_sign_out().await?;
             let account = client.account().await.map(|account| account.state);
             let account = account.unwrap_or(AccountState::Off);
@@ -153,6 +155,9 @@ struct Standing {
     /// The library's repository.
     #[serde(skip_serializing_if = "Option::is_none")]
     library: Option<FolderSyncStatus>,
+    /// What does not come along with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    not_synced: Vec<NotSynced>,
     #[serde(skip_serializing_if = "Option::is_none")]
     library_coming: Option<library::Coming>,
     /// The person can sign in, so what they could keep there is worth a word.
@@ -178,7 +183,7 @@ async fn status(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> R
         )
     };
     let open = is_open(sign_in.as_ref(), account);
-    let library = library_stands(client).await?;
+    let (library, not_synced) = library_stands(client).await?.unzip();
     let library_coming = match (&sign_in, &library) {
         (Some(_), None) => library::Coming::of(client.library_on_github().await?),
         _ => None,
@@ -190,6 +195,7 @@ async fn status(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> R
         folders,
         library,
         open,
+        not_synced: not_synced.unwrap_or_default(),
         library_coming,
     };
     if quiet {
@@ -233,6 +239,7 @@ fn for_a_person(standing: &Standing, now: i64) -> String {
             one_line(&library.repository),
             stands(library, now)
         ));
+        out.push_str(&left(&standing.not_synced));
     }
     for link in &standing.folders {
         if let Some(github) = &link.github {
@@ -281,20 +288,70 @@ fn who(sign_in: &GithubSignInStatus) -> String {
 
 /// How the library stands with GitHub, if it is kept there. An AI tool can
 /// see this too.
-async fn library_stands(client: &WenlanClient) -> Result<Option<FolderSyncStatus>> {
+async fn library_stands(
+    client: &WenlanClient,
+) -> Result<Option<(FolderSyncStatus, Vec<NotSynced>)>> {
     let shares = client.shared_list().await?;
-    Ok(shares.into_iter().find_map(|share| share.github))
+    Ok(shares
+        .into_iter()
+        .find_map(|share| Some((share.github?, share.not_synced))))
 }
 
 /// The line of `wenlan status`.
 pub(super) async fn print_status_line(client: &WenlanClient) {
-    if let Ok(Some(library)) = library_stands(client).await {
+    if let Ok(Some((library, _))) = library_stands(client).await {
         println!(
             "Library on GitHub: {}. {}",
             one_line(&library.repository),
             stands(&library, chrono::Utc::now().timestamp())
         );
     }
+}
+
+/// What does not come along with the library, and what has not come here yet.
+fn left(not_synced: &[NotSynced]) -> String {
+    let (to_come, only_here): (Vec<_>, Vec<_>) =
+        not_synced.iter().partition(|one| one.why.to_come());
+    let line = |start: &str, items: &[&NotSynced]| {
+        if items.is_empty() {
+            return String::new();
+        }
+        let shown: Vec<String> = items.iter().take(3).map(|item| named(item)).collect();
+        let more = match items.len().saturating_sub(3) {
+            0 => String::new(),
+            more => format!(", and {more} more"),
+        };
+        format!("  {start}: {}{more}.\n", shown.join(", "))
+    };
+    line("Only on this computer", &only_here) + &line("Not here yet", &to_come)
+}
+
+fn named(item: &NotSynced) -> String {
+    use NotSyncedWhy::*;
+    let name = one_line(&item.name);
+    let what = match item.kind {
+        NotSyncedKind::Picture => name,
+        NotSyncedKind::Skill => format!("the skill {name}"),
+        NotSyncedKind::Rules => match name.split_once('-') {
+            _ if name.is_empty() => "rules from your other computer".into(),
+            Some(("tool", tool)) => format!("your rules for {tool}"),
+            Some(("when", rule)) => format!("the rule {rule}"),
+            _ => "your shared rules".into(),
+        },
+    };
+    let why = match item.why {
+        TooLarge if item.kind == NotSyncedKind::Picture => "over 20 MB",
+        TooLarge => "too long",
+        NoRoom => "pictures take 200 MB already",
+        NotFromWenlan => "added or changed outside Wenlan",
+        LooksLikeKey => "may hold a password or key",
+        HiddenCharacters => "hidden characters",
+        NotText => "a file that isn't text",
+        Unsupported => "something Wenlan can't sync",
+        NeedsAnswer => "an edit in an AI tool's rules waits for you: `wenlan rules review`",
+        NotWritten => "couldn't be saved here; Wenlan tries again",
+    };
+    format!("{what} ({why})")
 }
 
 /// Where a folder stands, and what the person can do.

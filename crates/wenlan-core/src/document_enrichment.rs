@@ -431,11 +431,28 @@ async fn run_document_enrichment_with_request_budget(
             ..Default::default()
         };
         if prepared_chunks.is_none() {
-            if let Err(e) = db.upsert_documents(vec![doc]).await {
+            if let Err(e) = db.upsert_whole_file(doc).await {
                 log::warn!("[doc-enrich] {file_path}: upsert failed: {e}; pausing");
                 pause(db, entry, "upsert failed").await;
                 return DocumentEnrichmentOutcome::paused_no_page(doc_source_id);
             }
+        }
+    }
+
+    // A file the person forgot keeps its new text for a restore, and goes no
+    // further: no model and no page.
+    match db.import_source_is_forgotten(&doc_source_id).await {
+        Ok(true) => {
+            if !complete_with_sync_receipt(db, entry, false, None).await {
+                return DocumentEnrichmentOutcome::paused_no_page(doc_source_id);
+            }
+            return DocumentEnrichmentOutcome::terminal_no_page(doc_source_id);
+        }
+        Ok(false) => {}
+        Err(error) => {
+            log::warn!("[doc-enrich] {file_path}: forgotten state read failed: {error}");
+            pause(db, entry, "forgotten state read failed").await;
+            return DocumentEnrichmentOutcome::paused_no_page(doc_source_id);
         }
     }
 
@@ -1968,6 +1985,56 @@ mod tests {
         assert_eq!(queued.status, "pending");
         assert_eq!(queued.content_hash.as_deref(), Some(new_hash.as_str()));
         assert_eq!(queued.last_completed_chunk, -1);
+    }
+
+    #[tokio::test]
+    async fn forgotten_file_keeps_its_new_text_without_inference_or_a_new_page() {
+        let (db, dir) = test_db().await;
+        let path = write_doc(dir.path());
+        let file_path = path.to_string_lossy().to_string();
+        let source_id = format!("folder-notes::{file_path}");
+        let hash = file_hash(&path);
+        db.enqueue_document("folder-notes", &file_path, Some(&hash))
+            .await
+            .unwrap();
+        let first = db.claim_next_pending().await.unwrap().unwrap();
+        run_document_enrichment(&db, &first, None, None, &PromptRegistry::default()).await;
+        db.forget_memory(&source_id, "person", "test")
+            .await
+            .unwrap();
+        let changed = "A new description of the little harbour and its ferries. ".repeat(80);
+        std::fs::write(&path, &changed).unwrap();
+        let hash = file_hash(&path);
+        db.enqueue_document("folder-notes", &file_path, Some(&hash))
+            .await
+            .unwrap();
+        let entry = db.claim_next_pending().await.unwrap().unwrap();
+        let provider = Arc::new(SequencedMockProvider::new(vec!["must not be called"]));
+        let llm: Arc<dyn LlmProvider> = provider.clone();
+        let outcome =
+            run_document_enrichment(&db, &entry, None, Some(&llm), &PromptRegistry::default())
+                .await;
+        assert_eq!(provider.call_count(), 0);
+        assert!(outcome.page_id.is_empty());
+        assert_eq!(
+            db.get_queue_entry("folder-notes", &file_path)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            "done"
+        );
+        db.restore_forgotten_memory(&source_id, "person")
+            .await
+            .unwrap();
+        let rows = db
+            .get_memories_by_source_id("memory", &source_id)
+            .await
+            .unwrap();
+        assert!(rows.iter().any(|row| row
+            .content
+            .contains("new description of the little harbour")));
+        assert!(!db.import_source_is_forgotten(&source_id).await.unwrap());
     }
 
     #[tokio::test]

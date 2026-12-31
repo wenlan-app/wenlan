@@ -2131,6 +2131,10 @@ export default function Main({
   // With the list in view in the sidebar, the pages screen holds only a start.
   // The example has nothing to start: it opens on its pages, in the main area.
   const pagesInSidebar = newSidebarOn && sidebarLayout === "labels" && !exampleWiki;
+  // Only the person's own library has "About you", never a team's or the example.
+  // After a refresh, a window that was on a team counts as the team's until it is back there.
+  const backToTeam = workspaceSide.current === null && (startSides.shown ?? SCOPE_PRIVATE) !== SCOPE_PRIVATE;
+  const ownLibrary = !exampleWiki && !teamAccess.member && !scope.team && !scope.teamPending && !backToTeam;
   const wikiDirectory = (
     <WikiDirectory
       sidebar={newSidebarOn ? {
@@ -2138,8 +2142,7 @@ export default function Main({
         ready: !spacesPending && !shellPagesPending,
         activeSpaceId: view.kind === "space" ? view.spaceId ?? spacesOnSide.find((space) => space.name === view.spaceName)?.id : null,
         allSpacesOpen: view.kind === "spaces",
-        // Only the person's own library has it, never a team's or the example.
-        onOpenAboutYou: exampleWiki || teamAccess.member || scope.team ? undefined : () => navigateTo({ kind: "about-you", title: t("aboutYou.title") }),
+        onOpenAboutYou: !ownLibrary ? undefined : () => navigateTo({ kind: "about-you", title: t("aboutYou.title") }),
         aboutYouOpen: view.kind === "about-you",
         onOpenSpace: (spaceId, spaceName) => navigateTo({ kind: "space", spaceId, spaceName }),
         onOpenAllSpaces: () => navigateSpaces(false),
@@ -2277,6 +2280,7 @@ export default function Main({
             navigationDisabled={pageSavePending}
             onOpenAbout={web || !newSidebarOn ? undefined : () => setAboutOpen(true)}
             onConnectTool={() => navigateTo({ kind: "connect-agent" })}
+            ownLibrary={ownLibrary}
             onSelect={(section) => {
               navigateTo({ kind: "settings", section });
               if (responsiveSidebar.presentation === "overlay") responsiveSidebar.close();
@@ -2367,6 +2371,7 @@ export default function Main({
             <SettingsPage
               currentSpace={contextSpace?.spaceName}
               section={view.section ?? "general"}
+              ownLibrary={ownLibrary}
               onBack={navigateBack}
               onSetupAgent={() => navigateTo({ kind: "connect-agent" })}
               onOpenConnections={() => navigateTo({ kind: "settings", section: "agents" })}

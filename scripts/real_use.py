@@ -29,7 +29,12 @@ WEB_TOOLS = ("claude.ai", "chatgpt.com")
 SCREENS = ("Wenlan web", "Wenlan app")
 # A PR that says one of these touches what an AI tool does, whatever files it changed.
 TOOL_LINES = re.compile(r"\b(every-tool|spreads)\b")
-RESULT = re.compile(r"^([^:,]+?)\s*(?::|,|\s-|–|—)\s*(passed|failed|not yet|could not try|couldn't try|could not be tried|not needed)\b[\W_]*(.*)$", re.I)
+SAID = r"\s*(?::|,|\s-|–|—)\s*(passed|failed|not yet|could not try|couldn't try|could not be tried|not needed)\b"
+RESULT = re.compile(r"^([^:,]+?)" + SAID + r"[\W_]*(.*)$", re.I)
+COMMA = re.compile(r"^[^:]+?,[^:]*?" + SAID, re.I)
+LESS = re.compile(r"n't\b|\b(?:not|never|no longer|only|partly|mostly|almost)\b", re.I)
+# "kept with one gap" and "kept, except when ..." are not kept; "kept with no gaps" is.
+SHORT = r"(\s+only|[\s,(–—-]+(?:except|apart from|but not)\b|[\s,(–—-]+with\s+(?!no\b|zero\b)[\w ]{0,20}?\b(?:gap|exception|problem)s?\b(?!\s+(?:closed|fixed|gone)))"
 CHECKED = re.compile(r"^Checked by\s*:\s*(.*)$", re.I)
 SAME = re.compile(r"^Same try as\s*:\s*#(\d+)", re.I)
 NOBODY = re.compile(r"^Nobody sees this\s*[:,]\s*(.+)$", re.I)
@@ -78,20 +83,32 @@ def record(body):
     return out
 
 
+def unread(line):
+    """What to change in a line that could not be read."""
+    if COMMA.match(line):
+        return f'line not understood: {line} (a name can\'t hold a comma: write "Codex (on the Mac)", and one line for each place)'
+    return f'line not understood: {line} (write "place: result, details", and put notes inside such a line)'
+
+
 def tool(name):
     return re.sub(r"\s*\(.*?\)", "", name).strip().lower()
 
 
 def verdicts(name, checked):
     """True for each "kept" said of this rule or the goal, False for anything less."""
-    found = re.findall(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])`?\s*:?\s*((?:(?:is|was|isn't|wasn't|not|no longer|still|now|only|partly)\s+)*)(kept|met|broken|missed|failed|violated)\b(\s+only)?",
-                       " ; ".join(checked), re.I)
+    said = " ; ".join(checked)
+    start = r"(?<![\w-])" + re.escape(name) + r"(?![\w-])`?"
+    word = r"(kept|met|broken|missed|failed|violated)\b"
     out = []
-    for before, word, only in found:
-        less = bool(re.search(r"n't|not|no longer|only|partly", before, re.I) or only)
-        if word.lower() in ("kept", "met"):
-            out.append(not less)
+    for before, verdict, only in re.findall(start + r"\s*:?\s*((?:(?:is|was|isn't|wasn't|not|no longer|still|now|only|partly)\s+)*)" + word + r"" + SHORT + "?", said, re.I):
+        less = bool(LESS.search(before))
+        if verdict.lower() in ("kept", "met"):
+            out.append(not less and not only)
         elif not less:  # "not broken" is no answer: it does not say kept
+            out.append(False)
+    # "`UX-A-1` there not kept": other words in between can only make it a no, never a yes.
+    for between, verdict in re.findall(start + r"((?:(?!goal\b|UX-)[^;,.:()]){1,40}?)" + word, said, re.I):
+        if verdict.lower() in ("kept", "met") and LESS.search(between):
             out.append(False)
     return out
 
@@ -109,7 +126,7 @@ def judge(body, names, title="feat", other=None):
         wanted = [n for g in groups for n in g] or ["each place it reaches"]
         nobody = "" if groups or ids else ', or "Nobody sees this: why"'
         return OPEN, ["nothing written under Real use; it needs a line for " + ", ".join(wanted) + " and Checked by" + nobody], []
-    missing, untried = [f"line not understood: {line}" for line in rec["unread"]], []
+    missing, untried = [unread(line) for line in rec["unread"]], []
     for name, result, detail in places.values():
         words = len(re.findall(r"\w+", detail))
         if result == "failed":
@@ -148,7 +165,11 @@ def judge(body, names, title="feat", other=None):
             if not said:
                 missing.append(f"Checked by does not say whether {name} is kept")
             elif not all(said):
-                bad.append(f"{name} is not kept")
+                bad.append(f"{name} is not fully kept")
+        # A rule the checker names counts too, even if the PR never listed it.
+        for name in sorted({*RULE.findall(" ".join(rec["checked"]))} - {*ids}):
+            if not all(verdicts(name, rec["checked"])):
+                bad.append(f"{name} is not fully kept")
     if bad or any(result == "failed" for _, result, _ in places.values()):
         return "failed in real use", missing + bad, untried
     if missing:
@@ -209,8 +230,10 @@ def main(argv):
         print(f"{status.upper()}: {title}")
         for m in missing:
             print(f"  - {m}")
+        if untried:
+            print("  Left out, with the reason given:")
         for u in untried:
-            print(f"  - {u}")
+            print(f"    - {u}")
         open_ += bool(missing) or status == "not merged"
     print(f"{open_} of {len(results)} not finished.")
     if open_:

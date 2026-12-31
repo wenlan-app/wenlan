@@ -947,7 +947,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 - **UX-HAND-14** `shipped` One read is enough for an AI tool to begin. Reading
   the person's shared rules also gives the names of the rules read only when
   they fit, the names of the skills, and the current work: the last session and
-  the newest open items of this Space, or the Space names when none is set.
+  the newest open items of this Space, or the Space names when none is set,
+  the one worked in last first and named as such.
   Each comes with a line on when to use it, shorter or left out when there are
   very many; the text stays one read away by
   name, and the lists stay short enough to show. When a part cannot be read,
@@ -1150,6 +1151,12 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   half a sentence as a rule.
   原文：選擇卡「Should a new page count as a normal page once it has a name and some text?」→「Yes」（2026-12-30 07:45Z）。 The three exceptions are proposed by an agent, not yet settled by the maintainer. Test
   `UX-SAVE-5 makes a named page with text an ordinary page in a pause, with the caret and undo steps`.
+- **UX-SAVE-6** `shipped` What is typed inside `[[ ]]` stays inside: a page
+  name of several words, other words after `|`, a heading after `#`. Backspace
+  takes it back one letter at a time and keeps the link. Proposed by an agent
+  (2026-12-30), not yet settled by the maintainer. Tests
+  `UX-SAVE-6 keeps the caret inside a link while it is being typed`,
+  `UX-SAVE-6 Backspace takes back`.
 - **UX-VIEW-3** `shipped` The first screen is only for people; the details for
   AI are one collapsed section.
   原文：第一屏只有給人看的，給 AI 的細節是一個收起來的展開。
@@ -1243,7 +1250,12 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_ask_1_a_page_others_read_never_changes_what_the_person_wrote` and
   `ux_ask_1_a_locked_page_still_asks_for_what_the_person_typed`. A restore is never refused because sources no longer back
   the old text; those citations are marked as weak. The Lock still holds: a
-  locked page still waits as a card.
+  locked page still waits as a card. Anyone may lock a page; only you unlock it,
+  with its Lock switch in Wenlan or `wenlan pages unlock` in your own terminal,
+  never an AI tool or a command one runs. The same holds for how far an AI tool
+  is trusted (`wenlan agents edit`) and for what Wenlan reads from your AI
+  tools (UX-MEM-9). Tests `ux_who_2_only_the_person_unlocks_a_page` and
+  `ux_who_2_only_the_persons_terminal_unlocks_a_page`.
   You can delete a page you wrote from its menu in Wenlan or by typing
   `wenlan pages delete` in your own terminal and answering yes; it goes to
   Archived pages and can be undone. A pipe or `--yes` cannot, nor can
@@ -1377,7 +1389,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   When it says the new one takes the place of one of them, the copy already
   saved is linked to it and nothing is stored twice; the earlier one is marked
   as replaced, and its pages catch up as in UX-HAND-7. Wenlan never decides
-  this from similar words by itself. Tests
+  this from similar words by itself. When the one it replaces was itself another
+  AI tool's correction, the reply says what that one said, so the tool tells you
+  (proposed by the agents, not yet confirmed by Qi-Xuan; test
+  `the_second_correction_of_one_fact_hears_of_the_first`). Tests
   `ux_who_15_a_saved_decision_is_shown_the_ones_it_may_replace`,
   `ux_who_15_a_changed_fact_is_shown_the_one_it_is_like` and
   `ux_who_15_a_save_reply_names_what_it_may_replace_once`.
@@ -1392,7 +1407,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   原文：「可以。3.」（2026-11-06 15:47 PT，回覆：文澜寫出一句「我們決定一次發 0.21」，你點一下，就能看到原對話裡哪幾句這樣說過）；「都可以」（2026-11-09 12:46 PT，回覆：AI 在聊天中途存筆記時，也把那段對話原文存下來，點那句話就看得到）
 - **UX-WHO-7** `shipped` An AI tool's delete never destroys: a page is
   archived with its history and a memory is forgotten; both can be restored,
-  and only the person can delete for good. Every removal is listed in Activity
+  and only the person can delete for good. Wenlan's own background work never
+  brings a forgotten one back. Every removal is listed in Activity
   with who did it. A diagram or file an AI tool kept by itself in a session is
   the AI's own work, so an AI may archive it unless you edited it; what you
   imported stays yours.
@@ -2342,8 +2358,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   teammate, and pages (many tools may have written in one) carry no credit; and the
   answer names the tool, never "you told Claude Code", since a saved memory does
   not show who said it. Text written for others or kept (a mail, a page, code, a
-  memory) never carries it. What was saved on the web is credited to "an AI tool on
-  the web": Wenlan does not keep which app it was, so one web app gets no credit for
+  memory) never carries it, and no line about it goes around that text. What was
+  saved on the web is credited to "an AI tool on the web": Wenlan does not keep which app it was, so one web app gets no credit for
   what another one saved. A newly saved fact or decision is not called
   unconfirmed: it waits for nobody's yes, and the mark made answers send the person
   off to check it.
@@ -2727,6 +2743,8 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   says it was dropped and why, with one button to the one picked. Where that page
   names it in its text, it says in which page, right after the name; a page that
   says for itself what came of the file shows only its own words.
+  An AI tool that writes such a page is asked to tell the person in its answer. Test
+  `a_page_read_or_written_here_names_the_originals_that_are_not_as_the_card_says`.
 - **UX-MATERIAL-7** `shipped` A card for several files shows each one's name. A
   press on the name of a picture, video or sound shows or plays that one in the
   card; a file that is gone is crossed out.
@@ -2912,7 +2930,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   waits. When the model names a contradiction but leaves out one of the two
   sentences, it is asked once more before the memory is saved as news.
   (Proposed by the agents, not yet confirmed by Qi-Xuan.)
-  A tool merely dropping
+  An AI tool whose question was closed or not shown is told that the memory
+  still waits. A tool merely dropping
   its note changes nothing (2026-11-21 D10: a copy dropping a line is not a
   decision that it no longer holds).
   原文：brief v3「A corrected or deleted fact can live on and keep spreading」；Astra "Prove stale facts stop spreading before proving more facts spread."（2026-12-10）。
@@ -4373,6 +4392,28 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   skill locations, including a yes in chat bound to the previewed plan when an
   AI tool runs adoption; restoring the backup requires terminal confirmation
   by the person (UX-SKILL-15).
+- **UX-TEAM-1** `shipped` “Invite Amy to the Design Space” said in Claude Code
+  or Codex: the AI tool calls one Wenlan MCP tool, Wenlan's question box
+  asks the person, and on yes the change is made and the reply says what
+  happened in one line. On no, no answer or a closed box nothing changes.
+  Only three actions: invite a person, change which Spaces a person can use,
+  remove a person. Everything else stays in Wenlan and the person's own
+  terminal, and the reply says where. The box names the team, the person,
+  each Space with “can edit” or “can read”, and what they lose on a change
+  or removal. Ambiguous names of people or Spaces are refused. A question
+  that would be cut is not asked in the box. The box says Wenlan will copy
+  the invite link and anyone with it can join until the person is removed.
+  After yes, Wenlan copies the link to the person's clipboard. It never
+  enters the chat. If copying fails, the reply points to New invite link
+  under People in Wenlan. Not offered to team members, web AI tools or an AI tool
+  without a question box. The reply then names Wenlan's People screen.
+  Check: ask for Amy, decline, close the box or let it time out and check
+  that the team stays the same. Say yes and compare the result with the
+  question. Change the team while the box is open and check that Wenlan
+  asks again. Try the same answer twice, two people with one name, a member
+  and a web connection. Check that the link goes only to the clipboard,
+  and that a failed copy gives the person a way to get a new link.
+  Tests `ux_team_1_*`.
 - **UX-SKILL-14** `shipped` When the person explicitly asks for a rule to be
   saved, it counts at once, with no model and no accept. They ask in an AI
   tool on this computer ("save this as a rule: ...", which the tool does with
@@ -6437,7 +6478,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   In the AI tool's chat the same question comes up in its own question box when the
   person asks what waits (UX-CHAT-23): both wordings, every tool the pick goes to (how many,
   when their names do not fit), "Use the one in …" for each, "Keep each tool's own" and "Leave it waiting", which is picked
-  beforehand. It is asked there only when the words say every difference, the box shows
+  beforehand. It is asked there only when the words say every difference
+  (a list mark that both wordings have on the same line is none), the box shows
   them whole, the answer writes nothing but that skill's `SKILL.md` and it has Undo;
   else the chat says that it waits and gives the link. An answer to words that changed
   since is refused.
@@ -6847,6 +6889,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `wenlan status` and `wenlan doctor` say when the settings file is damaged,
   which file it is, and when search works by exact words only because its model
   is missing. Tests `connect_errors_are_one_plain_line_across_cli_commands`,
+  `ux_cli_4_the_terminal_gets_no_words_meant_for_an_ai_tool`,
   `ux_cli_4_connect_failure_line_for_each_chain_send_builds`,
   `ux_cli_4_a_bare_or_only_named_transport_error_gets_the_generic_line`,
   `ux_cli_4_an_error_that_is_not_a_connect_failure_keeps_its_chain`,
@@ -7122,6 +7165,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **UX-CLI-13** `shipped` `wenlan lint` says in plain words what each check
   that needs a look is about, how many, and what to do next; the check's id
   comes last, for an AI tool or a bug report, and what is fine is only counted.
+  A choice still open, such as a model, stands under "Optional", never as something to do.
+  Test `the_model_source_checks_render_with_a_plain_sentence_and_no_findings`.
   Test `ux_cli_13_a_finding_says_what_it_looked_at_and_what_to_do`. On a new library it is clean. With no
   pages folder yet and no page in the library, the pages check is complete
   and empty and the command exits zero. A missing pages folder with pages in
@@ -7326,6 +7371,15 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Proposed by an agent (2026-12-29), not yet settled by the maintainer. Tests
   `bulk_import_flushes_only_at_conversation_boundaries` and
   `UX-ADD-6 says how many chats are in while an import runs`.
+- **UX-ADD-7** `shipped` What a person forgot stays forgotten when its file or
+  chat comes in again, until they restore it. A folder note that is edited or
+  read again keeps its forgotten part out of search and lists, also when that
+  part moved or was partly reworded; restoring it brings back the text the note has
+  now. New text in the same note comes in as usual. A newer export adds nothing
+  to a forgotten chat, and the import's result says how many chats were left
+  out and that restoring them and importing again brings them in. A note file
+  that is renamed or moved counts as a new note, so its text comes in again.
+  Proposed by the agents, not yet confirmed by Qi-Xuan.
 
 ## Signing in to sync
 
@@ -7391,7 +7445,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **UX-SIGN-11** `shipped` The bottom of the sidebar is one row. Signed out it
   says Sign in, with a gear for Settings at its right. Signed in it is the
   person's picture and name, and a click anywhere on it opens Settings, where
-  Account comes first. There is no menu: in the desktop app, an app update,
+  Account comes first and About you right after it (UX-YOU-4). There is no menu: in the desktop app, an app update,
   what your AI can do and About are at the foot of Settings.
   原文：「Can we combine the avatar and the setting? Like,」（2026-12-27 17:31Z）；「And that's use your like your feedback then.」（2026-12-27 17:35Z，對象：帳號草圖 8）
 - **UX-SIGN-12** `shipped` The person's rules come along with the library: the
@@ -7416,6 +7470,13 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   the same name both stay until one of them is changed, and a skill taken out on
   one computer stays on the others and comes back only when it changes there.
   原文：「Yes, but I mean, pages/skills/rules, if they sync the gdrive, how is it different than wenlan's account」（2026-12-27 16:44Z）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
+- **UX-SIGN-14** `shipped` What does not come along with the library is said once,
+  in one line under the library in Settings and in `wenlan github`: which
+  picture, rules or skill, and why, such as over 20 MB or may hold a
+  key. The same for rules and skills from another computer that could not be
+  saved here yet. It asks nothing, and goes away when it no longer holds. A
+  skill meant for only some tools, or installed from an author, is not listed.
+  原文：（尚無本人原話；2026-12-28 夜間由協調者提出「Nothing stays behind silently」，待本人看過）
 - **UX-SIGN-16** `shipped` The person's own order of the sidebar (UX-FIND-4)
   comes along with the library, once people can sign in (UX-SIGN-17): Spaces,
   folders, what is under More, and the folders inside a folder. The newest move wins, whole, whichever computer
@@ -7556,14 +7617,19 @@ written by AI.
   `ux_you_3_a_private_or_unlabeled_fact_stays_off_the_page`,
   `ux_you_3_a_line_taken_off_is_shown_as_never_again_and_refused` and
   `ux_you_3_what_was_true_before_can_be_true_again`.
-- **UX-YOU-4** `shipped` "About you" is the first row under Pages. It looks and
+- **UX-YOU-4** `shipped` "About you" is the first row under Pages, and also in
+  Settings right under Account, so a click on the person's picture leads to it
+  (UX-SIGN-11). Both are the same page. Neither a team's library nor the example
+  has it. It looks and
   types like a page and saves as the person types. What an AI tool or Wenlan
   changed last stands under it with Undo. A line an AI tool adds while the
   person types stays; a line both changed reads as the person typed it. What
   could not be saved is kept and tried again, and the page says why. Closing or
   hiding the tab saves the last words at once.
   `wenlan about-you` shows and changes the same page in the terminal.
-  Test `ux_you_4_typing_while_a_tool_writes_loses_nothing`.
+  Tests `ux_you_4_typing_while_a_tool_writes_loses_nothing` and
+  `ux_you_4_about_you_is_in_settings_right_under_account`.
+  原文：「I feel like about you page is a bit different? maybe in the avatar one of the places just like how Claude & ChatGPT? still keep the about you page in the left sidebar though」（2026-12-30 19:44Z）
 - **UX-YOU-5** `shipped` The page is never shared. It is not in the library, so
   a team Space, a shared page, search, export and library sync do not hold it.
   A teammate, a teammate's AI tool, a web connection limited to one Space and
