@@ -7,7 +7,8 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
 /// Serve one JSON response per `(request line, body)` route, in any order,
-/// then stop. A request line is `"GET /api/pages/x"`. Returns the base URL
+/// then stop. A request line is `"GET /api/pages/x"`, and one
+/// that ends in `*` answers every request that starts so. Returns the base URL
 /// plus a channel of `(request line, request body)` for each request served.
 pub fn spawn_stub(routes: Vec<(&'static str, String)>) -> (String, Receiver<(String, String)>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind stub");
@@ -42,7 +43,11 @@ pub fn spawn_stub(routes: Vec<(&'static str, String)>) -> (String, Receiver<(Str
             let route = request_line
                 .strip_suffix(" HTTP/1.1")
                 .unwrap_or(&request_line);
-            let (mut status, mut payload) = match routes.iter().find(|(r, _)| *r == route) {
+            let is_for = |known: &str| match known.strip_suffix('*') {
+                Some(start) => route.starts_with(start),
+                None => known == route,
+            };
+            let (mut status, mut payload) = match routes.iter().find(|(r, _)| is_for(r)) {
                 // A payload starting with `404:`, `409:` or `422:` is answered as a refusal.
                 Some((_, payload)) => {
                     if let Some(refusal) = payload.strip_prefix("404:") {

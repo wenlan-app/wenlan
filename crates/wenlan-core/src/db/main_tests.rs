@@ -61635,3 +61635,62 @@ async fn legacy_dream_questions_exclude_only_nights_not_undone() {
         .any(|row| row.source_id == "legacy_future_undo"));
     assert!(!listed.iter().any(|row| row.source_id == "legacy_fact"));
 }
+
+/// A decision is replaced, not worn out: one from 100 days ago that answers the
+/// question comes before this week's that only touches on it (UX-MEM-16).
+#[tokio::test]
+async fn ux_mem_16_an_old_decision_that_answers_comes_before_a_new_one_that_does_not() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    let decision = |id: &str, content: &str, days: i64| wenlan_types::RawDocument {
+        source: "memory".to_string(),
+        source_id: id.to_string(),
+        title: content.to_string(),
+        content: content.to_string(),
+        last_modified: now - days * 86_400,
+        memory_type: Some("decision".to_string()),
+        ..Default::default()
+    };
+    db.upsert_documents(vec![
+        decision(
+            "old_answer",
+            "The orchard pump runs at night because power is cheaper then.",
+            100,
+        ),
+        decision("new_other", "The orchard gate stays green.", 1),
+    ])
+    .await
+    .unwrap();
+    let faster = crate::tuning::SearchScoringConfig {
+        settled_aging: 0.01,
+        ..Default::default()
+    };
+    let mut found = Vec::new();
+    for scoring in [None, Some(Default::default()), Some(faster)] {
+        let hits = db
+            .search_memory(
+                "Why does the orchard pump run at night?",
+                10,
+                None,
+                &crate::read_scope::ReadScope::Global,
+                None,
+                None,
+                None,
+                scoring.as_ref(),
+            )
+            .await
+            .unwrap();
+        found.push(
+            hits.iter()
+                .map(|hit| (hit.source_id.clone(), hit.score))
+                .collect::<Vec<_>>(),
+        );
+    }
+    let first: Vec<&str> = found.iter().map(|hits| hits[0].0.as_str()).collect();
+    // The faster rate is the one this replaced.
+    assert_eq!(
+        first,
+        ["old_answer", "old_answer", "new_other"],
+        "{found:?}"
+    );
+}

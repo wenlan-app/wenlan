@@ -195,6 +195,7 @@ fn ux_who_2_a_terminal_an_ai_tool_opened_is_not_the_persons() {
     let review = RulesReviewList {
         sent: vec![ToolChangeSentLine {
             id: "sent:skill:save:standup".into(),
+            undo_code: None,
             name: "standup".into(),
             tool: String::new(),
             tools: vec!["Codex".into()],

@@ -1485,6 +1485,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   sync_library_with_github: (a) => post("/api/library/github/sync", { may_delete: a?.mayDelete }, AS_PERSON),
   wenlan_account: () => get("/api/account", AS_PERSON),
   remove_account_computer: (a) => del(`/api/account/computers/${encodeURIComponent(String(a?.id))}`, AS_PERSON),
+  sign_in_to_account: () => post("/api/account", undefined, AS_PERSON),
   delete_account: () => del("/api/account", AS_PERSON),
   // The browser preview cannot restart the daemon: the move waits for a restart by hand.
   restart_daemon_to_move_pages: async (): Promise<never> => {

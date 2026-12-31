@@ -10,6 +10,7 @@ import { claudeSession, detailFor, oct20 } from "./testFixtures";
 const mocks = vi.hoisted(() => ({
   getSessionDetail: vi.fn(),
   clipboardWrite: vi.fn(),
+  openExternal: vi.fn(),
 }));
 
 vi.mock("../../../lib/tauri", async (importOriginal) => ({
@@ -17,6 +18,8 @@ vi.mock("../../../lib/tauri", async (importOriginal) => ({
   getSessionDetail: mocks.getSessionDetail,
   clipboardWrite: mocks.clipboardWrite,
 }));
+
+vi.mock("../../../lib/openExternal", () => ({ openExternal: mocks.openExternal }));
 
 import { SessionCard } from "./SessionCard";
 
@@ -351,13 +354,22 @@ describe("resume action", () => {
     }
   });
 
-  it("shows neither when no transcript was ever recorded (imports)", async () => {
+  it.each([
+    ["chatgpt", "Open in ChatGPT", "https://chatgpt.com/c/thread-42"],
+    ["claude-ai", "Open in Claude", "https://claude.ai/chat/thread-42"],
+  ])("UX-FIND-3: a chat brought in from %s opens there", async (tool, name, address) => {
+    renderCard(detailFor(withTool(tool, { transcript_path: null }), { transcript_available: false }));
+    await userEvent.click(await screen.findByRole("button", { name }));
+    expect(mocks.openExternal).toHaveBeenCalledWith(address);
+  });
+
+  it("shows neither when no transcript was ever recorded and the tool has no page for it", async () => {
     renderCard(
-      detailFor(withTool("chatgpt", { transcript_path: null }), { transcript_available: false }),
+      detailFor(withTool("future-agent", { transcript_path: null }), { transcript_available: false }),
     );
     await screen.findByText(/Oct 20/);
     expect(screen.queryByText(/cleared by/)).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Continue in/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^(Continue|Open) in/ })).not.toBeInTheDocument();
   });
 
   it("offers no button when the daemon predates transcript checks", async () => {

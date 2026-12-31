@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
+use super::check_next;
 use crate::db::derived_space::SpaceFacts;
 use crate::db::tests::test_db;
 use crate::db::MemoryDB;
@@ -2169,7 +2170,8 @@ async fn ux_hand_7_a_corrected_sentence_cites_the_decision_and_its_file_is_curre
     let then = chrono::DateTime::from_timestamp(saved.last_modified, 0)
         .unwrap()
         .to_rfc3339();
-    let body = "Teams come second [2].\n\nOur banner says the living library [1].\n";
+    let body =
+        "Teams come second [2].\n\nOur banner says the living library [1]. It is blue [1].\n";
     db.insert_page(
         "page_a",
         "Banner",
@@ -2183,6 +2185,19 @@ async fn ux_hand_7_a_corrected_sentence_cites_the_decision_and_its_file_is_curre
     .await
     .unwrap();
     db.set_page_review_status("page_a", "confirmed")
+        .await
+        .unwrap();
+    let records: Vec<_> = [(2, "teams"), (1, "old"), (1, "old")]
+        .into_iter()
+        .zip(1..)
+        .map(|((marker, locator), occurrence)| {
+            serde_json::json!({
+                "occurrence": occurrence, "marker": marker, "source_kind": "memory",
+                "locator": locator, "score": 1.0, "status": "verified"
+            })
+        })
+        .collect();
+    db.set_page_citations_for_test("page_a", &serde_json::to_string(&records).unwrap())
         .await
         .unwrap();
     let text = "The banner says one brain for you.";
@@ -2200,9 +2215,13 @@ async fn ux_hand_7_a_corrected_sentence_cites_the_decision_and_its_file_is_curre
         .unwrap();
 
     let after = db.get_page("page_a").await.unwrap().unwrap();
-    let fixed = "Teams come second [2].\n\nOur banner says one brain for you [1].\n";
+    let fixed =
+        "Teams come second [2].\n\nOur banner says one brain for you [1]. It is blue [1].\n";
     assert_eq!((after.content.as_str(), after.stale_reason), (fixed, None));
     assert_eq!(after.source_memory_ids, ["new", "teams"]);
+    // The other sentence still cites what the decision replaced.
+    let cited: Vec<_> = after.citations.iter().map(|c| c.locator.as_str()).collect();
+    assert_eq!(cited, ["teams", "new", "old"]);
     let file = walk(pages.path());
     assert!(file.contains("one brain for you [1]"), "{file}");
     assert!(file.contains("status: stable"), "{file}");
@@ -2220,6 +2239,142 @@ fn walk(dir: &std::path::Path) -> String {
         }
     }
     out
+}
+
+/// Without the search model nobody knows which other pages are close, but the
+/// page that cites the replaced decision is corrected all the same.
+#[tokio::test]
+async fn a_page_that_cites_a_replaced_decision_does_not_wait_for_the_search_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new_with_embedding_recovery(
+        dir.path(),
+        Arc::new(crate::events::NoopEmitter),
+        crate::db::MemoryEmbeddingRecovery::Deferred,
+    )
+    .await
+    .unwrap();
+    page(&db).await;
+    let model = Model {
+        reply: ANSWER,
+        checks: Mutex::default(),
+        calls: Mutex::default(),
+    };
+    // Marks where to start.
+    assert!(check_next(&db, &model, None).await.unwrap().is_none());
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", Some("old")).await;
+
+    let report = check_next(&db, &model, None).await.unwrap().unwrap();
+    assert_eq!(report.changed, 1);
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert!(after
+        .content
+        .starts_with("Our banner says one brain for you"));
+    // The decision itself still waits for the model, and says so.
+    assert!(check_next(&db, &model, None).await.is_err());
+    assert_eq!(super::waiting(&db).await.unwrap().decisions, 1);
+}
+
+/// The tool that saved the new decision never said that it replaces the old
+/// one: the model is asked once, and the pages follow in the same pass.
+#[tokio::test]
+async fn ux_who_15_a_decision_nobody_named_is_asked_about_once() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let model = |reply| Model {
+        reply,
+        checks: Mutex::default(),
+        calls: Mutex::default(),
+    };
+    let none = model(r#"{"replaced": []}"#);
+    assert!(super::check_next(&db, &none, None).await.unwrap().is_none());
+
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", None).await;
+    db.set_created_at_for_test("old", 1).await;
+    let near = |text: &str| {
+        MemoryDB::reads_like(
+            text,
+            vec![wenlan_types::responses::EarlierDecision {
+                source_id: "old".into(),
+                content: "The banner says the living library.".into(),
+                saved_at: 0,
+                space: None,
+            }],
+        )
+        .len()
+    };
+    assert_eq!((near(text), near("Ines runs the gate on Fridays.")), (1, 0));
+    // A wrong quote, one it was not shown, no answer at all or a no: nothing
+    // changes, and it is not asked again.
+    for answer in [
+        r#"{"replaced": [{"decision": "D0", "was": "a red wall", "now": "one brain"}]}"#,
+        r#"{"replaced": [{"decision": "D7", "was": "living library", "now": "one brain"}]}"#,
+        "no idea",
+        r#"{"replaced": []}"#,
+    ] {
+        db.note_unnamed_decision("new").await.unwrap();
+        assert_eq!(super::waiting(&db).await.unwrap().decisions, 1);
+        let asked = super::telling(|_| {}, super::check_next_in_chat(&db, &model(answer), None))
+            .await
+            .unwrap();
+        assert!(asked.is_some());
+        assert_eq!(super::waiting(&db).await.unwrap().decisions, 0);
+        let new = db.get_memory_detail("new").await.unwrap().unwrap();
+        assert_eq!(new.supersedes, None);
+    }
+
+    let yes =
+        model(r#"{"replaced": [{"decision": "D0", "was": "living library", "now": "one brain"}]}"#);
+    // One saved since is never the one replaced.
+    db.set_created_at_for_test("old", i64::MAX).await;
+    db.note_unnamed_decision("new").await.unwrap();
+    super::telling(|_| {}, super::check_next_in_chat(&db, &yes, None))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(yes.checks.lock().unwrap().is_empty());
+    db.set_created_at_for_test("old", 1).await;
+
+    db.note_unnamed_decision("new").await.unwrap();
+    let report = super::telling(|_| {}, super::check_next_in_chat(&db, &yes, None))
+        .await
+        .unwrap()
+        .unwrap();
+    let (saved, old, space) = report.replaced.expect("it replaced one");
+    assert_eq!((saved.as_str(), old.as_str()), ("new", "old"));
+    // What else may still say it is for the conversation to correct.
+    save(
+        &db,
+        "copy",
+        "The banner says the living library now.",
+        "fact",
+        None,
+    )
+    .await;
+    // Never one saved since, which may be the newest answer.
+    let shown = || async {
+        let said = db.still_said(&saved, &old, &space).await.unwrap();
+        said.memories.len()
+    };
+    db.set_created_at_for_test("copy", i64::MAX).await;
+    assert_eq!(shown().await, 0);
+    db.set_created_at_for_test("copy", 1).await;
+    assert_eq!(shown().await, 1);
+    // Nor anything once the new one was forgotten.
+    db.forget_memory("new", "person", "test").await.unwrap();
+    assert_eq!(shown().await, 0);
+    db.restore_forgotten_memory("new", "person").await.unwrap();
+    assert_eq!(shown().await, 1);
+    // Nor one the person said yes to: that is theirs to forget.
+    db.confirm_memory("copy").await.unwrap();
+    assert_eq!(shown().await, 0);
+    assert!(!db.replace_with_saved("new", "copy").await.unwrap());
+    let new = db.get_memory_detail("new").await.unwrap().unwrap();
+    assert_eq!(new.supersedes.as_deref(), Some("old"));
+    // It counts as settled now, so its pages are next.
+    let waiting = super::waiting(&db).await.unwrap();
+    assert!(waiting.decisions + waiting.pages >= 1);
 }
 
 /// The banner sentence as the person wrote it.

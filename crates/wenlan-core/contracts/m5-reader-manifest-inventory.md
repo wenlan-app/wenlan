@@ -546,6 +546,7 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/about-you/change` | main | no | not_applicable | `none` | — | the person's own USER.md facts and changes to it; no Page records |
 | `POST` | `/api/about-you/undo` | main | no | not_applicable | `none` | — | the person's own USER.md facts and changes to it; no Page records |
 | `GET` | `/api/account` | main | no | not_applicable | `none` | — | AccountStatus: person only; how the person signs in, where the library is and their computers' names; never the session, no page text |
+| `POST` | `/api/account` | main | no | not_applicable | `none` | — | AccountStatus: person only; how the person signs in, where the library is and their computers' names; never the session, no page text |
 | `DELETE` | `/api/account` | main | no | not_applicable | `none` | — | AccountStatus: person only; how the person signs in, where the library is and their computers' names; never the session, no page text |
 | `DELETE` | `/api/account/computers/{id}` | main | no | not_applicable | `none` | — | AccountStatus: person only; how the person signs in, where the library is and their computers' names; never the session, no page text |
 | `GET` | `/api/activity` | main | no | not_applicable | `none` | — | no prose fields |
@@ -1982,15 +1983,15 @@ carrying the authority of agreement.
 | `core/citations.rs::run_citation_backfill_tick` | `pub` | no | no | — | `core/citations.rs::run_citation_backfill_with_page_limit` |
 | `core/code_basis_recheck.rs::note_unchanged` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/code_basis_recheck.rs::prepare_recheck_input` | `private` | no | no | — | `core/db.rs::get_page` |
-| `core/contradiction_fix.rs::change_in_place` | `private` | no | no | — | `core/db.rs::get_page` |
+| `core/contradiction_fix.rs::change_in_place_now` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/contradiction_fix.rs::check_next` | `pub` | no | no | — | `core/contradiction_fix.rs::settle_next_replaced_page` |
-| `core/contradiction_fix.rs::check_page` | `private` | no | no | — | `core/db.rs::get_page` |
+| `core/contradiction_fix.rs::check_page_now` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/contradiction_fix.rs::closest_pages` | `private` | no | no | — | `core/db/scoped_pages.rs::search_pages_scoped` |
 | `core/contradiction_fix.rs::leave_for_an_ai_tool` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/contradiction_fix.rs::nothing_to_check` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/contradiction_fix.rs::put_first` | `pub` | no | **yes** | `server/sentence_check.rs::own_pages` | `core/db.rs::get_page`, `core/db/scoped_pages.rs::search_pages_scoped` |
-| `core/contradiction_fix.rs::settle` | `private` | yes | no | — | `core/contradiction_fix.rs::decisions_close_to`, `core/db.rs::get_page`, `core/steep.rs::says_what_was_cut` |
 | `core/contradiction_fix.rs::settle_next_unfinished_page` | `pub` | no | no | — | `core/contradiction_fix.rs::unfinished_pages` |
+| `core/contradiction_fix.rs::settle_now` | `private` | no | no | — | `core/contradiction_fix.rs::decisions_close_to`, `core/db.rs::get_page`, `core/steep.rs::says_what_was_cut` |
 | `core/contradiction_fix.rs::still_open` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/contradiction_fix.rs::title_left` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/contradiction_fix.rs::waiting_for` | `pub` | no | **yes** | `server/sentence_check.rs::own_over`, `server/sentence_check.rs::own_pages` | `core/db.rs::get_page` |
@@ -2029,8 +2030,10 @@ carrying the authority of agreement.
 | `core/db.rs::upsert_documents_at_page_fence` | `pub(crate)` | no | no | — | `core/db.rs::upsert_documents_at_optional_page_fence` |
 | `core/db.rs::upsert_documents_in_page_space` | `pub(crate)` | no | no | — | `core/db.rs::upsert_documents_at_optional_page_fence` |
 | `core/db.rs::upsert_documents_with_derived_channels` | `private` | no | no | — | `core/db.rs::upsert_documents_at_optional_page_fence` |
-| `core/db.rs::upsert_documents_without_embeddings` | `pub` | no | **yes** | `server/source_routes/obsidian_sync.rs::sync_obsidian_source_locked` | `core/db.rs::upsert_documents_at_optional_page_fence` |
+| `core/db.rs::upsert_documents_without_embeddings` | `pub` | no | no | — | `core/db.rs::upsert_documents_at_optional_page_fence` |
 | `core/db.rs::upsert_memory_in_place` | `pub` | no | no | — | `core/db.rs::mark_pages_depending_on_memory_sources` |
+| `core/db.rs::upsert_note_parts` | `pub` | no | **yes** | `server/source_routes/obsidian_sync.rs::sync_obsidian_source_locked` | `core/db.rs::upsert_documents_at_optional_page_fence` |
+| `core/db.rs::upsert_whole_file` | `pub(crate)` | no | no | — | `core/db.rs::upsert_documents_at_optional_page_fence` |
 | `core/db/okf_concepts.rs::refresh_okf_concept_linkers` | `pub` | no | **yes** | `server/source_routes/okf_sync.rs::sync_okf_source_in_batches` | `core/db.rs::get_page`, `core/db.rs::refresh_page_wikilinks` |
 | `core/db/page_basis.rs::carry_bases_into_survivor` | `pub(super)` | no | no | — | `core/db/page_basis.rs::refresh_basis_state` |
 | `core/db/page_basis.rs::mark_page_bases` | `pub` | no | no | — | `core/db/page_basis.rs::mark_page_bases_for` |
@@ -2038,7 +2041,7 @@ carrying the authority of agreement.
 | `core/db/page_basis.rs::retarget_page_identity` | `pub(super)` | no | no | — | `core/db/page_basis.rs::refresh_basis_state` |
 | `core/db/page_drafts.rs::publish_page_draft` | `pub` | no | no | — | `core/db/page_drafts.rs::publish_page_draft_by` |
 | `core/db/removal.rs::change_hold` | `private` | no | no | — | `core/db.rs::mark_pages_depending_on_memory_source` |
-| `core/db/removal.rs::forget_memory_by_caller` | `pub` | no | **yes** | `server/memory_routes.rs::handle_delete_memory` | `core/db.rs::mark_pages_depending_on_memory_source` |
+| `core/db/removal.rs::forget_in_transaction` | `pub(super)` | no | no | — | `core/db.rs::mark_pages_depending_on_memory_source` |
 | `core/db/removal.rs::undo_forgetting` | `pub` | no | **yes** | `server/memory_routes.rs::handle_restore_memory` | `core/db.rs::mark_pages_depending_on_memory_source` |
 | `core/db/repair_page_regenerate.rs::regenerate_page_projection_cas` | `pub(crate)` | no | no | — | `core/db.rs::get_page`, `core/repair.rs::projection_page_row_on_connection` |
 | `core/db/repair_verification.rs::record_repair_verification_atomic` | `pub(crate)` | no | no | — | `core/repair.rs::projection_page_row_on_connection` |

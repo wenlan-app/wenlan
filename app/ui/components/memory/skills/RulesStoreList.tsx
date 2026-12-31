@@ -9,13 +9,14 @@ import { relativeTime } from "../../../lib/relativeTime";
 import { CommandText } from "../../../web/CommandText";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useScope } from "../team/scope";
+import { sameTeamServer, type TeamGroup } from "../team/TeamPage";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
 import { toolList } from "./rulesSetupText";
 import { showRulesAppliedAgain } from "./RulesAppliedLine";
 import { howIWorkSpaceName, isHowIWorkPage, parseHowIWorkLines } from "./howIWorkModel";
 import { BUSY_RETRY, RULES_OVERVIEW_QUERY_KEY, readHealth } from "./useRulesSetup";
 import { ALL_PLACES, inPlace, reachOf, ToolFilterChips, type WhereFilter } from "./ToolFilterChips";
-import { matchesQuery, TileSearch } from "./TileSearch";
+import { matchesQuery, firstWordAt, TileSearch, wordsIn } from "./TileSearch";
 import { WhereChip, type Where } from "./WhereChip";
 import { ToolMarks } from "./ToolMarks";
 import { useTileListState } from "./tileListMemory";
@@ -174,15 +175,17 @@ function isBareLabel(group: RuleGroup): boolean {
 }
 
 /** Read-only view of the rules every tool gets and each tool's own lines.
- *  Changing a rule stays a plan the person applies in To review. */
-export function useRulesOverview(enabled = true) {
+ *  Changing a rule stays a plan the person applies in To review.
+ *  `onHostedSide`: a team rule's tab on the side of the team this computer
+ *  hosts reads them too, to tell whether the rule is the owner's. */
+export function useRulesOverview(enabled = true, onHostedSide = false) {
   const shown = useRulesStoreShown();
   return useQuery<PersonalRulesOverview>({
     queryKey: RULES_OVERVIEW_QUERY_KEY,
     queryFn: getPersonalRulesOverview,
     staleTime: 30_000,
     ...BUSY_RETRY,
-    enabled: enabled && shown,
+    enabled: enabled && (shown || onHostedSide),
   });
 }
 
@@ -199,6 +202,38 @@ export function useRulesStoreShown(): boolean {
   const example = useExampleWikiActive();
   const { team } = useScope();
   return !__WENLAN_REVIEW__ && !example && !team;
+}
+
+/** The team whose side the window shows: its Rules page lists that team's
+ *  rules, which need no tool setup here. Null on Private. */
+export function useTeamRulesSide(): TeamGroup | null {
+  const example = useExampleWikiActive();
+  const { team } = useScope();
+  return !__WENLAN_REVIEW__ && !example ? team : null;
+}
+
+/** The team Rules a window shows: with the store, those of every team here; on
+ *  a team's side, that team's alone, from this computer when it hosts the
+ *  team, else from what the team's server sent. */
+export function useShownTeamRules(showStore: boolean, side: TeamGroup | null) {
+  const host = useHostTeamRulesState(showStore || side !== null);
+  const read = useReceivedTeamRules(showStore || side !== null);
+  const team = side && !side.hosted ? undefined : host.team;
+  const offers = !side ? host.offers
+    // An offer on a team hosted elsewhere names its team; one on the team hosted here does not.
+    : host.offers?.filter((offer) => side.hosted ? !offer.team : !!offer.team && offer.team.trim() === side.team?.name?.trim());
+  const received = side && read.received
+    ? { ...read.received, teams: read.received.teams.filter((item) => !!side.host && sameTeamServer(item.url, side.host)) } : read.received;
+  const holds = teamHasRules(team) || receivedHasRules(received) || (offers?.length ?? 0) > 0;
+  const failed = !holds && (side?.hosted ? host.failed || host.unread : read.failed);
+  const answered = (side?.hosted ? host.settled : read.settled) && host.offersSettled;
+  return {
+    team, offers, received, holds, failed,
+    loading: !holds && !failed && !answered,
+    // Known to have none: an offers list that could not be read may still hold one.
+    none: !holds && !failed && answered && !host.offersFailed,
+    retry: side?.hosted ? host.retry : read.retry,
+  };
 }
 
 /** A shared rule tile is known by its heading, so it keeps its key when
@@ -232,17 +267,10 @@ export function teamSharedPlaces(shared: TeamRulesShared | undefined, group: Pic
   return places;
 }
 
-/** The team's Rules this computer hosts, read only while the store shows:
- *  a joined team's view, or a page without the store, shows none, even
- *  from an earlier read. */
-export function useHostTeamRules(showStore: boolean): TeamRulesShared | undefined {
-  return useHostTeamRulesState(showStore).team;
-}
-
 /** The team's Rules this computer hosts, and whether that is known yet:
  *  `settled` once the team's status (and, when hosting, its Rules) has
  *  answered; `failed` when the Rules could not be read. */
-function useHostTeamRulesState(showStore: boolean): { team: TeamRulesShared | undefined; hosting: boolean; settled: boolean; failed: boolean; noTeam: boolean;
+function useHostTeamRulesState(showStore: boolean): { team: TeamRulesShared | undefined; hosting: boolean; settled: boolean; failed: boolean; noTeam: boolean; retry: () => void;
   offers: TeamRulesHostProposal[] | undefined; offersSettled: boolean; offersFailed: boolean; unread: boolean; offersUnread: boolean } {
   const host = useTeamStatus({ enabled: showStore });
   // Only the computer that hosts the team keeps its Rules pages; a team
@@ -266,6 +294,7 @@ function useHostTeamRulesState(showStore: boolean): { team: TeamRulesShared | un
     hosting: showStore && hosting,
     settled: !showStore || (statusSettled && (!hosting || shared.data !== undefined || shared.isError)),
     failed: showStore && hosting && shared.isError && shared.data === undefined,
+    retry: () => void (host.isError ? host.refetch() : shared.refetch()),
     // The status has answered (now or earlier) and no team is hosted here.
     noTeam: statusSettled && !hosting,
     // The team's status, or who decides its offers, could not be read: nothing missing here is known to be gone.
@@ -446,8 +475,17 @@ export function plainWikiLinks(text: string): string {
   return text.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target: string, label?: string) => (label ?? target).trim());
 }
 
-/** A short, path-free plain-text excerpt for a tile. */
-export function rulePreview(text: string): string {
+/** A list item, heading, quote or table row, which starts a line of its own. */
+const LINE_START = /^\s*(?:[-*+]|\d+[.)]|#{1,6}|>|\|)\s/;
+
+/** A short, path-free plain-text excerpt for a tile: the first rule, or with a
+ *  search the one that holds the most of its words. */
+export function rulePreview(text: string, query = ""): string {
+  return shownRule(rulesIn(text, query), query);
+}
+
+/** The text's first rule, then with a search every line that starts one. */
+function rulesIn(text: string, query: string): string[] {
   const lines = text.replace(/<!--[\s\S]*?(?:-->|$)/g, "").split(/\r?\n/);
   const prose: string[] = [];
   let fence: string | null = null;
@@ -462,13 +500,47 @@ export function rulePreview(text: string): string {
   }
   let start = prose.findIndex((item) => /^\s*(?:[-*+]|\d+[.)])\s+\S/.test(item));
   if (start < 0) start = prose.findIndex((item) => item.trim());
-  // A hard-wrapped rule goes on in the next lines until a blank line or the next item.
-  let line = start < 0 ? "" : prose[start];
-  for (let next = start + 1; start >= 0 && next < prose.length; next++) {
-    const item = prose[next];
-    if (!item.trim() || /^\s*(?:[-*+]|\d+[.)]|#{1,6}|>|\|)\s/.test(item)) break;
-    line += ` ${item.trim()}`;
+  if (start < 0) return [];
+  const starts = query.trim() ? prose.flatMap((line, at) => line.trim() && (at === 0 || !prose[at - 1].trim() || LINE_START.test(line)) ? [at] : []) : [];
+  return [start, ...starts].map((at) => ruleAt(prose, at));
+}
+
+/** The first of these rules that holds the most of the searched words. A word
+ *  only in a path, which a tile leaves out, still finds its rule. */
+function shownRule(rules: readonly string[], query: string): string {
+  let shown = plainRule(rules[0] ?? "");
+  if (!query.trim()) return shown;
+  let most = -1;
+  for (const rule of rules) {
+    const plain = plainRule(rule);
+    const held = wordsIn(query, plain) + wordsIn(query, rule);
+    if (held > most && plain) { shown = plain; most = held; }
   }
+  return fromTheWord(query, shown);
+}
+
+/** A tile shows only the start of a long rule, so one whose searched word
+ *  comes later starts a little before it. */
+function fromTheWord(query: string, rule: string): string {
+  const at = firstWordAt(query, rule);
+  // A Chinese or Japanese letter is as wide as two others.
+  const wide = (text: string) => text.length + (text.match(/[\u3000-\u9fff\uf900-\uff60]/gu)?.length ?? 0);
+  if (at < 0 || wide(rule.slice(0, at)) < 60) return rule;
+  const space = rule.lastIndexOf(" ", at - 30);
+  return `…${rule.slice(space >= 0 && space > at - 60 ? space + 1 : at - 12)}`;
+}
+
+/** The rule that starts on this line: a hard-wrapped one goes on until a blank line or the next item. */
+function ruleAt(prose: readonly string[], start: number): string {
+  let line = prose[start];
+  for (let next = start + 1; next < prose.length; next++) {
+    if (!prose[next].trim() || LINE_START.test(prose[next])) break;
+    line += ` ${prose[next].trim()}`;
+  }
+  return line;
+}
+
+function plainRule(line: string): string {
   return plainWikiLinks(line).replace(/!?\[([^\]]*)\]\([^)]*\)/g, (_, label: string) => /[\\/]/.test(label) ? "" : label)
     .replace(/!?\[([^\]]+)\]\[[^\]]*\]/g, "$1")
     .replace(/<(?:(?:https?:\/\/|mailto:)[^>]*|[^>\s]+@[^>\s]+)>/gi, "")
@@ -488,10 +560,10 @@ export function rulePreview(text: string): string {
 
 /** A tile's excerpt for a page: a How I work page reads as its first rule, without the
  *  stored line's tag, its "Source" tail or its hidden marker. */
-export function pageRulePreview(page: Pick<Page, "id" | "title" | "content">, firstRule?: string): string {
-  if (firstRule !== undefined) return rulePreview(firstRule);
-  const first = isHowIWorkPage(page) ? parseHowIWorkLines(page.content ?? "", page)[0] : undefined;
-  return rulePreview(first ? first.text : page.content ?? "");
+export function pageRulePreview(page: Pick<Page, "id" | "title" | "content">, firstRule?: string, query = ""): string {
+  const rules = isHowIWorkPage(page) ? parseHowIWorkLines(page.content ?? "", page).map((line) => line.text) : [];
+  const all = rules.length ? rules.flatMap((rule) => rulesIn(rule, "")) : rulesIn(page.content ?? "", query);
+  return shownRule(firstRule === undefined ? all : [...rulesIn(firstRule, ""), ...all], query);
 }
 
 
@@ -926,9 +998,10 @@ export function useTeamRuleShare(showStore: boolean) {
   live.current = showStore && team !== undefined;
   const gone = !showStore || (host.settled && !host.hosting);
   // The notice is hidden while the team's Rules do not show; it is forgotten
-  // only when that lasts (a team's side, the example wiki, or no team hosted
+  // only when that lasts (a joined team's side, the example wiki, or no team hosted
   // here), not while a list that is opening has not read its setup yet.
-  const shownHere = useRulesStoreShown();
+  const ownSide = useRulesStoreShown();
+  const shownHere = !!useTeamRulesSide()?.hosted || ownSide;
   const forget = !shownHere || host.noTeam;
   useEffect(() => { if (forget) setNotice(null); }, [forget]); // eslint-disable-line react-hooks/exhaustive-deps
   const post = (next: ShareNotice) => { if (live.current) setNotice(next); };
@@ -1105,9 +1178,9 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
 }) {
   const { t, i18n } = useTranslation();
   const overview = useRulesOverview(showStore);
-  const teamShare = useTeamRuleShare(showStore);
-  const team = teamShare.team;
-  const { received } = useReceivedTeamRules(showStore);
+  const side = useTeamRulesSide();
+  const teamShare = useTeamRuleShare(showStore || side !== null);
+  const { team, offers, received } = useShownTeamRules(showStore, side);
   const list = useTileListState("rules");
   const { filter, place, query } = list;
   // A search or a filter changes what the page shows: the notice about an earlier step goes.
@@ -1125,7 +1198,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
     if (out > 0 && out === total) entry.notSent = true;
   }
   // Each open offer from a teammate sits among the team's tiles (UX-RULE-SHARE-4).
-  if (teamShare.offers?.length) entries.push(...offerRuleEntries(team, teamShare.offers, t, i18n.resolvedLanguage));
+  if (offers?.length) entries.push(...offerRuleEntries(team, offers, t, i18n.resolvedLanguage));
   const tools = new Map<string, string>();
   for (const id of toolIds) tools.set(targetDisplayName(id), id);
   const store = storeRuleKeys(data);
@@ -1172,7 +1245,8 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
       ? <RulesReadState health={health} retry={() => void overview.refetch()} className="section-list-state" failed={t("rulesSetup.store.loadFailed")} /> : null;
   // With only the team's tiles (none of the person's own) the chips would all
   // read 0 and filter nothing the team tiles show under: they are left out.
-  const ownTiles = entries.some((entry) => !isTeamTile(entry));
+  // A team's side leaves them out too: they would count only some of its tiles.
+  const ownTiles = !side && entries.some((entry) => !isTeamTile(entry));
   // While received tiles show, plain lines above them say what holds them
   // back: tool sync off, or a team server that could not be reached.
   const shownTeams = new Set(visible.flatMap((entry) => entry.received ? [entry.received.team.url] : []));
@@ -1189,8 +1263,10 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
       {received && shownTeams.size > 0 && <ReceivedStateLines received={received} teams={shownTeams} />}
       <ul className="skills-list-tiles">
         {visible.map((entry) => {
-          const preview = entry.page ? pageRulePreview(entry.page, entry.firstRule) : rulePreview(entry.body);
           const title = rulePreview(entry.title);
+          // A search that the name alone answers leaves the tile as it is.
+          const looked = matchesQuery(query, title) ? "" : query;
+          const preview = entry.page ? pageRulePreview(entry.page, entry.firstRule, looked) : rulePreview(entry.body, looked);
           return <FragmentTile key={entry.key} entry={entry} title={title} preview={preview}
             open={() => onOpen(entry.key, title)} openPage={openPage} openMenu={openMenu} />;
         })}

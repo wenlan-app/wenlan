@@ -2,7 +2,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { clipboardWrite, type AgentSession } from "../../../lib/tauri";
-import { sessionResumeCommand, sessionToolActionLabel, sessionToolLabel } from "../../../lib/sessionSource";
+import { openExternal } from "../../../lib/openExternal";
+import { sessionResumeCommand, sessionToolActionLabel, sessionToolLabel, sessionWebAddress } from "../../../lib/sessionSource";
 import "./sessionSources.css";
 
 async function copyText(text: string): Promise<boolean> {
@@ -32,7 +33,8 @@ interface SessionResumeActionProps {
  * resume command, never the transcript's location. To show the stored path
  * instead, swap this component's body and keep its props.
  *
- * No stored transcript (an import) shows nothing. A stored transcript that is
+ * A chat brought in from ChatGPT or Claude has no stored transcript and opens
+ * on that site. Any other without one shows nothing. A stored transcript that is
  * gone from disk (the tool prunes old ones) says so rather than offering a
  * command that cannot work.
  */
@@ -48,7 +50,16 @@ export function SessionResumeAction({ session, transcriptAvailable }: SessionRes
     return () => { mounted.current = false; };
   }, []);
 
-  if (!session.transcript_path) return null;
+  if (!session.transcript_path) {
+    const address = sessionWebAddress(session.tool, session.external_id);
+    return address && (
+      <div className="session-card-resume">
+        <button type="button" className="session-card-resume-button" onClick={() => { void openExternal(address); }}>
+          {t("originalPage.openIn", { tool: actionTool })}
+        </button>
+      </div>
+    );
+  }
   if (!transcriptAvailable) {
     return <p className="session-card-muted">{t("sessionSource.transcriptGone", { tool })}</p>;
   }

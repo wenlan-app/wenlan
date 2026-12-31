@@ -4143,8 +4143,9 @@ export function knowledgeFolderRename(path: string, name: string): Promise<{ pat
   return invoke("knowledge_folder_rename", { path, name });
 }
 /** Deletes a folder. One that holds pages stays, and `ask_about` names them;
- * `shownPages` is the person's yes to exactly those. */
-export function knowledgeFolderDelete(path: string, shownPages?: string[]): Promise<{ path: string; archived_pages: number; ask_about?: string[] }> {
+ * `drafts` of those are still being written and would stay, outside the folder.
+ * `shownPages` is the person's yes to exactly the ones named. */
+export function knowledgeFolderDelete(path: string, shownPages?: string[]): Promise<{ path: string; archived_pages: number; ask_about?: string[]; drafts?: number }> {
   return invoke("knowledge_folder_delete", { path, shownPages });
 }
 export function pageMove(id: string, expectedStoragePath: string, folderPath: string, operationId: string): Promise<{ storage_path: string }> {
@@ -6517,7 +6518,7 @@ export interface AccountComputer {
 /** The person's Wenlan account, as it stood at the last look. */
 export interface WenlanAccount {
   /** `off`: this Wenlan has no account service to ask. */
-  state: "off" | "signed_out" | "signed_in" | "removed_elsewhere";
+  state: "off" | "signed_out" | "signed_in" | "removed_elsewhere" | "sign_in_again";
   sign_ins: { provider: string; login: string }[];
   /** Where the library is, as `github:alex/wenlan`. */
   library?: string;
@@ -6531,6 +6532,11 @@ export async function wenlanAccount(): Promise<WenlanAccount> {
 /** Sign another computer out. Its pages stay there. */
 export async function removeAccountComputer(id: string): Promise<WenlanAccount> {
   return invoke("remove_account_computer", { id });
+}
+
+/** Sign in to it again, once its own sign-in here ran out. */
+export async function signInToAccount(): Promise<WenlanAccount> {
+  return invoke("sign_in_to_account");
 }
 
 /** Delete what the account's service knows, and sign out here. */
@@ -6814,6 +6820,7 @@ export interface ImportChatExportResponse {
   conversations_updated?: number;
   conversations_unreadable?: number;
   conversations_skipped_existing: number;
+  conversations_left_out?: number;
   memories_stored: number;
 }
 

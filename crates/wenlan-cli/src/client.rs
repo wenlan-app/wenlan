@@ -45,7 +45,9 @@ pub(crate) const RECENT_PAGES: usize = 100;
 mod lint;
 pub(crate) mod recovery;
 pub use lint::origin_host_from_env;
-pub use recovery::{connect_failure_line, is_another_program, is_connect_failure, plain_line};
+pub use recovery::{
+    connect_failure_line, for_a_person, is_another_program, is_connect_failure, plain_line,
+};
 
 pub(crate) const DEFAULT_HOST: &str = "http://127.0.0.1:7878";
 
@@ -997,6 +999,12 @@ impl WenlanClient {
     /// GET /api/account: the person's Wenlan account.
     pub async fn account(&self) -> Result<wenlan_types::account::AccountStatus> {
         self.get_local_as_person("/api/account").await
+    }
+
+    /// POST /api/account: sign in to it again, with the GitHub sign-in there is.
+    pub async fn sign_in_to_account(&self) -> Result<wenlan_types::account::AccountStatus> {
+        self.local_as_person(reqwest::Method::POST, "/api/account", None::<&()>)
+            .await
     }
 
     /// DELETE /api/account/computers/{id}: sign that computer out.
