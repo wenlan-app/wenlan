@@ -73,7 +73,7 @@ class Findings(unittest.TestCase):
         url = "https://github.com/wenlan-app/wenlan/pull/2311"
         self.assertEqual(said(**{**done, "fix": url, "tried": f"Linux at {url} preserved edits"}), "")
         self.assertEqual(findings.text({"held_by": "never sends a fixture"}, "held_by"), "never sends a fixture")
-        for result in ("Linux #2311 0 duplicates", "Linux #2311 重複頁面為零", "web #2311 1 row", "Never saw duplicate pages on web 0.24.8", "網頁版0.24.8沒有重複頁", "網頁版#2311沒有重複頁"):
+        for result in ("Linux #2311 0 duplicates", "Linux #2311 重複頁面為零", "web #2311 1 row", "Tested Wenlan v.1.2.3", "Never saw duplicate pages on web 0.24.8", "網頁版0.24.8沒有重複頁", "網頁版#2311沒有重複頁"):
             self.assertEqual(said(**{**done, "tried": result}), "")
         self.assertEqual(said(**{**done, "weight": "small", "tried": "", "held_by": "none: typo only"}), "")
         self.assertEqual(said(**{**done, "fix": "outside the repository: /etc/hosts was corrected"}), "")
@@ -112,7 +112,7 @@ class Findings(unittest.TestCase):
     def test_a_night_that_cannot_be_read_does_not_hide_the_list(self):
         with tempfile.TemporaryDirectory() as folder:
             file, out = Path(folder, "f.json"), io.StringIO()
-            file.write_text(json.dumps([row(owner="")]))
+            file.write_text(json.dumps([row(owner="", title="cut \ud83d")]))
             with mock.patch.object(findings, "last_night", side_effect=RuntimeError("cut off")), contextlib.redirect_stdout(out):
                 self.assertEqual(findings.main(["x", str(file), "--nightly"]), 2)
         self.assertIn("no thread owns it", out.getvalue())

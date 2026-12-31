@@ -72,6 +72,8 @@ class PrBodyCheck(unittest.TestCase):
             ("- Reviewed by: Sol, at abcdef1: data loss, at abcdef1: nothing open", False),
             ("- Reviewed by: @sol, at abcdef1: nothing open", True),
             ("- Reviewed by: Sol & Astra, at abcdef1: nothing open", True),
+            ("- Reviewed by: &#160;, at abcdef1: nothing open", False),
+            ("# Other\n- Reviewed by: Sol, at abcdef1: nothing open", False),
             ("- Reviewed by: <span>&nbsp;</span>, at abcdef1: nothing open", False),
             ("- Reviewed by: Astra, at abcdef1^: nothing open", False),
             ("- Reviewed by: Astra, at abcdef1~1: nothing open", False),

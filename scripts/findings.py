@@ -31,7 +31,7 @@ DAYS = {("open", "serious"): 3, ("open", "small"): 14, ("fixed", "serious"): 7, 
 NOBODY = re.compile(r"^(via|unowned)\b|coordinator (will|is|has|to|should)\b", re.I)
 WAIT = 31  # days a finding may wait before someone looks again; a guess too
 PR = r"(?:#|/pull/)[1-9]\d*(?!\d)"
-BUILD = re.compile(r"(?<![\d.])v?\d+\.\d+\.\d+(?!\.?\d)|" + PR)
+BUILD = re.compile(r"(?<!\d)(?<!\d\.)v?\d+\.\d+\.\d+(?!\.?\d)|" + PR)
 FIX = re.compile(PR + r"|^outside the repository: *\S")
 
 
@@ -195,7 +195,7 @@ def main(argv):
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         print(f"Not checked: {error}")
         return 2
-    print("\n".join(lines))
+    print("\n".join(lines).encode("utf-8", "replace").decode())
     if unread:
         print(f"The night was not checked: {unread}")
         return 2
