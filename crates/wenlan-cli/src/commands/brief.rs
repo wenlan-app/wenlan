@@ -421,7 +421,7 @@ pub(super) fn refuse_unsaved(what: &str, receipt: &BriefUpdateReceipt) -> Result
     }
     bail!(
         "{saved} on the Brief for Space '{space}'. Not saved:{lines}\nRead every line and version \
-         with `wenlan --space '{space}' --format json brief`, then send only what was not saved, \
+         with `wenlan --format json brief` for that Space, then send only what was not saved, \
          with a new operation_id.",
         space = receipt.space
     )
