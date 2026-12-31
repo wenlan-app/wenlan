@@ -222,8 +222,14 @@ test('actual Worker: per-app write grants over the tunnel', { timeout: 120_000 }
       // Refused attempts by a search-only app and query-tool calls spend none of it.
       for (let n = 0; n < 5; n++) assert.equal((await quiet.call('capture')).status, 403);
       for (let n = 0; n < 5; n++) { const ok = await busy.call('brief'); assert.equal(ok.status, 200); await ok.text(); }
+      // Reading pages is not writing, even on a write grant.
+      for (let n = 0; n < 10; n++) {
+        const ok = await busy.call(n % 2 ? 'read_page' : 'list_pages');
+        assert.equal(ok.status, 200); await ok.text();
+      }
+      const changing = WRITE_TOOLS.filter(name => !['read_page', 'list_pages'].includes(name));
       for (let n = 0; n < 60; n++) {
-        const ok = await busy.call(WRITE_TOOLS[n % WRITE_TOOLS.length]);
+        const ok = await busy.call(changing[n % changing.length]);
         assert.equal(ok.status, 200, `write call ${n + 1}`); await ok.text();
       }
       const before = backend.length;
@@ -236,6 +242,8 @@ test('actual Worker: per-app write grants over the tunnel', { timeout: 120_000 }
       // Reads still work on the same grant, and other grants have their own budget.
       const read = await busy.call('recall', { query: 'x' });
       assert.equal(read.status, 200); await read.text();
+      const page = await busy.call('read_page');
+      assert.equal(page.status, 200, 'page reads are not held by the write limit'); await page.text();
       const unaffected = await other.call('capture');
       assert.equal(unaffected.status, 200); await unaffected.text();
       await delay(300);

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { validConnectorContract, verifyConnector, type ConnectorCandidate } from './connector-check.ts';
+import { probeConnector, validConnectorContract, type ConnectorCandidate } from './connector-check.ts';
 import { connectorKey, type DeviceIdentity, type PairingStore, type Transaction } from './pairing.ts';
 import type { ConnectorRoute } from './proxy.ts';
 import { hashSecret, randomSecret, sameHash, validSecret } from './secrets.ts';
@@ -54,7 +54,8 @@ export async function enrollDevice(
 ): Promise<DeviceCredential | null> {
   const snapshot = { tunnelOrigin: candidate.tunnelOrigin,
     backendToken: candidate.backendToken, space: candidate.space };
-  if (!await verifyConnector(snapshot, options.fetch)) return null;
+  const surfaces = await probeConnector(snapshot, options.fetch);
+  if (surfaces === null) return null;
   const id = randomSecret();
   const managementToken = randomSecret();
   const credentialHash = await hashSecret(managementToken);
@@ -65,7 +66,7 @@ export async function enrollDevice(
     const expiresAt = now + CREDENTIAL_TTL_MS;
     await tx.put(deviceKey(id), { id, subject: id, credentialHash,
       enabled: true, revision: 0, expiresAt } satisfies DeviceRecord);
-    await tx.put(connectorKey(id), { ...snapshot, id, subject: id, generation: 0,
+    await tx.put(connectorKey(id), { ...snapshot, surfaces, id, subject: id, generation: 0,
       enabled: true, expiresAt: now + ROUTE_TTL_MS } satisfies ConnectorRoute);
     return { id, managementToken, expiresAt };
   });
@@ -117,7 +118,8 @@ export async function refreshDevice(
       && route.backendToken === snapshot.backendToken);
   if (!matches(before.route)) return false;
   // Never probe an unauthenticated update, or hold a transaction over fetch.
-  if (!await verifyConnector(snapshot, options.fetch)) return false;
+  const surfaces = await probeConnector(snapshot, options.fetch);
+  if (surfaces === null) return false;
   return store.transaction(async tx => {
     const current = await owned(tx, id, digest, clock);
     if (!current || current.device.revision !== before.device.revision || !matches(current.route)) return false;
@@ -127,7 +129,9 @@ export async function refreshDevice(
     const revision = current.device.revision + 1;
     if (!Number.isSafeInteger(generation) || !Number.isSafeInteger(revision)) return false;
     await tx.put(deviceKey(id), { ...current.device, revision });
-    await tx.put(connectorKey(id), { ...current.route, ...snapshot, generation,
+    // The surfaces just probed replace the stored ones whole, empty
+    // included: a downgraded build loses the surface it no longer names.
+    await tx.put(connectorKey(id), { ...current.route, ...snapshot, surfaces, generation,
       expiresAt: clock() + ROUTE_TTL_MS } satisfies ConnectorRoute);
     return true;
   });

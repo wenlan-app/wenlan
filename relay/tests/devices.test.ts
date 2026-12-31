@@ -215,3 +215,24 @@ test('refresh cannot overwrite server-owned route identity through extra fields'
   assert.equal(saved.subject, c.id);
   assert.equal(saved.enabled, true);
 });
+
+test('a route keeps the surfaces its last verification named, downgrade included', async () => {
+  const naming = (surfaces?: string[]) => (async (_input: unknown, init?: RequestInit) =>
+    new Headers(init?.headers).has('authorization')
+      ? Response.json({ contract_version: 1, server: 'wenlan-mcp', tool_profile: 'query-only',
+          authentication: 'bearer', space: candidate.space, ...(surfaces ? { surfaces } : {}) })
+      : new Response(null, { status: 401 })) as typeof fetch;
+  const store = new MemoryStore();
+  const both = ['muse-directory-readonly-v1', 'muse-directory-readwrite-v1'];
+  const c = (await enrollDevice(store, candidate, { fetch: naming(both), clock }))!;
+  const stored = () => (store.data.get(connectorKey(c.id)) as ConnectorRoute).surfaces;
+  assert.deepEqual(stored(), both);
+  // Refresh replaces them whole: a build that stopped naming a surface, or
+  // an older one naming none, loses it at the next verification.
+  assert.equal(await refreshDevice(store, c.id, c.managementToken, candidate,
+    { fetch: naming(['muse-directory-readonly-v1']), clock }), true);
+  assert.deepEqual(stored(), ['muse-directory-readonly-v1']);
+  assert.equal(await refreshDevice(store, c.id, c.managementToken, candidate,
+    { fetch: naming(), clock }), true);
+  assert.deepEqual(stored(), []);
+});

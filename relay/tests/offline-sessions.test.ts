@@ -5,8 +5,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { forwardSessionQuery, type SessionIdentity, type SessionRecord } from '../src/sessions.ts';
-import { TOOL_UNAVAILABLE_TEXT, type ConnectorRoute, type QueryGrant } from '../src/proxy.ts';
-import { OFFLINE_INSTRUCTIONS_TEXT, snapshotKey, type OfflineSnapshot } from '../src/offline-sessions.ts';
+import { MUSE_READONLY_SURFACE, MUSE_READWRITE_SURFACE, TOOL_UNAVAILABLE_TEXT, type ConnectorRoute, type QueryGrant } from '../src/proxy.ts';
+import { OFFLINE_INSTRUCTIONS_TEXT, readSnapshot, snapshotKey, type OfflineSnapshot } from '../src/offline-sessions.ts';
+import { hashSecret } from '../src/secrets.ts';
 import { MemoryStore } from './fixtures/memory-store.ts';
 
 const publicOrigin = 'https://relay.example';
@@ -323,4 +324,59 @@ test('an initialize result without instructions is stored unchanged', async () =
   const store = new MemoryStore();
   const { saved } = await initOnline(store, initWith());
   assert.deepEqual(saved.initialize, INIT_RESULT);
+});
+
+test('a remembered Muse list from before the gate never replays', async () => {
+  const muse: QueryGrant = { ...grant, muse: true, scopes: ['wenlan:query', 'wenlan:write'] };
+  const list = (...names: string[]) => ({ tools: names.map(name => ({ name, inputSchema: { type: 'object' } })) });
+  const put = async (store: MemoryStore, key: string, tools: unknown) => store.transaction(async tx => {
+    await tx.put(key, { initialize: initWith(LONG_INSTRUCTIONS), requested: '2025-06-18',
+      tools, expiresAt: Date.now() + 60_000 } satisfies OfflineSnapshot);
+  });
+  // The owner's twenty-two under this very key, as an older desktop would
+  // have listed them before the build was gated; one owner name is enough.
+  for (const tools of [list('brief', 'capture', 'read_personal_rules', 'save_skill', 'about_you'),
+    list('brief', 'answer_rule_plan'), list('brief', 'steep'), { tools: 'brief' }, { tools: [{}] }, {}]) {
+    const store = new MemoryStore();
+    await put(store, await snapshotKey(muse), tools);
+    assert.equal(await readSnapshot(store, muse, Date.now()), null, JSON.stringify(tools));
+  }
+  // A read grant never replays writes, even the fourteen it could not call.
+  const reading: QueryGrant = { ...grant, muse: true };
+  const store = new MemoryStore();
+  await put(store, await snapshotKey(reading), list('brief', 'capture'));
+  assert.equal(await readSnapshot(store, reading, Date.now()), null);
+  // Snapshots keyed before the surfaces were named -- no surface at all, and
+  // the read-only draft's -- are different keys, so nothing reads them.
+  for (const scope of [[muse.subject, muse.connectorId, muse.space, muse.generation, 'write', null],
+    [muse.subject, muse.connectorId, muse.space, muse.generation, 'write', null, 'muse-read-only']]) {
+    const old = new MemoryStore();
+    await put(old, `mcp-offline:${await hashSecret(JSON.stringify(scope))}`, list('brief'));
+    assert.equal(await readSnapshot(old, muse, Date.now()), null);
+  }
+  // The fourteen themselves still hold a session open, instructions stripped.
+  const held = new MemoryStore();
+  const fourteen = list('brief', 'recall', 'get_page_sources', 'read_space_rules', 'list_pages',
+    'read_page', 'report_space_rule_use', 'capture', 'write_page', 'rename_page', 'forget',
+    'delete_page', 'update_brief', 'handoff');
+  await put(held, await snapshotKey(muse), fourteen);
+  const serving = { ...route, surfaces: [MUSE_READONLY_SURFACE, MUSE_READWRITE_SURFACE] };
+  const away = { publicOrigin, loadRoute: async () => ({ ...serving }), fetch: offlineFetch };
+  const init = await forwardSessionQuery(post(initRpc(1)), muse, identity, held, away);
+  assert.equal(init.status, 200);
+  const session = init.headers.get('mcp-session-id')!;
+  assert.equal((await init.clone().json() as { result: { instructions: string } }).result.instructions,
+    OFFLINE_INSTRUCTIONS_TEXT);
+  const listed = await forwardSessionQuery(post({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, session),
+    muse, identity, held, away);
+  assert.deepEqual(await listed.json(), { jsonrpc: '2.0', id: 2, result: fourteen });
+  // The same snapshot on a route whose build never named the surface opens
+  // nothing, lease lapsed or not.
+  for (const current of [route, { ...route, expiresAt: Date.now() - 1 },
+    { ...route, surfaces: [MUSE_READONLY_SURFACE], expiresAt: Date.now() - 1 }]) {
+    const refused = await forwardSessionQuery(post(initRpc(3)), muse, identity, held,
+      { publicOrigin, loadRoute: async () => ({ ...current }), fetch: offlineFetch, grantActive: async () => true });
+    assert.equal(refused.status, 503);
+    assert.equal(refused.headers.get('mcp-session-id'), null);
+  }
 });

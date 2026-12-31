@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { validConnectorContract, verifyConnectorContract, type ConnectorContract, type ConnectorProbe } from './connector-check.ts';
+import { connectorSurfaces, probeConnectorContract, validConnectorContract, type ConnectorContract, type ConnectorProbe } from './connector-check.ts';
 import { CREDENTIAL_TTL_MS, ROUTE_TTL_MS, deviceKey, type DeviceCredential, type DeviceRecord } from './devices.ts';
 import { connectorKey, type PairingStore, type Transaction } from './pairing.ts';
 import { connectorBinding, tunnelOrigin, type ConnectorRoute } from './proxy.ts';
@@ -131,8 +131,9 @@ export async function activateReverseDevice(
   const clock = options.clock ?? Date.now;
   const before = await beginReverseActivation(store, id, managementToken, clock);
   if (!before || before.route?.reverseConnectionId === connectionId || !options.connected()) return null;
-  if (!await verifyConnectorContract(before.contract, probe)) return null;
-  return commitReverseActivation(store, id, managementToken, connectionId, before, options);
+  const surfaces = await probeConnectorContract(before.contract, probe);
+  if (surfaces === null) return null;
+  return commitReverseActivation(store, id, managementToken, connectionId, before, { ...options, surfaces });
 }
 
 /** Internal authority operations: socket ownership may be sharded, but both
@@ -148,7 +149,8 @@ export async function beginReverseActivation(
 
 export async function commitReverseActivation(
   store: PairingStore, id: string, managementToken: string, connectionId: string,
-  before: OwnedState, options: { clock?: () => number; connected: () => boolean },
+  before: OwnedState,
+  options: { clock?: () => number; connected: () => boolean; surfaces?: string[] },
 ): Promise<ConnectorRoute | null> {
   if (!validSecret(id) || !validSecret(managementToken) || !validSecret(connectionId)
     || before.route?.reverseConnectionId === connectionId) return null;
@@ -164,8 +166,11 @@ export async function commitReverseActivation(
     const revision = current.device.revision + 1;
     if (!Number.isSafeInteger(revision)) return null;
     const { pendingReverse: _pending, ...device } = current.device;
+    // Only what this activation's probe named, sanitized again because it
+    // crosses from the device object; absent keeps every surface gate shut.
     const route: ConnectorRoute = { id, subject: device.subject, generation: current.route?.generation ?? 0,
-      enabled: true, expiresAt: clock() + ROUTE_TTL_MS, reverseConnectionId: connectionId, ...current.contract };
+      enabled: true, expiresAt: clock() + ROUTE_TTL_MS, reverseConnectionId: connectionId, ...current.contract,
+      ...(options.surfaces === undefined ? {} : { surfaces: connectorSurfaces(options.surfaces) }) };
     await tx.put(deviceKey(id), { ...device, enabled: true, revision });
     await tx.put(connectorKey(id), route);
     return route;

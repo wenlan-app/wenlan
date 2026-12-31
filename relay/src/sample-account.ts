@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-import { authenticatedDeviceTransaction, type DeviceRecord } from './devices.ts';
+import { authenticatedDeviceTransaction, CREDENTIAL_TTL_MS, deviceKey, type DeviceRecord } from './devices.ts';
 import { approvePairing, browserPairingView, connectorKey, type DeviceIdentity, type PairingStore, type WebAccess } from './pairing.ts';
 import type { ConnectorRoute } from './proxy.ts';
 import { hashSecret, randomSecret, sameHash, validSecret } from './secrets.ts';
 
-const MAX_ACCOUNT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** A login prepared without a lifetime keeps the old short one. A directory
+ * that tests a listing for as long as it stays listed needs longer, so the
+ * operator may ask for up to about a year, explicitly, and renew the binding
+ * before it ends. The account still only ever reaches its one made-up device.
+ */
+const DEFAULT_ACCOUNT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+export const MAX_ACCOUNT_TTL_MS = 370 * 24 * 60 * 60 * 1000;
 const usernamePattern = /^[a-z0-9][a-z0-9_-]{2,63}$/;
 const digestPattern = /^[a-f0-9]{64}$/;
 
@@ -56,6 +62,32 @@ export function parseSampleAccount(value: unknown): SampleAccount | null {
     ...(account.access === 'write' ? { access: 'write' as const } : {}) };
 }
 
+/** Reviewers for different directories never share a login: one directory's
+ * revocation, rotation or automated tests must not take another's down.
+ * The binding is one account, as before, or a list of them. Every account in
+ * a list shares one Space, access and resource, because the sign-in page
+ * shows that consent before it knows which username will be typed; devices
+ * may differ, so directories can also get separate made-up libraries.
+ * Usernames are unique and one malformed account refuses the whole list,
+ * rather than silently dropping a reviewer.
+ */
+export const MAX_SAMPLE_ACCOUNTS = 8;
+
+export function parseSampleAccounts(value: unknown): SampleAccount[] | null {
+  if (!Array.isArray(value)) {
+    const account = parseSampleAccount(value);
+    return account ? [account] : null;
+  }
+  if (value.length < 1 || value.length > MAX_SAMPLE_ACCOUNTS) return null;
+  const accounts = value.map(parseSampleAccount);
+  if (accounts.some(account => account === null)) return null;
+  const list = accounts as SampleAccount[];
+  if (new Set(list.map(account => account.username)).size !== list.length) return null;
+  const [first] = list;
+  return list.every(account => account.space === first.space && account.resource === first.resource
+    && sampleAccess(account) === sampleAccess(first)) ? list : null;
+}
+
 function passwordDigest(username: string, password: string) {
   return hashSecret(`wenlan-sample-account-v1\0${username}\0${password}`);
 }
@@ -67,7 +99,7 @@ function passwordDigest(username: string, password: string) {
  */
 export async function prepareNewDeviceSampleAccount(
   enrollment: unknown,
-  options: { username: string; resource: string; space: string; access?: WebAccess }, clock = Date.now,
+  options: { username: string; resource: string; space: string; access?: WebAccess; expiresAt?: number }, clock = Date.now,
 ): Promise<{ account: SampleAccount; password: string } | null> {
   if (!enrollment || typeof enrollment !== 'object' || Array.isArray(enrollment)) return null;
   const record = enrollment as Record<string, unknown>;
@@ -79,12 +111,17 @@ export async function prepareNewDeviceSampleAccount(
     || typeof record.expiresAt !== 'number' || !Number.isSafeInteger(record.expiresAt) || record.expiresAt <= now
     || typeof username !== 'string' || !usernamePattern.test(username) || !validResource(resource)
     || typeof space !== 'string' || !space.trim() || space.trim() !== space || space.length > 256
-    || !Number.isSafeInteger(now) || now <= 0) return null;
+    || !Number.isSafeInteger(now) || now <= 0
+    // An explicit lifetime may outlive the enrollment credential: the device
+    // is extended in bounded steps while the login lives (extendSampleDevice),
+    // and a login whose device has lapsed approves nothing.
+    || (options.expiresAt !== undefined && (!Number.isSafeInteger(options.expiresAt)
+      || options.expiresAt <= now || options.expiresAt > now + MAX_ACCOUNT_TTL_MS))) return null;
   const password = randomSecret();
   const account = parseSampleAccount({ username, resource, space, ...(access === undefined ? {} : { access }),
     deviceId: record.id, managementHash: await hashSecret(record.managementToken), generation: 0,
     passwordHash: await passwordDigest(username, password),
-    expiresAt: Math.min(record.expiresAt, now + MAX_ACCOUNT_TTL_MS) });
+    expiresAt: options.expiresAt ?? Math.min(record.expiresAt, now + DEFAULT_ACCOUNT_TTL_MS) });
   return account ? { account, password } : null;
 }
 
@@ -107,8 +144,7 @@ export async function issueSampleAccount(
   const managementHash = await hashSecret(managementToken);
   return authenticatedDeviceTransaction(store, deviceId, managementToken, async (tx, identity) => {
     const route = await tx.get<ConnectorRoute>(connectorKey(deviceId));
-    if (!route || !Number.isFinite(route.expiresAt) || route.expiresAt <= clock() || expiresAt <= clock()
-      || expiresAt > identity.credentialExpiresAt) return null;
+    if (!route || !Number.isFinite(route.expiresAt) || route.expiresAt <= clock() || expiresAt <= clock()) return null;
     const account = parseSampleAccount({ username, passwordHash, deviceId, managementHash,
       generation: identity.generation, space: route.space, resource, expiresAt,
       ...(access === undefined ? {} : { access }) });
@@ -159,4 +195,81 @@ export async function approveSamplePairing(
   return identity ? approvePairing(store, attempt.pairingId, identity, {
     clientId: attempt.clientId, resource: attempt.resource, space: attempt.space, access: sampleAccess(account),
   }, clock) : false;
+}
+
+/** Keeps a made-up reviewer device alive without rotating it. Rotation is
+ * the only other way past the 90-day credential wall, and it bumps the
+ * generation, which ends every grant and the sample binding itself — exactly
+ * what a directory running automated tests for the life of a listing cannot
+ * survive. This extends only the credential's end, in the same 90-day steps
+ * an enrollment gets, never past the longest live login pinned to this
+ * device, and leaves the credential, generation, route and grants untouched.
+ *
+ * There is no general switch: the caller must hold the device's own
+ * management credential, and a configured sample login must still match the
+ * live device, generation and Space. A person's real device is in no sample
+ * binding, so it can never take this path, and an already-lapsed credential
+ * cannot be revived. Grants keep their own 90-day cap; what this buys is
+ * that signing in again still works.
+ */
+export async function extendSampleDevice(
+  store: PairingStore, configuredAccounts: unknown, deviceId: string, managementToken: string,
+  clock = Date.now,
+): Promise<{ expiresAt: number } | null> {
+  const accounts = parseSampleAccounts(configuredAccounts);
+  if (!accounts) return null;
+  return authenticatedDeviceTransaction(store, deviceId, managementToken, async tx => {
+    const device = await tx.get<DeviceRecord>(deviceKey(deviceId));
+    const route = await tx.get<ConnectorRoute>(connectorKey(deviceId));
+    const now = clock();
+    if (!device || !route || !Number.isSafeInteger(now) || now <= 0) return null;
+    const pinned = pinnedAccounts(accounts, device, route, now);
+    if (!pinned.length) return null;
+    const ceiling = Math.max(...pinned.map(account => account.expiresAt));
+    const expiresAt = Math.max(device.expiresAt, Math.min(ceiling, now + CREDENTIAL_TTL_MS));
+    if (expiresAt === device.expiresAt) return { expiresAt };
+    const revision = device.revision + 1;
+    if (!Number.isSafeInteger(revision)) return null;
+    await tx.put(deviceKey(deviceId), { ...device, revision, expiresAt });
+    return { expiresAt };
+  }, clock);
+}
+
+/** The live logins still pinned to this device as it stands now: same device,
+ * generation and Space, and the credential the operator prepared them from.
+ * A rotated, scope-changed or lapsed binding pins nothing.
+ */
+function pinnedAccounts(accounts: SampleAccount[], device: DeviceRecord, route: ConnectorRoute, now: number) {
+  return accounts.filter(account => account.deviceId === device.id
+    && account.generation === route.generation && account.space === route.space
+    && sameHash(device.credentialHash, account.managementHash) && account.expiresAt > now);
+}
+
+/** Whether a verified grant reaches a made-up reviewer library the operator
+ * prepared to write. The grant's own device, Space and generation must still
+ * be pinned by a live write login, checked against the live device, so a
+ * person's real device, a rotated or scope-changed sample, a lapsed login
+ * and a search-only one all answer no. Nothing in a request can claim it:
+ * the grant comes from the verified token and the logins from the operator's
+ * configuration. It says which library a grant reaches, not how it signed
+ * in, so the operator pairing to their own made-up device counts too; the
+ * only thing it may buy is room inside that made-up library.
+ */
+export async function sampleWriteGrant(
+  store: PairingStore, configuredAccounts: unknown,
+  grant: { connectorId: string; space: string; generation: number }, clock = Date.now,
+): Promise<boolean> {
+  const accounts = parseSampleAccounts(configuredAccounts);
+  if (!accounts || !validSecret(grant.connectorId)) return false;
+  return store.transaction(async tx => {
+    const device = await tx.get<DeviceRecord>(deviceKey(grant.connectorId));
+    const route = await tx.get<ConnectorRoute>(connectorKey(grant.connectorId));
+    const now = clock();
+    if (!device || !route || device.enabled !== true || route.enabled !== true
+      || device.id !== grant.connectorId || route.id !== grant.connectorId
+      || route.space !== grant.space || route.generation !== grant.generation
+      || !Number.isSafeInteger(now) || now <= 0) return false;
+    return pinnedAccounts(accounts, device, route, now)
+      .some(account => sampleAccess(account) === 'write');
+  });
 }

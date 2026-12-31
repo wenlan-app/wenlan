@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  probeConnector,
   validConnectorContract,
   verifyConnector,
   verifyConnectorContract,
@@ -203,4 +204,21 @@ test('silent authenticated body expires and releases its reader at the real prob
   } finally {
     clearTimeout(timer);
   }
+});
+
+test('the surfaces a build names are kept, and anything unplain is none', async () => {
+  const named = { ...info, surfaces: ['muse-directory-readonly-v1', 'muse-directory-readwrite-v1'] };
+  assert.deepEqual(await probeConnector(candidate, fixture(401, () => Response.json(named)).fetcher),
+    ['muse-directory-readonly-v1', 'muse-directory-readwrite-v1']);
+  // An older build names none and still verifies: only a surface gate
+  // refuses it, never enrollment itself.
+  assert.deepEqual(await probeConnector(candidate, fixture(401, () => Response.json(info)).fetcher), []);
+  for (const surfaces of ['muse-directory-readonly-v1', [1], [null], ['Muse Space'], [''],
+    ['a'.repeat(65)], Array(17).fill('x'), ['ok-v1', 'not ok'], { 0: 'ok-v1' }]) {
+    assert.deepEqual(await probeConnector(candidate,
+      fixture(401, () => Response.json({ ...info, surfaces })).fetcher), [], JSON.stringify(surfaces));
+  }
+  // A refused contract keeps nothing, surfaces or not.
+  assert.equal(await probeConnector(candidate,
+    fixture(401, () => Response.json({ ...named, space: 'other' })).fetcher), null);
 });

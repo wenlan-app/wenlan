@@ -17,6 +17,8 @@ const REQUEST_HEADER_NAMES = new Set([
   'x-wenlan-access',
   // Set by the relay for a whole-library write grant only: the verified app name.
   'x-wenlan-app',
+  // Set by the relay for a Muse directory grant only, one exact value.
+  'x-wenlan-surface',
 ]);
 const APP_VALUE_RE = /^[\x20-\x7e]{1,64}$/;
 const RESPONSE_HEADER_NAMES = new Set(['content-type', 'mcp-session-id', 'mcp-protocol-version']);
@@ -135,6 +137,7 @@ function validateHeaders(value: unknown, allowedNames: ReadonlySet<string>, auth
     if (headerValue.length > limits.maxHeaderValueBytes || !HEADER_VALUE_RE.test(headerValue)) invalid();
     if (authorization && name === 'authorization' && !AUTHORIZATION_RE.test(headerValue)) invalid();
     if (name === 'x-wenlan-app' && !APP_VALUE_RE.test(headerValue)) invalid();
+    if (name === 'x-wenlan-surface' && headerValue !== 'muse-directory') invalid();
     headers[name] = headerValue;
   }
   return headers;

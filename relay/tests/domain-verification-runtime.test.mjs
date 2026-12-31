@@ -46,5 +46,32 @@ test('actual Worker serves only its configured challenge without OAuth or storag
     }
     await runtime.setOptions({ ...options, bindings: { ...options.bindings, DOMAIN_VERIFICATION_TOKEN: `${token}-replacement` } });
     assert.equal(await (await request(`${origin}${path}`)).text(), `${token}-replacement`, 'exact replacement, never a token list');
+    // Muse's challenge rides the directory host alone: exact token only,
+    // plain text, nothing on the relay host, and nothing once expired.
+    const muse = 'c3'.repeat(32);
+    const directory = 'https://wenlan-muse.example';
+    const musePath = `/.well-known/muse-challenge/${muse}`;
+    assert.equal((await request(`${origin}${musePath}`)).status, 404, 'never the relay host');
+    assert.equal((await request(`${directory}${musePath}`)).status, 400, 'no directory configured');
+    await runtime.setOptions({ ...options, bindings: { ...options.bindings, MUSE_ORIGIN: directory,
+      MUSE_CHALLENGE: `${muse}:${Date.now() + 24 * 60 * 60 * 1000}` } });
+    const answered = await request(`${directory}${musePath}`);
+    assert.equal(answered.status, 200);
+    assert.equal(await answered.text(), `muse-challenge=${muse}`);
+    assert.equal(answered.headers.has('location'), false);
+    assert.equal((await request(`${origin}${musePath}`)).status, 404, 'configured, still not the relay host');
+    assert.equal((await request(`${directory}${path}`)).status, 404, "OpenAI's challenge is not the directory's");
+    assert.equal((await request(`${directory}/.well-known/muse-challenge/${'d4'.repeat(32)}`)).status, 404);
+    await runtime.setOptions({ ...options, bindings: { ...options.bindings, MUSE_ORIGIN: directory,
+      MUSE_CHALLENGE: `${muse}:${Date.now() - 1000}` } });
+    assert.equal((await request(`${directory}${musePath}`)).status, 404, 'expired');
+    // A directory origin that is not its own canonical https origin
+    // disables the directory and leaves the relay host alone.
+    for (const bad of [origin, 'http://wenlan-muse.example', 'https://wenlan-muse.example/mcp', 'not a url']) {
+      await runtime.setOptions({ ...options, bindings: { ...options.bindings, MUSE_ORIGIN: bad,
+        MUSE_CHALLENGE: `${muse}:${Date.now() + 24 * 60 * 60 * 1000}` } });
+      assert.equal((await request(`${directory}${musePath}`)).status, 400, bad);
+      assert.equal((await request(`${origin}${path}`)).status, 200, bad);
+    }
   } finally { await runtime.dispose(); }
 });

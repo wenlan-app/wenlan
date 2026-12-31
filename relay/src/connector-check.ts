@@ -31,18 +31,31 @@ export function validConnectorContract(candidate: unknown): candidate is Connect
   }
 }
 
-export async function verifyConnectorContract(
+/** The narrower surfaces a build says it can serve, bounded and plain.
+ * Anything else -- an older build with no field, a malformed one -- is no
+ * surfaces, so a surface gate refuses it rather than guessing. */
+export function connectorSurfaces(value: unknown): string[] {
+  return Array.isArray(value) && value.length <= 16
+    && value.every(name => typeof name === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(name))
+    ? [...new Set(value as string[])] : [];
+}
+
+/** The contract check, keeping what the build said it can serve: the
+ * surfaces on success (empty for a build that names none), null on any
+ * refusal. Callers that store a route store these with it, from this probe
+ * only -- never from anything a client or an enrollment body claims. */
+export async function probeConnectorContract(
   candidate: unknown,
   probe: ConnectorProbe,
-): Promise<boolean> {
-  if (!validConnectorContract(candidate)) return false;
+): Promise<string[] | null> {
+  if (!validConnectorContract(candidate)) return null;
   const { backendToken, space } = candidate;
   const signal = AbortSignal.timeout(DEADLINE_MS);
   try {
     // A successful tokened response alone cannot prove the bearer gate exists.
     const anonymous = await probe(new Headers(), signal);
     await anonymous.body?.cancel();
-    if (signal.aborted || anonymous.status !== 401) return false;
+    if (signal.aborted || anonymous.status !== 401) return null;
 
     const response = await probe(new Headers({
       authorization: `Bearer ${backendToken}`,
@@ -51,23 +64,23 @@ export async function verifyConnectorContract(
     if (signal.aborted || response.status !== 200
       || response.headers.get('content-type')?.split(';')[0].trim() !== 'application/json') {
       await response.body?.cancel();
-      return false;
+      return null;
     }
     // Bound the entire streamed response, not just Content-Length.
     const reader = response.body?.getReader();
-    if (!reader) return false;
+    if (!reader) return null;
     const cancel = () => { void reader.cancel().catch(() => {}); };
     signal.addEventListener('abort', cancel, { once: true });
     const chunks: Uint8Array[] = [];
     let length = 0;
     try {
       while (true) {
-        if (signal.aborted) return false;
+        if (signal.aborted) return null;
         const { value, done } = await reader.read();
-        if (signal.aborted) return false;
+        if (signal.aborted) return null;
         if (done) break;
         length += value.byteLength;
-        if (length > MAX_RESPONSE_BYTES) return false;
+        if (length > MAX_RESPONSE_BYTES) return null;
         chunks.push(value);
       }
       const bytes = new Uint8Array(length);
@@ -76,7 +89,7 @@ export async function verifyConnectorContract(
       const info = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes));
       return info?.contract_version === 1 && info.server === 'wenlan-mcp'
         && info.tool_profile === 'query-only' && info.authentication === 'bearer'
-        && info.space === space;
+        && info.space === space ? connectorSurfaces(info.surfaces) : null;
     } finally {
       signal.removeEventListener('abort', cancel);
       await reader.cancel().catch(() => {});
@@ -84,20 +97,34 @@ export async function verifyConnectorContract(
     }
   } catch {
     // Callers must not persist raw errors containing tunnel URLs or tokens.
-    return false;
+    return null;
   }
+}
+
+export async function verifyConnectorContract(
+  candidate: unknown,
+  probe: ConnectorProbe,
+): Promise<boolean> {
+  return await probeConnectorContract(candidate, probe) !== null;
 }
 
 /** Enrollment must call this before accepting or updating a tunnel route.
  * This checks backend configuration, not device ownership or OAuth identity.
  */
+export async function probeConnector(
+  candidate: ConnectorCandidate,
+  fetcher: typeof globalThis.fetch = globalThis.fetch,
+): Promise<string[] | null> {
+  const origin = tunnelOrigin(candidate.tunnelOrigin);
+  if (!origin) return null;
+  return probeConnectorContract(candidate, (headers, signal) => fetcher(`${origin}/connector-info`, {
+    headers, redirect: 'manual', signal,
+  }));
+}
+
 export async function verifyConnector(
   candidate: ConnectorCandidate,
   fetcher: typeof globalThis.fetch = globalThis.fetch,
 ): Promise<boolean> {
-  const origin = tunnelOrigin(candidate.tunnelOrigin);
-  if (!origin) return false;
-  return verifyConnectorContract(candidate, (headers, signal) => fetcher(`${origin}/connector-info`, {
-    headers, redirect: 'manual', signal,
-  }));
+  return await probeConnector(candidate, fetcher) !== null;
 }

@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { connect, ensureLibrary, MEMORIES, RULE, seal } from '../reviewer/host.mjs';
+import { connect, ensureLibrary, MEMORIES, RESTORE_AFTER_MS, RULE, seal } from '../reviewer/host.mjs';
 
 test('only the private key opens the sealed login', () => {
   const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048,
@@ -40,23 +40,77 @@ test('the sample library is filled once and gets back only what was removed', as
   assert.deepEqual(rules, [RULE]);
   assert.equal(details.size, MEMORIES.length);
 
+  // A tester who just deleted it and reads it back must still find it gone:
+  // nothing is put back on the check that first notices, or the next one.
+  let at = 1_000_000;
+  const now = () => at;
   details.get('mem_1').supersede_mode = 'evicted';
+  for (const wait of [0, RESTORE_AFTER_MS - 1]) {
+    at = 1_000_000 + wait;
+    calls.length = 0;
+    await ensureLibrary(state, { api, addRule, now });
+    assert.deepEqual(calls.filter(call => call.includes('restore') || call.includes('/store')), [], `after ${wait}ms`);
+    assert.equal(details.get('mem_1').supersede_mode, 'evicted');
+  }
+  // Gone long enough that no round is still reading it: the library heals.
+  at = 1_000_000 + RESTORE_AFTER_MS;
   calls.length = 0;
-  await ensureLibrary(state, { api, addRule });
-  assert.deepEqual(calls.filter(call => !call.startsWith('GET')), ['POST /api/memory/restore/mem_1']);
+  await ensureLibrary(state, { api, addRule, now });
+  assert.deepEqual(calls.filter(call => call.includes('restore')), ['POST /api/memory/restore/mem_1']);
   assert.deepEqual(rules, [RULE]);
+  // And a deletion after that starts its own wait, not the old one.
+  details.get('mem_1').supersede_mode = 'evicted';
+  at += 60_000;
+  calls.length = 0;
+  await ensureLibrary(state, { api, addRule, now });
+  assert.deepEqual(calls.filter(call => call.includes('restore')), []);
+});
+
+test('a completed Brief item comes back after the same wait, beside what testers added', async () => {
+  const calls = [];
+  let brief = { active: [{ text: 'A tester wrote this' }], backlog: [{ text: 'Document offline fallback' }] };
+  const api = async (method, path, body) => {
+    calls.push([method, path, body]);
+    if (path === '/api/spaces') return { spaces: [{ name: 'atlas-review' }] };
+    if (path === '/api/brief' && method === 'POST') return { brief };
+    if (path === '/api/brief') {
+      for (const mutation of body.mutations) brief[mutation.state].push({ text: mutation.text });
+      return {};
+    }
+    if (path.endsWith('/detail')) return { memory: { supersede_mode: 'archive' } };
+    return { id: 'page_1' };
+  };
+  const state = { brief: true, rule: true, page: 'page_1',
+    memories: { [MEMORIES[0].title]: 'mem_0', [MEMORIES[1].title]: 'mem_1' } };
+  let at = 5_000_000;
+  await ensureLibrary(state, { api, addRule: async () => {}, now: () => at });
+  assert.deepEqual(calls.filter(([method]) => method === 'PATCH'), [], 'not during the round');
+  at += RESTORE_AFTER_MS;
+  await ensureLibrary(state, { api, addRule: async () => {}, now: () => at });
+  const patches = calls.filter(([method]) => method === 'PATCH');
+  assert.equal(patches.length, 1);
+  // Only the seeded item that is gone, no summary, nothing removed.
+  assert.deepEqual(patches[0][2].mutations, [{ kind: 'add', text: 'Use signed requests', state: 'active' }]);
+  assert.equal(patches[0][2].summary, undefined);
+  assert.deepEqual(brief.active.map(item => item.text), ['A tester wrote this', 'Use signed requests']);
+  // Present again: later checks add no second copy.
+  at += RESTORE_AFTER_MS * 4;
+  await ensureLibrary(state, { api, addRule: async () => {}, now: () => at });
+  assert.equal(calls.filter(([method]) => method === 'PATCH').length, 1);
+  assert.deepEqual(calls.filter(([method]) => method === 'DELETE'), [], 'the host never deletes');
 });
 
 test('a failed lookup never saves a second copy', async () => {
   const state = { brief: true, rule: true, page: 'page_1', memories: { [MEMORIES[0].title]: 'mem_0', [MEMORIES[1].title]: 'mem_1' } };
   const calls = [];
   const api = async (method, path) => {
-    calls.push(method);
+    calls.push(`${method} ${path}`);
     if (path === '/api/spaces') return { spaces: [{ name: 'atlas-review' }] };
     throw Object.assign(new Error('busy'), { status: 503 });
   };
   await assert.rejects(ensureLibrary(state, { api, addRule: async () => {} }), /busy/);
-  assert(!calls.includes('POST'));
+  // Reading the Brief is a POST; nothing that saves, restores or patches ran.
+  assert.deepEqual(calls.filter(call => /store|restore|PATCH|pages$/.test(call)), []);
 });
 
 test('enrollment is tried once, and not at all with an unusable key', async () => {

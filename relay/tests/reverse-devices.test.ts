@@ -259,3 +259,18 @@ test('route write failure rolls the activation back without losing pending owner
   assert.equal(device.enabled, false); assert(device.pendingReverse);
   assert.equal(store.data.has(connectorKey(credential.id)), false);
 });
+
+test('a reverse route keeps the surfaces its activation probe named', async () => {
+  const store = new MemoryStore();
+  const credential = (await prepareReverseDevice(store, candidate, options.clock))!;
+  const both = ['muse-directory-readonly-v1', 'muse-directory-readwrite-v1'];
+  const naming: ConnectorProbe = async headers => headers.has('authorization')
+    ? Response.json({ ...info, surfaces: both }) : new Response(null, { status: 401 });
+  const route = await activateReverseDevice(store, credential.id, credential.managementToken,
+    connection, naming, options);
+  assert.deepEqual(route?.surfaces, both);
+  // Reconnecting on an older build naming none shuts the gate again.
+  const again = await activateReverseDevice(store, credential.id, credential.managementToken,
+    replacement, probe, options);
+  assert.deepEqual(again?.surfaces, []);
+});

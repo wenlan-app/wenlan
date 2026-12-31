@@ -20,6 +20,15 @@ export interface QueryGrant {
    * anything in the request.
    */
   app?: string | null;
+  /** The grant came in through the Muse directory's own host (worker.ts),
+   * never from who the client is: the token's audience is that host's
+   * resource, checked exactly before this is set, and the grant's receipt
+   * must agree. A directory grant is held to its own surface: the six reads
+   * always, the eight writes only when the person chose write. The same
+   * Muse account on the relay's own host is an ordinary connection and
+   * keeps everything the person consented to, rules and skills included.
+   */
+  muse?: boolean;
 }
 
 /** Read fresh from the authoritative store on every request, including DELETE. */
@@ -33,6 +42,13 @@ export interface ConnectorRoute {
   tunnelOrigin?: string;
   reverseConnectionId?: string;
   backendToken: string;
+  /** The narrower surfaces the build named in `/connector-info` when this
+   * route was last verified (enrollment, refresh, or a reverse socket
+   * activating), never anything a client claimed. Absent on a route stored
+   * before the relay kept them, empty for a build that names none; either
+   * way a surface gate refuses it until the device verifies again.
+   */
+  surfaces?: string[];
 }
 
 export interface ReverseQueryRequest {
@@ -71,11 +87,23 @@ export const ACCESS_HEADER = 'x-wenlan-access';
  * grant record; it is never in REQUEST_HEADERS, so a client cannot supply it.
  */
 export const APP_HEADER = 'x-wenlan-app';
+/** Header naming the narrower surface a request belongs to. Only forwardQuery
+ * sets it, only for a grant from the Muse directory host, and it is never in
+ * REQUEST_HEADERS, so a client cannot supply or remove it. It is its own
+ * header, not the app name, on purpose: a person's own Muse connection on
+ * the relay host is also named "Muse" in APP_HEADER, and the local side
+ * must never read that name as the directory's boundary.
+ */
+export const SURFACE_HEADER = 'x-wenlan-surface';
+export const MUSE_SURFACE_VALUE = 'muse-directory';
 /** The app name forwarded for this grant, or null. A name the local side
  * would refuse (empty, over 64 characters, not printable ASCII) is left out,
  * so the suggestion is refused for lack of a verified name.
  */
 export function grantAppName(grant: QueryGrant): string | null {
+  // A directory grant names no app: its surface rides SURFACE_HEADER, and
+  // no suggestion card there needs a name.
+  if (grant.muse === true) return null;
   if (!isWriteGrant(grant) || grant.space !== WHOLE_LIBRARY_SPACE) return null;
   const app = grant.app;
   return typeof app === 'string' && /^[\x20-\x7e]{1,64}$/.test(app) && app.trim() === app
@@ -99,6 +127,59 @@ export const OWNER_ANSWER_TOOLS = new Set(['ask_to_sync_rules', 'answer_rule_pla
  * OpenAI's servers hold; every other client is refused it.
  */
 export const CARD_BUTTON_TOOL = 'answer_rule_plan';
+/** The reads every Muse grant may call. With MUSE_WRITE_TOOLS this is the
+ * single-Space web surface (QUERY_TOOLS plus WEB_WRITE_TOOLS, fourteen
+ * tools) and nothing else: a Muse grant never reaches the owner's personal
+ * rules, skills or "About you" page, or the card button, even on a
+ * whole-library write grant where another client gets all twenty-two. The
+ * Space a grant reaches is still the one the person consented to; this
+ * bounds the tools, not the Space. Page reads are named here rather than in
+ * QUERY_TOOLS, so no query grant already consented to on another client is
+ * widened.
+ *
+ * The relay refuses every other call; listing the same tools, and serving
+ * them without the instructions a local connection is given, is the local
+ * side's Muse profile, because the relay forwards tools/list unchanged. It
+ * tells the profiles apart by SURFACE_HEADER plus ACCESS_HEADER:
+ * `muse-directory` with no access header is these six, with `write` it is
+ * all fourteen. No other value writes.
+ */
+export const MUSE_READ_TOOLS = new Set(['brief', 'recall', 'get_page_sources', 'read_space_rules', 'list_pages', 'read_page']);
+/** What a Muse grant may change, and only a write grant: memories, pages,
+ * the Brief and a handoff, deleting included, plus recording that a Space
+ * rule changed a plan. `report_space_rule_use` is here because it records
+ * something; if the local profile drops it, it leaves this set in the same
+ * change, or the relay would forward a call the daemon refuses.
+ */
+export const MUSE_WRITE_TOOLS = new Set(['report_space_rule_use', 'capture', 'write_page', 'rename_page', 'forget', 'delete_page', 'update_brief', 'handoff']);
+/** Names the Muse surface a session or offline snapshot belongs to, so one
+ * opened under another surface (before Muse could write, or under the
+ * other access) is never reused for this one.
+ */
+export const museSurface = (grant: Pick<QueryGrant, 'scopes'>) =>
+  isWriteGrant(grant) ? 'muse-write' : 'muse-read';
+/** What a desktop build must name in `/connector-info` `surfaces` before a
+ * Muse grant of each access may reach it at all. The relay refusing calls
+ * is not enough on an older build: it forwards `initialize` and
+ * `tools/list` unchanged, so that build would still list the owner's
+ * twenty-two tools and hand Muse the instructions a local connection is
+ * given. A build that names the surface serves the six or the fourteen and
+ * nothing else; one that names neither, or only the other access, is
+ * refused before anything is forwarded. These strings are the local side's
+ * (`CAPABILITIES` in its Muse surface); earlier drafts' names, which read
+ * the boundary off the app name instead of SURFACE_HEADER, are deliberately
+ * not accepted.
+ */
+export const MUSE_READONLY_SURFACE = 'muse-directory-readonly-v1';
+export const MUSE_READWRITE_SURFACE = 'muse-directory-readwrite-v1';
+export const MUSE_UPDATE_TEXT = 'This Wenlan app is too old to serve Muse. Update Wenlan on that computer, then try again. This does not mean your authorization was revoked.';
+/** Whether the route's last verification named the Muse surface this grant
+ * needs. Only asked for a Muse grant; every other client keeps the surface
+ * the person consented to, old build included.
+ */
+export const routeServesMuse = (route: Pick<ConnectorRoute, 'surfaces'>, grant: Pick<QueryGrant, 'scopes'>) =>
+  Array.isArray(route.surfaces)
+    && route.surfaces.includes(isWriteGrant(grant) ? MUSE_READWRITE_SURFACE : MUSE_READONLY_SURFACE);
 const REQUEST_HEADERS = ['accept', 'content-type', 'mcp-session-id', 'mcp-protocol-version', 'last-event-id'];
 const RESPONSE_HEADERS = ['content-type', 'mcp-session-id', 'mcp-protocol-version'];
 const MAX_BODY_BYTES = 64 * 1024;
@@ -132,6 +213,9 @@ export function tunnelOrigin(value: string): string | null {
 export function connectorBinding(route: ConnectorRoute): string {
   const binding: unknown[] = [route.id, route.tunnelOrigin, route.backendToken, route.generation];
   if (route.reverseConnectionId !== undefined) binding.push('reverse', route.reverseConnectionId);
+  // A build that gains or loses a surface is not the backend a session
+  // opened against, so its sessions retire instead of carrying over.
+  if (route.surfaces !== undefined) binding.push('surfaces', route.surfaces);
   return JSON.stringify(binding);
 }
 
@@ -234,7 +318,8 @@ function responseLease(request: Request, grant: QueryGrant, route: ConnectorRout
         const checkedAt = (options.now ?? Date.now)();
         if (signal.aborted || !validGrant(grant, checkedAt) || !routeAllows(current, grant, checkedAt)
           || current.tunnelOrigin !== route.tunnelOrigin || current.backendToken !== route.backendToken
-          || current.reverseConnectionId !== route.reverseConnectionId) {
+          || current.reverseConnectionId !== route.reverseConnectionId
+          || (grant.muse === true && !routeServesMuse(current, grant))) {
           throw new Error('Authorization changed');
         }
         if (options.authorize && !await options.authorize(current)) throw new Error('Authorization changed');
@@ -404,14 +489,24 @@ function toolUnavailable(id: string | number): Response {
     { status: 200, headers: { 'cache-control': 'no-store' } });
 }
 
-/** True for a tools/call of a tool outside the query set: what the separate
- * per-grant write limit counts. Anything unparseable is not a write call.
+/** Reads that only a write grant (or Muse) may call today. They are not in
+ * QUERY_TOOLS, because moving them there would widen every query grant
+ * already consented to; they are named here only so reading a page does not
+ * spend the hourly write budget.
+ */
+const PAGE_READ_TOOLS = new Set(['read_page', 'list_pages']);
+
+/** True for a tools/call that can change the library: what the separate
+ * per-grant write limit counts. Query tools and page reads never count, an
+ * unknown name does (it is refused later, but guessing names is not free),
+ * and anything unparseable is not a write call.
  */
 export function isWriteToolCall(bytes: Uint8Array): boolean {
   try {
     const rpc = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes));
     return !!rpc && !Array.isArray(rpc) && rpc.method === 'tools/call'
-      && typeof rpc.params?.name === 'string' && !QUERY_TOOLS.has(rpc.params.name);
+      && typeof rpc.params?.name === 'string' && !QUERY_TOOLS.has(rpc.params.name)
+      && !PAGE_READ_TOOLS.has(rpc.params.name);
   } catch {
     return false;
   }
@@ -427,17 +522,20 @@ function toolCallName(bytes: Uint8Array): string | null {
   }
 }
 
-function allowedRpc(bytes: Uint8Array, space: string, write = false): boolean {
+function allowedRpc(bytes: Uint8Array, space: string, write = false, muse = false): boolean {
   try {
     const rpc = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes));
     if (!rpc || Array.isArray(rpc) || rpc.jsonrpc !== '2.0') return false;
     if (['initialize', 'notifications/initialized', 'ping', 'tools/list', 'resources/list'].includes(rpc.method)) return true;
     // The one resource is the fixed "Wenlan · N things updated" card page: it
     // holds no library data, and the result data comes with the tool call.
-    if (rpc.method === 'resources/read') return rpc.params?.uri === UPDATED_CARD_URI;
+    // The card page is another app's widget; Muse reads no resources.
+    if (rpc.method === 'resources/read') return !muse && rpc.params?.uri === UPDATED_CARD_URI;
     const name = rpc.params?.name;
     const owner = write && space === WHOLE_LIBRARY_SPACE && (OWNER_TOOLS.has(name) || OWNER_ANSWER_TOOLS.has(name));
-    if (rpc.method !== 'tools/call' || !(QUERY_TOOLS.has(name) || (write && WEB_WRITE_TOOLS.has(name)) || owner)) return false;
+    const allowed = muse ? MUSE_READ_TOOLS.has(name) || (write && MUSE_WRITE_TOOLS.has(name))
+      : QUERY_TOOLS.has(name) || (write && WEB_WRITE_TOOLS.has(name)) || owner;
+    if (rpc.method !== 'tools/call' || !allowed) return false;
     const args = rpc.params.arguments ?? {};
     if (!args || typeof args !== 'object' || Array.isArray(args)) return false;
     for (const key of ['space', 'domain']) {
@@ -480,7 +578,7 @@ export async function forwardQuery(
     } catch {
       return failure(413, 'Invalid or oversized request body');
     }
-    if (!allowedRpc(body, grant.space, isWriteGrant(grant))) return failure(403, 'Operation is not authorized');
+    if (!allowedRpc(body, grant.space, isWriteGrant(grant), grant.muse === true)) return failure(403, 'Operation is not authorized');
     if (toolCallName(body) === CARD_BUTTON_TOOL && !await chatGptCaller(options)) {
       return failure(403, 'Operation is not authorized');
     }
@@ -506,6 +604,11 @@ export async function forwardQuery(
   if (!validGrant(grant, authorizedAt)) return failure(401, 'Authorization required');
   const lapsed = routeDenial(route, grant, authorizedAt);
   if (lapsed || !routeAllows(route, grant, authorizedAt)) return routeDenialResponse(lapsed ?? 'revoked', route, options);
+  // Before anything is forwarded, handshake and tool list included: an
+  // older build would answer those with the owner's tools and instructions,
+  // which refusing calls afterwards cannot take back. A plain refusal, not
+  // the device-away answer, so no held offline session opens on it either.
+  if (grant.muse === true && !routeServesMuse(route, grant)) return failure(503, MUSE_UPDATE_TEXT);
   const reverseId = route.reverseConnectionId;
   const origin = typeof route.tunnelOrigin === 'string' ? tunnelOrigin(route.tunnelOrigin) : null;
   const reverse = typeof reverseId === 'string' && /^[A-Za-z0-9_-]{32,128}$/.test(reverseId)
@@ -524,9 +627,16 @@ export async function forwardQuery(
   // Never forward the client's OAuth bearer, cookies or identity/Space headers.
   headers.set('authorization', `Bearer ${route.backendToken}`);
   // Set from the verified grant only; a client-supplied value was never copied.
+  // Only a grant the person consented to write carries it, Muse included:
+  // without this header the local side serves every grant read-only, so a
+  // missing, unknown or stripped value can never turn a read into a write.
+  // Which writes a Muse write grant may call is allowedRpc above, not this.
   if (isWriteGrant(grant)) headers.set(ACCESS_HEADER, 'write');
   const app = grantAppName(grant);
   if (app !== null) headers.set(APP_HEADER, app);
+  // The one note the local side needs to serve the directory's surface,
+  // set from the verified grant only; a client-supplied value was never copied.
+  if (grant.muse === true) headers.set(SURFACE_HEADER, MUSE_SURFACE_VALUE);
   const lease = responseLease(request, grant, route, options, authorizedAt);
   let upstream: Response;
   try {

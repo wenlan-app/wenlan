@@ -9,12 +9,14 @@ import { prepareNewDeviceSampleAccount } from '../../src/sample-account.ts';
 
 export const sampleOrigin = 'https://wenlan-relay.example';
 
-export async function createSampleRuntime(configure = account => JSON.stringify(account), connector) {
+export const museSampleOrigin = 'https://wenlan-muse.example';
+
+export async function createSampleRuntime(configure = account => JSON.stringify(account), connector, setup = {}) {
   if (!process.env.WENLAN_RELAY_TOOLCHAIN) throw new Error('WENLAN_RELAY_TOOLCHAIN required');
   const requireTool = createRequire(join(resolve(process.env.WENLAN_RELAY_TOOLCHAIN), 'package.json'));
   const { Miniflare } = requireTool('miniflare');
   const { build } = requireTool('esbuild');
-  const candidate = { tunnelOrigin: 'https://synthetic.trycloudflare.com', backendToken: 'b'.repeat(64), space: 'atlas-review' };
+  const candidate = { tunnelOrigin: 'https://synthetic.trycloudflare.com', backendToken: 'b'.repeat(64), space: setup.space ?? 'atlas-review' };
   let backendCalls = 0;
   const backend = async request => {
     const url = new URL(request.url);
@@ -34,13 +36,18 @@ export async function createSampleRuntime(configure = account => JSON.stringify(
     external: ['cloudflare:workers'], loader: { '.png': 'binary' } });
   const options = { modules: true, script: bundle.outputFiles[0].text,
     compatibilityDate: '2026-09-08', host: '127.0.0.1', port: 0,
-    bindings: { PUBLIC_ORIGIN: sampleOrigin },
+    bindings: { PUBLIC_ORIGIN: sampleOrigin, ...(setup.muse ? { MUSE_ORIGIN: museSampleOrigin } : {}), ...setup.bindings },
     kvNamespaces: ['OAUTH_KV'], durableObjects: { AUTHORITY: { className: 'RelayAuthority', useSQLite: true } },
     outboundService: backend };
   const runtime = new Miniflare(options);
-  const request = (path, init) => runtime.dispatchFetch(`${sampleOrigin}${path}`, { credentials: 'omit', redirect: 'manual', ...init });
-  const post = (path, body, headers = {}) => request(path, { method: 'POST',
-    headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  // The same Worker on either host; the relay host unless a test says otherwise.
+  const at = origin => {
+    const request = (path, init) => runtime.dispatchFetch(`${origin}${path}`, { credentials: 'omit', redirect: 'manual', ...init });
+    const post = (path, body, headers = {}) => request(path, { method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+    return { request, post };
+  };
+  const { request, post } = at(sampleOrigin);
   let device, issued;
   try {
     const enrolled = await post('/devices', candidate);
@@ -49,26 +56,27 @@ export async function createSampleRuntime(configure = account => JSON.stringify(
     issued = await prepareNewDeviceSampleAccount(device,
       { username: 'reviewer', resource: `${sampleOrigin}/mcp`, space: candidate.space });
     assert.ok(issued);
-    const configured = configure(issued.account);
+    const configured = await configure(issued.account, device);
     await runtime.setOptions({ ...options, bindings: { ...options.bindings,
-      ...(configured === undefined ? {} : { SAMPLE_ACCOUNT: configured }) } });
+      ...(configured === undefined ? {} : typeof configured === 'string' ? { SAMPLE_ACCOUNT: configured } : configured) } });
     assert.equal((await request('/__fixture')).status, 404, 'no privileged fixture endpoint');
   } catch (error) { await runtime.dispose(); throw error; }
-  return { runtime, request, post, issued, device, candidate, backendCalls: () => backendCalls };
+  return { runtime, request, post, at, issued, device, candidate, backendCalls: () => backendCalls };
 }
 
-export async function beginSampleAuthorization(fixture, redirectUri = 'https://client.example/callback') {
-  const response = await fixture.post('/oauth/register', { client_name: 'Synthetic sample client',
+export async function beginSampleAuthorization(fixture, redirectUri = 'https://client.example/callback', origin = sampleOrigin) {
+  const door = fixture.at(origin);
+  const response = await door.post('/oauth/register', { client_name: 'Synthetic sample client',
     redirect_uris: [redirectUri], grant_types: ['authorization_code', 'refresh_token'],
     response_types: ['code'], token_endpoint_auth_method: 'none' });
   assert.equal(response.status, 201);
   const client = await response.json();
   const verifier = randomBytes(32).toString('base64url');
   const query = new URLSearchParams({ response_type: 'code', client_id: client.client_id,
-    redirect_uri: redirectUri, resource: `${sampleOrigin}/mcp`, scope: 'wenlan:query',
+    redirect_uri: redirectUri, resource: `${origin}/mcp`, scope: 'wenlan:query',
     code_challenge_method: 'S256', code_challenge: createHash('sha256').update(verifier).digest('base64url') });
   const authorizationPath = `/authorize?${query}`;
-  const authorization = await fixture.request(authorizationPath);
+  const authorization = await door.request(authorizationPath);
   assert.equal(authorization.status, 303);
   return { client, verifier, redirectUri, authorizationPath,
     cookie: authorization.headers.get('set-cookie').split(';')[0] };
