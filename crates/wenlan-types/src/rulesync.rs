@@ -12,6 +12,10 @@ pub const SYNC_COMMAND: &str = "wenlan rules status --sync";
 pub const TO_REVIEW_COMMAND: &str = "wenlan rules review";
 pub const RESTORE_COMMAND: &str = "wenlan rules restore";
 
+/// Said to the AI tool, so it can tell the person what left their list.
+pub const REPLACED_OLDER: &str =
+    "It replaced an earlier suggestion that still waited; tell the person.";
+
 /// How long a skill update, a sent or shared change and a removed skill can
 /// be undone.
 pub const UNDO_KEPT_SECS: u64 = 14 * 24 * 60 * 60;
