@@ -68,6 +68,8 @@ class PrBodyCheck(unittest.TestCase):
             ("", False), ("<!-- Reviewed by: Astra, at abcdef1: nothing open -->", False),
             ("I looked at it and it is fine", False),
             ("- Reviewed by: , at abcdef1: nothing open", False),
+            ("- Reviewed by: &nbsp;, at abcdef1: nothing open", False),
+            ("- Reviewed by: Astra, at [abcdef1][commit]: nothing open", True),
             ("- Reviewed by: Astra, at abcdef1^: nothing open", False),
             ("- Reviewed by: Astra, at abcdef1~1: nothing open", False),
             ("- Reviewed by: Astra, at `abcdef1`^: nothing open", False),

@@ -76,7 +76,7 @@ class Findings(unittest.TestCase):
         url = "https://github.com/wenlan-app/wenlan/pull/2311"
         self.assertEqual(said(**{**done, "fix": url, "tried": f"Linux at {url} preserved edits"}), "")
         self.assertEqual(findings.text({"held_by": "never sends a fixture"}, "held_by"), "never sends a fixture")
-        for result in ("Linux #2311 0 duplicates", "Linux #2311 重複頁面為零", "web #2311 1 row"):
+        for result in ("Linux #2311 0 duplicates", "Linux #2311 重複頁面為零", "web #2311 1 row", "網頁版0.24.8沒有重複頁", "網頁版#2311沒有重複頁"):
             self.assertEqual(said(**{**done, "tried": result}), "")
         self.assertEqual(said(**{**done, "weight": "small", "tried": "", "held_by": "none: typo only"}), "")
         self.assertEqual(said(**{**done, "fix": "outside the repository: /etc/hosts was corrected"}), "")
