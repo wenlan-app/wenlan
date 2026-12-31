@@ -3489,7 +3489,7 @@ jobs:
         with:
           node-version: "24"
           cache: pnpm
-      - name: UX spec rules have tests
+      - name: UX spec requirements have tests
         if: needs.detect-changes.outputs.ux-spec == 'true' && needs.detect-changes.outputs.app != 'true'
         run: pnpm install && pnpm vitest run app/ui/uxSpec.test.ts
       - name: Script suites pass
@@ -3671,7 +3671,7 @@ jobs:
         if: github.event_name == 'pull_request' && github.event.pull_request.number >= 2115 && !startsWith(github.head_ref, 'release-please--') && !startsWith(github.head_ref, 'dependabot/')
         # Older PRs keep their descriptions. Reads the two files the steps above saved.
         env:
-          # The spec rule and its check are asked for from this PR on.
+          # The spec requirement and its check are asked for from this PR on.
           DOCS: ${{ github.event.pull_request.number >= 2168 && 'docs' || '' }}
         run: python3 scripts/person_agent_check.py "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/pr-files.json" ${DOCS:+"$DOCS"}
       # Runs here, not in `docs`, because a stray root file matches no path filter.

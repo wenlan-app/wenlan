@@ -5,13 +5,13 @@ Two sessions each built a fix for the same crash on 2026-12-25 without seeing
 the other's open PR. Run this before and during a fix; CI's `conclusion` job
 runs it with --pr --numbers and makes the description name each older
 overlapping PR. `.github/workflows/same-place.yml` runs it with --same-place and
-comments once when another open PR changes the same rule of docs/ux/spec.md or
+comments once when another open PR changes the same requirement of docs/ux/spec.md or
 the same lines of a file; that is a warning and blocks nothing.
 
 Usage: pr_open_overlaps.py              (files this branch changes against origin/main)
-       pr_open_overlaps.py <path or rule id>...    (before any code is written, such as UX-SAVE-1)
+       pr_open_overlaps.py <path or requirement id>...    (before any code is written, such as UX-SAVE-1)
        pr_open_overlaps.py --pr N --numbers      (older overlapping PR numbers, for CI;
-                                                 the spec counts when both change the same rule)
+                                                 the spec counts when both change the same requirement)
        pr_open_overlaps.py --pr N --same-place [--comment]
 Exit 2 when GitHub could not be asked; never "no overlap" on a failed lookup.
 """

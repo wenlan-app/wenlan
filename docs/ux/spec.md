@@ -1,25 +1,26 @@
 # Wenlan UX spec
 
-This file is the agreed user experience. Each rule has an id. A rule marked
+This file is the agreed user experience. Each numbered line is a requirement and has an id ("rules" in this file mean
+the working rules people give their AI tools). A requirement marked
 `shipped` is enforced by at least one test whose name contains the id
 (`UX-HOME-1` in a TypeScript test name, `ux_home_1` in a Rust test name).
-`app/ui/uxSpec.test.ts` fails when a shipped rule has no test, when a test names an
+`app/ui/uxSpec.test.ts` fails when a shipped requirement has no test, when a test names an
 id this file does not define, or when an id appears twice.
 
 How to change it:
 
-- Only Qi-Xuan changes what a rule says. An agent may flip `planned` to
-  `shipped` in the same change that adds the rule's test.
+- Only Qi-Xuan changes what a requirement says. An agent may flip `planned` to
+  `shipped` in the same change that adds the requirement's test.
 - An agent writes down what Qi-Xuan settled, as `planned`, with their words. What
   they did not say is marked "Proposed by the agents, not yet confirmed by
   Qi-Xuan". An agent never makes up a quote.
 - The text wins over the design boards. Boards illustrate; they do not decide.
 - A change that alters what the app shows needs real screenshots and Qi-Xuan's
   OK before merge.
-- When code and a shipped rule disagree, fix the code or ask; never reword the
-  rule to match the code.
+- When code and a shipped requirement disagree, fix the code or ask; never
+  reword the requirement to match the code.
 
-Each rule keeps the original Traditional Chinese line it was agreed in. Source
+Each requirement keeps the original Traditional Chinese line it was agreed in. Source
 documents: the spec doc (claude.ai artifact G5qFLYM31zsH8iKHXBQPHW) and the
 design boards (claude.ai artifact Xcq7Uh2EAmoyGHeL3JdmFU), both from
 2026-10-31.
