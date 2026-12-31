@@ -10,9 +10,9 @@
 keys, memory-private, confirm-in-tool, first-day, real-answers, page-catches-up, weak-source, page-back, team-page, opens-again, ways-out), or "none" for internal work. The nightly check
 reports each line; a line this PR breaks shows there.
 For something a person will notice, add one to four lines of what they will be able to do, written before the work.
-For a change to a screen, its words, the CLI, an AI tool or a skill also name the rule in docs/ux/spec.md and the check that proves it:
+For a change to a screen, its words, the CLI, an AI tool or a skill also name the requirement in docs/ux/spec.md and the check that proves it:
   Spec: `UX-AREA-0`, checked by `ux_area_0_what_it_shows`
-No rule covers it? Write it in docs/ux/spec.md in this PR. Only if nobody can see a change: "Spec: none, why". -->
+No requirement covers it? Write it in docs/ux/spec.md in this PR. Only if nobody can see a change: "Spec: none, why". -->
 
 ## Person and agent
 <!-- For a change to a screen, the CLI, an AI tool or a skill (docs/DESIGN.md, "Person and agent"); otherwise "none".
@@ -46,7 +46,7 @@ Checked by. Nothing to try: "- Nobody sees this: <why>". -->
 git log --oneline $(git merge-base origin/main HEAD)..origin/main -- $(git diff --name-only origin/main...HEAD)
 For each one, say in a line whether its intent still holds after your change. "None" is fine.
 Open PRs touching the same files: `python3 scripts/pr_open_overlaps.py`; CI requires each older one named as #number
-(docs/ux/spec.md counts when both change the same rule).
+(docs/ux/spec.md counts when both change the same requirement).
 A fix also looks for every other place with the same cause, and CI asks for the line:
   - Same cause: searched <what>; also in <each place, or none>; <fixed here, or why not>
 The reviewer searches again in their own way. -->

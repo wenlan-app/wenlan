@@ -1,6 +1,6 @@
 # Which lane owns a shared part (agreed on 2026-12-30). scripts/pr_open_overlaps.py names
 # the owner when two open PRs meet there: the other lane agrees with the owner first.
-# One part a line: a path pattern or the start of a rule id, then the lane. The last line
+# One part a line: a path pattern or the start of a requirement id, then the lane. The last line
 # that fits wins, so broad lines come first. "shared" means every lane adds to that file.
 app/ui/*                                                         Screens
 app/src/search.rs                                                Screens

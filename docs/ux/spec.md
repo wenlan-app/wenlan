@@ -1,25 +1,26 @@
 # Wenlan UX spec
 
-This file is the agreed user experience. Each rule has an id. A rule marked
-`shipped` is enforced by at least one test whose name contains the id
+This file is the agreed user experience. Each line with a `UX-` id is a requirement.
+("Rules" here means the working rules people give their AI tools.) A
+requirement marked `shipped` is enforced by at least one test whose name contains the id
 (`UX-HOME-1` in a TypeScript test name, `ux_home_1` in a Rust test name).
-`app/ui/uxSpec.test.ts` fails when a shipped rule has no test, when a test names an
+`app/ui/uxSpec.test.ts` fails when a shipped requirement has no test, when a test names an
 id this file does not define, or when an id appears twice.
 
 How to change it:
 
-- Only Qi-Xuan changes what a rule says. An agent may flip `planned` to
-  `shipped` in the same change that adds the rule's test.
+- Only Qi-Xuan changes what a requirement says. An agent may flip `planned` to
+  `shipped` in the same change that adds the requirement's test.
 - An agent writes down what Qi-Xuan settled, as `planned`, with their words. What
   they did not say is marked "Proposed by the agents, not yet confirmed by
   Qi-Xuan". An agent never makes up a quote.
 - The text wins over the design boards. Boards illustrate; they do not decide.
 - A change that alters what the app shows needs real screenshots and Qi-Xuan's
   OK before merge.
-- When code and a shipped rule disagree, fix the code or ask; never reword the
-  rule to match the code.
+- When code and a shipped requirement disagree, fix the code or ask; never
+  reword the requirement to match the code.
 
-Each rule keeps the original Traditional Chinese line it was agreed in. Source
+Each requirement keeps the original Traditional Chinese line it was agreed in. Source
 documents: the spec doc (claude.ai artifact G5qFLYM31zsH8iKHXBQPHW) and the
 design boards (claude.ai artifact Xcq7Uh2EAmoyGHeL3JdmFU), both from
 2026-10-31.
@@ -221,14 +222,14 @@ knows them, wherever they open it, on their computer or on the web. They say
 something once in Muse, open ChatGPT the next day, and it already knows. It is
 not another place to look after. The web versions (claude.ai, chatgpt.com,
 grok.com, Muse) count as much as the tools on the computer. A small real test
-comes before a big build. Rules:
+comes before a big build. Requirements:
 [AI tools on the web](#ai-tools-on-the-web).
 
 Settled by Qi-Xuan later that day: sign in once, connect each tool once, and reach
 your library from any device and any tool, whichever of your devices is asleep,
 as long as it is saved to your GitHub or Google Drive. "So you can always access
 it, right? As long as it's saved on GitHub or G Drive". Planned, not built.
-Rules: [Your library from anywhere](#your-library-from-anywhere).
+Requirements: [Your library from anywhere](#your-library-from-anywhere).
 
 ### Our promises in detail
 
@@ -245,7 +246,7 @@ which promise it serves and check it breaks none. The daily product review marks
 each one kept, partly kept or not kept, with proof from real use; one it could
 not try is "unchecked", never kept. A promise that is not kept is fixed, or
 Qi-Xuan changes the public words. The README, the website and the list change
-together. "Planned" rules below say what is not built yet. A memory on hold that
+together. "Planned" requirements below say what is not built yet. A memory on hold that
 says so (UX-MEM-7) breaks no promise.
 
 #### tell-one
@@ -259,7 +260,7 @@ Claude Code or Codex conversation reads those tools' own memories (UX-MEM-14).
   gives the old answer, or it still sits only in one tool's notes after the
   next conversations have had their turn (a secret, a tool the person stopped,
   or reading turned off, stays out).
-- Rules: [Memories shared across your AI tools](#memories-shared-across-your-ai-tools).
+- Requirements: [Memories shared across your AI tools](#memories-shared-across-your-ai-tools).
 
 #### remembers
 
@@ -270,7 +271,7 @@ matters. Something the person only weighed is not given back as decided.
   idea is given as the current one.
 - Not tried yet: a dropped idea a week later, and a decision reaching the
   person's other computer through library sync.
-- Rules: [While you chat](#while-you-chat-in-your-own-ai-tool),
+- Requirements: [While you chat](#while-you-chat-in-your-own-ai-tool),
   [Finding things](#finding-things).
 
 #### pages-current
@@ -282,7 +283,7 @@ wrong, and Wenlan flags what is left.
 
 - Broken when: a page that cites it shows the old answer and is neither flagged
   nor waiting for an OK, or a sentence the change did not touch is different.
-- Rules: [A thing's page](#a-things-page-short-text-mind-map-any-shape-you-want),
+- Requirements: [A thing's page](#a-things-page-short-text-mind-map-any-shape-you-want),
   [Working in the background](#working-in-the-background).
 
 #### weak-marked
@@ -292,7 +293,7 @@ Today the check compares words, so a match is a hint, not proof.
 
 - Broken when: a sentence its source does not support, or one never checked,
   looks checked.
-- Rules: [Who said each sentence](#who-said-each-sentence).
+- Requirements: [Who said each sentence](#who-said-each-sentence).
 
 #### set-once
 
@@ -304,7 +305,7 @@ deleting a shared rule line by hand asks once first.
   member's own line wins, except one an admin locked for safety or permissions.
 - Broken when: a tool is missing one, or has an old copy, and the person was not
   told.
-- Rules: [AI tools follow how you work](#ai-tools-follow-how-you-work).
+- Requirements: [AI tools follow how you work](#ai-tools-follow-how-you-work).
 
 #### go-back
 
@@ -319,7 +320,7 @@ removes that too.
   others read it or offer a change, and the owner can stop sharing it.
 - Broken when: an AI tool or Wenlan changes a page's text, a rule or a skill
   with no trace or no way back, or a locked page or followed vault by itself.
-- Rules: [History](#history), [Review](#review).
+- Requirements: [History](#history), [Review](#review).
 
 #### your-library
 
@@ -336,7 +337,7 @@ on. A cloud AI tool sends what it reads to its provider, and we say so.
 - Broken when: something is sent without the person's choice, beyond the
   exceptions `docs/PRIVACY.md` lists (a web image in a page loads from its
   host), or a way out is missing there.
-- Rules: [Adding to Wenlan](#adding-to-wenlan), and `docs/threat-model.md`.
+- Requirements: [Adding to Wenlan](#adding-to-wenlan), and `docs/threat-model.md`.
 
 #### team-brain
 
@@ -345,7 +346,7 @@ memories stay with the person unless they send one along with a page.
 
 - Broken when: a teammate cannot find what was shared with them, or something
   private reaches a team.
-- Rules: [Sharing pages with a team](#sharing-pages-with-a-team),
+- Requirements: [Sharing pages with a team](#sharing-pages-with-a-team),
   [Team member view](#team-member-view).
 
 #### by-itself
@@ -361,7 +362,7 @@ using.
   the same thing twice, or is asked what Wenlan could have settled and undone.
 - Not broken by: automatic Steep being off on a new install, because it sends
   text to a model. That is the person's to turn on.
-- Rules: [Review](#review), [While you chat](#while-you-chat-in-your-own-ai-tool).
+- Requirements: [Review](#review), [While you chat](#while-you-chat-in-your-own-ai-tool).
 
 ## The whole experience
 
@@ -389,7 +390,7 @@ Chat in Claude/Codex  →  Wenlan steeps it   →  You come back
    without you explaining again.
 
 Steps 2 and 3 are the core: you see your own thinking clearly without
-tidying it yourself. Rules that serve neither (a mind map window in the AI
+tidying it yourself. Requirements that serve neither (a mind map window in the AI
 tool, the terminal text tree, editing and lassoing the big map) are extras
 and wait for evidence that people need them.
 
@@ -441,8 +442,8 @@ and wait for evidence that people need them.
 
 Qi-Xuan approved this on 2026-12-29 ("Yes, build it"), after a trial on 60 days of real
 changes. Every change Wenlan or an AI tool makes to a page, memory, rule or skill is
-judged by these rules, in this order: the first that fits wins. They are `planned` until
-built. Until then the shipped rules below still say what happens; where one of these
+judged by these requirements, in this order: the first that fits wins. They are `planned` until
+built. Until then the shipped requirements below still say what happens; where one of these
 says otherwise, build to these.
 
 - **UX-ASK-1** `planned` Wenlan asks first before: deleting for good; a change to saved

@@ -32,7 +32,7 @@ set to an address on that computer.
 11. Your rules come along with the library, and reach the AI tools on your other
     computers by themselves.
 
-Rules in full: [UX-SIGN-1 to 12](../ux/spec.md#signing-in-to-sync).
+Requirements in full: [UX-SIGN-1 to 12](../ux/spec.md#signing-in-to-sync).
 
 ## Examples
 

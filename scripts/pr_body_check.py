@@ -41,7 +41,7 @@ def problems(body, ids, must_name=(), fix=False):
     intent = section(body, "Intent served")
     if not intent:
         out.append("Intent served is missing or empty: name the intent line id(s) this serves "
-                   "(" + ", ".join(sorted(ids)) + ") or the spec rule id, or write none for internal work.")
+                   "(" + ", ".join(sorted(ids)) + ") or the spec requirement id, or write none for internal work.")
     if not section(body, "How verified"):
         out.append("How verified is missing or empty: say what you ran and what it showed, or none and why.")
     overlap = section(body, "Overlaps checked") or ""
