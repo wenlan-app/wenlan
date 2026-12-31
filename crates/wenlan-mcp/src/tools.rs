@@ -8747,8 +8747,12 @@ impl WenlanMcpServer {
             (_, n) => format!(" {n} being written move out."),
         };
         let mut parts = vec![asks.as_str(), &what];
-        if archived > 0 {
-            parts.push("Some may hold your own writing. People you share them with lose them.");
+        match archived {
+            0 => {}
+            1 => parts.push("It may hold your own writing. People you share it with lose it too."),
+            _ => {
+                parts.push("Some may hold your own writing. People you share them with lose them.")
+            }
         }
         let question = (!ai_memory_tool::cannot_be_quoted(path))
             .then(|| form.lay_out(&parts, "deletes it"))

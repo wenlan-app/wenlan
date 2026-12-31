@@ -75,7 +75,7 @@ fn rule_note(rule: &UntoldRule) -> Option<String> {
         UntoldRuleKind::TakenOut => {
             Some("Not your own words, so it does not go to your tools.".into())
         }
-        UntoldRuleKind::Changed => rule.by.as_ref().map(|by| format!("Changed by {by}.")),
+        UntoldRuleKind::Changed => rule.by.as_deref().map(|by| made_by("Changed", by)),
         UntoldRuleKind::Shared => {
             // Said as it was then: the tools' files are not read again here.
             let mut said = Vec::new();
@@ -93,6 +93,23 @@ fn rule_note(rule: &UntoldRule) -> Option<String> {
             }
             Some(said.join(" ")).filter(|said| !said.is_empty())
         }
+    }
+}
+
+/// "Changed by Codex.", by the name the person knows the AI tool by.
+fn made_by(what: &str, by: &str) -> String {
+    let name = wenlan_types::saved_from::ai_tool_name(by).unwrap_or(by);
+    format!("{what} by {name}.")
+}
+
+/// Which AI tool saved a skill, or in which tool's own file it was changed;
+/// nothing when it came from another computer.
+fn skill_from(line: &ToolChangeSentLine, by: Option<&str>) -> Option<String> {
+    let what = if line.added { "Added" } else { "Changed" };
+    match by {
+        Some(by) if !by.is_empty() => Some(made_by(what, by)),
+        _ if line.tool.is_empty() => None,
+        _ => Some(format!("{what} in {}.", line.tool)),
     }
 }
 
@@ -194,10 +211,11 @@ impl WenlanMcpServer {
             ..
         } = skill;
         let action = if line.added { "created" } else { "updated" };
+        let mut note = skill_from(&line, by.as_deref()).unwrap_or_default();
         let from = by.unwrap_or_else(|| line.tool.clone());
         let opener = self.client.opener();
         let mut item = skill_saved(line.name.clone(), Some(action), false, from, &opener);
-        let mut note = where_now(&line);
+        note = format!("{note} {}", where_now(&line));
         match not_shown {
             0 => {}
             1 => note.push_str(" It changed once more before this."),
@@ -206,7 +224,7 @@ impl WenlanMcpServer {
         if own {
             note.push_str(" With this chat's own change in it, so there is no Undo here.");
         }
-        item.note = Some(note.trim_start().to_owned()).filter(|note| !note.is_empty());
+        item.note = Some(note.trim().to_owned()).filter(|note| !note.is_empty());
         item.text = line.changes;
         // The words cover every save this takes back.
         item.undo = (!own).then(|| UndoStep::Skill {
@@ -316,6 +334,39 @@ mod tests {
         let both = server.earlier_skill(skill(), true);
         assert!(both.undo.is_none());
         assert!(both.note.unwrap().ends_with("there is no Undo here."));
+    }
+
+    #[test]
+    fn ux_ask_5_a_skill_says_which_tool_changed_it() {
+        let from = |line: serde_json::Value, by: Option<&str>| {
+            let mut whole = serde_json::json!({"id": "s", "name": "eli5", "tool": "", "tools": ["Cursor"], "at": 1});
+            whole
+                .as_object_mut()
+                .unwrap()
+                .extend(line.as_object().unwrap().clone());
+            skill_from(&serde_json::from_value(whole).unwrap(), by)
+        };
+        let none = serde_json::json!({});
+        for (line, by, want) in [
+            (none.clone(), Some("codex"), Some("Changed by Codex.")),
+            (
+                serde_json::json!({"added": true}),
+                Some("claude-code"),
+                Some("Added by Claude Code."),
+            ),
+            // A tool Wenlan does not know keeps the name it gives itself.
+            (none.clone(), Some("my-tool"), Some("Changed by my-tool.")),
+            // Changed in the tool's own file, so nobody says who typed it.
+            (
+                serde_json::json!({"tool": "Codex"}),
+                None,
+                Some("Changed in Codex."),
+            ),
+            // Came along from another computer: nobody is named.
+            (none, None, None),
+        ] {
+            assert_eq!(from(line, by).as_deref(), want);
+        }
     }
 
     #[test]

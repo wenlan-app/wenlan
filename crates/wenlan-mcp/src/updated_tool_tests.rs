@@ -1988,7 +1988,7 @@ async fn ux_ask_5_a_skill_changed_elsewhere_stands_on_the_card_with_its_own_undo
     );
     assert_eq!(
         card.apart[0].note.as_deref(),
-        Some("Now the same in all your tools.")
+        Some("Changed in Claude Code. Now the same in all your tools.")
     );
     assert!(card.apart[0].text.is_some());
     assert_eq!(card.earlier.unwrap().line, "Meanwhile: 1 skill updated");
@@ -2067,7 +2067,7 @@ async fn ux_ask_5_a_rule_changed_elsewhere_stands_on_the_card_with_its_own_undo(
         card.apart[0].note.as_deref(),
         Some("Added in Codex. Wenlan shared it with Claude Code and Cursor.")
     );
-    assert_eq!(card.apart[1].note.as_deref(), Some("Changed by cursor."));
+    assert_eq!(card.apart[1].note.as_deref(), Some("Changed by Cursor."));
     assert_eq!(card.earlier.unwrap().line, "Meanwhile: 1 rule removed");
     let meta = &shown["result"]["_meta"];
     assert!(meta["wenlan/card-undo-apart-1"]["key"].is_null(), "{shown}");

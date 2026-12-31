@@ -3545,6 +3545,7 @@ async fn ux_find_4_the_box_says_pages_still_being_written_stay() {
                         says_archived,
                         "{shown}"
                     );
+                    assert!(!shown.contains("Some may hold"), "one page: {shown}");
                     asked = true;
                     Some(answered("decline"))
                 },

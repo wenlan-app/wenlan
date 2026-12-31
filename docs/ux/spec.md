@@ -504,7 +504,8 @@ says otherwise, build to these.
   with Undo while it is kept. Tests in `SkillUpdatedLine.test.tsx`.
   On the one card of UX-CHAT-30 a skill whose newest text reached the person's tools
   outside this chat stands under the chat's own changes, "Skill updated meanwhile", with the old and
-  the new words, where the text is now ("Now the same in all your tools."), and an Undo of its
+  the new words, which tool changed it ("Changed by Codex."), where the text is now ("Now the same
+  in all your tools."), and an Undo of its
   own that takes back only that skill. Two stand there; more are counted on the line of UX-ASK-6,
   where Show has their words. It is told once (UX-ASK-9), and the Skills page still lists it.
   When a skill changed again before a card showed it, the newest words stand there and the card says
@@ -521,6 +522,7 @@ says otherwise, build to these.
   `ux_ask_5_a_rule_changed_elsewhere_is_told_until_a_card_showed_it`,
   `ux_ask_5_a_rule_shared_from_one_tool_is_told_and_undone_from_a_card`,
   `ux_ask_5_a_skill_changed_elsewhere_stands_on_the_card_with_its_own_undo`,
+  `ux_ask_5_a_skill_says_which_tool_changed_it`,
   `ux_ask_5_a_sent_skill_edit_is_told_until_a_card_showed_it_with_its_undo`,
   `ux_chat_29_the_card_undoes_the_skill_save_it_shows` and
   `ux_ask_5 a skill changed outside the chat shows its old and new words and has its own Undo`.
