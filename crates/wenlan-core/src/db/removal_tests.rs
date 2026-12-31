@@ -192,6 +192,44 @@ async fn forgotten_memory_leaves_type_readers() {
     assert!(items.iter().any(|item| item.source_id == "mem-live-detail"));
 }
 
+/// Tidying retires rows the way forgetting does, but is no forgetting: the
+/// next import of the same chat finds its messages and stores none again.
+#[tokio::test]
+async fn a_chat_tidied_away_is_not_imported_again() {
+    use crate::chat_import::{bulk_ingest::bulk_import_conversations, types::*};
+    let (db, _tmp) = test_db().await;
+    let db = std::sync::Arc::new(db);
+    let id = Vendor::Claude.build_source_id("c1");
+    let chat = [ParsedConversation {
+        external_id: "c1".into(),
+        vendor: Vendor::Claude,
+        title: Some("Test".into()),
+        created_at: None,
+        summary: None,
+        messages: vec![ParsedMessage {
+            role: MessageRole::Assistant,
+            content: "first message".into(),
+            created_at: None,
+        }],
+        artifacts: vec![],
+    }];
+    for stored in [1, 0] {
+        let events = std::sync::Arc::new(crate::events::NoopEmitter);
+        let result = bulk_import_conversations(db.clone(), &chat, events, "imp_test")
+            .await
+            .unwrap();
+        assert_eq!(result.memories_stored, stored);
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET supersede_mode = 'evicted' WHERE source_id = ?1",
+            libsql::params![id.as_str()],
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(db.stored_rows(&id).await.unwrap().len(), 1);
+}
+
 /// Only 'evicted' means forgotten. A memory folded into another, or one that
 /// carries 'archive' for another reason, still answers when asked for by id.
 #[tokio::test]

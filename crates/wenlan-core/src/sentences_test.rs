@@ -727,11 +727,9 @@ async fn ux_who_2_a_second_proposal_replaces_the_open_card_and_a_stale_accept_ch
         .expect("the first card is marked replaced");
     assert_eq!(replaced.page_id, "p");
     assert_eq!(replaced.replaced_by, second_id);
+    let kept = db.stored_rows(&first_id).await.unwrap();
     assert_eq!(
-        db.get_memory_contents(std::slice::from_ref(&first_id))
-            .await
-            .unwrap(),
-        first_body,
+        kept[0].2, first_body[0],
         "the replaced card keeps its content"
     );
     assert!(first_body[0].starts_with("Tokio is an async runtime."));

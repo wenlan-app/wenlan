@@ -144,6 +144,7 @@ core/db/removal.rs::change_hold  hold write and undo state
 core/db/removal.rs::earlier_memory_ids  ids for forgetting, restore and permanent deletion
 core/db/removal.rs::holds_changed_since  only counts
 core/db/removal.rs::parts_that_stay_forgotten  sync of forgetting and restore state
+core/db/removal.rs::stored_rows  import comparison only, so a stored message is never stored twice; the text goes no further
 core/db/removal.rs::search_held_memories  every query leaves forgotten rows out
 core/db/research_runs.rs::source_snapshot_with_text  read_on checks all source chunks before title and text are returned
 core/db/research_write.rs::reviewed_source_update_on  reviewed source write fence
