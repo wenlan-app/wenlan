@@ -5983,6 +5983,25 @@ mod gated_store_tests {
             assert_eq!(saved.supersedes, Some(old.source_id), "{kind}");
             old = new;
         }
+        // Not one in another Space, nor a line of the person's own files.
+        for (id, space, agent) in [("mem_far", Some("travel"), None), ("mem_file", None, Some("folder"))] {
+            db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+                content: format!("Reports are printed on yellow paper ({id})"),
+                source_id: id.into(),
+                source: "memory".into(),
+                memory_type: Some("fact".into()),
+                space: space.map(Into::into),
+                source_agent: agent.map(Into::into),
+                last_modified: chrono::Utc::now().timestamp(),
+                ..Default::default()
+            }])
+            .await
+            .unwrap();
+            let unlinked = save("Reports are printed on white paper now", "decision", None).await;
+            let done = db.replace_with_saved(&unlinked.source_id, id).await;
+            assert!(!done.unwrap(), "{id}");
+            db.forget_memory(&unlinked.source_id, "person", "test").await.unwrap();
+        }
         // A plain fact brings nothing along unless it is much like one.
         let fact = save("The office kitchen closes at five", "fact", None).await;
         assert!(ids(&fact).is_empty());

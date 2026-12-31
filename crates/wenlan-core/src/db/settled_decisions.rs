@@ -479,7 +479,8 @@ impl MemoryDB {
     /// one that it replaced, and a second one kept standing or linked behind it
     /// would come back when the other is forgotten. `false` when `replaced`
     /// is in another Space, was confirmed by the person, or replaced one itself,
-    /// which would then come back.
+    /// which would then come back. Never one in another Space, a line of the
+    /// person's files or imported chats, or a way of working they confirmed.
     pub async fn replace_with_saved(
         &self,
         saved: &str,
@@ -571,7 +572,11 @@ impl MemoryDB {
                                          WHERE m.source_id = ?1 AND m.chunk_index = 0
                                            AND m.memory_type IN ({ANSWER_KINDS}) AND {stands})
                             AND EXISTS (SELECT 1 FROM memories m
-                                         WHERE m.source_id = ?2 AND m.chunk_index = 0 AND {stands})"
+                                         WHERE m.source_id = ?2 AND m.chunk_index = 0 AND {stands}
+                                           AND m.space IS memories.space AND NOT {CONFIRMED_WAY}
+                                           AND COALESCE(m.source_agent, '')
+                                               NOT IN ('folder', 'obsidian', 'logseq')
+                                           AND substr(m.source_id, 1, 7) <> 'import_')"
                     ),
                     libsql::params![saved, replaced, behind.clone()],
                 )
