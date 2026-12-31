@@ -9,6 +9,22 @@ const merge = (theirs: string, mine: string, from = base) => {
 };
 
 describe("mergeEdits", () => {
+  it("asks when removing the last line break meets an appended item", () => {
+    expect.soft(merge("- a", "- a\n- b\n", "- a\n")).toBeNull();
+    expect.soft(merge("- a\n- b\n", "- a", "- a\n")).toBeNull();
+  });
+
+  it("asks when both edits add the same item beside a replacement", () => {
+    expect.soft(merge("- A\n- b\n", "- a\n- b\n", "- a\n")).toBeNull();
+    expect.soft(merge("- a\n- b\n", "- A\n- b\n", "- a\n")).toBeNull();
+  });
+
+  it("asks when a list continuation and the next item both change", () => {
+    const list = "- a\n  note\n- b\n";
+    expect.soft(merge("- a\n  changed\n- b\n", "- a\n  note\n- B\n", list)).toBeNull();
+    expect.soft(merge("- a\n  note\n- B\n", "- a\n  changed\n- b\n", list)).toBeNull();
+  });
+
   it("keeps both when different paragraphs changed, whichever comes first", () => {
     expect(merge("One.\n\nTwo.\n\nThree, theirs.\n\nFour.", "One, mine.\n\nNew mine.\n\nTwo.\n\nThree.\n\nFour."))
       .toBe("One, mine.\n\nNew mine.\n\nTwo.\n\nThree, theirs.\n\nFour.");
