@@ -128,6 +128,7 @@ core/db/memory_point_reads.rs::memory_content_hashes_for_source_ids  only source
 core/db/memory_point_reads.rs::pending_memory_revision_payload  already filters forgotten rows and targets
 core/db/night_backlog.rs::backlog_report  memory text query uses live() to filter forgotten rows; other memory query only counts
 core/db/night_tidy.rs::tidy_offer_since  text queries use tidy_live(); vector query reads an already filtered source id
+core/db/open_questions.rs::is_worded  sync comparison only, returns yes or no
 core/db/open_questions.rs::mark_open_questions_once  one-time mark write and counts
 core/db/page_export.rs::pending_on  already filters forgotten rows
 core/db/page_export.rs::publish_export_bibliography  write generation check only, no memory text
