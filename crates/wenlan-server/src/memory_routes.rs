@@ -2676,10 +2676,12 @@ pub async fn handle_delete_memory(
             deleted: found,
             restorable: found,
             forgotten_version,
+            unreadable_exports_removed: None,
         }));
     }
 
-    db.delete_memory_permanently(&source_id)
+    let unreadable_exports = db
+        .delete_memory_permanently(&source_id)
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
     tracing::info!(source_id = %source_id, agent = %agent, "deleted a memory permanently");
@@ -2699,6 +2701,7 @@ pub async fn handle_delete_memory(
         deleted: true,
         restorable: false,
         forgotten_version: None,
+        unreadable_exports_removed: (unreadable_exports > 0).then_some(unreadable_exports),
     }))
 }
 

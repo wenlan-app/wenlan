@@ -61,9 +61,9 @@ const FORGET_TITLES_SQL: &str = "
 async fn drop_quotes_on(
     conn: &libsql::Connection,
     ids: &HashSet<String>,
-) -> Result<u64, WenlanError> {
+) -> Result<(u64, u64), WenlanError> {
     if ids.is_empty() {
-        return Ok(0);
+        return Ok((0, 0));
     }
     let list = serde_json::to_string(ids)?;
     let mut erased = 0;
@@ -106,7 +106,8 @@ async fn drop_quotes_on(
             .await
             .map_err(db_err("delete memory quotes"))?;
     }
-    Ok(erased + super::page_export::drop_source_titles_on(conn, ids).await?)
+    let (exports, unreadable) = super::page_export::drop_source_titles_on(conn, ids).await?;
+    Ok((erased + exports, unreadable))
 }
 
 /// While `on`, SQLite overwrites what a statement deletes with zeros instead
@@ -251,7 +252,7 @@ impl MemoryDB {
                 gone.insert(row.get(0).map_err(db_err("deleted memory id"))?);
             }
             drop(rows);
-            erased += drop_quotes_on(&conn, &gone).await?;
+            erased += drop_quotes_on(&conn, &gone).await?.0;
             Ok::<_, WenlanError>(erased)
         }
         .await;
@@ -264,7 +265,7 @@ impl MemoryDB {
     }
 
     /// The person deletes memory `source_id` for good.
-    pub async fn delete_memory_permanently(&self, source_id: &str) -> Result<(), WenlanError> {
+    pub async fn delete_memory_permanently(&self, source_id: &str) -> Result<u64, WenlanError> {
         let conn = self.conn.lock().await;
         conn.execute("BEGIN", ())
             .await
@@ -282,7 +283,7 @@ impl MemoryDB {
                     .map_err(db_err("delete memory title"))?;
             }
             let gone = earlier.into_iter().chain([source_id.to_string()]).collect();
-            drop_quotes_on(&conn, &gone).await?;
+            let (_, unreadable_exports) = drop_quotes_on(&conn, &gone).await?;
             // The first-memory milestone quotes the memory it was fired for.
             conn.execute(
                 "UPDATE onboarding_milestones SET payload = json_remove(payload, '$.preview')
@@ -291,18 +292,21 @@ impl MemoryDB {
             )
             .await
             .map_err(db_err("delete memory milestone"))?;
-            Ok(())
+            Ok(unreadable_exports)
         }
         .await;
         overwrite_deleted(&conn, false).await;
-        if let Err(error) = result {
-            let _ = conn.execute("ROLLBACK", ()).await;
-            return Err(error);
-        }
+        let unreadable_exports = match result {
+            Ok(count) => count,
+            Err(error) => {
+                let _ = conn.execute("ROLLBACK", ()).await;
+                return Err(error);
+            }
+        };
         super::commit_or_rollback(&conn)
             .await
             .map_err(db_err("delete memory commit"))?;
         drop_journals(&conn).await;
-        Ok(())
+        Ok(unreadable_exports)
     }
 }

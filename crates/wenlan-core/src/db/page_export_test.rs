@@ -666,6 +666,100 @@ async fn a_memory_deleted_for_good_leaves_no_words_in_exports_or_links() {
     }
 }
 
+#[tokio::test]
+async fn a_memory_deleted_for_good_with_a_relying_page_and_cut_off_export() {
+    for broken_head in [false, true] {
+        let (db, _dir) = test_db().await;
+        db.create_space("Research", None, false).await.unwrap();
+        db.upsert_documents(vec![crate::sources::RawDocument {
+            source: "memory".into(),
+            source_id: "mem_pay".into(),
+            title: "Alice zebra salary".into(),
+            content: "Alice zebra salary".into(),
+            space: Some("Research".into()),
+            ..Default::default()
+        }])
+        .await
+        .unwrap();
+        {
+            let conn = db.conn.lock().await;
+            conn.execute("INSERT INTO pages(id,title,content,source_memory_ids,version,status,created_at,last_compiled,last_modified,space,workspace,incarnation) VALUES('page','Pay','Claim','[\"mem_pay\"]',1,'active','2026-01-01','2026-01-01','2026-01-01','Research','Research','incarnation1')", ()).await.unwrap();
+        }
+        let first = db.capture_page_export("page", &scope()).await.unwrap();
+        {
+            let conn = db.conn.lock().await;
+            conn.execute(
+                "UPDATE pages SET content='Another claim',version=2 WHERE id='page'",
+                (),
+            )
+            .await
+            .unwrap();
+        }
+        let second = db.capture_page_export("page", &scope()).await.unwrap();
+        let key = format!(
+            "export_v1:bundle:{}:{}",
+            hash("page\0incarnation1"),
+            first.id
+        );
+        {
+            let conn = db.conn.lock().await;
+            conn.execute(
+                "UPDATE app_metadata SET value=substr(value,1,length(value)-1) WHERE key=?1",
+                [key.as_str()],
+            )
+            .await
+            .unwrap();
+            if broken_head {
+                let head = format!("export_v1:head:{}", hash("page\0incarnation1"));
+                conn.execute(
+                    "UPDATE app_metadata SET value='{\"revision\":' WHERE key=?1",
+                    [head.as_str()],
+                )
+                .await
+                .unwrap();
+            }
+        }
+        db.delete_memory_permanently("mem_pay").await.unwrap();
+        let kept = db
+            .page_export_bundle("page", &second.id, &scope())
+            .await
+            .unwrap();
+        assert!(kept
+            .sources
+            .iter()
+            .all(|source| source.title != "Alice zebra salary"));
+        let conn = db.conn.lock().await;
+        let mut rows = conn
+        .query(
+            "SELECT COUNT(*) FROM app_metadata WHERE key=?1 OR value LIKE '%Alice zebra salary%'",
+            [key.as_str()],
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+            0
+        );
+        drop(rows);
+        let mut rows = conn
+            .query(
+                "SELECT COUNT(*) FROM memories WHERE source_id='mem_pay'",
+                (),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+            0
+        );
+        drop(rows);
+        drop(conn);
+        if broken_head {
+            assert!(db.capture_page_export("page", &scope()).await.is_err());
+        }
+    }
+}
+
 /// An export that cannot be read is removed when it names a memory deleted for
 /// good, or is cut off so that nobody can tell; one about other memories stays.
 #[tokio::test]

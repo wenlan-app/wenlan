@@ -163,7 +163,7 @@ async fn capture_kind_on(
     historical: Option<bool>,
     reason: &str,
 ) -> Result<(), WenlanError> {
-    super::page_export::capture_on(conn, page_id).await?;
+    super::page_export::capture_on(conn, page_id, historical == Some(true)).await?;
     let Some(page) = page_on(conn, page_id).await? else {
         return Ok(());
     };

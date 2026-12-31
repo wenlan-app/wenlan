@@ -56737,7 +56737,7 @@ impl MemoryDB {
             }
         }
 
-        if let Err(error) = page_export::capture_on(&conn, id).await {
+        if let Err(error) = page_export::capture_on(&conn, id, false).await {
             let _ = conn.execute("ROLLBACK", ()).await;
             return Err(error);
         }

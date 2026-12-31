@@ -878,6 +878,9 @@ pub struct ForgetMemoryResponse {
     /// `None` when the memory was already forgotten.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forgotten_version: Option<i64>,
+    /// Unreadable stored exports removed alongside a permanent deletion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unreadable_exports_removed: Option<u64>,
 }
 
 /// Result of `POST /api/memory/restore/{source_id}`.

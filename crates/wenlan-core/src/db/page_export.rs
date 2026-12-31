@@ -171,14 +171,22 @@ async fn bundles_in_any_space_on(
 ) -> Result<Vec<PageExportBundle>, WenlanError> {
     let mut rows = conn
         .query(
-            "SELECT value FROM app_metadata WHERE key LIKE ?1 ORDER BY key",
+            "SELECT key, value FROM app_metadata WHERE key LIKE ?1 ORDER BY key",
             [format!("{}%", prefix(page))],
         )
         .await
         .map_err(sql)?;
     let mut out = Vec::new();
     while let Some(row) = rows.next().await.map_err(sql)? {
-        let value: PageExportBundle = serde_json::from_str(&row.get::<String>(0).map_err(sql)?)?;
+        let key: String = row.get(0).map_err(sql)?;
+        let raw: String = row.get(1).map_err(sql)?;
+        let value: PageExportBundle = match serde_json::from_str(&raw) {
+            Ok(value) => value,
+            Err(_) => {
+                log::warn!("[page_export] {key} cannot be read");
+                continue;
+            }
+        };
         if value.page_incarnation == page.incarnation {
             out.push(value)
         }
@@ -488,10 +496,23 @@ async fn build_on(
 pub(super) async fn capture_on(
     conn: &libsql::Connection,
     id: &str,
+    allow_unreadable_head: bool,
 ) -> Result<Option<PageExportBundle>, WenlanError> {
     let Some(page) = state_on(conn, id).await? else {
         return Ok(None);
     };
+    if allow_unreadable_head {
+        let key = head_key(&page);
+        match load::<Head>(conn, &key).await {
+            Err(WenlanError::Json(_)) => {
+                // Preserve the damaged counter: resetting it could reuse a revision.
+                log::warn!("[page_export] {key} cannot be read");
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+            Ok(_) => {}
+        }
+    }
     let citations = if page.raw_citations.is_some() || !page.page.citations.is_empty() {
         Some(page.page.citations.clone())
     } else {
@@ -509,11 +530,12 @@ pub(super) async fn capture_on(
     .await?;
     Ok(Some(append_on(conn, &page, value).await?))
 }
+
 pub(super) async fn capture_history_on(
     conn: &libsql::Connection,
     id: &str,
 ) -> Result<(), libsql::Error> {
-    capture_on(conn, id)
+    capture_on(conn, id, false)
         .await
         .map(|_| ())
         .map_err(|e| libsql::Error::Misuse(e.to_string()))
@@ -659,7 +681,7 @@ impl MemoryDB {
         conn.execute("BEGIN", ()).await.map_err(sql)?;
         let result=async{
             let page=state_on(&conn,id).await?.ok_or_else(missing)?;authorize_on(&conn,&page,scope).await?;
-            let saved=capture_on(&conn,id).await?.ok_or_else(missing)?;
+            let saved=capture_on(&conn,id,false).await?.ok_or_else(missing)?;
             let mut rows=conn.query("SELECT DISTINCT source_id FROM memories WHERE source='memory' AND supersedes=?1 AND pending_revision=1 LIMIT 1000",[id]).await.map_err(sql)?;
             let mut ids=Vec::new();while let Some(row)=rows.next().await.map_err(sql)?{ids.push(row.get::<String>(0).map_err(sql)?)}drop(rows);
             for revision in ids{capture_pending_on(&conn,id,&revision).await?}Ok(saved)
@@ -815,7 +837,7 @@ pub(super) async fn purge_on(conn: &libsql::Connection, id: &str) -> Result<(), 
 pub(super) async fn drop_source_titles_on(
     conn: &libsql::Connection,
     ids: &std::collections::HashSet<String>,
-) -> Result<u64, WenlanError> {
+) -> Result<(u64, u64), WenlanError> {
     let mut rows = conn
         .query(
             "SELECT key, value FROM app_metadata
@@ -861,7 +883,10 @@ pub(super) async fn drop_source_titles_on(
             .await
             .map_err(sql)?;
     }
-    Ok((changed.len() + unreadable.len()) as u64)
+    Ok((
+        (changed.len() + unreadable.len()) as u64,
+        unreadable.len() as u64,
+    ))
 }
 /// Whether an export that cannot be read names a memory in `ids`. One that is
 /// not even JSON may have lost the id and kept the title.
