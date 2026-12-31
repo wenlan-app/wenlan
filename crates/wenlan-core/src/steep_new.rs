@@ -61,11 +61,65 @@ pub const SNIPPET_CHARS: usize = 120;
 /// first items; the rest stay on the list for the next note.
 pub const MAX_CLAIM_ITEMS: usize = 12;
 
-/// Most numbered sources one claim hands out, and most characters of each.
+/// Most numbered sources one claim hands out. A claim stores each source
+/// whole; what it hands out is each source's share of [`CLAIM_CHAR_CAP`],
+/// never under [`SOURCE_CHAR_CAP`] characters ([`texts_handed_out`]), and a
+/// claim counts each source as at most [`SOURCE_CHAR_CAP`] characters when
+/// it reckons how full it is, so one very long source keeps no other out.
 /// Together they keep one claim inside a main model's comfortable context.
 pub const MAX_CLAIM_SOURCES: usize = 24;
 pub const SOURCE_CHAR_CAP: usize = 3_000;
 pub const CLAIM_CHAR_CAP: usize = 40_000;
+
+/// The line a handed-out source ends with when it was cut to its share, so
+/// the AI tool writing from it knows there is more to read. It is added only
+/// to what is handed out, never to the text the claim stores, so it can
+/// never make an unchanged source read as changed.
+const SOURCE_GOES_ON: &str =
+    " [This source goes on. Read the rest with read_memory before you write.]";
+
+/// What a claim hands the AI tool for each of its `sources`, in order. Each
+/// source's share is `max(SOURCE_CHAR_CAP, CLAIM_CHAR_CAP / sources)`;
+/// what short sources leave unused of their share goes to the longer ones,
+/// in order, so the first source still cut takes what it can use before the
+/// next one is offered any. Cuts count characters, so one never lands
+/// inside a multi-byte character, and a cut source ends with
+/// [`SOURCE_GOES_ON`]. The claim itself keeps the whole text.
+fn texts_handed_out(sources: &[(String, String)]) -> Vec<String> {
+    if sources.is_empty() {
+        return Vec::new();
+    }
+    let share = SOURCE_CHAR_CAP.max(CLAIM_CHAR_CAP / sources.len());
+    let lengths: Vec<usize> = sources
+        .iter()
+        .map(|(_, text)| text.chars().count())
+        .collect();
+    let mut handed: Vec<usize> = lengths.iter().map(|length| (*length).min(share)).collect();
+    let mut unused: usize = lengths
+        .iter()
+        .map(|length| share.saturating_sub(*length))
+        .sum();
+    for (length, handed) in lengths.iter().zip(&mut handed) {
+        let extra = unused.min(length.saturating_sub(*handed));
+        *handed += extra;
+        unused -= extra;
+        if unused == 0 {
+            break;
+        }
+    }
+    sources
+        .iter()
+        .zip(&lengths)
+        .zip(&handed)
+        .map(|(((_, text), length), handed)| {
+            let mut out: String = text.chars().take(*handed).collect();
+            if handed < length {
+                out.push_str(SOURCE_GOES_ON);
+            }
+            out
+        })
+        .collect()
+}
 
 /// A note from fewer sources than this needs one source of at least
 /// [`MIN_SINGLE_SOURCE_CHARS`] characters.
@@ -722,7 +776,7 @@ async fn scoped_source_snapshots(
                 "A source is no longer available in the page's Space.".into(),
             ));
         };
-        // Claiming trims the ends of each chunk and caps the excerpt.
+        // Claiming trims the ends of each chunk.
         let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
         if &current.snapshot.source_id != id || !words(&current.full_text).starts_with(&words(text))
         {
@@ -877,9 +931,10 @@ async fn claim_items(
                 }
                 break 'items;
             }
-            let capped: String = text.chars().take(SOURCE_CHAR_CAP).collect();
-            total_chars += capped.chars().count();
-            sources.push((source_id.clone(), capped));
+            // The claim stores the source whole, and counts it as at most
+            // `SOURCE_CHAR_CAP` characters towards a full claim.
+            total_chars += text.chars().count().min(SOURCE_CHAR_CAP);
+            sources.push((source_id.clone(), text.clone()));
             used_any = true;
         }
         if used_any {
@@ -1048,13 +1103,15 @@ async fn claim_items(
         planned,
         started.elapsed()
     );
+    let handed = texts_handed_out(&sources);
     Ok(NewPageClaim {
         token,
         held_until,
         sources: sources
             .into_iter()
+            .zip(handed)
             .enumerate()
-            .map(|(i, (memory_id, text))| SteepSource {
+            .map(|(i, ((memory_id, _), text))| SteepSource {
                 n: u32::try_from(i + 1).unwrap_or(u32::MAX),
                 memory_id,
                 text,
@@ -2005,10 +2062,7 @@ async fn sources_as_claimed(
         slot.push_str(text.trim());
     }
     for (id, text) in &claim.sources {
-        let now: Option<String> = now_texts
-            .get(id)
-            .map(|t| t.chars().take(SOURCE_CHAR_CAP).collect());
-        if now.as_deref() != Some(text.as_str()) {
+        if now_texts.get(id).map(String::as_str) != Some(text.as_str()) {
             holds().drop_token(token);
             return Err(SteepError::Changed(
                 "a source changed, was removed, or went into another note since the claim. \
@@ -2313,7 +2367,7 @@ async fn write_claimed(
             text: text.clone(),
         })
         .collect();
-    let (body, cites, stats) = crate::citations::process_citation_output(content, &numbered);
+    let (body, cites, stats) = crate::citations::process_claim_citation_output(content, &numbered);
     if stats.stripped > 0 {
         return Err(SteepError::CitationGate(format!(
             "the note was not saved: {} citation(s) name a source number that is not in this \

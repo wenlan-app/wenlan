@@ -34,7 +34,7 @@ use std::time::Duration;
 use super::{
     attach_some, claim_unattended, commit_new, new_material, only_a_new_page, release_new,
     NewMaterial, NewPageClaim, SteepExistingPage, MAX_CLAIM_ITEMS, MAX_PAGE_TITLES,
-    MAX_TITLE_CHARS, MIN_SINGLE_SOURCE_CHARS,
+    MAX_TITLE_CHARS, MIN_SINGLE_SOURCE_CHARS, SOURCE_CHAR_CAP,
 };
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
@@ -895,11 +895,11 @@ async fn that_belong<'a>(
     };
     let (mut keep, mut belongs, mut failed) = (Vec::new(), Vec::new(), None);
     for item in group.iter().take(MAX_FIT_CHECKS) {
-        let (ids, texts): (Vec<String>, Vec<&str>) = claim
+        let (ids, texts): (Vec<String>, Vec<String>) = claim
             .sources
             .iter()
             .filter(|s| item.source_ids.contains(&s.memory_id))
-            .map(|s| (s.memory_id.clone(), s.text.as_str()))
+            .map(|s| (s.memory_id.clone(), what_the_writer_reads(&s.text)))
             .unzip();
         // The claim was full before this one.
         if ids.is_empty() {
@@ -1133,10 +1133,25 @@ fn parse_sources(reply: &str, sources: usize) -> Option<Vec<usize>> {
     (!numbers.is_empty()).then_some(numbers)
 }
 
+/// What Wenlan's own writer reads of one source a claim handed out: the
+/// first [`SOURCE_CHAR_CAP`] characters, as it read when the claim itself
+/// cut every source there. A claim now hands an AI tool a longer share of a
+/// long source, with a line saying it goes on. What is handed out starts at
+/// the source's first character and, when cut, runs at least this far, so
+/// cutting here leaves the writer's prompts byte for byte as they were and
+/// never reaches that line.
+fn what_the_writer_reads(text: &str) -> String {
+    text.chars().take(SOURCE_CHAR_CAP).collect()
+}
+
 fn sources_prompt(name: &str, claim: &NewPageClaim, topic: &str) -> String {
     let mut prompt = format!("{name}: {topic}\n\nNumbered sources (cite only these numbers):\n");
     for source in &claim.sources {
-        prompt.push_str(&format!("[{}] {}\n\n", source.n, source.text));
+        prompt.push_str(&format!(
+            "[{}] {}\n\n",
+            source.n,
+            what_the_writer_reads(&source.text)
+        ));
     }
     prompt
 }

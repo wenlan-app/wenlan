@@ -3105,7 +3105,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   sentences, shows internal ids, stops mid-sentence, or has a title that says
   nothing ("Overview", an id, a path) is not saved: the refusal says what to
   fix. This does not promise a page is right; it only refuses what can be
-  counted.
+  counted. A source too long to hand over whole is handed to the AI tool up
+  to its share, with a line saying it goes on and to read the rest before
+  writing. Wenlan's own writer still reads only the first 3,000 characters
+  of each source.
   原文："title Overview really is a nonsense... And there probably more weird like this"（2026-12-24 19:00Z）；選擇卡「Yes, in this order」（2026-12-24 19:43Z，問「Build these five trust improvements in this order?」）。
 - **UX-MEM-14** `shipped` What Claude Code and Codex remember reaches the other
   tools with no background AI too: the next Claude Code or Codex conversation

@@ -883,7 +883,7 @@ pub(crate) fn take_memory_chunks(
 /// [`claim_support`] says first, without weighing each source against all the
 /// others.
 pub(crate) fn supported(sentence: &str, sources: &[&NumberedSource]) -> bool {
-    bounded_support(sentence, sources, &MemoryChunks::default()) >= 0.5
+    bounded_support(sentence, sources, &MemoryChunks::default(), false) >= 0.5
 }
 
 /// Recheck one claim against its cited sources' current text, with the same
@@ -897,16 +897,16 @@ pub(crate) fn claim_support(
     chunks: &MemoryChunks,
 ) -> (bool, &'static str, Vec<f64>, Vec<bool>) {
     let refs = sources.iter().collect::<Vec<_>>();
-    let (verified, scope, claim) = if bounded_support(sentence, &refs, chunks) >= 0.5 {
+    let (verified, scope, claim) = if bounded_support(sentence, &refs, chunks, false) >= 0.5 {
         (true, "sentence", sentence)
     } else {
         (
-            bounded_support(paragraph, &refs, chunks) >= 0.5,
+            bounded_support(paragraph, &refs, chunks, false) >= 0.5,
             "paragraph",
             paragraph,
         )
     };
-    let records = record_support(claim, &refs, verified, chunks);
+    let records = record_support(claim, &refs, verified, chunks, false);
     (
         verified,
         scope,
@@ -926,11 +926,12 @@ fn record_support(
     sources: &[&NumberedSource],
     union_verified: bool,
     chunks: &MemoryChunks,
+    window_long_sources: bool,
 ) -> Vec<(f64, bool)> {
     sources
         .iter()
         .map(|source| {
-            let score = bounded_support(claim, &[source], chunks);
+            let score = bounded_support(claim, &[source], chunks, window_long_sources);
             if !union_verified {
                 return (score, false);
             }
@@ -942,7 +943,8 @@ fn record_support(
                 .filter(|other| other.locator != source.locator)
                 .copied()
                 .collect::<Vec<_>>();
-            let needed = others.is_empty() || bounded_support(claim, &others, chunks) < 0.5;
+            let needed = others.is_empty()
+                || bounded_support(claim, &others, chunks, window_long_sources) < 0.5;
             (score, needed)
         })
         .collect()
@@ -1002,7 +1004,18 @@ pub(crate) fn evidence_window<'a>(
     best
 }
 
-fn bounded_support(claim: &str, sources: &[&NumberedSource], chunks: &MemoryChunks) -> f64 {
+/// How well `sources` together support `claim`. A long external file or
+/// URL counts by its best [`SOURCE_TEXT_CAP`]-character window, never by
+/// words scattered over the whole document; with `window_long_sources`, so
+/// does every source longer than the cap, which is how a page written from
+/// a claim is checked, its sources being stored whole. A source at or under
+/// the cap is scored whole either way.
+fn bounded_support(
+    claim: &str,
+    sources: &[&NumberedSource],
+    chunks: &MemoryChunks,
+    window_long_sources: bool,
+) -> f64 {
     let mut memories = std::collections::BTreeMap::<&str, Vec<&str>>::new();
     let mut windows = Vec::new();
     let mut long_document = false;
@@ -1013,10 +1026,12 @@ fn bounded_support(claim: &str, sources: &[&NumberedSource], chunks: &MemoryChun
                 .entry(id)
                 .or_default()
                 .extend(rows.iter().map(String::as_str));
-        } else if matches!(
-            source.source_kind.as_str(),
-            "external_file" | "external_url"
-        ) && source.text.chars().nth(SOURCE_TEXT_CAP).is_some()
+        } else if (window_long_sources
+            || matches!(
+                source.source_kind.as_str(),
+                "external_file" | "external_url"
+            ))
+            && source.text.chars().nth(SOURCE_TEXT_CAP).is_some()
         {
             long_document = true;
             windows.push(evidence_window(
@@ -1044,6 +1059,7 @@ fn bounded_support(claim: &str, sources: &[&NumberedSource], chunks: &MemoryChun
         for source in sources {
             if source.source_kind == "memory"
                 && !chunks.contains_key(&source.locator)
+                && (!window_long_sources || source.text.chars().nth(SOURCE_TEXT_CAP).is_none())
                 && !crate::faithfulness::content_tokens(&source.text).is_empty()
             {
                 short_support = short_support.max(bidirectional_support(claim, &source.text));
@@ -1109,13 +1125,27 @@ pub fn process_citation_output(
     body: &str,
     sources: &[NumberedSource],
 ) -> (String, Vec<PageCitation>, CitationStats) {
-    process_with_chunks(body, sources, &MemoryChunks::new())
+    process_with_chunks(body, sources, &MemoryChunks::new(), false)
+}
+
+/// [`process_citation_output`] for a page written from a claim, whose
+/// sources are stored whole: a source longer than [`SOURCE_TEXT_CAP`]
+/// characters is scored by its best window of that many, as a long external
+/// document already is, so a sentence pieced together from words scattered
+/// over a very long source is not counted as supported. Sources at or under
+/// the cap are scored exactly as [`process_citation_output`] scores them.
+pub(crate) fn process_claim_citation_output(
+    body: &str,
+    sources: &[NumberedSource],
+) -> (String, Vec<PageCitation>, CitationStats) {
+    process_with_chunks(body, sources, &MemoryChunks::new(), true)
 }
 
 fn process_with_chunks(
     body: &str,
     sources: &[NumberedSource],
     chunks: &MemoryChunks,
+    window_long_sources: bool,
 ) -> (String, Vec<PageCitation>, CitationStats) {
     let normalized = normalize_markers(body);
     let mut stripped = 0usize;
@@ -1180,7 +1210,8 @@ fn process_with_chunks(
         // Tier 1: the marker's own sentence. Tier 2 (fallback): the
         // enclosing paragraph — see the para_spans comment above.
         let marker_pos = group[0].1;
-        let sentence_verified = bounded_support(sentence, &claim_sources, chunks) >= 0.5;
+        let sentence_verified =
+            bounded_support(sentence, &claim_sources, chunks, window_long_sources) >= 0.5;
         let (claim_verified, scope, claim_text) = if sentence_verified {
             (true, "sentence", sentence)
         } else {
@@ -1191,10 +1222,17 @@ fn process_with_chunks(
                 .copied()
                 .unwrap_or((0, bare_body.len()));
             let paragraph = bare_body[p_start..p_end].trim();
-            let para_verified = bounded_support(paragraph, &claim_sources, chunks) >= 0.5;
+            let para_verified =
+                bounded_support(paragraph, &claim_sources, chunks, window_long_sources) >= 0.5;
             (para_verified, "paragraph", paragraph)
         };
-        let records = record_support(claim_text, &claim_sources, claim_verified, chunks);
+        let records = record_support(
+            claim_text,
+            &claim_sources,
+            claim_verified,
+            chunks,
+            window_long_sources,
+        );
         let mut record = records.iter();
 
         for &(n, _) in &group {
@@ -2084,8 +2122,8 @@ fn corrects_a_weak_page(
             ..source.clone()
         });
     }
-    let (_, _, had) = process_with_chunks(&old_body, &old, chunks);
-    let (_, _, has) = process_with_chunks(content, numbered, chunks);
+    let (_, _, had) = process_with_chunks(&old_body, &old, chunks, false);
+    let (_, _, has) = process_with_chunks(content, numbered, chunks, false);
     had.insufficient_support()
         && has.stripped == 0
         && has.unverified <= had.unverified
@@ -2752,9 +2790,9 @@ fn check_carried_citations(
     chunks: &MemoryChunks,
     accept_weak: bool,
 ) -> Result<Result<WriteCitations, String>, WenlanError> {
-    let (body, mut cites, _) = process_with_chunks(content, numbered, chunks);
+    let (body, mut cites, _) = process_with_chunks(content, numbered, chunks, false);
     if !accept_weak && RE_MARKER.is_match(&carry.changed) {
-        let (_, _, stats) = process_with_chunks(&carry.changed, numbered, chunks);
+        let (_, _, stats) = process_with_chunks(&carry.changed, numbered, chunks, false);
         if stats.insufficient_support() {
             return Ok(Err(stats.summary()));
         }
@@ -2788,7 +2826,7 @@ fn check_numbered_citations(
     chunks: &MemoryChunks,
     accept_weak: bool,
 ) -> Result<Result<WriteCitations, String>, WenlanError> {
-    let (body, cites, stats) = process_with_chunks(content, numbered, chunks);
+    let (body, cites, stats) = process_with_chunks(content, numbered, chunks, false);
     if !accept_weak && stats.insufficient_support() {
         return Ok(Err(stats.summary()));
     }
@@ -3500,6 +3538,35 @@ mod tests {
         let claim = "Specifically, the daemon binds to port 7878 by default, which reviewers consider a sensible hardening choice overall.";
         let (_, _, _, verified) = claim_support(claim, claim, &sources, &chunks);
         assert_eq!(verified, [true, false]);
+    }
+
+    /// A claim stores its sources whole, so one can run to a hundred
+    /// thousand characters. Every word of the sentence is in it, and no
+    /// window of it says the sentence: scored whole it would pass, scored by
+    /// its best window it does not.
+    #[test]
+    fn ux_mem_13_words_scattered_over_a_long_claim_source_do_not_support_a_sentence() {
+        let words = [
+            "harbor", "lantern", "quilt", "meadow", "cipher", "orchard", "velvet", "glacier",
+            "compass", "willow",
+        ];
+        let text: String = words
+            .iter()
+            .map(|word| format!("{word} {}", "x ".repeat(5_000)))
+            .collect();
+        assert!(text.chars().count() >= 100_000, "{}", text.chars().count());
+        let sources = [NumberedSource {
+            index: 1,
+            source_kind: "memory".to_string(),
+            locator: "ux13_scattered".to_string(),
+            text,
+        }];
+        let body = format!("{} [1].", words.join(" "));
+        let (_, cites, stats) = process_claim_citation_output(&body, &sources);
+        assert_eq!(cites.len(), 1);
+        assert_eq!(cites[0].status, "unverified", "{:?}", cites[0].score);
+        assert!(cites[0].score < 0.5, "{}", cites[0].score);
+        assert_eq!((stats.verified, stats.unverified), (0, 1));
     }
 
     #[test]
