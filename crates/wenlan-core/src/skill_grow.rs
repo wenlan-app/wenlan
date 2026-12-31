@@ -159,6 +159,51 @@ pub fn whole_sentence_matches(words: &str, text: &str) -> bool {
         })
 }
 
+/// What an everyday request puts before the rule: "Also add a rule: …",
+/// "Can you save this as a rule: …", "幫我加一條規則：…". A closed list that
+/// ends in a colon, so "don't", "only" and "when …" are never taken off.
+static REQUEST_OPENING: LazyLock<Regex> = LazyLock::new(|| {
+    let filler = "(?:(?:also|and|then|please|now|next|ok|okay|so|plus|by the way),? )*";
+    let asks = "(?:(?P<asks>(?:can|could|would|will) you (?:also |please )*)|i want you to |i'd like you to )?";
+    let rule = "(?:an? |the |this |one |another |my |as )*(?:new |personal |shared |general )*\
+                (?:rule|preference)\
+                (?: for all (?:of )?my (?:ai )?tools)?";
+    let save =
+        "(?:add|make|save|create|set|set up|write|write down|store|note) (?:this |it |that )?";
+    let zh_filler = "(?:(?:另外|也|還有|还有|順便|顺便|再|請|请|幫我|帮我|麻煩|麻烦|你)[，,]? ?)*";
+    let zh =
+        "(?:(?:加|存|記|记|新增|設|设|寫|写)(?:上|下|成|為|为)?)?一?(?:條|条|個|个)?(?:新的?)?\
+              (?:規則|规则)[:：]";
+    Regex::new(&format!(
+        "(?is)^(?:{filler}(?:{asks}{save})?{rule} ?:|{zh_filler}{zh}) ?(?P<rest>\\S.*)$"
+    ))
+    .expect("request opening")
+});
+
+/// Whether the person, asking for something in their own words, said `text` as
+/// a whole sentence. Only for what the person said to an AI tool: the words
+/// that ask for the save are no part of the rule. The rule must then be the
+/// last thing said, so a "but only …" or "actually, don't" after it is never
+/// lost.
+pub fn asked_in_words(words: &str, text: &str) -> bool {
+    use crate::authorship::sentence_units;
+    whole_sentence_matches(words, text)
+        || sentence_units(words).iter().any(|unit| {
+            let Some(found) = REQUEST_OPENING.captures(words[unit.start..].trim()) else {
+                return false;
+            };
+            let mut rest = found.name("rest").map_or("", |rest| rest.as_str());
+            if sentence_units(rest).len() != 1 {
+                return false;
+            }
+            if found.name("asks").is_some() {
+                // The question was whether the tool would save it.
+                rest = rest.trim_end_matches(['?', '？']);
+            }
+            whole_sentence_matches(rest, text)
+        })
+}
+
 /// Match every quoted sentence, in order, without citation markers.
 pub fn sentences_quoted(quote: &str, sentences: &[&str]) -> Vec<usize> {
     let units = crate::authorship::sentence_units(&citation_free(quote));
