@@ -744,6 +744,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   one-line note, and the import ends as a failure. It says how many lines the Brief
   already had.
   Tests `ux_hand_6_a_refused_change_is_never_reported_as_saved`,
+  `dropped_add_details_are_named_with_next_steps_even_with_conflicts`,
   `ux_hand_6_a_waiting_handoff_that_was_not_taken_ends_as_a_failure`,
   `ux_hand_6_offline_file_is_project_local_and_same_operation_is_stable`,
   `import_pending_moves_success_replays_once_and_keeps_bad_file`,

@@ -9309,10 +9309,23 @@ impl WenlanMcpServer {
             try_call!(client.patch(endpoint, &request), verb)
         };
         let changed_since = !receipt.conflicts.is_empty();
+        let details_step = receipt
+            .unsaved_add_details_message(&request)
+            .map(|message| {
+                format!("{message} To find each one, call brief, then read it with `item`.")
+            });
         let mut value = serde_json::to_value(receipt)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
         if changed_since {
             forget_the_versions(&mut value);
+        }
+        if let Some(details_step) = details_step {
+            value["next_step"] = if changed_since {
+                format!("{BRIEF_CHANGED_SINCE} {details_step}").into()
+            } else {
+                details_step.into()
+            };
+        } else if changed_since {
             value["next_step"] = BRIEF_CHANGED_SINCE.into();
         }
         Ok(CallToolResult::structured(value))
