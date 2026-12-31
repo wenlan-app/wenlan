@@ -475,6 +475,7 @@ async fn ux_mem_8_the_bar_keeps_the_scoring_it_was_measured_on() {
     }
     let prompt = "Why does the sidecar build on Windows runners need the SDK?";
     let scoring = reminder_scoring();
+    assert_eq!((scoring.rrf_k, scoring.settled_aging), (60.0, 0.01));
     // The same but for the place constant.
     let own_place = SearchScoringConfig {
         rrf_k: SearchScoringConfig::default().rrf_k,
