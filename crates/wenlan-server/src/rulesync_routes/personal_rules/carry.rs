@@ -3,18 +3,18 @@
 //! because the person just approved another one (UX-SKILL-36). It is put onto
 //! today's rules when it still does exactly what the person was shown: the
 //! same lines out, in and reworded, in the same places, for the same tools.
-//! Anything less certain is left alone, and the answer is refused as before.
+//! Anything less certain changes nothing: the change stays on the list with
+//! the reason (`keep_waiting`).
 
 use super::*;
 use wenlan_types::personal_rules::{
     keeps_places, line_diff,
-    refusal::{ALREADY_SAID, LINES_CHANGED},
+    refusal::{ALREADY_SAID, RULES_CHANGED},
     rule_places, PersonalRulePlanChange,
 };
 
-/// Said when a yes did not take effect because the rules changed since the
-/// change was shown. The web app tells it apart by [`STILL_WAITING`].
-const STILL_WAITING_CHANGED: &str = "Your rules changed after this was shown, so nothing was changed. This change is still waiting. Look at it again, then answer.";
+/// Said when the AI tools the change reaches are not the ones it was shown for.
+const TOOLS_CHANGED: &str = "Your AI tools changed after this was shown, so nothing was changed. This change is still waiting. Look at it again, then answer.";
 const STILL_WAITING: &str = "Nothing was changed. This change is still waiting.";
 
 impl Setup {
@@ -111,9 +111,9 @@ impl Setup {
     }
 
     /// The person answered `held`, but it no longer does what they were shown,
-    /// so nothing was changed. It stays on their list, put onto today's rules
-    /// so the next answer counts, and the refusal returned here says so. An
-    /// edit of lines that changed since shows that it replaces them.
+    /// so nothing was changed. It stays on their list and the refusal returned
+    /// here says why. It is never moved onto rules that changed since: that is
+    /// for the person or their AI tool to suggest again.
     pub(super) fn keep_waiting(
         &self,
         held: HeldPlan,
@@ -121,18 +121,18 @@ impl Setup {
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> anyhow::Error {
         let id = held.response.id.clone();
-        let said = match self.onto_today(held, generated, render) {
+        let said = match self.for_todays_tools(held, generated, render) {
             Ok(Some(held)) => match replace_plan(self, held) {
-                Ok(()) => STILL_WAITING_CHANGED.to_owned(),
+                Ok(()) => TOOLS_CHANGED.to_owned(),
                 Err(error) => return error,
             },
             Ok(None) => match find_plan(self, &id, true) {
                 Ok(_) => ALREADY_SAID.to_owned(),
                 Err(error) => return error,
             },
+            Err(error) if error.to_string() == RULES_CHANGED => RULES_CHANGED.to_owned(),
             // It can't be made now (a tool needs an answer first, say): it
             // waits as it was shown, with the reason.
-            Err(error) if error.to_string() == LINES_CHANGED => LINES_CHANGED.to_owned(),
             Err(error) => format!("{error:#} {STILL_WAITING}"),
         };
         tracing::warn!(plan = %id, "[rules] a yes changed nothing: {said}");
@@ -147,8 +147,9 @@ impl Setup {
         Ok(personal_rule_edit_diffs(&today, &held.edits).map_or(true, |diffs| diffs.is_empty()))
     }
 
-    /// `held` made anew on today's rules, or `None` when they already say it.
-    fn onto_today(
+    /// The same change of the same text, made again for the AI tools there are
+    /// today, or `None` when today's rules already read as it would leave them.
+    fn for_todays_tools(
         &self,
         held: HeldPlan,
         generated: &crate::skill_grow::ToolFileLines,
@@ -156,71 +157,34 @@ impl Setup {
     ) -> Result<Option<HeldPlan>> {
         let manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
         let master = materialize_confirmed_tool_overrides(&manifest, &self.home);
-        let mut edits = Vec::new();
-        let mut conflict = held.response.base_conflict;
-        for mut edit in held.edits {
-            let today = match &edit.layer {
-                PersonalRuleLayer::Shared => master.shared.clone(),
-                PersonalRuleLayer::Tool { tool } => {
-                    master.overlays.get(tool).cloned().unwrap_or_default()
-                }
-                PersonalRuleLayer::ReadWhenNeeded { name } => master
-                    .read_when_needed
-                    .get(name)
-                    .map(|rule| rule.document())
-                    .unwrap_or_default(),
-            };
-            let mut shown = held.response.changes.iter();
-            // An edit that changed nothing when it was shown would now undo
-            // what changed since.
-            let Some(shown) = shown.find(|change| change.layer == edit.layer) else {
-                continue;
-            };
-            if shown.before != today {
-                if edit.remove {
-                    // What was added to it since would go with it.
-                    ensure!(today.is_empty(), LINES_CHANGED);
-                    continue;
-                } else {
-                    let mut one = vec![PersonalRuleEdit {
-                        layer: PersonalRuleLayer::Shared,
-                        text: shown.after.clone(),
-                        remove: false,
-                    }];
-                    let Ok(onto) = onto_todays_rules(&today, &shown.before, &mut one) else {
-                        // Today's rules hold all of it, unless a line it takes
-                        // out only moved, or what it puts in stands elsewhere.
-                        ensure!(
-                            today == shown.after
-                                || takes_its_lines_out(shown, &today, &today)
-                                    && puts_its_lines_there(shown, &today),
-                            LINES_CHANGED
-                        );
-                        continue;
-                    };
-                    conflict |= onto.conflict;
-                    edit.text = if !onto.conflict {
-                        one.swap_remove(0).text
-                    } else if today.is_empty() {
-                        shown.after.clone()
-                    } else {
-                        only_its_lines(shown, &today).context(LINES_CHANGED)?
-                    };
-                    ensure!(
-                        today.is_empty() || takes_its_lines_out(shown, &today, &edit.text),
-                        LINES_CHANGED
-                    );
-                }
+        let today = |layer: &PersonalRuleLayer| match layer {
+            PersonalRuleLayer::Shared => master.shared.clone(),
+            PersonalRuleLayer::Tool { tool } => {
+                master.overlays.get(tool).cloned().unwrap_or_default()
             }
-            edits.push(edit);
-        }
-        if edits.is_empty() || personal_rule_edit_diffs(&master, &edits)?.is_empty() {
+            PersonalRuleLayer::ReadWhenNeeded { name } => master
+                .read_when_needed
+                .get(name)
+                .map(|rule| rule.document())
+                .unwrap_or_default(),
+        };
+        let shown = &held.response.changes;
+        if shown
+            .iter()
+            .all(|change| today(&change.layer) == change.after)
+        {
             return Ok(None);
         }
+        ensure!(
+            shown
+                .iter()
+                .all(|change| today(&change.layer) == change.before),
+            RULES_CHANGED
+        );
         let mut prepared = self.prepare_plan(
             &manifest,
             PlanEdits {
-                edits: &edits,
+                edits: &held.edits,
                 pages: None,
                 restore: None,
                 skip_also: false,
@@ -230,88 +194,18 @@ impl Setup {
             held.response.proposer.clone(),
             render,
         )?;
-        prepared.plan.id = held.response.id;
+        prepared.plan.id = held.response.id.clone();
         prepared.plan.expires_at = held.response.expires_at;
-        prepared.plan.told = held.response.told;
-        prepared.plan.base_changed = true;
-        prepared.plan.base_conflict = conflict;
+        prepared.plan.told = held.response.told.clone();
+        prepared.plan.base_changed = held.response.base_changed;
+        prepared.plan.base_conflict = held.response.base_conflict;
         Ok(Some(HeldPlan {
-            home: held.home,
-            data: held.data,
             response: prepared.plan,
-            edits,
             signature: prepared.signature,
-            restore: None,
-            pages: None,
-            auto: None,
+            renewed: true,
+            ..held
         }))
     }
-}
-
-/// `shown` on `today`'s rules where both changed the same lines: those lines
-/// become what the suggestion says, and one it takes out goes also when it was
-/// reworded since. `None` when anything else changed since would go with them.
-fn only_its_lines(shown: &PersonalRulePlanChange, today: &str) -> Option<String> {
-    let merged =
-        wenlan_core::shared_space::merge::merge3_or_theirs(&shown.before, today, &shown.after);
-    let (asked, since) = (
-        line_diff(&shown.before, &shown.after),
-        line_diff(&shown.before, today),
-    );
-    let reworded: Vec<&str> = since
-        .replaced
-        .iter()
-        .filter(|(old, _)| asked.removed.contains(old))
-        .map(|(_, new)| new.as_str())
-        .collect();
-    let once = |line: &&str| today.lines().filter(|other| other == line).count() == 1;
-    if !reworded.iter().all(once) {
-        return None;
-    }
-    let text: String = merged
-        .split_inclusive('\n')
-        .filter(|line| !reworded.contains(&line.trim_end_matches(['\n', '\r'])))
-        .collect();
-    if text == today {
-        return None;
-    }
-    let touched = |old: &String| {
-        asked.removed.contains(old) || asked.replaced.iter().any(|(line, _)| line == old)
-    };
-    let newer = since.replaced.iter().filter(|(old, _)| !touched(old));
-    let mut stay = since.added.iter().chain(newer.map(|(_, new)| new));
-    let times = |text: &str, line: &str| text.lines().filter(|other| *other == line).count();
-    stay.all(|line| times(&text, line) >= times(today, line))
-        .then_some(text)
-}
-
-/// Whether every line `shown` takes out or rewords is out of `text` too, made
-/// from `today`'s rules: one that was moved since is still there, and one
-/// reworded since is there in other words.
-fn takes_its_lines_out(shown: &PersonalRulePlanChange, today: &str, text: &str) -> bool {
-    let asked = line_diff(&shown.before, &shown.after);
-    let since = line_diff(&shown.before, today);
-    let times = |text: &str, line: &str| text.lines().filter(|other| *other == line).count();
-    let more = |line: &str| times(text, line) > times(&shown.after, line);
-    let mut out = asked
-        .removed
-        .iter()
-        .chain(asked.replaced.iter().map(|(old, _)| old));
-    out.all(|old| {
-        let reworded = since.replaced.iter().find(|(was, _)| was == old);
-        // Gone with new lines around it: they could be its new words.
-        let unsure = since.removed.contains(old) && since.added.iter().any(|line| more(line));
-        !more(old) && !unsure && reworded.is_none_or(|(_, new)| !more(new))
-    })
-}
-
-/// Whether each line `shown` puts in stands in `today`'s rules in the place it
-/// was shown for.
-fn puts_its_lines_there(shown: &PersonalRulePlanChange, today: &str) -> bool {
-    let asked = line_diff(&shown.before, &shown.after);
-    let new = asked.replaced.iter().map(|(_, new)| new);
-    let put_in: Vec<&str> = asked.added.iter().chain(new).map(String::as_str).collect();
-    under_the_same(&put_in, &shown.after, today)
 }
 
 impl HeldPlan {
@@ -483,17 +377,17 @@ fn under_the_same(changed: &[&str], shown: &str, now: &str) -> bool {
     changed.iter().all(|line| {
         let place = place(&places.0, line).zip(place(&places.1, line));
         place.is_some_and(|(shown, now)| shown == now)
-            && last_label(shown, line) == last_label(now, line)
+            && labels_above(shown, line) == labels_above(now, line)
     })
 }
 
-/// The nearest line above `line` that gives a meaning to those after it, also
-/// one that sits beside them ("- Staging:" above "- Test.").
-fn last_label<'a>(text: &'a str, line: &str) -> Option<&'a str> {
+/// How many of the lines that give others a meaning (`context`, the same in
+/// both texts) come before `line`, also ones beside it ("- Staging:").
+fn labels_above(text: &str, line: &str) -> usize {
     text.lines()
         .take_while(|other| *other != line)
-        .filter(|other| !other.trim().is_empty() && !stands_alone(other))
-        .last()
+        .filter(|other| !other.trim().is_empty() && !is_plain_item(other))
+        .count()
 }
 
 fn lines(text: &str) -> Vec<&str> {

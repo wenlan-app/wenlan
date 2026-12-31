@@ -18,7 +18,7 @@ use rmcp::model::{
 use rmcp::service::{ElicitationMode, RoleServer};
 use rmcp::{ErrorData as McpError, Peer};
 use serde::Deserialize;
-use wenlan_types::personal_rules::refusal::{ALREADY_SAID, LINES_CHANGED as LINES_WERE_CHANGED};
+use wenlan_types::personal_rules::refusal::{ALREADY_SAID, RULES_CHANGED};
 use wenlan_types::personal_rules::{
     AiToolAnswerReply, AiToolAnswerRequest, AiToolAnswerSource, AiToolPlanKind, AiToolUndoReply,
     AiToolUndoRequest, AiToolWaitingPlan,
@@ -112,8 +112,7 @@ const OUT_OF_DATE: &str =
 const ALREADY_SO: &str =
     "The person's rules already say this, so there was nothing left to change. It is off the \
      list, and there is nothing to propose again.";
-const LINES_CHANGED: &str =
-    "The lines this change is about were changed since it was proposed, so nothing changed. A yes \
+const SUGGEST_AGAIN: &str = "These rules changed since it was proposed, so nothing changed. A yes \
      can't make it as it is now. If it is still wanted, read the rules again and propose it anew; \
      the person can say no to this one.";
 const NOT_TURNED_ON: &str =
@@ -924,7 +923,7 @@ impl WenlanMcpServer {
             Err(WenlanError::Api {
                 status: 409,
                 reason: Some(reason),
-            }) if reason == LINES_WERE_CHANGED => Err(LINES_CHANGED),
+            }) if reason == RULES_CHANGED => Err(SUGGEST_AGAIN),
             // Wenlan says 409 to most failures, a passing one included, so
             // what waits now tells which it was.
             Err(WenlanError::Api { status: 409, .. }) => Err(match self.waiting_plans().await {

@@ -76,6 +76,10 @@ struct HeldPlan {
     /// one: what to record with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     auto: Option<applied::AutoUpdate>,
+    /// Made again for other AI tools than it was first shown for
+    /// (`keep_waiting`): a yes has to say which text the person saw.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    renewed: bool,
 }
 
 struct Prepared {
@@ -2663,6 +2667,7 @@ fn remember_plan(
             restore,
             pages,
             auto: None,
+            renewed: false,
         },
     );
     save_plans(setup, &plans, &seen)?;
@@ -4047,10 +4052,8 @@ impl Setup {
                 || !answer.with_also && *expected == held.response.without_steps()),
             "The change waiting is not the one you reviewed. Review it again."
         );
-        // One put onto newer rules since it was shown (`keep_waiting`) is
-        // answered only by a client that says which text the person saw.
         ensure!(
-            expected.is_some() || !held.response.base_changed || held.auto.is_some(),
+            expected.is_some() || !held.renewed,
             "The change waiting is not the one you reviewed. Review it again."
         );
         if held.pages.as_ref().is_some_and(PagePlan::is_merge) {
@@ -4060,8 +4063,7 @@ impl Setup {
         }
         // Another change approved since this one was shown does not void it.
         let shown = held.clone();
-        // What it changes is gone, or is there already: that part comes out, so
-        // the rest can still be answered.
+        // What it changes is gone, or is there already.
         if shown.waits_for_an_answer() && self.does_nothing_now(&shown)? {
             return Err(self.keep_waiting(shown, generated, render));
         }
@@ -4085,8 +4087,8 @@ impl Setup {
     }
 
     /// How every plan ends: it leaves once applied, or with a refusal that
-    /// means it can never apply as shown (`PlanOutOfDate`), unless it could be
-    /// put onto today's rules (`keep_waiting`). A waiting card
+    /// means it can never apply as shown (`PlanOutOfDate`), unless it is one the
+    /// person answers (`keep_waiting`). A waiting card
     /// held back by a tool or a write stays for another try; a plan that was
     /// never a waiting card (a change the person already confirmed) leaves on
     /// any failure.

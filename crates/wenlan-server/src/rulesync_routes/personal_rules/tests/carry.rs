@@ -325,35 +325,89 @@ fn ux_skill_36_a_yes_held_back_by_a_tool_keeps_the_change_waiting() {
     yes(&f, &plan).unwrap();
 }
 
-/// A yes that can't count because the rules changed keeps the change on the
-/// list, on today's rules, and the next yes is the one that counts.
+/// A yes that can't count because the rules changed since keeps the change on
+/// the list as it was shown, never moved onto other text, and says why. The
+/// person's No takes it off.
 #[test]
-fn ux_skill_36_a_refused_yes_keeps_the_change_waiting_on_todays_rules() {
+fn ux_skill_36_a_refused_yes_keeps_the_change_waiting_as_shown() {
+    let waits = |start: &str, asked: &str, now: &str| {
+        let f = adopted_fixture();
+        apply(&f, &wait(&f, "setup", start)).unwrap();
+        let two = wait(&f, "codex", asked);
+        yes(&f, &wait(&f, "claude-code", now)).unwrap();
+        for _ in 0..2 {
+            let error = yes(&f, &two).unwrap_err().to_string();
+            assert_eq!(error, wenlan_types::personal_rules::refusal::RULES_CHANGED);
+            assert_eq!(shared(&f), now);
+            let held = find_plan(&f.setup, &two.id, false).unwrap().response;
+            assert_eq!(held, two);
+        }
+        super::super::discard_plan(&f.setup, &two.id).unwrap();
+        assert!(super::super::waiting_plan_ids(&f.setup).unwrap().is_empty());
+    };
+    // Both reworded one line, it was taken out and reworded, or it only moved.
+    let by_claude = START.replace("- One.", "- One, by Claude.");
+    waits(
+        START,
+        &START.replace("- One.", "- One, by Codex."),
+        &by_claude,
+    );
+    waits(START, &START.replace("- One.\n", ""), &by_claude);
+    let moved = START
+        .replace("- One.\n", "")
+        .replace("- Three.\n", "- Three.\n- One.\n");
+    waits(START, &START.replace("- One.\n", ""), &moved);
+    // What it adds is there, but in another part.
+    let start = "# Staging\n- Test.\n- Log.\n";
+    waits(
+        start,
+        &start.replace("- Log.", "- Sign.\n- Log."),
+        "# Staging\n- Build.\n\n# Production\n- Test.\n- Sign.\n- Log.\n",
+    );
+    // A label beside its rules counts as their place, also one there twice.
+    let start = "- Staging:\n- Run `lint`\n- Build.\n- Test.\n- Require approval.\n- Production:\n- Run `lint`\n- Log.\n";
+    waits(
+        start,
+        &start.replace("- Require", "- Skip"),
+        "- Staging:\n- Run `lint`\n- Production:\n- Run `lint`\n- Build.\n- Test.\n- Require approval.\n- Log.\n",
+    );
+}
+
+/// Today's rules read as the change would leave them: it leaves, and says so.
+#[test]
+fn ux_skill_36_a_change_that_is_there_already_leaves_and_says_so() {
     let f = start();
-    let one = wait(
-        &f,
-        "claude-code",
-        &START.replace("- One.", "- One, by Claude."),
-    );
-    let two = wait(
-        &f,
-        "codex",
-        &START
-            .replace("- One.", "- One, by Codex.")
-            .replace("- Four.", "- Four, reworded."),
-    );
-    yes(&f, &one).unwrap();
+    let more = format!("{START}- Six.\n");
+    let two = wait(&f, "codex", &more);
+    yes(&f, &wait(&f, "claude-code", &more)).unwrap();
     let error = yes(&f, &two).unwrap_err().to_string();
-    assert!(error.contains("still waiting"), "{error}");
-    assert_eq!(shared(&f), one.changes[0].after);
-    let again = find_plan(&f.setup, &two.id, false).unwrap().response;
-    assert!(again.base_changed && again.base_conflict, "{again:?}");
-    assert_eq!(again.changes[0].before, one.changes[0].after);
-    assert_eq!(again.changes[0].after, two.changes[0].after);
-    // A press on the old text never applies the new one.
-    for old in [Some(&two), None] {
+    assert_eq!(error, wenlan_types::personal_rules::refusal::ALREADY_SAID);
+    assert!(super::super::waiting_plan_ids(&f.setup).unwrap().is_empty());
+}
+
+/// The rules are the same but an AI tool it was not shown for reads them now:
+/// it waits for that tool too, and only a yes to that counts.
+#[test]
+fn ux_skill_36_a_tool_added_since_is_shown_before_a_yes_counts() {
+    use super::super::super::tests::CODEX;
+    let f = adopted_fixture();
+    apply(&f, &propose(&f, vec![read_when_needed_edit("acpx", ACPX)])).unwrap();
+    let codex = f.setup.home.join(CODEX).parent().unwrap().to_path_buf();
+    let aside = f.setup.home.join("codex-aside");
+    std::fs::rename(&codex, &aside).unwrap();
+    let new = ACPX.replace("- Use step 0.", "- Use the checked step 0.");
+    let plan = propose(&f, vec![read_when_needed_edit("acpx", &new)]);
+    assert!(!plan.skipped_tools.is_empty(), "{plan:?}");
+    std::fs::rename(&aside, &codex).unwrap();
+    let error = yes(&f, &plan).unwrap_err().to_string();
+    assert!(error.contains("AI tools changed"), "{error}");
+    let again = find_plan(&f.setup, &plan.id, false).unwrap().response;
+    assert!(again.skipped_tools.is_empty(), "{again:?}");
+    assert_eq!(again.changes[0].after, plan.changes[0].after);
+    // A press on what was shown before never counts for the new one.
+    for old in [Some(&plan), None] {
         let error = f.setup.apply_plan(
-            &two.id,
+            &plan.id,
             old,
             &crate::skill_grow::tfl(&[]),
             None,
@@ -362,145 +416,6 @@ fn ux_skill_36_a_refused_yes_keeps_the_change_waiting_on_todays_rules() {
         assert!(error.unwrap_err().to_string().contains("Review it again"));
     }
     yes(&f, &again).unwrap();
-    assert_eq!(shared(&f), two.changes[0].after);
-    assert!(super::super::waiting_plan_ids(&f.setup).unwrap().is_empty());
-}
-
-/// Part of it is done already: the rest stays answerable instead of being
-/// refused for good.
-#[test]
-fn ux_skill_36_a_change_half_done_already_keeps_the_other_half() {
-    let f = start();
-    let layer = PersonalRuleLayer::ReadWhenNeeded {
-        name: "release".into(),
-    };
-    let edit = |layer: &PersonalRuleLayer, text: &str, remove| PersonalRuleEdit {
-        layer: layer.clone(),
-        text: text.into(),
-        remove,
-    };
-    let rule = "When: Before a release\n\n- Check the version.\n";
-    let ask = |edits| propose_with_origin(&f, edits, Some("codex".into()), None);
-    yes(&f, &ask(vec![edit(&layer, rule, false)])).unwrap();
-    let more = format!("{START}- Six.\n");
-    let two = ask(vec![
-        edit(&layer, "", true),
-        edit(&PersonalRuleLayer::Shared, &more, false),
-    ]);
-    let one = ask(vec![edit(&layer, "", true)]);
-    let same = wait(&f, "claude-code", &more);
-    yes(&f, &one).unwrap();
-    let error = yes(&f, &two).unwrap_err().to_string();
-    assert!(error.contains("still waiting"), "{error}");
-    let again = find_plan(&f.setup, &two.id, false).unwrap().response;
-    assert_eq!(again.changes.len(), 1);
-    yes(&f, &again).unwrap();
-    assert_eq!(shared(&f), more);
-    // Nothing of this one is left, so it goes and says why.
-    let error = yes(&f, &same).unwrap_err().to_string();
-    assert!(error.contains("already say this"), "{error}");
-    assert!(super::super::waiting_plan_ids(&f.setup).unwrap().is_empty());
-}
-
-/// A line it takes out was reworded since: only that line goes, never a rule
-/// added since.
-#[test]
-fn ux_skill_36_a_renewed_change_never_takes_out_a_newer_rule() {
-    let f = start();
-    let two = wait(&f, "codex", &START.replace("- Two.\n", ""));
-    let now = format!("{}- Newer.\n", START.replace("- Two.", "- Two, reworded."));
-    yes(&f, &wait(&f, "claude-code", &now)).unwrap();
-    let error = yes(&f, &two).unwrap_err().to_string();
-    assert!(error.contains("still waiting"), "{error}");
-    let again = find_plan(&f.setup, &two.id, false).unwrap().response;
-    assert!(again.base_conflict);
-    assert_eq!(
-        again.changes[0].after,
-        now.replace("- Two, reworded.\n", "")
-    );
-
-    // Not certain which line it is by now: it stays as it was shown.
-    let f = start();
-    let two = wait(&f, "codex", &START.replace("- Two.\n", ""));
-    let now = START.replace("- Two.", "- Two, reworded.\n- Newer.");
-    yes(&f, &wait(&f, "claude-code", &now)).unwrap();
-    let error = yes(&f, &two).unwrap_err().to_string();
-    assert!(error.contains("still waiting"), "{error}");
-    assert!(error.contains("were changed since"), "{error}");
-    let again = find_plan(&f.setup, &two.id, false).unwrap().response;
-    assert_eq!(again, two);
-    assert_eq!(shared(&f), now);
-}
-
-/// A line it takes out only moved since, or its new words can't be told from
-/// other new lines: never "already there", and never dropped from the change
-/// without a word.
-#[test]
-fn ux_skill_36_a_line_that_moved_is_not_called_gone() {
-    let moved = START
-        .replace("- One.\n", "")
-        .replace("- Three.\n", "- Three.\n- One.\n");
-    let reworded = START.replace("- Two.", "- Two, reworded.");
-    for (asked, now) in [
-        (START.replace("- One.\n", ""), &moved),
-        (START.replace("- One.", "- One, by Codex."), &moved),
-    ] {
-        let f = start();
-        let two = wait(&f, "codex", &asked);
-        yes(&f, &wait(&f, "claude-code", now)).unwrap();
-        let error = yes(&f, &two).unwrap_err().to_string();
-        assert!(error.contains("were changed since"), "{error}");
-        assert!(error.contains("still waiting"), "{error}");
-        let again = find_plan(&f.setup, &two.id, false).unwrap().response;
-        assert_eq!(again, two);
-        assert_eq!(shared(&f), *now);
-        super::super::discard_plan(&f.setup, &two.id).unwrap();
-        assert!(super::super::waiting_plan_ids(&f.setup).unwrap().is_empty());
-    }
-    // A removal beside another edit goes on, also when it was reworded since.
-    let f = start();
-    let asked = START
-        .replace("- Two.\n", "")
-        .replace("- Four.", "- Four, by Codex.");
-    let two = wait(&f, "codex", &asked);
-    yes(&f, &wait(&f, "claude-code", &reworded)).unwrap();
-    yes(&f, &two).unwrap_err();
-    let again = find_plan(&f.setup, &two.id, false).unwrap().response;
-    assert_eq!(again.changes[0].after, asked);
-}
-
-/// A label that sits beside its rules counts as their place, and the same line
-/// under another heading is neither the one asked for nor a newer one kept.
-#[test]
-fn ux_skill_36_a_yes_never_counts_for_another_part() {
-    let waits_unchanged = |start: &str, asked: &str, now: &str| {
-        let f = adopted_fixture();
-        apply(&f, &wait(&f, "setup", start)).unwrap();
-        let two = wait(&f, "codex", asked);
-        yes(&f, &wait(&f, "claude-code", now)).unwrap();
-        let error = yes(&f, &two).unwrap_err().to_string();
-        assert!(error.contains("still waiting"), "{error}");
-        assert_eq!(shared(&f), now);
-        find_plan(&f.setup, &two.id, false).unwrap().response == two
-    };
-    let start = "- Staging:\n- Test.\n- Require approval.\n- Production:\n- Log.\n";
-    waits_unchanged(
-        start,
-        &start.replace("- Require", "- Skip"),
-        "- Staging:\n- Production:\n- Test.\n- Require approval.\n- Log.\n",
-    );
-    let start = "# Staging\n- Test.\n- Log.\n";
-    assert!(waits_unchanged(
-        start,
-        &start.replace("- Log.", "- Sign.\n- Log."),
-        "# Staging\n- Build.\n\n# Production\n- Test.\n- Sign.\n- Log.\n",
-    ));
-    let start = "# Staging\n- Log every request.\n\n# Production\n- Log errors.\n";
-    assert!(waits_unchanged(
-        start,
-        &start.replace("- Log errors.", "- Log warnings."),
-        &start.replace("- Log errors.", "- Log every request.\n- Page the owner."),
-    ));
 }
 
 /// The person's yes to `plan` as it was shown to them.

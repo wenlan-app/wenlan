@@ -5577,10 +5577,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   its place (a tool's own rules read on from the shared ones above them in its
   file, so a change on either side that could alter what the other means does
   not go on, unless the tool's own rules open with their own heading);
-  otherwise nothing changes, and the change stays on the list, made anew on today's
-  rules, with the reason where the person answered; the next yes counts only for the
-  text now shown. A yes that changed nothing is always said, also when the change left
-  the list. Approved, a card reaches every connected AI tool and the
+  otherwise nothing changes, and the change stays on the list as it was shown, with
+  the reason where the person answered: say no to it, or have it suggested again.
+  When only the AI tools changed, it stays with today's tools, and the next yes counts
+  only for what is then shown. A yes that changed nothing is always said, also when the
+  change left the list because the rules already say it. Approved, a card reaches every connected AI tool and the
   web app's next read shows the new version. Cards do not expire. While one
   waits, the web app keeps its copy and the person's files stay as they are.
   The web app replaces its edited copy only after the person declined that

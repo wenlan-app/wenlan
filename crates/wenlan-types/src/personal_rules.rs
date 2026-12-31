@@ -1316,9 +1316,9 @@ pub mod refusal {
     /// A yes changed nothing because all of the change is in the rules
     /// already; it is off the list (UX-SKILL-36).
     pub const ALREADY_SAID: &str = "Your rules already say this, so there was nothing left to change. This change is no longer waiting.";
-    /// A yes changed nothing because the change's own lines were edited or
-    /// moved since; it waits as it was shown (UX-SKILL-36).
-    pub const LINES_CHANGED: &str = "The lines this change is about were changed since it was shown. Say no to it, or have it suggested again. Nothing was changed. This change is still waiting.";
+    /// A yes changed nothing because the rules it changes were edited since;
+    /// it waits as it was shown (UX-SKILL-36).
+    pub const RULES_CHANGED: &str = "These rules changed after this was suggested, so nothing was changed. This change is still waiting. Say no to it, or have it suggested again.";
 
     const TOOLS: [SavedSkillTool; 8] = [
         SavedSkillTool::ClaudeCode,
@@ -1485,7 +1485,7 @@ pub mod refusal {
             || reason == RENDER_TOO_SLOW
             || reason == RULES_ALREADY_SAY_THIS
             || reason == ALREADY_SAID
-            || reason == LINES_CHANGED
+            || reason == RULES_CHANGED
             || EDIT_FAULTS.contains(&reason)
             || tool_sets
                 .into_iter()

@@ -444,11 +444,11 @@ const waitingPlan = (id: string) => ({ id, kind: "personal_plan", answers: [], p
 } });
 
 it.each([
-  ["Your rules changed after this was shown, so nothing was changed. This change is still waiting. Look at it again, then answer.", true, "changedLookAgain"],
+  ["Your AI tools changed after this was shown, so nothing was changed. This change is still waiting. Look at it again, then answer.", true, "changedLookAgain"],
   ["Muse Code needs review first, so this change can't reach it. Nothing was changed. This change is still waiting.", true, "toolFirst"],
   ["This change is no longer waiting: it was already answered, replaced, out of date or expired.", false, "notWaiting"],
   ["Your rules already say this, so there was nothing left to change.", false, "alreadySo"],
-  ["The lines this change is about were changed since it was shown. Say no to it, or have it suggested again. Nothing was changed. This change is still waiting.", true, "linesChanged"],
+  ["These rules changed after this was suggested, so nothing was changed. This change is still waiting. Say no to it, or have it suggested again.", true, "suggestAgain"],
 ] as const)("UX-SKILL-36: a yes that changed nothing says so, on its row or after it left (%s)", async (error, stays, key) => {
   let list = { items: [waitingPlan("acpx")], review_tools: {} };
   mock.mockImplementation(async (command) => {

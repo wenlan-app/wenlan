@@ -1210,7 +1210,7 @@ async fn ux_skill_36_a_yes_that_changed_nothing_says_why_in_the_chat() {
     use wenlan_types::personal_rules::refusal;
     for (error, said, waits) in [
         (refusal::ALREADY_SAID, "nothing to propose again", false),
-        (refusal::LINES_CHANGED, "propose it anew", true),
+        (refusal::RULES_CHANGED, "propose it anew", true),
     ] {
         let daemon = MockServer::start().await;
         let change = json!([{
