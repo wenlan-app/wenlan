@@ -129,25 +129,36 @@ echo 'git hook routing contracts: PASS'
 
 # A pushed commit must not carry an address that is not a no-reply one.
 ADDR_TMP=$(mktemp -d "${TMPDIR:-/tmp}/wenlan-prepush-addr.XXXXXX")
+trap 'rm -rf -- "$PRECOMMIT_TMP" "$ADDR_TMP"' EXIT
 mkdir -p "$ADDR_TMP/.githooks"
 cp .githooks/pre-push "$ADDR_TMP/.githooks/pre-push"
 git -C "$ADDR_TMP" init -q
 git -C "$ADDR_TMP" config user.name hooks-test
-git -C "$ADDR_TMP" config user.email 1+hooks@users.noreply.github.com
-git -C "$ADDR_TMP" commit -q --allow-empty -m root
-git -C "$ADDR_TMP" commit -q --allow-empty -m fine
-fine_sha=$(git -C "$ADDR_TMP" rev-parse HEAD)
-git -C "$ADDR_TMP" config user.email someone@example.test
-git -C "$ADDR_TMP" commit -q --allow-empty -m private
-private_sha=$(git -C "$ADDR_TMP" rev-parse HEAD)
-addr_push() {
-  (cd "$ADDR_TMP" && printf 'refs/heads/x %s refs/heads/x %s\n' "$1" "0000000000000000000000000000000000000000" \
-    | bash .githooks/pre-push)
+OK_ADDR=1+hooks@users.noreply.github.com
+ZERO=0000000000000000000000000000000000000000
+addr_commit() { # <author address> <committer address>; prints the new commit
+  GIT_AUTHOR_EMAIL="$1" GIT_COMMITTER_EMAIL="$2" git -C "$ADDR_TMP" commit -q --allow-empty -m c
+  git -C "$ADDR_TMP" rev-parse HEAD
 }
-addr_push "$fine_sha" >/dev/null
-if addr_push "$private_sha" >/dev/null 2>&1; then
-  echo 'pre-push must refuse a commit whose address is not a no-reply one' >&2
-  exit 1
-fi
-WENLAN_ALLOW_COMMIT_EMAIL=1 addr_push "$private_sha" >/dev/null
-rm -rf -- "$ADDR_TMP"
+addr_push() { # <local commit> <commit the remote branch has>
+  (cd "$ADDR_TMP" && printf 'refs/heads/x %s refs/heads/x %s\n' "$1" "$2" | bash .githooks/pre-push)
+}
+addr_refused() {
+  if addr_push "$@" >/dev/null 2>&1; then
+    echo 'pre-push must refuse a commit whose address is not a no-reply one' >&2
+    exit 1
+  fi
+}
+addr_commit "$OK_ADDR" "$OK_ADDR" >/dev/null
+fine_sha=$(addr_commit "$OK_ADDR" "$OK_ADDR")
+addr_push "$fine_sha" "$ZERO" >/dev/null
+author_sha=$(addr_commit someone@example.test "$OK_ADDR")
+addr_refused "$author_sha" "$ZERO"
+WENLAN_ALLOW_COMMIT_EMAIL=1 addr_push "$author_sha" "$ZERO" >/dev/null
+# A commit GitHub already has is not asked about again.
+next_sha=$(addr_commit "$OK_ADDR" "$OK_ADDR")
+addr_push "$next_sha" "$author_sha" >/dev/null
+committer_sha=$(addr_commit "$OK_ADDR" someone@example.test)
+addr_refused "$committer_sha" "$next_sha"
+lookalike_sha=$(addr_commit someone.noreply@example.test "$OK_ADDR")
+addr_refused "$lookalike_sha" "$committer_sha"
