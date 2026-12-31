@@ -1971,3 +1971,82 @@ fn ux_skill_share_4_an_offer_from_an_ai_tools_shell_is_the_ai_tools() {
             .any(|(line, _)| line == "POST /api/team/skills/offer"));
     }
 }
+
+#[test]
+fn ux_cli_20_what_a_team_published_is_only_for_the_persons_own_terminal() {
+    let data_root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        wenlan_types::person_key::path_in(data_root.path()),
+        "ab".repeat(32),
+    )
+    .unwrap();
+    let now = chrono::Utc::now().to_rfc3339();
+    let run = |in_a_tool: bool, hosts: bool| {
+        let team = json!({"id": "crew", "name": "Harbour crew"});
+        // A computer that hosts a team has no membership of it.
+        let (hosted, joined) = if hosts {
+            (
+                json!({"team": team, "members": [], "spaces": []}),
+                json!([]),
+            )
+        } else {
+            (
+                json!({"members": [], "spaces": []}),
+                json!([{"url": SERVER, "team": team}]),
+            )
+        };
+        let health = json!({"status":"ok","db_initialized":true,"version":"test","data_root":data_root.path()});
+        let mut routes = vec![
+            ("GET /api/health", health.to_string()),
+            ("GET /api/team", hosted.to_string()),
+            ("GET /api/activities*", json!({"activities": []}).to_string()),
+            (
+                "GET /api/team/membership",
+                joined.to_string(),
+            ),
+            (
+                "GET /api/team/joined/library",
+                json!({"teams":[{"team":{"id":"crew","name":"Harbour crew"},"library":{"state":"ready","spaces":[],
+                    "team_pages":[{"id":"t","title":"Tide times","space":null,"published_at":now,
+                        "published_by":{"id":"ana","name":"Ana"}}]}}]})
+                .to_string(),
+            ),
+        ];
+        // One request each, and the ones this list does not answer.
+        routes.resize(40, ("GET /unused", String::new()));
+        let (host, requests) = common::spawn_stub(routes);
+        let mut command = cli();
+        if in_a_tool {
+            // No tool or session is named: only its shell gives it away.
+            command.env("CURSOR_AGENT", "1");
+        }
+        let output = command
+            .env("WENLAN_HOST", host)
+            .env("WENLAN_DATA_DIR", data_root.path())
+            .args(["--format", "table", "activity", "--days", "2"])
+            .output()
+            .expect("run wenlan");
+        let library = served(&requests)
+            .iter()
+            .any(|(line, _)| line == "GET /api/team/joined/library");
+        (
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            library,
+        )
+    };
+    let (mine, _) = run(false, false);
+    assert!(
+        mine.contains("page published · Ana\n      \"Tide times\"\n      To Harbour crew"),
+        "{mine}"
+    );
+    for hosts in [false, true] {
+        let (tools, asked) = run(true, hosts);
+        assert!(!asked && !tools.contains("Tide times"), "{tools}");
+        assert!(
+            tools.contains(
+                "Could not read pages published to a team: they show only in your own terminal"
+            ),
+            "hosts: {hosts} {tools}"
+        );
+    }
+}
