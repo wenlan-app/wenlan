@@ -429,6 +429,156 @@ fn pages_rename_folder_says_where_the_folder_is_now() {
 }
 
 #[test]
+fn unchanged_page_and_folder_moves_and_renames_say_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let mcp = stand_in(dir.path(), &[text("{\"path\":\"guides/mac\"}")]);
+    cli(&mcp)
+        .env("HOME", dir.path())
+        .args([
+            "--format",
+            "table",
+            "pages",
+            "rename-folder",
+            "guides/mac",
+            "mac",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("already has that name"));
+    let mcp = stand_in(dir.path(), &[
+        text(&json!({"page": {"id": "page_a", "title": "Notes", "version": 1, "storage_path": "guides/notes.md"}, "sources": []}).to_string()),
+        text("{\"folders\":[{\"path\":\"guides\"}],\"truncated\":false}"),
+        text("{\"storage_path\":\"guides/notes.md\"}"),
+    ]);
+    cli(&mcp)
+        .env("HOME", dir.path())
+        .args(["--format", "table", "pages", "move", "page_a", "guides"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("already there"));
+    let mcp = stand_in(
+        dir.path(),
+        &[
+            text(
+                &json!({"page": {"id": "page_a", "title": "Notes", "version": 1}, "sources": []})
+                    .to_string(),
+            ),
+            text("Page already has the name \"Notes\". Nothing changed."),
+        ],
+    );
+    cli(&mcp)
+        .env("HOME", dir.path())
+        .args(["--format", "table", "pages", "rename", "page_a", "Notes"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("already has the name"));
+}
+
+#[test]
+fn deleting_folder_reports_drafts_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let mcp = stand_in(
+        dir.path(),
+        &[text(
+            "{\"path\":\"guides\",\"archived_pages\":0,\"drafts\":2}",
+        )],
+    );
+    cli(&mcp)
+        .env("HOME", dir.path())
+        .args([
+            "--format",
+            "table",
+            "pages",
+            "delete-folder",
+            "guides",
+            "--yes",
+        ])
+        .assert()
+        .success()
+        .stdout(
+            "Deleted the folder guides. 2 pages still being written stay, outside the folder.\n",
+        );
+}
+
+#[test]
+fn unsuccessful_page_delete_and_memory_confirm_fail_even_when_quiet() {
+    for mode in ["table", "json", "quiet"] {
+        let dir = tempfile::tempdir().unwrap();
+        let replies = if mode == "table" {
+            vec![text("missing"), text("Memory mem_missing not found.")]
+        } else {
+            vec![text("Memory mem_missing not found.")]
+        };
+        let mcp = stand_in(dir.path(), &replies);
+        let mut cmd = cli(&mcp);
+        cmd.env("HOME", dir.path());
+        if mode == "quiet" {
+            cmd.arg("--quiet");
+        } else {
+            cmd.args(["--format", mode]);
+        }
+        cmd.args(["memories", "confirm", "mem_missing"])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("Memory mem_missing not found."));
+        let mcp = stand_in(
+            dir.path(),
+            &[
+                text(
+                    &json!({"page":{"id":"page_a","title":"Notes","version":1},"sources":[]})
+                        .to_string(),
+                ),
+                text("Page \"Notes\" is not active; nothing was archived."),
+            ],
+        );
+        let mut cmd = cli(&mcp);
+        cmd.env("HOME", dir.path());
+        if mode == "quiet" {
+            cmd.arg("--quiet");
+        } else {
+            cmd.args(["--format", mode]);
+        }
+        cmd.args(["pages", "delete", "page_a", "--yes"])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(
+                "is not active; nothing was archived",
+            ));
+    }
+    for format in ["table", "json", "quiet"] {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 4096];
+            let _ = stream.read(&mut request).unwrap();
+            let body = r#"{"applied":0,"duplicate":0,"failed":1,"remaining":0,"details":[{"file":"entry","kind":"memory","outcome":"failed","error":"refused"}]}"#;
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mcp = stand_in(dir.path(), &[]);
+        let mut cmd = cli(&mcp);
+        cmd.env("HOME", dir.path())
+            .env("WENLAN_DATA_DIR", dir.path())
+            .env("WENLAN_HOST", format!("http://{address}"));
+        if format == "quiet" {
+            cmd.arg("--quiet");
+        } else {
+            cmd.args(["--format", format]);
+        }
+        let output =
+            cmd.args(["outbox", "drain"]).assert().failure().stderr(
+                predicate::str::contains("failed: 1").and(predicate::str::contains("refused")),
+            );
+        if format == "json" {
+            output.stdout(predicate::str::contains("\"failed\": 1"));
+        }
+        server.join().unwrap();
+    }
+}
+
+#[test]
 fn pages_delete_folder_asks_and_says_where_its_pages_went() {
     // An empty folder goes without a question.
     let dir = tempfile::tempdir().unwrap();

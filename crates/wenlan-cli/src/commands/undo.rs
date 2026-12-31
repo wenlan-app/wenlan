@@ -658,7 +658,15 @@ async fn undo(
                 put_back,
                 Some(OpenItem::Page(id)),
             );
-            (Some(item), String::new())
+            (
+                Some(item),
+                restored
+                    .projection_error
+                    .map(|error| {
+                        format!("warning: The page's file could not be updated: {error}\n")
+                    })
+                    .unwrap_or_default(),
+            )
         }
         Change::Memory { id } => {
             ensure!(

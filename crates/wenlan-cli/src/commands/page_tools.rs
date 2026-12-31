@@ -911,16 +911,20 @@ pub fn run_pages(
                         "Only a person can delete a page that may hold their own writing. Run it again without {without}, in your own terminal. Nothing was changed."
                     )
                 })?;
-            if !quiet
-                && format == ResolvedFormat::Table
-                && !text.contains("is not active; nothing was archived")
-            {
+            if text.contains("is not active; nothing was archived") {
+                if format == ResolvedFormat::Json {
+                    show(format, quiet, &text)?;
+                }
+                bail!("{text}");
+            }
+            if !quiet && format == ResolvedFormat::Table {
                 let code = undo_code_in(&text);
                 let undoable = code.is_some();
                 println!(
                     "{}",
                     removed_receipt(caller_host(caller), &id, title_of(&current), code)
                 );
+                print!("{}", warnings_in(&text));
                 if !undoable && text.contains("Its history is kept") {
                     println!("Its history is kept; you can restore it from the archive.");
                 }
@@ -936,6 +940,11 @@ pub fn run_pages(
                 .ok()
                 .and_then(|v| v.get("path").and_then(Value::as_str).map(str::to_string));
             match now {
+                Some(now) if now == folder && format == ResolvedFormat::Table => show(
+                    format,
+                    quiet,
+                    "The folder already has that name. Nothing changed.",
+                )?,
                 Some(now) if !quiet && format == ResolvedFormat::Table => {
                     println!("Renamed the folder {folder} to {now}.")
                 }
@@ -959,12 +968,18 @@ pub fn run_pages(
                 }
                 Ok(text) => text,
             };
-            let archived = super::tool::json_in(&text)
-                .ok()
-                .and_then(|v| v.get("archived_pages").and_then(Value::as_u64));
-            match archived {
-                Some(archived) if format == ResolvedFormat::Table => {
-                    show(format, quiet, &folder_deleted(folder, archived, 0))?
+            let result = super::tool::json_in(&text).ok();
+            match result {
+                Some(result)
+                    if format == ResolvedFormat::Table
+                        && result
+                            .get("archived_pages")
+                            .and_then(Value::as_u64)
+                            .is_some() =>
+                {
+                    let archived = result["archived_pages"].as_u64().unwrap();
+                    let drafts = result.get("drafts").and_then(Value::as_u64).unwrap_or(0);
+                    show(format, quiet, &folder_deleted(folder, archived, drafts))?
                 }
                 _ => show(format, quiet, &text)?,
             }
@@ -1004,7 +1019,10 @@ pub fn run_pages(
                 });
                 match now {
                     Some(path) if path == storage_path => {
-                        println!("Moved \"{}\" to {path}", title_of(&current))
+                        println!(
+                            "\"{}\" is already there. Nothing changed.",
+                            title_of(&current)
+                        )
                     }
                     Some(path) => println!(
                         "{}",
@@ -1166,6 +1184,12 @@ pub fn run_memories(
                 None
             };
             let text = session.call_text("confirm_memory", json!({ "memory_id": id }))?;
+            if text == format!("Memory {id} not found.") {
+                if format == ResolvedFormat::Json {
+                    show(format, quiet, &text)?;
+                }
+                bail!("{text}");
+            }
             if text == format!("Memory {id} confirmed.") {
                 if let Some(title) = title {
                     return show(
@@ -1611,6 +1635,15 @@ async fn delete_page_as_person(
         return Ok(());
     }
     let removed = client.delete_page_as_person(&id).await?;
+    if removed.version.is_none() {
+        if format == ResolvedFormat::Json {
+            show(format, quiet, &serde_json::to_string(&removed)?)?;
+        }
+        bail!("Page \"{title}\" is already archived.");
+    }
+    if let Some(error) = &removed.projection_error {
+        eprintln!("warning: The page's file could not be updated: {error}");
+    }
     let text = match (format, removed.version) {
         (ResolvedFormat::Json, _) => serde_json::to_string(&removed)?,
         (ResolvedFormat::Table, Some(version)) => {

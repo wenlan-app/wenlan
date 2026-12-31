@@ -7693,6 +7693,12 @@ impl WenlanMcpServer {
         let client = self.session_client(None).await;
         let resp: wenlan_types::responses::RenamePageResponse =
             try_call!(client.post(&path, &req), "rename_page");
+        if resp.version == req.expected_version {
+            return Ok(CallToolResult::success(vec![ContentBlock::text(format!(
+                "Page already has the name \"{}\". Nothing changed.",
+                resp.title
+            ))]));
+        }
         crate::updated::note_change(crate::updated::CardNote::Renamed {
             title: resp.title.clone(),
             version: resp.version,
@@ -7788,14 +7794,18 @@ impl WenlanMcpServer {
                 held,
             });
         }
+        let wrote = !stayed && !resp.write.gated;
         let text = format_update_page_response(&page_id, resp.write);
         let text = match text.strip_prefix("Refreshed page ") {
             Some(rest) => format!("Restored version {restored_from} of page {rest}"),
             None => text,
         };
-        Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-            "{text}\nrestored_from: {restored_from} (put back as a new version; history lists it as restored)"
-        ))]))
+        let text = if wrote {
+            format!("{text}\nrestored_from: {restored_from} (put back as a new version; history lists it as restored)")
+        } else {
+            text
+        };
+        Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
     }
 
     pub async fn theme_impl(&self, params: ThemeParams) -> Result<CallToolResult, McpError> {
@@ -8036,6 +8046,11 @@ impl WenlanMcpServer {
             }
             (PageRemovalStatus::Deleted, _) => format!("{title} deleted."),
         };
+        if let Some(error) = &resp.projection_error {
+            text.push_str(&format!(
+                "\nwarning: The page's file could not be updated: {error}"
+            ));
+        }
         // The version comes only when this call archived the page.
         if let (PageRemovalStatus::Archived, true, Some(version)) =
             (resp.status, resp.restorable, resp.version)
@@ -8785,11 +8800,18 @@ impl WenlanMcpServer {
             }
             Err(error) => return Ok(tool_error(error, "rename_folder")),
         };
-        crate::updated::note_change(crate::updated::CardNote::FolderRenamed {
-            path: response.path.clone(),
-        });
-        let value = serde_json::to_value(response)
+        let unchanged = response.path == request.path.trim_matches('/');
+        if !unchanged {
+            crate::updated::note_change(crate::updated::CardNote::FolderRenamed {
+                path: response.path.clone(),
+            });
+        }
+        let mut value = serde_json::to_value(response)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+        if unchanged {
+            value["message"] =
+                serde_json::json!("The folder already has that name. Nothing changed.");
+        }
         Ok(CallToolResult::structured(value))
     }
 
@@ -8996,8 +9018,12 @@ impl WenlanMcpServer {
                     .to_owned(),
             });
         }
-        let value = serde_json::to_value(response)
+        let unchanged = response.storage_path == was_at;
+        let mut value = serde_json::to_value(response)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+        if unchanged {
+            value["message"] = serde_json::json!("The page is already there. Nothing changed.");
+        }
         Ok(CallToolResult::structured(value))
     }
 
@@ -9609,6 +9635,10 @@ fn format_create_page_response(resp: CreatePageResponse) -> String {
         ),
         (None, Some(wenlan_types::WriteOutcome::ResolvedExisting)) => format!(
             "Page {} already exists; no duplicate was created. Read that page before deciding whether to update it.",
+            resp.id
+        ),
+        (None, Some(wenlan_types::WriteOutcome::Unknown)) => format!(
+            "The page's save outcome is unknown. Read page {} to check it.",
             resp.id
         ),
         (None, _) => format!("Created page {}", resp.id),
@@ -20915,6 +20945,134 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn page_writers_do_not_claim_a_write_that_did_not_happen() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        for outcome in ["unchanged", "refused", "contended"] {
+            let mock = MockServer::start().await;
+            let body = serde_json::json!({"ok": true, "write_outcome": outcome});
+            Mock::given(method("POST"))
+                .and(path("/api/pages/page_x/restore-version"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "restored_from": 2, "write": body.clone()
+                })))
+                .mount(&mock)
+                .await;
+            Mock::given(method("PUT"))
+                .and(path("/api/pages/page_x"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(&body))
+                .mount(&mock)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/api/pages"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "id": "page_x", "write_outcome": outcome
+                })))
+                .mount(&mock)
+                .await;
+            let server = stdio_server(mock.uri());
+            let mut params = write_params(Some("page_x"));
+            params.expected_version = Some(5);
+            let written = text_of(&server.write_page_impl(params).await.unwrap());
+            assert!(
+                written.starts_with(if outcome == "unchanged" {
+                    "Page unchanged"
+                } else {
+                    "Page not updated"
+                }),
+                "{outcome}: {written}"
+            );
+            assert!(!written.contains("Refreshed page"), "{outcome}: {written}");
+            let created = text_of(&server.write_page_impl(write_params(None)).await.unwrap());
+            assert!(!created.contains("Created page"), "{outcome}: {created}");
+            assert!(
+                created.contains("outcome is unknown"),
+                "{outcome}: {created}"
+            );
+            let restored = text_of(
+                &server
+                    .restore_page_version_impl(RestorePageVersionParams {
+                        page_id: "page_x".into(),
+                        version: 2,
+                        expected_version: 5,
+                        person_asked: None,
+                        session: None,
+                    })
+                    .await
+                    .unwrap(),
+            );
+            assert!(
+                !restored.contains("put back as a new version"),
+                "{outcome}: {restored}"
+            );
+            assert!(
+                !restored.contains("Restored version"),
+                "{outcome}: {restored}"
+            );
+        }
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/pages/page_x/rename"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id":"page_x", "title":"Notes", "version":5
+            })))
+            .mount(&mock)
+            .await;
+        let renamed = text_of(
+            &stdio_server(mock.uri())
+                .rename_page_impl(RenamePageParams {
+                    page_id: "page_x".into(),
+                    title: "Notes".into(),
+                    expected_version: 5,
+                })
+                .await
+                .unwrap(),
+        );
+        assert!(renamed.contains("already has the name"), "{renamed}");
+        assert!(!renamed.contains("Renamed"), "{renamed}");
+        Mock::given(method("POST"))
+            .and(path("/api/knowledge/folders/rename"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"path":"guides"})),
+            )
+            .mount(&mock)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/pages/page_x/move"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"storage_path":"guides/notes.md"})),
+            )
+            .mount(&mock)
+            .await;
+        let server = stdio_server(mock.uri());
+        let (folder, note) =
+            crate::updated::with_card_note(server.rename_folder_impl(RenameFolderParams {
+                path: "guides".into(),
+                name: "guides".into(),
+            }))
+            .await;
+        assert!(note.is_none());
+        assert_eq!(
+            folder.unwrap().structured_content.unwrap()["message"],
+            "The folder already has that name. Nothing changed."
+        );
+        let (page, note) = crate::updated::with_card_note(server.move_page_impl(MovePageParams {
+            page_id: "page_x".into(),
+            expected_storage_path: "guides/notes.md".into(),
+            folder_path: "guides".into(),
+            operation_id: "test-move".into(),
+        }))
+        .await;
+        assert!(note.is_none());
+        assert_eq!(
+            page.unwrap().structured_content.unwrap()["message"],
+            "The page is already there. Nothing changed."
+        );
+    }
+
     #[test]
     fn write_page_refresh_says_when_the_persons_sentences_were_kept() {
         let text = format_update_page_response(
@@ -23411,6 +23569,31 @@ mod tests {
         assert!(
             result.is_error.unwrap_or(false),
             "should fail with connection error, not transport block"
+        );
+    }
+
+    #[tokio::test]
+    async fn archived_page_reports_a_file_update_failure() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let mock = MockServer::start().await;
+        Mock::given(method("DELETE"))
+            .and(path("/api/pages/page_x"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "status":"archived", "restorable":true, "version":2,
+                "projection_status":"pending", "projection_error":"file is locked"
+            })))
+            .mount(&mock)
+            .await;
+        let text = text_of(
+            &stdio_server(mock.uri())
+                .delete_page_impl("page_x")
+                .await
+                .unwrap(),
+        );
+        assert!(
+            text.contains("warning: The page's file could not be updated: file is locked"),
+            "{text}"
         );
     }
 
