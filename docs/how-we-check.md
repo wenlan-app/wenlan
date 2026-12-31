@@ -77,6 +77,23 @@ project's own files, because it holds what the maintainer found.
 - A nightly line that stays broken is told every morning until a finding names it,
   not only on the night it broke.
 
+## A check or a rule
+
+A rule in a guide is something an agent decides to follow. Only a check is
+enforced. So, before writing a new instruction:
+
+1. What must never go wrong is done or blocked by a machine: a test, a merge
+   check, a filter, a permission. No agent has to remember it. Each check names
+   the mistake it prevents, because every check slows merging a little.
+2. What needs judgment is a short rule that gives its reason, so the agent can
+   think instead of following blindly. For example: "keep open faults out of
+   public text, because the repository is public".
+3. A rule broken twice becomes a check. If no check is possible and nobody
+   misses the rule, it is dropped.
+
+A check only catches what can be measured. Whether a design is good stays a
+judgment, made by a reader who did not do the work.
+
 ## A miss becomes a check the same day
 
 When a person finds a problem, or a check should have found one:
