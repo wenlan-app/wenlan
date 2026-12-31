@@ -881,4 +881,21 @@ async fn ux_who_17_an_ai_tool_does_not_save_over_a_memory() {
     }
     let (status, body) = save("/api/ingest/memory", "It opens at ten now.", Caller::Person).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    // A document of another kind is kept the same way.
+    let file = |content: &'static str, caller| {
+        let body = json!({"source": "file", "source_id": "doc_tides", "title": "Tides", "content": content});
+        call(
+            &router,
+            Method::POST,
+            "/api/ingest/text",
+            Some(body),
+            caller,
+        )
+    };
+    let (status, body) = file("High tide is at six.", Caller::Agent("codex")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = file("x", Caller::Agent("codex")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = file("High tide is at seven.", Caller::Person).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }

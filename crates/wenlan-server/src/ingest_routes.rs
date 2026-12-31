@@ -98,15 +98,15 @@ pub async fn handle_ingest_text(
     result
 }
 
-/// Saving under the id of a memory that is there replaces its words for good,
-/// so only the person may (UX-WHO-17). An AI tool saves a new one instead.
+/// Saving under an id that is there replaces its words for good, whatever
+/// kind it is, so only the person may (UX-WHO-17). An AI tool saves a new one.
 pub(crate) async fn refuse_ai_replacing_memory(
     state: &Arc<RwLock<ServerState>>,
     headers: &HeaderMap,
-    source: &str,
+    _source: &str,
     source_id: &str,
 ) -> Result<(), ServerError> {
-    if source != "memory" || crate::memory_routes::caller_is_person(headers) {
+    if crate::memory_routes::caller_is_person(headers) {
         return Ok(());
     }
     let db = {
