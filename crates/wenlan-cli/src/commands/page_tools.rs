@@ -16,7 +16,6 @@ use serde_json::{json, Value};
 use wenlan_types::page_files::{FindPageFileResponse, PageFile, PageFileState, PageFilesResponse};
 
 use super::tool::{Caller, Session};
-use crate::client;
 use crate::output::ResolvedFormat;
 
 #[derive(Subcommand, Debug)]
@@ -442,17 +441,8 @@ fn basis_as_text(action: BasisAction, page: &str, basis: &str, text: &str) -> St
 }
 
 /// The path of the one file `wanted` names, by its path or its card's title.
-fn pick_file(files: &[PageFile], wanted: &str, home: Option<&Path>) -> Result<String> {
+fn pick_file(files: &[PageFile], wanted: &str) -> Result<String> {
     if let Some(file) = files.iter().find(|file| file.path == wanted) {
-        return Ok(file.path.clone());
-    }
-    // Typed without quotes, a leading `~` arrives as the home folder.
-    if let Some(file) = files.iter().find(|file| {
-        file.path
-            .strip_prefix("~/")
-            .zip(home)
-            .is_some_and(|(rest, home)| home.join(rest) == Path::new(wanted))
-    }) {
         return Ok(file.path.clone());
     }
     let needle = wanted.to_lowercase();
@@ -826,10 +816,7 @@ pub fn run_pages(
                     }
                 };
             };
-            // Only Wenlan on this computer has this home folder.
-            let home = dirs::home_dir()
-                .filter(|_| client::is_local_daemon_url(&client::origin_host_from_env()));
-            let path = pick_file(&files.files, &wanted, home.as_deref())?;
+            let path = pick_file(&files.files, &wanted)?;
             let text = session.call_text(
                 "page_files",
                 json!({ "page_id": id, "action": action, "path": path }),
@@ -2238,22 +2225,14 @@ pub(crate) mod tests {
             original("Gorge", "/f/b.mp4", PageFileState::Ok),
             original("Hall", "/f/hall.png", PageFileState::Ok),
         ];
-        assert_eq!(pick_file(&files, "hall", None).unwrap(), "/f/hall.png");
-        assert_eq!(pick_file(&files, "/f/b.mp4", None).unwrap(), "/f/b.mp4");
-        let two = pick_file(&files, "Gorge", None).unwrap_err().to_string();
+        assert_eq!(pick_file(&files, "hall").unwrap(), "/f/hall.png");
+        assert_eq!(pick_file(&files, "/f/b.mp4").unwrap(), "/f/b.mp4");
+        let two = pick_file(&files, "Gorge").unwrap_err().to_string();
         assert!(
             two.contains("/f/a.mp4") && two.contains("/f/b.mp4"),
             "{two}"
         );
-        assert!(pick_file(&files, "Lake", None).is_err());
-        // The shell turned an unquoted `~` into the home folder.
-        let mut files = files;
-        files[0].path = "~/film/hall.png".into();
-        let home = Some(Path::new("/home/ann"));
-        assert_eq!(
-            pick_file(&files, "/home/ann/film/hall.png", home).unwrap(),
-            "~/film/hall.png"
-        );
+        assert!(pick_file(&files, "Lake").is_err());
     }
 
     #[test]

@@ -45,7 +45,6 @@ pub(crate) const RECENT_PAGES: usize = 100;
 mod lint;
 pub(crate) mod recovery;
 pub use lint::origin_host_from_env;
-pub(crate) use recovery::is_local_daemon_url;
 pub use recovery::{
     connect_failure_line, for_a_person, is_another_program, is_connect_failure, plain_line,
 };
