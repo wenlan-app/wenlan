@@ -1190,6 +1190,32 @@ fn install(name: &str, body: &str) {
     .unwrap();
 }
 
+/// A skill from a publisher goes back to the tools after a restore too.
+#[test]
+fn team_skills_test_an_installed_skill_gone_since_the_backup_goes_back() {
+    if !in_own_installed_skills(
+        "team_skills_test_an_installed_skill_gone_since_the_backup_goes_back",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    fixture.adopt_from_plan();
+    let own = skill("ship", "My release steps.\n").files.remove(0).text;
+    install("ship", &own);
+    fixture.sync_generated(&[]);
+    for tool in [".claude/skills", ".agents/skills"] {
+        std::fs::remove_dir_all(fixture.setup.home.join(tool).join("ship")).unwrap();
+    }
+    let mark = fixture.setup.data.join(super::SKILLS_GO_BACK);
+    std::fs::write(&mark, "").unwrap();
+    let back = fixture.sync_generated(&[]);
+    assert!(back.blocked.is_empty(), "{back:?}");
+    for tool in [".claude/skills", ".agents/skills"] {
+        assert_eq!(fixture.text(&format!("{tool}/ship/SKILL.md")), own);
+    }
+    assert!(!mark.exists());
+}
+
 /// A sync whose skills are staged by `render`.
 fn sync_rendering(
     fixture: &Fixture,

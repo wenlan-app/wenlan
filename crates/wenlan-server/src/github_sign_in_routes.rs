@@ -14,7 +14,7 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::Json;
 use wenlan_core::github_sign_in::{GithubError, GithubSignIn};
-use wenlan_types::github_sign_in::{GithubSignInState, GithubSignInStatus};
+use wenlan_types::github_sign_in::GithubSignInStatus;
 
 use crate::error::ServerError;
 use crate::github_library_routes::SigningOut;
@@ -65,8 +65,7 @@ pub async fn check(
     let sign_in = for_the_person(&state, &headers).await?;
     only_on_this_computer()?;
     let answer = sign_in.check().await.map_err(refusal)?;
-    // With a problem, it is an older sign-in: this code brought none.
-    if answer.state == GithubSignInState::SignedIn && answer.problem.is_none() {
+    if sign_in.take_new() {
         crate::account_routes::signed_in(&state).await;
         crate::github_library_routes::signed_in(&state).await;
     }
@@ -97,7 +96,7 @@ pub async fn sign_out(
 }
 
 /// Forget the sign-in here, and stop what runs on it.
-pub(crate) async fn forget(sign_in: &GithubSignIn) -> Result<GithubSignInStatus, ServerError> {
+pub(crate) async fn forget(sign_in: &Arc<GithubSignIn>) -> Result<GithubSignInStatus, ServerError> {
     let answer = sign_in.sign_out().map_err(refusal)?;
     blocking(crate::github_library_routes::stop).await?;
     Ok(answer)
@@ -111,7 +110,7 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| ServerError::Internal(e.to_string()))?
 }
 
-fn only_on_this_computer() -> Result<(), ServerError> {
+pub(crate) fn only_on_this_computer() -> Result<(), ServerError> {
     match crate::security::bind_scope_from_env() {
         BindScope::Unset | BindScope::Loopback => Ok(()),
         _ => Err(ServerError::ValidationError(
