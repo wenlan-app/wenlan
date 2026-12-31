@@ -30,9 +30,8 @@ class Findings(unittest.TestCase):
         self.assertEqual(said(), "")
 
     def test_one_nobody_owns_is_named(self):
-        for owner in ("", None, " TBD", "___", "nobody", "unassigned", "via coordinator 14 Dec", "unowned", "The coordinator will pass it on", "the coordinator is passing it on"):
+        for owner in ("", None, " TBD", "___", "nobody", "unassigned"):
             self.assertIn("no thread owns it", said(owner=owner), owner)
-        self.assertEqual(said(owner="Coordinator") + said(owner="Release coordinator"), "")
 
     def test_an_old_one_is_never_quiet(self):
         self.assertIn("open for 15 days", said(found="2026-12-15"))

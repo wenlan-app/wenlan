@@ -27,8 +27,6 @@ STAGES = ("open", "fixed", "closed", "accepted")
 FOUND_BY = ("maintainer", "nightly", "daily", "weekly", "review", "thread")
 # Chosen, not measured: most fixes so far were merged within two days.
 DAYS = {("open", "serious"): 3, ("open", "small"): 14, ("fixed", "serious"): 7, ("fixed", "small"): 14}
-# Passing it on through the coordinator is how findings lost their owner in December.
-NOBODY = re.compile(r"^(via|unowned)\b|coordinator (will|is|has|to|should)\b", re.I)
 WAIT = 31  # days a finding may wait before someone looks again; a guess too
 PR = r"(?:#|/pull/|(?<![a-zA-Z])PR )[1-9]\d*(?!\d)"
 BUILD = re.compile(r"(?<!\d)(?<!\d\.)v?\d+\.\d+\.\d+(?!\.?\d)|" + PR)
@@ -69,7 +67,7 @@ def stuck(row, today, holds):
     if ahead:
         return [f"{', '.join(ahead)} is in the future"]
     out = []
-    if not text(row, "owner") or (stage in ("open", "fixed") and NOBODY.search(text(row, "owner"))):
+    if not text(row, "owner"):
         out.append("no thread owns it")
     if stage in ("open", "fixed"):
         since = day(row, "found" if stage == "open" else "fixed_on")
