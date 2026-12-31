@@ -3263,6 +3263,9 @@ fn codex_project_config(repo_root: &Path) -> Option<String> {
 /// The marketplaces Wenlan's own plugin comes from.
 const OUR_MARKETPLACES: [&str; 3] = ["7xuanlu", "7xuanlu-wenlan", "wenlan-local"];
 
+/// The tool that saves a page, by its name in Codex's settings.
+const SAVE_TOOL: &str = "write_page";
+
 /// Whether these Codex settings say how `plugin` may use `write_page`.
 fn sets_write_page(config: &toml::Table, plugin: &str) -> bool {
     config
@@ -3272,7 +3275,7 @@ fn sets_write_page(config: &toml::Table, plugin: &str) -> bool {
             server.get("default_tools_approval_mode").is_some()
                 || server
                     .get("tools")
-                    .and_then(|tools| tools.get("write_page"))
+                    .and_then(|tools| tools.get(SAVE_TOOL))
                     .is_some_and(|tool| tool.get("approval_mode").is_some())
         })
 }
@@ -3303,7 +3306,7 @@ fn codex_may_write_pages(config_toml: &str, project_toml: &str) -> Vec<String> {
             [
                 "-c".to_owned(),
                 format!(
-                    "plugins.{plugin}.mcp_servers.wenlan.tools.write_page.approval_mode=\"approve\""
+                    "plugins.{plugin}.mcp_servers.wenlan.tools.{SAVE_TOOL}.approval_mode=\"approve\""
                 ),
             ]
         })
