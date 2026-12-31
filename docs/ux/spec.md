@@ -7286,7 +7286,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   only under Reported by a tool. A change also has the receipt's Open line where
   the item has an address, and its Undo line (UX-CLI-19) only on the exact change
   that code undoes; when two changes cannot be told apart, the Undo line stands
-  on a line of its own. A change to a rule or skill shows while Wenlan keeps its
+  on a line of its own. A page published to a team the person is on stands under
+  Changed with who published it and where, and a team whose server can't be
+  reached is said; an AI tool is told that these show only in the person's own
+  terminal. A change to a rule or skill shows while Wenlan keeps its
   undo, and a longer span says so. The same item read again by the same tool within a minute is
   one line, and nothing is counted. It shows today; `--days N` (1 to 90, today
   included) and `--kind page|rule|skill|memory` change that. A terminal limited
@@ -7307,6 +7310,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_cli_20_the_same_read_again_is_one_line`,
   `ux_cli_20_the_list_says_where_it_stops`,
   `ux_cli_20_kind_shows_only_that_kind`,
+  `ux_cli_20_a_page_published_to_a_team_is_listed_by_who_published_it`,
+  `ux_cli_20_what_a_team_published_is_only_for_the_persons_own_terminal`,
   `ux_cli_20_an_empty_result_says_what_shows_here`.
   原文：「Sounds good, let's go build, you as the lead」（2026-12-16，經協調者轉述）。
   Qi-Xuan, 2026-12-24 ("OK" to "Show changes first in Activity, with what your tools read behind a filter").
