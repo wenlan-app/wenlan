@@ -6956,8 +6956,11 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   place is added without changing the reader or the screens, which say "your online
   copy" (「Not always github, can be other backend」, 2026-12-31 03:12Z). Everyone else's library stays out of its reach, and it keeps
   no page.
-- **Open, waiting for Qi-Xuan:** saving from a web AI tool while the computer is
-  off. It comes after reading and is not built before their yes.
+- **Settled 2026-12-31:** saving from a web AI tool while the computer is off is part
+  of 0.25 too, with reading (to "Do you want saving in the plan for 0.25, or reading
+  first?": 「Yes both」, 2026-12-31 18:27Z). The service still never changes the library
+  itself. **Open, waiting for Qi-Xuan:** how a save behaves for the person (where it
+  waits, what the tool answers). It is not built before their yes to that.
 - **Open:** how good search is without the computer, and whether iCloud can be
   used at all while the computer is asleep.
 
