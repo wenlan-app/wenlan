@@ -407,10 +407,10 @@ async fn ux_sign_9_one_that_waits_can_be_stopped_and_another_repository_waits_fo
 }
 
 #[test]
-fn ux_sign_9_a_failed_read_waits_but_another_persons_library_does_not() {
+fn ux_sign_9_no_retry_after_a_failed_read_or_for_another_persons_library() {
     let scratch = tempfile::tempdir().unwrap();
     if !crate::person_key::person_key_test::in_isolated_child(
-        "github_library_routes::github_library_routes_test::ux_sign_9_a_failed_read_waits_but_another_persons_library_does_not",
+        "github_library_routes::github_library_routes_test::ux_sign_9_no_retry_after_a_failed_read_or_for_another_persons_library",
         &[("WENLAN_NO_AUTOSTART", "1")],
         scratch.path(),
     ) {
@@ -429,7 +429,7 @@ fn ux_sign_9_a_failed_read_waits_but_another_persons_library_does_not() {
     std::fs::write(settings_path(), "{").unwrap();
     assert!(library_before_at(&settings_path()).is_err());
     picked.try_again("alex");
-    assert!(on_its_way());
+    assert!(!on_its_way());
 }
 
 #[test]

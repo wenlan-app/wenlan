@@ -181,13 +181,14 @@ impl Starting {
     }
 
     /// After [`Self::ended`]: [`come_back`] tries it once more later, if it
-    /// is the one that was kept here before.
+    /// is the one that was kept here before. If the read fails, the person
+    /// connects by hand then.
     fn try_again(&self, login: &str) {
         let before = library_before_at(&settings_path());
         let mut first = first_time();
         let mine = first.as_mut().filter(|first| first.number == self.number);
         if let Some(mine) = mine.filter(|mine| match &before {
-            Err(_) => true,
+            Err(_) => false,
             Ok(None) => false,
             Ok(Some(before)) => {
                 before.login.eq_ignore_ascii_case(login)
@@ -449,8 +450,11 @@ pub async fn connect(
     } else {
         not_beside_another(&repository)?;
     }
-    let before = library_before_at(&settings_path()).ok().flatten();
-    let another = before.is_some_and(|it| !it.repository.eq_ignore_ascii_case(&repository));
+    let another = match library_before_at(&settings_path()) {
+        Err(_) => true,
+        Ok(None) => false,
+        Ok(Some(before)) => !before.repository.eq_ignore_ascii_case(&repository),
+    };
     ANOTHER_CHOSEN.store(another, Ordering::SeqCst);
     let problem = start(&state, repository.clone(), By::ThePerson)
         .await
