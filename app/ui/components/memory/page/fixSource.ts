@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import type { TFunction } from "i18next";
+import type { FixSourceItem, FixSourceReport } from "../../../lib/tauri";
+
+/**
+ * The second half of Fix now: after the sentence is right on the page, the
+ * memory or page it came from is corrected too. It runs on its own, so a slow
+ * source never holds the page.
+ */
+export interface FixSourceRun {
+  /** Null when the source could not be corrected. */
+  readonly answer: Promise<FixSourceReport | null>;
+  /** Undefined until it answers. */
+  readonly report?: FixSourceReport | null;
+}
+
+/** Undone before the source answered: its answer is not told. Outside the
+ * page view, which may be left and drawn again meanwhile. */
+export const undoneSources = new WeakSet<Promise<FixSourceReport | null>>();
+
+const MAX_TITLE = 60;
+const MAX_NAMED = 3;
+
+function named(items: readonly FixSourceItem[], t: TFunction, language: string): string {
+  const quoted = items.slice(0, MAX_NAMED).map(({ title }) => {
+    const chars = [...title.trim()];
+    return t("pageDetail.fixNow.source.name", {
+      title: chars.length > MAX_TITLE ? `${chars.slice(0, MAX_TITLE).join("").trimEnd()}…` : chars.join(""),
+    });
+  });
+  if (items.length > MAX_NAMED) quoted.push(t("pageDetail.fixNow.source.more", { count: items.length - MAX_NAMED }));
+  return new Intl.ListFormat(language, { type: "conjunction" }).format(quoted);
+}
+
+/** What stays as it was and still says the old thing. A source that never
+ * said it is not worth a line. */
+function stillOld(report: FixSourceReport): readonly FixSourceItem[] {
+  return report.left.filter(({ why }) => why !== "never_said_it");
+}
+
+/** What the strip above the fixed sentence says about where it came from. */
+export function fixSourceLines(report: FixSourceReport | null | undefined, t: TFunction, language: string): string[] {
+  if (report === undefined) return [t("pageDetail.fixNow.source.checking")];
+  if (report === null) return [t("pageDetail.fixNow.source.failed")];
+  const lines: string[] = [];
+  if (report.corrected.length) lines.push(t("pageDetail.fixNow.source.corrected", { titles: named(report.corrected, t, language) }));
+  if (report.pages_to_check.length) lines.push(t("pageDetail.fixNow.source.checkedNext", { count: report.pages_to_check.length }));
+  const left = stillOld(report);
+  if (left.length) lines.push(t("pageDetail.fixNow.source.left", { titles: named(left, t, language) }));
+  return lines;
+}
+
+/** Said after Undo when a source could not be put back; null when all was. */
+export function fixSourceUndoProblem(left: readonly FixSourceItem[], t: TFunction, language: string): string | null {
+  return left.length ? t("pageDetail.fixNow.source.undoFailed", { titles: named(left, t, language) }) : null;
+}

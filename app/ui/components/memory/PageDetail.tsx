@@ -62,6 +62,8 @@ import {
   type IndexedFileInfo,
   type UpdatePageFailureKind,
   fixPageRange,
+  fixPageSource,
+  undoFixPageSource,
   FixPageRangeError,
 } from "../../lib/tauri";
 // Imported from its own module, not the lib/tauri barrel: tests mock that
@@ -81,6 +83,7 @@ import type { FixNowSettings } from "./editor/fixNow";
 import { fixNowErrorKey, fixNowMissingKey } from "./editor/fixNowMessages";
 import { getFixTool, type FixTool } from "../../lib/fixTool";
 import { fixNowEntry, fixNowKeysFree, setFixNowEntry, useFixNowEntry } from "./page/fixNowStore";
+import { fixSourceLines, fixSourceUndoProblem, undoneSources, type FixSourceRun } from "./page/fixSource";
 import type { AiChangeMarkSettings } from "./editor/aiChangeMarks";
 import type { SentenceAuthorshipSettings } from "./editor/sentenceAuthorship";
 import { proposalsInFolds } from "./page/proposalsInFolds";
@@ -1463,6 +1466,42 @@ export default function PageDetail({
     toast(t(`pageDetail.fixNow.errors.${fixNowNotice === "changed" ? "fix_page_changed" : fixNowNotice}`));
     setFixNowFor(pageId, (entry) => entry && entry.notice ? (entry.draft ? { ...entry, notice: null } : null) : entry);
   }, [fixNowNotice, pageId, setFixNowFor, t]);
+  const undoSource = useCallback(async (id: string, run: FixSourceRun) => {
+    const report = await run.answer;
+    if (!report?.undo_id) return;
+    // Not known what was put back: every corrected source is named.
+    const { left } = await undoFixPageSource(id, report.undo_id).catch(() => ({ left: report.corrected }));
+    const problem = fixSourceUndoProblem(left, t, i18n.language);
+    if (problem) toast.error(problem);
+    void queryClient.invalidateQueries({ queryKey: ["pages"] });
+  }, [i18n.language, queryClient, t]);
+  // The page is right already; where the sentence came from follows.
+  const fixSource = useCallback((id: string, input: Parameters<typeof fixPageSource>[1]) => {
+    const answer = fixPageSource(id, input).catch(() => null);
+    const run: FixSourceRun = { answer };
+    setFixNowFor(id, (entry) => (entry?.done ? { ...entry, source: run } : entry));
+    void answer.then((report) => {
+      if (undoneSources.has(answer)) return;
+      const entry = fixNowEntry(id);
+      if (entry?.done && entry.source?.answer === answer) {
+        const version = report?.page_version ?? entry.done.version;
+        setFixNowFor(id, {
+          ...entry,
+          source: { answer, report },
+          done: version === entry.done.version ? entry.done : { ...entry.done, version },
+        });
+        if (version !== entry.done.version) void refreshFixedPage(id);
+        return;
+      }
+      // The strip is gone (closed, or typed past): said once, with its own Undo.
+      const lines = fixSourceLines(report, t, i18n.language);
+      if (lines.length) {
+        toast(lines.join(" "), report?.undo_id
+          ? { action: { label: t("pageDetail.fixNow.undo"), onClick: () => void undoSource(id, run) } }
+          : undefined);
+      }
+    });
+  }, [i18n.language, refreshFixedPage, setFixNowFor, t, undoSource]);
   const runFixNow = useCallback(async (from: number, to: number, note: string) => {
     const originPageId = pageId;
     if (!originPageId) return;
@@ -1508,6 +1547,9 @@ export default function PageDetail({
         phase: "idle", pinned: null, error: null, draft: "",
         done: { from, to: from + after.length, before, takeKeys, inText, content: current.content, fromVersion: current.version, version: result.version },
       });
+      if (current.source_memory_ids.length) {
+        fixSource(originPageId, { tool: fixToolShown, version: result.version, start: range.start, was: range.text, now: result.replacement, note });
+      }
     } catch (error) {
       // Another tool would answer now: the box names it before the next try.
       if (error instanceof FixPageRangeError && error.code === "fix_tool_changed") void queryClient.invalidateQueries({ queryKey: ["fix-tool"] });
@@ -1517,10 +1559,11 @@ export default function PageDetail({
       dropFixNow(originPageId, error instanceof FixPageRangeError ? "changed" : "lost", note, from);
       void refreshFixedPage(originPageId);
     }
-  }, [dropFixNow, fixNowMessage, fixToolShown, fixWords, flushEditor, onSelectionChange, pageId, queryClient, refetchPage, refreshFixedPage, setFixNowFor, t]);
+  }, [dropFixNow, fixNowMessage, fixSource, fixToolShown, fixWords, flushEditor, onSelectionChange, pageId, queryClient, refetchPage, refreshFixedPage, setFixNowFor, t]);
   const undoFixNow = useCallback(async () => {
     const id = pageId;
-    const state = fixNowLive;
+    // Read now, not when the strip was drawn: its source may have answered since.
+    const state = id ? fixNowEntry(id) : null;
     if (!id || !state?.done) return;
     const { done } = state;
     setFixNowFor(id, { ...state, phase: "undoing", error: null });
@@ -1545,6 +1588,10 @@ export default function PageDetail({
       dropFixNow(id, "undoChanged", "", done.from);
       return void refreshFixedPage(id);
     }
+    if (state.source) {
+      undoneSources.add(state.source.answer);
+      void undoSource(id, state.source);
+    }
     // The editor drawn for the old text starts with a caret after it.
     const at = done.from + done.before.length;
     lastSelectionRef.current = { pageId: id, selection: { anchor: at, head: at } };
@@ -1556,7 +1603,7 @@ export default function PageDetail({
     // Only from the page itself or the strip, never from another field.
     const free = () => fixNowKeysFree(document);
     if (activePageIdRef.current === id && free()) requestAnimationFrame(() => { if (free()) editorRef.current?.focus(); });
-  }, [dropFixNow, fixNowLive, fixWords, flushEditor, onSelectionChange, pageId, queryClient, refetchPage, refreshFixedPage, setFixNowFor, t]);
+  }, [dropFixNow, fixWords, flushEditor, onSelectionChange, pageId, queryClient, refetchPage, refreshFixedPage, setFixNowFor, t, undoSource]);
   // A later save moves the page on; the old text and Undo no longer apply.
   const fixNowDone = fixNowLive?.done && page?.version === fixNowLive.done.version ? fixNowLive.done : null;
   // Pages Fix now does not change yet say so at once, as a locked one does.
@@ -1583,6 +1630,7 @@ export default function PageDetail({
       : fixToolNone ? t("pageDetail.fixNow.errors.fix_tool_missing_none") : null,
     draft: fixNowDone ? "" : fixNowLive?.draft ?? "",
     done: fixNowDone,
+    source: fixNowDone && fixNowLive?.source ? fixSourceLines(fixNowLive.source.report, t, i18n.language) : undefined,
     onFix: (from, to, note) => void runFixNow(from, to, note),
     onUndo: () => void undoFixNow(),
     // No tool last time: one may have been installed or signed in since.
@@ -1590,7 +1638,7 @@ export default function PageDetail({
     // Escape, or the strip's close: a refused fix's message or the "Fixed"
     // strip goes with it.
     onClose: () => { if (pageId) setFixNowFor(pageId, (entry) => (entry && entry.phase !== "idle" ? entry : null)); },
-  }), [fixNowDone, fixNowLive, fixNowShared, fixToolHeldBack, fixToolNone, fixWords, refetchFixTool, page?.review_required, pageId, runFixNow, setFixNowFor, t, undoFixNow]);
+  }), [fixNowDone, fixNowLive, fixNowShared, fixToolHeldBack, fixToolNone, fixWords, i18n.language, refetchFixTool, page?.review_required, pageId, runFixNow, setFixNowFor, t, undoFixNow]);
   useEffect(() => {
     onRegisterFlush?.(flushEditor);
     return () => onRegisterFlush?.(null);

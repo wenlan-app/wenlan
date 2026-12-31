@@ -54,6 +54,8 @@ export interface FixNowSettings {
   /** What the person wrote, kept when the box is drawn again. */
   readonly draft: string;
   readonly done: FixNowDone | null;
+  /** What the strip says about where the fixed sentence came from. */
+  readonly source?: readonly string[];
   readonly onFix: (from: number, to: number, note: string) => void;
   readonly onUndo: () => void;
   /** The box was closed with Escape, or the "Fixed" strip was put away. */
@@ -338,7 +340,17 @@ class BeforeWidget extends WidgetType {
 
   eq(other: BeforeWidget) {
     return other.done === this.done && other.settings.phase === this.settings.phase
-      && other.settings.error === this.settings.error;
+      && other.settings.error === this.settings.error
+      && sameLines(other.settings.source, this.settings.source);
+  }
+
+  /** Only the source lines change while the strip stands: Undo keeps the keys. */
+  updateDOM(dom: HTMLElement, _view: EditorView, from: BeforeWidget) {
+    if (from.done !== this.done || from.settings.phase !== this.settings.phase || from.settings.error !== this.settings.error) return false;
+    const lines = dom.querySelector(".cm-fix-now-source");
+    if (!lines) return false;
+    lines.replaceChildren(...sourceLines(this.settings.source));
+    return true;
   }
 
   toDOM(view: EditorView) {
@@ -395,7 +407,12 @@ class BeforeWidget extends WidgetType {
       event.preventDefault();
       if (settings.phase !== "undoing" && !keyIgnored(event)) settings.onClose();
     });
-    root.append(old, label, undo, close);
+    const source = document.createElement("div");
+    source.className = "cm-fix-now-source";
+    source.dataset.testid = "fix-now-source";
+    source.setAttribute("role", "status");
+    source.append(...sourceLines(settings.source));
+    root.append(old, label, undo, close, source);
     if (settings.error) {
       const error = document.createElement("p");
       error.className = "cm-fix-now-error";
@@ -409,6 +426,18 @@ class BeforeWidget extends WidgetType {
   ignoreEvent() {
     return true;
   }
+}
+
+function sameLines(a: readonly string[] = [], b: readonly string[] = []): boolean {
+  return a.length === b.length && a.every((line, i) => line === b[i]);
+}
+
+function sourceLines(lines: readonly string[] = []): HTMLElement[] {
+  return lines.map((line) => {
+    const row = document.createElement("p");
+    row.textContent = line;
+    return row;
+  });
 }
 
 /** The line at `pos`, or its whole table: a table is drawn as one block. */
@@ -667,6 +696,12 @@ export function fixNow(initial: FixNowSettings | null): Extension {
         backgroundColor: "color-mix(in srgb, var(--mem-accent-indigo) 10%, transparent)",
         borderRadius: "var(--mem-r-3)",
       },
+      ".cm-fix-now-source": {
+        flexBasis: "100%",
+        color: "var(--mem-text-secondary)",
+      },
+      ".cm-fix-now-source:empty": { display: "none" },
+      ".cm-fix-now-source p": { margin: "0" },
       ".cm-fix-now-error": {
         flexBasis: "100%",
         margin: "0",

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useSyncExternalStore } from "react";
 import type { FixNowSettings } from "../editor/fixNow";
+import type { FixSourceRun } from "./fixSource";
 
 /**
  * Fix now, per page, outside the page view: leaving for another section
@@ -25,6 +26,8 @@ export interface FixNowEntry {
     readonly fromVersion: number;
     readonly version: number;
   } | null;
+  /** Correcting where the fixed sentence came from; absent on a page with no sources. */
+  readonly source?: FixSourceRun;
 }
 
 const entries = new Map<string, FixNowEntry>();
