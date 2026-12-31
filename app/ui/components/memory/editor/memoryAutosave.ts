@@ -34,7 +34,7 @@ export class MemoryAutosave {
   private phase: MemoryAutosaveSnapshot["phase"] = "idle";
   private validation: "empty" | null = null;
   private latest: MemoryAutosaveRecord | null = null;
-  private uncertain: { id: string; content: string; earlierContent?: string } | null = null;
+  private uncertain: { id: string; content: string } | null = null;
   private composing = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running: Promise<boolean> | null = null;
@@ -120,7 +120,7 @@ export class MemoryAutosave {
       this.emit();
       return;
     }
-    if (this.phase === "error" && (this.uncertain?.content === record.content || this.uncertain?.earlierContent === record.content)) {
+    if (this.phase === "error" && this.uncertain?.content === record.content) {
       // An ambiguous write may already be visible. Only explicit retry reconciles it.
       return;
     }
@@ -147,14 +147,13 @@ export class MemoryAutosave {
       }
       // Retire only the read. All callers waiting on it follow the guarded save.
       const finish = this.finish;
-      const pending = this.uncertain;
       this.generation += 1;
       this.baseline = this.readGuard;
       this.readGuard = null;
       this.uncertain = null;
       this.phase = "idle";
       this.emit();
-      const next = this.start((generation) => this.drain(generation, true, pending));
+      const next = this.start((generation) => this.drain(generation, true));
       finish?.(next);
       return next;
     }
@@ -185,7 +184,7 @@ export class MemoryAutosave {
     return run;
   }
 
-  private async drain(generation: number, leaving = false, pending: typeof this.uncertain = null): Promise<boolean> {
+  private async drain(generation: number, leaving = false): Promise<boolean> {
     while (generation === this.generation && this.baseline) {
       if (this.composing || this.phase !== "idle") return false;
       if (this.source === this.baseline.content) return true;
@@ -230,25 +229,8 @@ export class MemoryAutosave {
       try {
         await this.options.write(baseline.id, submitted, baseline.content);
       } catch {
-        if (pending) {
-          let canonical: MemoryAutosaveRecord | null;
-          try {
-            canonical = await this.options.read(baseline.id);
-          } catch {
-            return this.fail(generation, baseline.id, submitted, pending.content);
-          }
-          if (generation !== this.generation) return false;
-          if (canonical?.source_id === baseline.id &&
-              (canonical.content === submitted || canonical.content === pending.content || canonical.content === pending.earlierContent)) {
-            pending = null;
-            this.acceptCanonical(canonical);
-            continue;
-          }
-          return this.fail(generation, baseline.id, submitted, pending.content);
-        }
         return this.fail(generation, baseline.id, submitted);
       }
-      pending = null;
       if (generation !== this.generation) return false;
 
       this.readGuard = { id: baseline.id, content: submitted };
@@ -279,7 +261,7 @@ export class MemoryAutosave {
     try {
       canonical = await this.options.read(pending.id);
     } catch {
-      return this.fail(generation, pending.id, pending.content, pending.earlierContent);
+      return this.fail(generation, pending.id, pending.content);
     }
     if (generation !== this.generation) return false;
     this.readGuard = null;
@@ -288,7 +270,7 @@ export class MemoryAutosave {
       this.markConflict(null);
       return false;
     }
-    if (canonical.content === pending.content || canonical.content === pending.earlierContent) {
+    if (canonical.content === pending.content) {
       this.acceptCanonical(canonical);
       return this.drain(generation);
     }
@@ -376,14 +358,14 @@ export class MemoryAutosave {
     this.options.onCanonical({ ...record });
   }
 
-  private fail(generation: number, id: string, content: string, earlierContent?: string): false {
+  private fail(generation: number, id: string, content: string): false {
     if (generation !== this.generation) return false;
     if (this.phase === "conflict") return false;
     // A failed readback does not undo the acknowledged write.
     if (this.readGuard) this.baseline = this.readGuard;
     this.readGuard = null;
     this.phase = "error";
-    this.uncertain = { id, content, earlierContent };
+    this.uncertain = { id, content };
     this.emit();
     return false;
   }
