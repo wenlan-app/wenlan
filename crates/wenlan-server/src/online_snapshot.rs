@@ -264,8 +264,11 @@ struct Manifest {
     made_at: String,
     pages: usize,
     left_out: usize,
+    /// Pages this computer's list answers that the library copy does not hold
+    /// at that version: still being typed, waiting for approval with an
+    /// unfinished edit, or in a Space shared separately.
     #[serde(default)]
-    held_back: usize,
+    not_in_copy: usize,
     parts: Vec<Part>,
 }
 
@@ -350,7 +353,7 @@ fn encode<T: Serialize>(value: &T) -> io::Result<Vec<u8>> {
     serde_json::to_vec(value).map_err(io::Error::other)
 }
 
-// A pointerless root is ours only if every entry has our generation shape.
+// A pointerless root is ours only if every entry has our file or generation shape.
 fn generation_shape(dir: &Path) -> io::Result<bool> {
     if !plain_dir(dir) {
         return Ok(false);
@@ -384,7 +387,11 @@ fn pointer(root: &Path) -> io::Result<Option<Pointer>> {
         for entry in fs::read_dir(root)? {
             let entry = entry?;
             let name = entry.file_name();
-            if !name.to_str().is_some_and(generation_name) || !generation_shape(&entry.path())? {
+            let ours = name == "current.json.tmp" && plain_file(&entry.path());
+            if !ours
+                && (!name.to_str().is_some_and(generation_name)
+                    || !generation_shape(&entry.path())?)
+            {
                 return Err(invalid(
                     "online folder has no valid pointer and contains foreign files",
                 ));
@@ -397,6 +404,16 @@ fn pointer(root: &Path) -> io::Result<Option<Pointer>> {
         return Err(invalid("invalid online pointer"));
     }
     Ok(Some(p))
+}
+
+fn remove_pointer_temp(root: &Path) -> io::Result<()> {
+    let path = root.join("current.json.tmp");
+    match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+        Ok(m) if m.file_type().is_file() => fs::remove_file(path),
+        Ok(_) => Err(invalid("pointer temp is not a regular file")),
+    }
 }
 
 fn manifest(root: &Path, generation: &str) -> io::Result<(Manifest, Vec<u8>)> {
@@ -422,7 +439,7 @@ fn current_matches(
     parts: &[Vec<u8>],
     pages: usize,
     left_out: usize,
-    held_back: usize,
+    not_in_copy: usize,
 ) -> bool {
     let Ok((m, bytes)) = manifest(root, &p.generation) else {
         return false;
@@ -431,9 +448,9 @@ fn current_matches(
         || m.parts.len() != parts.len()
         || m.pages != pages
         || m.left_out != left_out
-        || m.held_back != held_back
+        || m.not_in_copy != not_in_copy
         || !serde_json::from_slice::<serde_json::Value>(&bytes)
-            .is_ok_and(|value| value.get("held_back").is_some())
+            .is_ok_and(|value| value.get("not_in_copy").is_some())
     {
         return false;
     }
@@ -487,6 +504,13 @@ fn remove(chosen: &Path) -> io::Result<()> {
     let root = chosen.join("wenlan-online");
     let old = pointer(&root)?;
     if !plain_dir(&root) {
+        return Ok(());
+    }
+    remove_pointer_temp(&root)?;
+    if old.as_ref().is_some_and(|p| {
+        manifest(&root, &p.generation)
+            .is_ok_and(|(m, bytes)| digest(&bytes) == p.manifest_sha256 && m.parts.is_empty())
+    }) {
         return Ok(());
     }
     clean_generations(&root, None)?;
@@ -544,7 +568,10 @@ fn publish_selected(
 ) -> io::Result<()> {
     let root = chosen.join("wenlan-online");
     let old = pointer(&root)?;
-    let held_back = selected.held_back;
+    if plain_dir(&root) {
+        remove_pointer_temp(&root)?;
+    }
+    let not_in_copy = selected.held_back;
     let mut parts = Vec::<Vec<u8>>::new();
     let mut part = vec![b'['];
     let mut pages = 0;
@@ -575,7 +602,7 @@ fn publish_selected(
     }
     if old
         .as_ref()
-        .is_some_and(|p| current_matches(&root, p, &parts, pages, left_out, held_back))
+        .is_some_and(|p| current_matches(&root, p, &parts, pages, left_out, not_in_copy))
     {
         clean_generations(&root, old.as_ref().map(|p| p.generation.as_str()))?;
         return Ok(());
@@ -599,22 +626,26 @@ fn publish_selected(
         made_at: chrono::Utc::now().to_rfc3339(),
         pages,
         left_out,
-        held_back,
+        not_in_copy,
         parts: listed,
     };
     let bytes = encode(&m)?;
     fs::write(dir.join("manifest.json"), &bytes)?;
-    before_pointer()?;
     let p = Pointer {
         format: 1,
         generation: generation.clone(),
         manifest_sha256: digest(&bytes),
     };
-    let mut temp = tempfile::NamedTempFile::new_in(&root)?;
+    let temp_path = root.join("current.json.tmp");
+    let mut temp = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp_path)?;
     temp.write_all(&encode(&p)?)?;
     temp.flush()?;
-    temp.persist(root.join("current.json"))
-        .map_err(|e| e.error)?;
+    drop(temp);
+    before_pointer()?;
+    fs::rename(temp_path, root.join("current.json"))?;
     clean_generations(&root, Some(&generation))
 }
 
@@ -721,8 +752,11 @@ mod tests {
         assert_eq!(result.pages[0].as_ref().unwrap()["page"]["id"], live.id);
         publish_selected(tmp.path(), result, || Ok(())).unwrap();
         let root = tmp.path().join("wenlan-online");
-        let (m, _) = manifest(&root, &current(tmp.path()).generation).unwrap();
-        assert_eq!((m.pages, m.held_back, m.left_out), (1, 2, 0));
+        let (m, raw) = manifest(&root, &current(tmp.path()).generation).unwrap();
+        assert_eq!((m.pages, m.not_in_copy, m.left_out), (1, 2, 0));
+        let serialized: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(serialized["not_in_copy"], 2);
+        assert!(serialized.get("held_back").is_none());
     }
 
     #[tokio::test]
@@ -867,7 +901,7 @@ mod tests {
         let now = wait_for(&library, Some(&old.generation)).await;
         let root = library.join("wenlan-online");
         let (m, _) = manifest(&root, &now.generation).unwrap();
-        assert_eq!((m.pages, m.held_back, m.left_out), (1, 3, 0));
+        assert_eq!((m.pages, m.not_in_copy, m.left_out), (1, 3, 0));
         let mut ids = Vec::new();
         for part in m.parts {
             let values: Vec<serde_json::Value> =
@@ -1050,6 +1084,12 @@ mod tests {
         let disabled = current(tmp.path());
         let (empty, _) = manifest(&root, &disabled.generation).unwrap();
         assert_eq!((empty.pages, empty.parts.len()), (0, 0));
+        let pointer_bytes = fs::read(root.join("current.json")).unwrap();
+        fs::write(root.join("current.json.tmp"), b"abandoned").unwrap();
+        remove(tmp.path()).unwrap();
+        assert_eq!(fs::read(root.join("current.json")).unwrap(), pointer_bytes);
+        assert!(!root.join("current.json.tmp").exists());
+        assert_eq!(fs::read(root.join("stray")).unwrap(), b"keep");
         publish(tmp.path(), entries()).unwrap();
         assert!(root.join(current(tmp.path()).generation).exists());
         assert_eq!(fs::read(root.join("stray")).unwrap(), b"keep");
@@ -1061,9 +1101,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         publish(tmp.path(), entries()).unwrap();
         let old = current(tmp.path());
+        let root = tmp.path().join("wenlan-online");
+        fs::write(root.join("current.json.tmp"), b"abandoned").unwrap();
         publish(tmp.path(), entries()).unwrap();
         assert_eq!(current(tmp.path()).generation, old.generation);
-        let root = tmp.path().join("wenlan-online");
+        assert!(!root.join("current.json.tmp").exists());
         fs::remove_file(root.join(&old.generation).join("part-00001.json")).unwrap();
         publish(tmp.path(), entries()).unwrap();
         let new = current(tmp.path());
@@ -1080,7 +1122,9 @@ mod tests {
         .is_err());
         let root = tmp.path().join("wenlan-online");
         assert!(!root.join("current.json").exists());
+        assert!(root.join("current.json.tmp").is_file());
         publish(tmp.path(), entries()).unwrap();
+        assert!(!root.join("current.json.tmp").exists());
         assert_eq!(
             fs::read_dir(&root)
                 .unwrap()
@@ -1194,6 +1238,6 @@ mod tests {
         let new = current(tmp.path());
         assert_ne!(old.generation, new.generation);
         let (m, _) = manifest(&root, &new.generation).unwrap();
-        assert_eq!(m.held_back, 1);
+        assert_eq!(m.not_in_copy, 1);
     }
 }
