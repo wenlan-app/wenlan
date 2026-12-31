@@ -7064,10 +7064,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   原文：「What if users like to see what stored on github」（2026-12-31 22:18Z）；to "Should the GitHub side also become a tidy folder named by page titles?"：「Yes, why not the tidy one...」（2026-12-31 22:21Z）；「And the member/... ? whjy showing that for personal」（2026-12-31 22:22Z）
 - **UX-ANYWHERE-8** `planned` Upkeep, such as bringing a page up to date after a
   save, is done by the person's own AI wherever it runs, also while every computer
-  is off. It happens while they chat, and can
-  also run on a schedule. The online service has no
-  AI of its own, and holds no key to the person's AI. Proposed by the agents, not yet confirmed by Qi-Xuan: the service's
-  reply to a save names the few pages that may now be out of date, the AI in that
+  is off. It happens while they chat, and can also run on a schedule. The online
+  service has no AI of its own, and holds no key to the person's AI. Proposed by the
+  agents, not yet confirmed by Qi-Xuan: the service's reply to a save names the few pages that may now be out of date, the AI in that
   chat brings them up to date, what a chat leaves undone goes to the next chat in any
   of the person's AI tools, a page is given to one AI at a time, every such
   change passes the same checks as on a computer (a key or password is refused, a
@@ -7076,6 +7075,16 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Test to write:
   `ux_anywhere_8_a_save_with_every_computer_off_names_the_pages_to_bring_up_to_date`.
   原文：「Why can't that happen in users' AI?」（2026-12-31 23:11Z, to "Online, Wenlan would have to pay for one or hold your key"）；「Not on a schedule, it can happen during chatting」, then 「I mean not just schedule」（2026-12-31 23:12Z）；「Shall we allow the core services to help users do the same logic/checks/upkeep like in the local damesom? When the computer is off/on」（2026-12-31 21:18Z）
+- **UX-ANYWHERE-9** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan:
+  a web AI tool is connected to the person's Wenlan account, not to the one computer
+  they connected it on. Any of their computers that is on answers it, and the online
+  service does when none is. What the tool may see and change stays the same whoever
+  answers, a computer taken out of the account stops answering at once, and one switch
+  on any computer ends it for all. Connections made earlier keep working. Today a tool
+  is tied to one computer. Not built.
+  Tests to write:
+  `ux_anywhere_9_another_computer_answers_when_the_first_is_off`,
+  `ux_anywhere_9_a_computer_taken_out_of_the_account_stops_answering`.
 
 ## From the terminal
 
