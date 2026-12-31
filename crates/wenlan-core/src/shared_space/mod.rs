@@ -2285,6 +2285,19 @@ async fn run_pass(
         .as_ref()
         .map(|(_, listed)| listed.deleted_pages.as_slice())
         .unwrap_or_default();
+    // Remove a disabled snapshot even if the sync pass fails.
+    if matches!(scope, Scope::Library) && matches!(online_reading_at(settings_path), Ok(false)) {
+        if let Err(error) = online_snapshot::after_pass(
+            db,
+            settings_path,
+            &settings,
+            online_snapshot::PassSet::default(),
+        )
+        .await
+        {
+            log::warn!("[shared_space] online snapshot not removed: {error}");
+        }
+    }
     let (counts, snapshot_set) = pass(
         db,
         scope,

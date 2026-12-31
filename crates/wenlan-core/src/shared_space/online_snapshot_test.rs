@@ -401,7 +401,7 @@ async fn online_snapshot_leaves_out_an_imported_page_from_another_computer() {
 }
 
 #[tokio::test]
-async fn online_snapshot_off_removes_it_on_a_computer_that_is_not_main() {
+async fn online_snapshot_a_computer_that_is_not_main_never_removes_it() {
     let root = tempfile::tempdir().unwrap();
     let (main, other) = shared_space::sync_tests::library_pair(root.path()).await;
     shared_space::set_online_reading_for_test(&main.settings(), true).unwrap();
@@ -414,11 +414,17 @@ async fn online_snapshot_off_removes_it_on_a_computer_that_is_not_main() {
     after_pass(&other.db, &other.settings(), &settings, PassSet::default())
         .await
         .unwrap();
-    assert!(!root.path().join(DIRECTORY).exists());
+    assert!(root.path().join(DIRECTORY).exists());
     settings.read_only = true;
     after_pass(&other.db, &other.settings(), &settings, PassSet::default())
         .await
         .unwrap();
+    assert!(root.path().join(DIRECTORY).exists());
+    other
+        .lib_sync(root.path(), Some(&main.library_member_id()))
+        .await
+        .unwrap();
+    assert!(root.path().join(DIRECTORY).exists());
 }
 
 #[tokio::test]
@@ -585,4 +591,150 @@ async fn online_snapshot_folder_read_does_not_block_the_async_runtime() {
         "folder read blocked the async runtime"
     );
     result.unwrap();
+}
+
+#[tokio::test]
+async fn online_snapshot_off_removes_it_even_when_the_pass_fails() {
+    let root = tempfile::tempdir().unwrap();
+    let a = Member::new("Main").await;
+    shared_space::set_online_reading_for_test(&a.settings(), true).unwrap();
+    a.lib_sync(root.path(), None).await.unwrap();
+    shared_space::set_online_reading_for_test(&a.settings(), false).unwrap();
+    let settings = shared_space::share_settings_at(&a.settings(), &Scope::Library)
+        .unwrap()
+        .unwrap();
+    a.db.execute_batch_for_test("PRAGMA foreign_keys = OFF; DROP TABLE pages;")
+        .await;
+    let result = shared_space::run_pass(
+        &a.db,
+        &Scope::Library,
+        settings,
+        &a.settings(),
+        None,
+        shared_space::Pace::Asked,
+        &[],
+    )
+    .await;
+    assert!(result.is_err());
+    assert!(!root.path().join(DIRECTORY).exists());
+}
+
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+#[test]
+fn online_snapshot_exchange_errno_decision() {
+    for code in [libc::ENOSYS, libc::EINVAL, libc::ENOTSUP, libc::EOPNOTSUPP] {
+        assert!(exchange_not_supported(Some(code)));
+    }
+    assert!(!exchange_not_supported(Some(libc::EACCES)));
+    assert!(!exchange_not_supported(None));
+}
+
+#[test]
+fn online_snapshot_leaves_a_folder_that_is_not_ours() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join(DIRECTORY);
+    let new = root.path().join("wenlan-online.new-other");
+    let old = root.path().join("wenlan-online.old-other");
+    for path in [&main, &new, &old] {
+        fs::create_dir(path).unwrap();
+        fs::write(path.join("personal.txt"), "keep").unwrap();
+    }
+    fs::write(main.join("snapshot.json"), "{}").unwrap();
+    remove_disabled(root.path(), false).unwrap();
+    clean_leftovers(root.path()).unwrap();
+    write_snapshot(root.path(), &[sample("one", None, "text")], 0, 0).unwrap();
+    for path in [&main, &new, &old] {
+        assert_eq!(fs::read(path.join("personal.txt")).unwrap(), b"keep");
+    }
+    let partial = root.path().join("wenlan-online.new-partial");
+    fs::create_dir(&partial).unwrap();
+    fs::write(partial.join("part-00001.json"), "[]").unwrap();
+    clean_leftovers(root.path()).unwrap();
+    assert!(!partial.exists());
+}
+
+#[tokio::test]
+async fn online_snapshot_leaves_out_a_forgotten_or_replaced_memory() {
+    let root = tempfile::tempdir().unwrap();
+    let a = Member::new("Main").await;
+    shared_space::set_online_reading_for_test(&a.settings(), true).unwrap();
+    for id in [
+        "mem_forgotten",
+        "mem_edited",
+        "mem_replaced",
+        "mem_archived",
+        "mem_kept",
+    ] {
+        a.save_memory(id, "Original memory", None).await;
+    }
+    a.db.upsert_documents(vec![crate::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "mem_decision".into(),
+        title: "Decision".into(),
+        content: "An active decision".into(),
+        memory_type: Some("decision".into()),
+        supersede_mode: "archive".into(),
+        last_modified: chrono::Utc::now().timestamp(),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    a.lib_sync(root.path(), None).await.unwrap();
+    let settings = shared_space::share_settings_at(&a.settings(), &Scope::Library)
+        .unwrap()
+        .unwrap();
+    let versions = memories::read_folder(&library::engine_folder(root.path()));
+    let mut selected = PassSet::default();
+    for id in [
+        "mem_forgotten",
+        "mem_edited",
+        "mem_replaced",
+        "mem_archived",
+        "mem_kept",
+        "mem_decision",
+    ] {
+        selected
+            .memories
+            .insert(id.into(), versions.memories[id][0].sha.clone());
+    }
+    a.db.forget_memory("mem_forgotten", "person", "test")
+        .await
+        .unwrap();
+    a.save_memory("mem_edited", "Changed memory", None).await;
+    a.db.execute_batch_for_test(
+        "UPDATE memories SET supersede_mode = 'archive' WHERE source_id = 'mem_archived'",
+    )
+    .await;
+    a.db.upsert_documents(vec![crate::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "mem_new".into(),
+        title: "Replacement".into(),
+        content: "Replacement memory".into(),
+        supersedes: Some("mem_replaced".into()),
+        last_modified: chrono::Utc::now().timestamp(),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    after_pass(&a.db, &a.settings(), &settings, selected)
+        .await
+        .unwrap();
+    let ids: Vec<_> = entries(root.path())
+        .into_iter()
+        .map(|entry| entry["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ids, ["mem_decision", "mem_kept"]);
+}
+
+#[test]
+fn online_snapshot_is_not_rewritten_when_nothing_changed() {
+    let root = tempfile::tempdir().unwrap();
+    let data = [sample("one", None, "first")];
+    write_snapshot(root.path(), &data, 0, 0).unwrap();
+    let path = root.path().join(DIRECTORY).join("snapshot.json");
+    let before = fs::read(&path).unwrap();
+    write_snapshot(root.path(), &data, 0, 0).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), before);
+    write_snapshot(root.path(), &data, 1, 0).unwrap();
+    assert_ne!(fs::read(&path).unwrap(), before);
 }
