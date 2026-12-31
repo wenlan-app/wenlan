@@ -332,6 +332,9 @@ pub struct LibraryBefore {
     pub login: String,
     /// `owner/name` on GitHub.
     pub repository: String,
+    /// The person stopped it or chose another repository; it comes back only after they sign in again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub away: bool,
 }
 
 /// This person on one team server ([`SettingsStore::memberships`]).
