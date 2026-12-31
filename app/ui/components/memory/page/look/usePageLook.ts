@@ -49,6 +49,14 @@ export function usePageLook({ pageId, supported, version }: {
   });
   const look: PageLook | null = enabled ? (query.data?.look ?? null) : null;
 
+  // The one to put back (UX-LOOK-5): the version before the one shown, the
+  // last one when none is shown, or the newest when the oldest is, so no
+  // version is out of reach.
+  const versions = (enabled ? query.data?.versions : undefined) ?? [];
+  const older = versions[versions.findIndex((kept) => kept.active) + 1];
+  const target = older ?? versions.find((kept) => !kept.active);
+  const putBack = target ? { id: target.id, newest: !older } : null;
+
   const [chosen, setChosen] = useState<{ pageId: string; mode: LookMode } | null>(null);
   // The choice is for this visit: the page screen stays open while its page changes.
   if (chosen && chosen.pageId !== pageId) setChosen(null);
@@ -89,7 +97,7 @@ export function usePageLook({ pageId, supported, version }: {
   );
 
   return {
-    look, hasLook: look !== null, mode, shown, failed, choose, markFailed, refresh,
+    look, hasLook: look !== null, putBack, mode, shown, failed, choose, markFailed, refresh,
     /** Whether `hasLook` is an answer yet: off, read, or the read failed. A
      * getter, so only a caller that reads it re-renders on the query's status. */
     get settled() { return !enabled || !query.isPending; },
