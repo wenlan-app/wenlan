@@ -572,7 +572,19 @@ pub(crate) fn extract_page_summary(content: &str) -> Option<String> {
             Some(end) => &text[..=end],
             None => text,
         };
-        let cleaned = strip_citation_markers(sentence);
+        let from = sentence.as_ptr() as usize - content.as_ptr() as usize;
+        let mut cleaned = String::new();
+        let mut cursor = from;
+        let end = from + sentence.len();
+        for (start, stop) in crate::citations::marker_spans(content)
+            .into_iter()
+            .filter(|&(start, stop)| start >= from && stop <= end)
+        {
+            cleaned.push_str(content[cursor..start].trim_end_matches(' '));
+            cursor = stop;
+        }
+        cleaned.push_str(&content[cursor..end]);
+        let cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
         return (!cleaned.is_empty()).then_some(cleaned);
     }
     None
@@ -604,31 +616,6 @@ fn strip_summary_label(text: &str) -> &str {
     } else {
         after
     }
-}
-
-/// Remove `[N]` citation markers and the space that precedes them.
-fn strip_citation_markers(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.char_indices().peekable();
-    while let Some((i, c)) = chars.next() {
-        if c == '[' {
-            let rest = &text[i + 1..];
-            if let Some(close) = rest.find(']') {
-                let inner = &rest[..close];
-                if !inner.is_empty() && inner.chars().all(|d| d.is_ascii_digit()) {
-                    while out.ends_with(' ') {
-                        out.pop();
-                    }
-                    for _ in 0..=close {
-                        chars.next();
-                    }
-                    continue;
-                }
-            }
-        }
-        out.push(c);
-    }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub async fn distill_one_cluster(

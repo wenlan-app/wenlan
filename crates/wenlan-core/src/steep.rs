@@ -716,12 +716,16 @@ async fn cut_from_sources(
                     || (!whole.is_empty()
                         && !whole.iter().any(|text| same_script(text, &sentence.text)))))
     };
+    let units = crate::authorship::sentence_units(&page.content);
     let gone = view.sentences.iter().filter(|sentence| {
         if unsaid(sentence) && !unsure(sentence) {
             return true;
         }
         let cites = &sentence.citations;
-        let text = crate::citations::strip_markers(&sentence.text);
+        let text = units.get(sentence.idx as usize).map_or_else(
+            || sentence.text.clone(),
+            |unit| crate::citations::strip_markers_in(&page.content, unit.start, unit.end),
+        );
         !sentence.protected
             && !only_a_mark(&text)
             && cites.iter().all(|cite| readable(&cite.locator, &text))
@@ -1231,6 +1235,7 @@ async fn claim_as(
              a sentence also says something the other sources still support, keep that part.",
         );
         let sentences = crate::sentences::page_sentences(db, page_id).await?;
+        let units = crate::authorship::sentence_units(&page.content);
         let links = typed_links(db.get_page_evidence(page_id).await?);
         let lost: Vec<String> = sentences
             .sentences
@@ -1239,7 +1244,17 @@ async fn claim_as(
             .map(|sentence| {
                 format!(
                     "\n- {}",
-                    crate::citations::strip_markers(&sentence.text).trim()
+                    units
+                        .get(sentence.idx as usize)
+                        .map_or_else(
+                            || sentence.text.clone(),
+                            |unit| crate::citations::strip_markers_in(
+                                &page.content,
+                                unit.start,
+                                unit.end
+                            )
+                        )
+                        .trim()
                 )
             })
             .collect();

@@ -78,6 +78,7 @@ pub fn sentence_hash(norm: &str) -> String {
 /// Split a page body into sentence units, in body order.
 pub fn sentence_units(body: &str) -> Vec<SentenceUnit> {
     let mut units = Vec::new();
+    let markers = crate::citations::marker_spans(body);
     let mut offset = 0;
     let mut previous_blank = false;
     for raw_line in body.split_inclusive('\n') {
@@ -89,7 +90,12 @@ pub fn sentence_units(body: &str) -> Vec<SentenceUnit> {
             continue;
         }
         let mut line_units = Vec::new();
-        for (start, end) in line_unit_ranges(line) {
+        let line_markers: Vec<_> = markers
+            .iter()
+            .filter(|&&(start, _)| (line_start..line_start + line.len()).contains(&start))
+            .map(|&(start, end)| (start - line_start, end - line_start))
+            .collect();
+        for (start, end) in line_unit_ranges(line, &line_markers) {
             let slice = &line[start..end];
             let trimmed = slice.trim();
             if !trimmed.chars().any(char::is_alphanumeric) {
@@ -97,7 +103,18 @@ pub fn sentence_units(body: &str) -> Vec<SentenceUnit> {
             }
             let lead = slice.len() - slice.trim_start().len();
             let unit_start = line_start + start + lead;
-            let norm = normalize_sentence(trimmed);
+            let mut bare = trimmed.to_string();
+            for &(start, end) in line_markers.iter().rev() {
+                if start >= unit_start - line_start
+                    && end <= unit_start - line_start + trimmed.len()
+                {
+                    bare.replace_range(
+                        start - (unit_start - line_start)..end - (unit_start - line_start),
+                        "",
+                    );
+                }
+            }
+            let norm = bare.split_whitespace().collect::<Vec<_>>().join(" ");
             if norm.is_empty() {
                 continue;
             }
@@ -129,8 +146,7 @@ pub fn sentence_units(body: &str) -> Vec<SentenceUnit> {
 /// with its `[N]` markers removed, exactly as the citation checker does: a
 /// marker sits between a sentence's full stop and the space after it, which
 /// would otherwise hide the boundary.
-fn line_unit_ranges(line: &str) -> Vec<(usize, usize)> {
-    let markers = crate::citations::marker_spans(line);
+fn line_unit_ranges(line: &str, markers: &[(usize, usize)]) -> Vec<(usize, usize)> {
     let mut bare = String::with_capacity(line.len());
     // `raw_at[b]` is the byte of `line` that byte `b` of `bare` came from.
     let mut raw_at = Vec::with_capacity(line.len() + 1);
@@ -997,7 +1013,11 @@ pub fn plan_sentence_gate(
                     proposals.push(PlannedProposal {
                         sentence_hash: unit.hash.clone(),
                         before: unit.text.clone(),
-                        after: crate::citations::strip_markers(&new_units[n].text),
+                        after: crate::citations::strip_markers_in(
+                            new,
+                            new_units[n].start,
+                            new_units[n].end,
+                        ),
                         reason: None,
                     });
                 }

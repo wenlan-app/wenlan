@@ -414,7 +414,8 @@ pub(crate) async fn check_sentence_sources(
         .collect();
     let cited: Vec<&PageCitation> = targets.iter().map(|&index| &citations[index]).collect();
     let sources = readable_sources(db, &page, &cited, true).await?;
-    let sentence = crate::citations::strip_markers(&units[at].text);
+    let sentence =
+        crate::citations::strip_markers_in(&page.content, units[at].start, units[at].end);
     if targets.is_empty()
         || !read_sentence(judge, &sentence, &mut citations, &targets, &sources).await?
     {
@@ -539,7 +540,8 @@ pub(crate) async fn claim(
             unreadable.extend(targets.iter().filter(|&&i| waits(&page.citations[i])));
             continue;
         }
-        let sentence = crate::citations::strip_markers(&units[unit].text);
+        let sentence =
+            crate::citations::strip_markers_in(&page.content, units[unit].start, units[unit].end);
         let shown = show(&sentence, &read);
         let text = question(&sentence, &shown);
         size += text.len();

@@ -164,7 +164,12 @@ pub(crate) fn add_to_page(page: &Page, source: &NumberedSource, answer: &str) ->
         };
     }
 
-    let before = count(&marker_spans(head));
+    let before = count(
+        &marker_spans(&page.content)
+            .into_iter()
+            .filter(|&(start, _)| start < at)
+            .collect::<Vec<_>>(),
+    );
     let new = count(&marker_spans(&text));
     let mut citations = page.citations.clone();
     for record in citations.iter_mut().filter(|c| c.occurrence > before) {

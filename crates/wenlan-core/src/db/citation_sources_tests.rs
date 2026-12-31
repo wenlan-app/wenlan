@@ -1033,6 +1033,89 @@ async fn manual_reference_retention_page_write_preserves_three_targets_unevaluat
     }
 }
 
+#[tokio::test]
+async fn a_fenced_code_block_cannot_hide_an_unsupported_new_citation() {
+    use crate::citations::{check_write_citations_keeping, PageAsItStands};
+    let (db, _dir) = fixture().await;
+    let scope = ReadScope::Space("Research".into());
+    let (paper_json, _) = checked(&db).await;
+    let mut moved = serde_json::from_str::<Vec<wenlan_types::pages::PageCitation>>(&paper_json)
+        .unwrap()
+        .remove(0);
+    moved.occurrence = 1;
+    moved.marker = 3;
+    moved.locator = "moved".into();
+    let conn = db.conn.lock().await;
+    for (id, text, space) in [
+        ("retry", "Retry levels.", "Research"),
+        ("three", "Three retry levels.", "Research"),
+        (
+            "moved",
+            "Interview notes say people forget their tags",
+            "Other",
+        ),
+        ("coffee", "Coffee grows in Brazil.", "Research"),
+    ] {
+        conn.execute(
+            "INSERT INTO memories (id,source,source_id,title,content,chunk_index,last_modified,space,version,chunk_type) VALUES (?1,'memory',?1,?1,?2,0,10,?3,1,'text')",
+            libsql::params![id, text, space],
+        ).await.unwrap();
+    }
+    drop(conn);
+    let ids = ["retry", "three", "moved", "coffee"].map(String::from);
+    let code_write =
+        "Retry levels.[1] See `x = arr[0]`.\n\n```python\nx = arr[0]\nvalues = [1]\n```";
+    let Ok(WriteCitations::Checked {
+        body,
+        citations_json,
+        ..
+    }) = check_write_citations_keeping(&db, code_write, &ids[..1], &scope, None, false)
+        .await
+        .unwrap()
+    else {
+        panic!("supported write with code must be checked");
+    };
+    assert_eq!(body, code_write);
+    let records: Vec<wenlan_types::pages::PageCitation> =
+        serde_json::from_str(&citations_json).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].marker, 1);
+
+    let old = "Interview notes say people forget their tags [3].";
+    let citations = [moved];
+    let current = PageAsItStands {
+        body: old,
+        citations: &citations,
+        source_ids: &ids,
+        earlier: &[],
+        other_spaces: None,
+    };
+    let edited = format!("{old}\n\n~~~python\n# Defaults\n\nlevels = [1, 2, 3]  # Retry levels.\n~~~\nMars has forests.[4]");
+    let result = check_write_citations_keeping(&db, &edited, &ids, &scope, Some(current), false)
+        .await
+        .unwrap();
+    assert!(
+        result.is_err(),
+        "the unsupported Mars claim must be refused"
+    );
+
+    let fenced = format!("~~~python\n\nMars has forests.[3]\n\n~~~\n\n{old}");
+    let unwrapped = format!("Mars has forests.[3]\n\n{old}");
+    let current = PageAsItStands {
+        body: &fenced,
+        citations: &citations,
+        source_ids: &ids,
+        earlier: &[],
+        other_spaces: None,
+    };
+    let refused =
+        check_write_citations_keeping(&db, &unwrapped, &ids, &scope, Some(current), false).await;
+    assert!(
+        matches!(refused, Err(WenlanError::Validation(message)) if message.starts_with("source_read_refused: positions=3 target=space;")),
+        "code newly exposed as prose cannot inherit another sentence's citation"
+    );
+}
+
 /// UX-WHO-2: a rewrite of a page that was read first is not refused because it
 /// also cites a source its Space can no longer read, as long as the write
 /// leaves the sentence citing it as it was. That sentence keeps its recorded

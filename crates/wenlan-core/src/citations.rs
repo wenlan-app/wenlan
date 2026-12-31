@@ -21,7 +21,6 @@ pub(crate) const SOURCE_TEXT_CAP: usize = 800;
 
 // Module-level `LazyLock` statics so each pattern compiles once, matching the
 // idiom at `temporal_query.rs:38-54`.
-static RE_MARKERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\d+\]").unwrap());
 static RE_DOUBLE_SPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r" {2,}").unwrap());
 static RE_SPACED_MARKER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[\s*(\d+)\s*\]").unwrap());
@@ -185,8 +184,10 @@ pub(crate) fn build_numbered_block_full(sources: &[NumberedSource]) -> String {
 /// Byte spans of every `[N]` marker in `body`, in order. The k-th span is
 /// citation occurrence k of a body stored with its citation map.
 pub(crate) fn marker_spans(body: &str) -> Vec<(usize, usize)> {
+    let code = code_ranges(body);
     RE_MARKER
         .find_iter(body)
+        .filter(|m| !code.iter().any(|(range, _)| range.contains(&m.start())))
         .map(|m| (m.start(), m.end()))
         .collect()
 }
@@ -197,13 +198,20 @@ pub(crate) fn marker_spans(body: &str) -> Vec<(usize, usize)> {
 /// Unlike `strip_markers`, this is suitable for a shared projection: it does
 /// not trim the page or normalize other whitespace.
 pub(crate) fn strip_member_citation_markers(body: &str) -> String {
-    let mut out = String::with_capacity(body.len());
-    let mut cursor = 0;
-    for (start, end) in marker_spans(body) {
+    strip_member_citation_range(body, 0, body.len())
+}
+
+fn strip_member_citation_range(body: &str, from: usize, to: usize) -> String {
+    let mut out = String::with_capacity(to - from);
+    let mut cursor = from;
+    for (start, end) in marker_spans(body)
+        .into_iter()
+        .filter(|&(start, end)| start >= from && end <= to)
+    {
         out.push_str(&body[cursor..start]);
         cursor = end;
         if out.ends_with(' ') {
-            match body[end..].chars().next() {
+            match body[end..to].chars().next() {
                 Some(' ') => cursor += 1,
                 None | Some('.' | ',' | ';' | ':' | '!' | '?' | '\n' | '\r') => {
                     out.pop();
@@ -212,7 +220,7 @@ pub(crate) fn strip_member_citation_markers(body: &str) -> String {
             }
         }
     }
-    out.push_str(&body[cursor..]);
+    out.push_str(&body[cursor..to]);
     out
 }
 
@@ -297,7 +305,7 @@ pub(crate) fn restore_unchanged_member_sentence_markers(
     let new_paragraphs = paragraphs(projected_body);
     let old_keys: Vec<String> = old_paragraphs
         .iter()
-        .map(|&(s, e)| strip_member_citation_markers(&old_body[s..e]))
+        .map(|&(s, e)| strip_member_citation_range(old_body, s, e))
         .collect();
     let new_keys: Vec<&str> = new_paragraphs
         .iter()
@@ -350,7 +358,11 @@ pub(crate) fn restore_unchanged_member_sentence_markers(
         }
     }
 
-    let sentence_key = |text: &str| strip_member_citation_markers(text).trim().to_owned();
+    let sentence_key = |body: &str, unit: &crate::authorship::SentenceUnit| {
+        strip_member_citation_range(body, unit.start, unit.end)
+            .trim()
+            .to_owned()
+    };
     let old_units: Vec<_> = crate::authorship::sentence_units(old_body)
         .into_iter()
         .filter(|unit| old_anchor[paragraph_of(&old_paragraphs, unit.start)].is_none())
@@ -361,12 +373,14 @@ pub(crate) fn restore_unchanged_member_sentence_markers(
         .collect();
     let mut old_counts = HashMap::new();
     for unit in &old_units {
-        *old_counts.entry(sentence_key(&unit.text)).or_insert(0usize) += 1;
+        *old_counts
+            .entry(sentence_key(old_body, unit))
+            .or_insert(0usize) += 1;
     }
     let mut new_by_key: HashMap<String, Vec<_>> = HashMap::new();
     for unit in &new_units {
         new_by_key
-            .entry(sentence_key(&unit.text))
+            .entry(sentence_key(projected_body, unit))
             .or_default()
             .push(unit);
     }
@@ -377,7 +391,7 @@ pub(crate) fn restore_unchanged_member_sentence_markers(
         {
             continue;
         }
-        let key = sentence_key(&old_unit.text);
+        let key = sentence_key(old_body, old_unit);
         let Some(candidates) = new_by_key.get(&key) else {
             // Removed or reworded by the member.
             continue;
@@ -410,6 +424,7 @@ pub(crate) fn restore_unchanged_member_sentence_markers(
 
     let new_markers = marker_spans(projected_body);
     let mut restored = String::with_capacity(projected_body.len());
+    let mut expected_markers = Vec::new();
     let mut citations = Vec::new();
     let mut cursor = 0;
     let mut consumed_markers = 0;
@@ -419,7 +434,21 @@ pub(crate) fn restore_unchanged_member_sentence_markers(
         // without assigning a private target to them.
         occurrence +=
             new_markers.partition_point(|&(start, _)| start < new_start) - consumed_markers;
+        let offset = restored.len();
+        expected_markers.extend(
+            new_markers
+                .iter()
+                .filter(|&&(start, end)| start >= cursor && end <= new_start)
+                .map(|&(start, end)| (offset + start - cursor, offset + end - cursor)),
+        );
         restored.push_str(&projected_body[cursor..new_start]);
+        let offset = restored.len();
+        expected_markers.extend(
+            old_markers
+                .iter()
+                .filter(|&&(start, end)| start >= old_start && end <= old_end)
+                .map(|&(start, end)| (offset + start - old_start, offset + end - old_start)),
+        );
         restored.push_str(&old_body[old_start..old_end]);
         for record in &by_occurrence[records_in(old_start, old_end)] {
             occurrence += 1;
@@ -444,7 +473,17 @@ pub(crate) fn restore_unchanged_member_sentence_markers(
         cursor = new_end;
         consumed_markers = new_markers.partition_point(|&(_, end)| end <= cursor);
     }
+    let offset = restored.len();
+    expected_markers.extend(
+        new_markers
+            .iter()
+            .filter(|&&(start, end)| start >= cursor && end <= projected_body.len())
+            .map(|&(start, end)| (offset + start - cursor, offset + end - cursor)),
+    );
     restored.push_str(&projected_body[cursor..]);
+    if marker_spans(&restored) != expected_markers {
+        return Ok(None);
+    }
     Ok(Some((restored, citations)))
 }
 
@@ -599,11 +638,10 @@ pub(crate) fn citation_claim_groups(
     let mut bare = String::new();
     let mut markers = Vec::new();
     let mut end = 0;
-    for marker in RE_MARKER.captures_iter(body) {
-        let matched = marker.get(0)?;
-        bare.push_str(&body[end..matched.start()]);
-        markers.push((marker[1].parse::<u32>().ok()?, bare.len()));
-        end = matched.end();
+    for (start, stop) in marker_spans(body) {
+        bare.push_str(&body[end..start]);
+        markers.push((body[start + 1..stop - 1].parse::<u32>().ok()?, bare.len()));
+        end = stop;
     }
     bare.push_str(&body[end..]);
     if markers.len() != citations.len() {
@@ -673,7 +711,7 @@ pub(crate) fn retain_unchanged_manual_references(
             .ok()?;
         (n != 0 && raw == format!("[{n}]")).then_some(n)
     }
-    let old_markers: Vec<_> = RE_MARKER.find_iter(old_body).collect();
+    let old_markers = marker_spans(old_body);
     if old_markers.is_empty() || old_markers.len() != old_citations.len() {
         return None;
     }
@@ -715,17 +753,26 @@ pub(crate) fn retain_unchanged_manual_references(
     }
     for (index, found) in old_markers.iter().enumerate() {
         let citation = occurrences.get(&u32::try_from(index + 1).ok()?)?;
-        if marker(found.as_str())? != citation.marker {
+        if marker(&old_body[found.0..found.1])? != citation.marker {
             return None;
         }
     }
 
     // Exact unique paragraphs are the only safe basis for carrying a PDF region.
-    let mut old_paragraphs: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut old_paragraphs: HashMap<&str, Vec<(usize, Vec<(usize, usize)>)>> = HashMap::new();
     let mut offset = 0usize;
     for paragraph in RE_PARAGRAPH_BREAK.split(old_body) {
-        old_paragraphs.entry(paragraph).or_default().push(offset);
-        offset += RE_MARKER.find_iter(paragraph).count();
+        let start = paragraph.as_ptr() as usize - old_body.as_ptr() as usize;
+        let spans: Vec<_> = old_markers
+            .iter()
+            .filter(|&&(at, _)| (start..start + paragraph.len()).contains(&at))
+            .map(|&(a, b)| (a - start, b - start))
+            .collect();
+        offset += spans.len();
+        old_paragraphs
+            .entry(paragraph)
+            .or_default()
+            .push((offset - spans.len(), spans));
     }
     let mut new_counts = HashMap::new();
     for paragraph in RE_PARAGRAPH_BREAK.split(new_body) {
@@ -746,7 +793,7 @@ pub(crate) fn retain_unchanged_manual_references(
             !twice
                 && !words.is_empty()
                 && old_words[at] == words
-                && old_markers[at].as_str() == format!("[{number}]")
+                && old_body[old_markers[at].0..old_markers[at].1] == format!("[{number}]")
         });
         same.next().filter(|_| same.next().is_none())
     };
@@ -766,13 +813,24 @@ pub(crate) fn retain_unchanged_manual_references(
         occurrences.get(&u32::try_from(at + 1).ok()?).copied()
     };
     let mut retained = Vec::new();
+    let new_spans = marker_spans(new_body);
     for paragraph in RE_PARAGRAPH_BREAK.split(new_body) {
+        let start = paragraph.as_ptr() as usize - new_body.as_ptr() as usize;
+        let relative: Vec<_> = new_spans
+            .iter()
+            .filter(|&&(at, _)| (start..start + paragraph.len()).contains(&at))
+            .map(|&(a, b)| (a - start, b - start))
+            .collect();
         let exact = old_paragraphs
             .get(paragraph)
-            .filter(|v| v.len() == 1 && new_counts[paragraph] == 1)
-            .map(|v| v[0]);
-        for (local, found) in RE_MARKER.find_iter(paragraph).enumerate() {
-            let number = marker(found.as_str())?;
+            .filter(|v| v.len() == 1 && new_counts[paragraph] == 1 && v[0].1 == relative)
+            .map(|v| v[0].0);
+        for (local, &(at, end)) in new_spans
+            .iter()
+            .filter(|&&(at, _)| (start..start + paragraph.len()).contains(&at))
+            .enumerate()
+        {
+            let number = marker(&new_body[at..end])?;
             let original = exact.and_then(|start| {
                 occurrences
                     .get(&u32::try_from(start + local + 1).ok()?)
@@ -803,11 +861,56 @@ pub(crate) fn retain_unchanged_manual_references(
 /// Remove every `[N]` marker from body prose, collapsing the resulting
 /// doubled whitespace.
 pub fn strip_markers(body: &str) -> String {
-    let stripped = RE_MARKERS.replace_all(body, "");
-    RE_DOUBLE_SPACE
-        .replace_all(&stripped, " ")
-        .trim()
-        .to_string()
+    strip_markers_in(body, 0, body.len())
+}
+
+/// Strip marks in a slice while interpreting code in the whole body.
+pub(crate) fn strip_markers_in(body: &str, start: usize, end: usize) -> String {
+    let code = code_ranges(body);
+    let markers = marker_spans(body);
+    // Collapse spaces only outside original code ranges, including on slices
+    // cut from inside a fenced block.
+    let mut clean = String::new();
+    let mut cursor = start;
+    for (range, _) in code.iter().filter(|(r, _)| r.start < end && r.end > start) {
+        let a = range.start.max(start);
+        let b = range.end.min(end);
+        if a > cursor {
+            let mut prose = body[cursor..a].to_string();
+            for &(m, n) in markers
+                .iter()
+                .rev()
+                .filter(|&&(m, n)| m >= cursor && n <= a)
+            {
+                prose.replace_range(m - cursor..n - cursor, "");
+            }
+            clean.push_str(&RE_DOUBLE_SPACE.replace_all(&prose, " "));
+        }
+        if b > cursor {
+            clean.push_str(&body[a.max(cursor)..b]);
+        }
+        cursor = cursor.max(b);
+    }
+    if cursor < end {
+        let mut prose = body[cursor..end].to_string();
+        for &(m, n) in markers
+            .iter()
+            .rev()
+            .filter(|&&(m, n)| m >= cursor && n <= end)
+        {
+            prose.replace_range(m - cursor..n - cursor, "");
+        }
+        clean.push_str(&RE_DOUBLE_SPACE.replace_all(&prose, " "));
+    }
+    let starts_in_code = code.iter().any(|(r, _)| r.start <= start && start < r.end);
+    let ends_in_code = code.iter().any(|(r, _)| r.start < end && end <= r.end);
+    if !starts_in_code {
+        clean = clean.trim_start().to_string();
+    }
+    if !ends_in_code {
+        clean.truncate(clean.trim_end().len());
+    }
+    clean
 }
 
 /// Per-body citation counts.
@@ -1060,13 +1163,16 @@ fn bounded_support(claim: &str, sources: &[&NumberedSource], chunks: &MemoryChun
 }
 
 /// The stretches of `body` that are code. Brackets there are part of the code:
-/// `ports = [80, 443]` is no list of sources.
-fn code_ranges(body: &str) -> Vec<std::ops::Range<usize>> {
+/// `ports = [80, 443]` is no list of sources. The boolean is true for a
+/// block and false for inline code.
+pub(crate) fn code_ranges(body: &str) -> Vec<(std::ops::Range<usize>, bool)> {
     use pulldown_cmark::{Event, Options, Parser, Tag};
     Parser::new_ext(body, Options::ENABLE_TABLES)
         .into_offset_iter()
-        .filter_map(|(event, range)| {
-            matches!(event, Event::Code(_) | Event::Start(Tag::CodeBlock(_))).then_some(range)
+        .filter_map(|(event, range)| match event {
+            Event::Code(_) => Some((range, false)),
+            Event::Start(Tag::CodeBlock(_)) => Some((range, true)),
+            _ => None,
         })
         .collect()
 }
@@ -1084,7 +1190,7 @@ fn replace_outside_code(
     marker
         .replace_all(body, |caps: &regex::Captures| {
             let at = caps.get(0).expect("group 0 always present");
-            if code.iter().any(|range| range.contains(&at.start())) {
+            if code.iter().any(|(range, _)| range.contains(&at.start())) {
                 at.as_str().to_string()
             } else {
                 replace(caps)
@@ -1107,31 +1213,27 @@ pub(crate) fn normalize_markers(body: &str) -> String {
 }
 
 /// Strip out-of-range markers (index 0 or > sources.len()), counting each
-/// removal into `stripped`. Returns the cleaned body. A single number in code
-/// goes too: every `[n]` of a stored page has its citation record.
+/// removal into `stripped`. Returns the cleaned body, leaving code untouched.
 fn strip_out_of_range(body: &str, num_sources: usize, stripped: &mut usize) -> String {
     let mut out = String::with_capacity(body.len());
     let mut last_end = 0;
-    for cap in RE_MARKER.captures_iter(body) {
-        let m = cap.get(0).expect("group 0 always present");
-        let n: usize = cap[1].parse().unwrap_or(0);
-        out.push_str(&body[last_end..m.start()]);
+    for (start, end) in marker_spans(body) {
+        let n: usize = body[start + 1..end - 1].parse().unwrap_or(0);
+        out.push_str(&body[last_end..start]);
         if n >= 1 && n <= num_sources {
-            out.push_str(m.as_str());
+            out.push_str(&body[start..end]);
         } else {
             *stripped += 1;
         }
-        last_end = m.end();
+        last_end = end;
     }
     out.push_str(&body[last_end..]);
     out
 }
 
-/// [`normalize_markers`] and [`strip_out_of_range`]. A marker that goes can end
-/// a code block (`~~~[9]`), so the ones that go are taken out first.
+/// Normalize and remove out-of-range prose markers.
 fn clean_markers(body: &str, num_sources: usize, stripped: &mut usize) -> String {
-    let body = strip_out_of_range(body, num_sources, stripped);
-    strip_out_of_range(&normalize_markers(&body), num_sources, stripped)
+    strip_out_of_range(&normalize_markers(body), num_sources, stripped)
 }
 
 /// Normalize markers, strip out-of-range ones, then score every remaining
@@ -1164,12 +1266,11 @@ fn process_with_chunks(
     let mut bare_body = String::with_capacity(clean_body.len());
     let mut marker_positions: Vec<(u32, usize)> = Vec::new();
     let mut last_end = 0;
-    for cap in RE_MARKER.captures_iter(&clean_body) {
-        let m = cap.get(0).expect("group 0 always present");
-        let n: u32 = cap[1].parse().unwrap_or(0);
-        bare_body.push_str(&clean_body[last_end..m.start()]);
+    for (start, end) in marker_spans(&clean_body) {
+        let n: u32 = clean_body[start + 1..end - 1].parse().unwrap_or(0);
+        bare_body.push_str(&clean_body[last_end..start]);
         marker_positions.push((n, bare_body.len()));
-        last_end = m.end();
+        last_end = end;
     }
     bare_body.push_str(&clean_body[last_end..]);
 
@@ -1342,15 +1443,18 @@ fn parse_attempts(value: &str, generation: &str) -> i64 {
 /// `None` when the visible characters (everything but whitespace and
 /// markers) of the two texts differ.
 fn transplant_markers(original: &str, annotated: &str) -> Option<String> {
-    let base = RE_MARKERS.replace_all(original, "");
+    let mut base = original.to_string();
+    for (start, end) in marker_spans(original).into_iter().rev() {
+        base.replace_range(start..end, "");
+    }
     let annotated = normalize_markers(annotated);
     let mut out = String::with_capacity(base.len() + annotated.len() / 8);
-    let mut rest = base.as_ref();
+    let mut rest = base.as_str();
     let mut last = 0;
     let mut pieces: Vec<(&str, Option<&str>)> = Vec::new();
-    for marker in RE_MARKERS.find_iter(&annotated) {
-        pieces.push((&annotated[last..marker.start()], Some(marker.as_str())));
-        last = marker.end();
+    for (start, end) in marker_spans(&annotated) {
+        pieces.push((&annotated[last..start], Some(&annotated[start..end])));
+        last = end;
     }
     pieces.push((&annotated[last..], None));
     for (text, marker) in pieces {
@@ -2081,9 +2185,9 @@ fn cited_statements(text: &str) -> impl Iterator<Item = (&str, u32)> {
 
 fn words_before_markers(text: &str) -> impl Iterator<Item = &str> {
     let mut start = 0;
-    RE_MARKER.find_iter(text).map(move |marker| {
-        let before = &text[start..marker.start()];
-        start = marker.end();
+    marker_spans(text).into_iter().map(move |(at, end)| {
+        let before = &text[start..at];
+        start = end;
         let words = before.rsplit('\n').next().unwrap_or(before);
         words.trim_matches(|c: char| !c.is_alphanumeric())
     })
@@ -2137,9 +2241,6 @@ fn corrects_a_weak_page(
 struct CarriedCitations {
     /// New occurrence number -> the record the page already had for it.
     kept: std::collections::HashMap<u32, PageCitation>,
-    /// The paragraphs with markers that are not carried, joined; the only
-    /// text the support check gates on.
-    changed: String,
     /// Marker numbers cited anywhere in `changed`.
     changed_markers: std::collections::BTreeSet<u32>,
 }
@@ -2155,33 +2256,52 @@ fn carry_unchanged_citations(
 ) -> CarriedCitations {
     use std::collections::{BTreeSet, HashMap};
     let old_body = normalize_markers(current.body);
-    let map_ok = RE_MARKER.find_iter(&old_body).count() == current.citations.len();
-    let mut old_paragraphs: HashMap<&str, Vec<usize>> = HashMap::new();
+    let old_spans = marker_spans(&old_body);
+    let map_ok = old_spans.len() == current.citations.len();
+    let mut old_paragraphs: HashMap<&str, Vec<(usize, Vec<(usize, usize)>)>> = HashMap::new();
     let mut offset = 0usize;
     for paragraph in RE_PARAGRAPH_BREAK.split(&old_body) {
-        old_paragraphs.entry(paragraph).or_default().push(offset);
-        offset += RE_MARKER.find_iter(paragraph).count();
+        let start = paragraph.as_ptr() as usize - old_body.as_ptr() as usize;
+        let spans: Vec<_> = old_spans
+            .iter()
+            .filter(|&&(at, _)| (start..start + paragraph.len()).contains(&at))
+            .map(|&(a, b)| (a - start, b - start))
+            .collect();
+        offset += spans.len();
+        old_paragraphs
+            .entry(paragraph)
+            .or_default()
+            .push((offset - spans.len(), spans));
     }
     let mut new_counts: HashMap<&str, usize> = HashMap::new();
     for paragraph in RE_PARAGRAPH_BREAK.split(clean) {
         *new_counts.entry(paragraph).or_default() += 1;
     }
     let mut kept = HashMap::new();
-    let mut changed = Vec::new();
     let mut changed_markers = BTreeSet::new();
     let mut occurrence = 0u32;
+    let new_spans = marker_spans(clean);
     for paragraph in RE_PARAGRAPH_BREAK.split(clean) {
-        let markers: Vec<u32> = RE_MARKER
-            .captures_iter(paragraph)
-            .map(|cap| cap[1].parse().unwrap_or(0))
+        let start = paragraph.as_ptr() as usize - clean.as_ptr() as usize;
+        let relative: Vec<_> = new_spans
+            .iter()
+            .filter(|&&(at, _)| (start..start + paragraph.len()).contains(&at))
+            .map(|&(a, b)| (a - start, b - start))
+            .collect();
+        let markers: Vec<u32> = new_spans
+            .iter()
+            .filter(|&&(at, _)| (start..start + paragraph.len()).contains(&at))
+            .map(|&(at, end)| clean[at + 1..end - 1].parse().unwrap_or(0))
             .collect();
         if markers.is_empty() {
             continue;
         }
         let start = old_paragraphs
             .get(paragraph)
-            .filter(|starts| map_ok && starts.len() == 1 && new_counts[paragraph] == 1)
-            .map(|starts| starts[0]);
+            .filter(|starts| {
+                map_ok && starts.len() == 1 && new_counts[paragraph] == 1 && starts[0].1 == relative
+            })
+            .map(|starts| starts[0].0);
         let records: Option<Vec<PageCitation>> = start.and_then(|start| {
             markers
                 .iter()
@@ -2205,13 +2325,11 @@ fn carry_unchanged_citations(
             None => {
                 occurrence += u32::try_from(markers.len()).unwrap_or(u32::MAX);
                 changed_markers.extend(markers);
-                changed.push(paragraph);
             }
         }
     }
     CarriedCitations {
         kept,
-        changed: changed.join("\n\n"),
         changed_markers,
     }
 }
@@ -2320,7 +2438,7 @@ pub async fn check_write_citations_keeping(
         }
         carried = Some(carry);
     }
-    if !RE_MARKERS.is_match(&normalize_markers(content)) {
+    if marker_spans(&normalize_markers(content)).is_empty() {
         return Ok(Ok(WriteCitations::Uncited {
             snapshots: resolved
                 .into_iter()
@@ -2657,9 +2775,9 @@ pub fn citations_line_up(body: &str, citations: &[PageCitation]) -> bool {
 }
 
 fn marker_numbers(body: &str) -> Vec<u32> {
-    RE_MARKER
-        .captures_iter(body)
-        .map(|cap| cap[1].parse().unwrap_or(0))
+    marker_spans(body)
+        .into_iter()
+        .map(|(start, end)| body[start + 1..end - 1].parse().unwrap_or(0))
         .collect()
 }
 
@@ -2793,8 +2911,22 @@ fn check_carried_citations(
     accept_weak: bool,
 ) -> Result<Result<WriteCitations, String>, WenlanError> {
     let (body, mut cites, _) = process_with_chunks(content, numbered, chunks);
-    if !accept_weak && RE_MARKER.is_match(&carry.changed) {
-        let (_, _, stats) = process_with_chunks(&carry.changed, numbered, chunks);
+    if !accept_weak && !carry.changed_markers.is_empty() {
+        let changed = cites
+            .iter()
+            .filter(|cite| !carry.kept.contains_key(&cite.occurrence));
+        let (verified, unverified) = changed.fold((0, 0), |(verified, unverified), cite| {
+            if cite.status == "verified" {
+                (verified + 1, unverified)
+            } else {
+                (verified, unverified + 1)
+            }
+        });
+        let stats = CitationStats {
+            verified,
+            unverified,
+            stripped: 0,
+        };
         if stats.insufficient_support() {
             return Ok(Err(stats.summary()));
         }
@@ -3006,6 +3138,16 @@ mod tests {
             retained.iter().map(|c| c.occurrence).collect::<Vec<_>>(),
             [2, 3]
         );
+
+        // A member may wrap the old prose in code. Its old citation cannot
+        // survive there as a record for a marker the parser no longer sees.
+        assert!(restore_unchanged_member_sentence_markers(
+            "First cited claim.[7]",
+            "~~~\n\nFirst cited claim.\n\n~~~",
+            &[sentence_reference(1, 7, "file::first")],
+        )
+        .unwrap()
+        .is_none());
 
         // Duplicating cited prose or moving a matched paragraph would make
         // the sentence-to-source mapping a guess, so the save is refused.
@@ -3497,11 +3639,40 @@ mod tests {
         assert_eq!(clean, kept);
         assert!(citations_line_up(&clean, &cites));
         assert_eq!(cites.len(), 3);
-        // Without its mark the fence closes, and the list is one of sources.
+        // A fence with trailing text remains open, so its contents are code.
         let (clean, cites, _) =
             process_citation_output("~~~\ncode\n~~~[9]\n\nPorts are open.[1, 2]", &sources);
-        assert_eq!(clean, "~~~\ncode\n~~~\n\nPorts are open.[1][2]");
+        assert_eq!(clean, "~~~\ncode\n~~~[9]\n\nPorts are open.[1, 2]");
         assert!(citations_line_up(&clean, &cites));
+    }
+
+    #[test]
+    fn annotation_preserves_code_indexes_and_transplants_prose_citations() {
+        let body = "Ports are open.\n\n```python\nfirst = [80, 443][0]\n```";
+        let annotated = "Ports are open.[1]\n\n```python\nfirst = [80, 443][0]\n```";
+        assert_eq!(
+            transplant_markers(body, annotated).as_deref(),
+            Some(annotated)
+        );
+        let (clean, citations, stats) = process_citation_output(annotated, &srcs());
+        assert_eq!(clean, annotated);
+        assert_eq!(citations.len(), 1);
+        assert_eq!(stats.stripped, 0);
+    }
+
+    #[test]
+    fn code_indexes_are_not_citations_in_writes_or_background_annotation() {
+        let body = "The daemon binds to port 7878 by default.[1] See `x = arr[0]`.\n\n```python\nx = arr[0]\nvalues = [1]\n```\n\n    index = arr[0]";
+        let (clean, citations, stats) = process_citation_output(body, &srcs()[..1]);
+        assert_eq!(clean, body);
+        assert_eq!(citations.len(), 1);
+        assert_eq!(stats.stripped, 0);
+        assert!(citations_line_up(body, &citations));
+        assert_eq!(
+            strip_member_citation_markers(body),
+            body.replace(".[1]", ".")
+        );
+        assert_eq!(transplant_markers(body, body).as_deref(), Some(body));
     }
 
     #[test]

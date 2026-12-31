@@ -290,6 +290,15 @@ fn text_lines(body: &str) -> Vec<&str> {
 /// The paragraphs and list items that state something, each on one line
 /// however the writer wrapped it: no headings, tables or [`OPEN_SECTIONS`].
 fn passages(body: &str) -> Vec<String> {
+    // A number in brackets inside inline code names no source.
+    let mut masked = body.to_string();
+    for (range, block) in crate::citations::code_ranges(body) {
+        if !block {
+            let code = body[range.clone()].replace(['[', ']'], " ");
+            masked.replace_range(range, &code);
+        }
+    }
+    let body = masked.as_str();
     let mut passages: Vec<String> = Vec::new();
     let (mut in_code, mut unsourced, mut fresh) = (false, false, true);
     for line in body.lines().map(str::trim) {

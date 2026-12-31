@@ -609,8 +609,13 @@ async fn append_proposal(
     if let Some(reason) = reason {
         data["reason"] = serde_json::to_value(reason)?;
     }
-    let after_hash = (!after.is_empty())
-        .then(|| authorship::sentence_hash(&authorship::normalize_sentence(after)));
+    let page = load_page(db, page_id).await?;
+    let units = authorship::sentence_units(&page.content);
+    let norm = match unit_by_hash(&units, sentence_hash) {
+        Ok(unit) => replacement_norm(&page.content, unit, after),
+        Err(_) => authorship::normalize_sentence(after),
+    };
+    let after_hash = (!after.is_empty()).then(|| authorship::sentence_hash(&norm));
     db.append_sentence_history_for(
         NewHistoryEntry {
             ts: chrono::Utc::now().timestamp(),
@@ -845,7 +850,7 @@ async fn propose_as(
     let units = authorship::sentence_units(&page.content);
     let unit = unit_by_hash(&units, &req.sentence_hash)?;
     let after = req.text.trim();
-    if authorship::normalize_sentence(after) == unit.norm {
+    if replacement_norm(&page.content, unit, after) == unit.norm {
         return Err(WenlanError::Validation(
             "the proposed text is the sentence as it already reads".into(),
         ));
@@ -940,12 +945,17 @@ pub fn body_with_replaced_sentence(
         .position(|u| u.hash == hash)
         .ok_or_else(|| WenlanError::Conflict(format!("sentence_changed: no sentence {hash}")))?;
     let after = after.trim();
-    if !crate::citations::marker_spans(after).is_empty() {
+    let unit = &units[idx];
+    let candidate = body_with(&page.content, unit, after);
+    if !after.is_empty()
+        && crate::citations::marker_spans(&candidate)
+            .iter()
+            .any(|&(start, end)| start >= unit.start && end <= unit.start + after.len())
+    {
         return Err(WenlanError::Validation(
             "a replacement sentence carries no citation marker".into(),
         ));
     }
-    let unit = &units[idx];
     let by_occurrence: HashMap<u32, &PageCitation> =
         page.citations.iter().map(|c| (c.occurrence, c)).collect();
     // What the other sentences cite, each record at its marker's new place.
@@ -1178,6 +1188,18 @@ async fn pending_proposal(
     Ok(proposal)
 }
 
+/// Normalize replacement text using the page it will be part of.
+pub(crate) fn replacement_norm(content: &str, unit: &SentenceUnit, after: &str) -> String {
+    if after.is_empty() {
+        return String::new();
+    }
+    let body = body_with(content, unit, after);
+    crate::citations::strip_markers_in(&body, unit.start, unit.start + after.len())
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// The body with the unit replaced by `after`, or removed with the space
 /// after it when `after` is empty.
 fn body_with(content: &str, unit: &SentenceUnit, after: &str) -> String {
@@ -1224,6 +1246,9 @@ pub async fn accept_sentence_proposal(
             "accepting this proposal would leave the page empty".into(),
         ));
     }
+    let accepted_hash = (!proposal.after.is_empty()).then(|| {
+        authorship::sentence_hash(&replacement_norm(&page.content, unit, &proposal.after))
+    });
     let result = crate::post_write::page_write(
         db,
         crate::post_write::PageWrite::UpdatePreservingSources {
@@ -1253,8 +1278,6 @@ pub async fn accept_sentence_proposal(
         )));
     }
     let version = load_page(db, page_id).await?.version;
-    let accepted_hash = (!proposal.after.is_empty())
-        .then(|| authorship::sentence_hash(&authorship::normalize_sentence(&proposal.after)));
     let data = serde_json::json!({
         "proposal_id": proposal.id,
         "sentence_hash": proposal.sentence_hash,
@@ -1686,7 +1709,11 @@ pub async fn revert_ai_write(
             }
             authorship::AlignOp::Replace(o, n) => match untouched(&written[n].hash) {
                 Some(idx) => {
-                    let text = crate::citations::strip_markers(&before[o].text);
+                    let text = crate::citations::strip_markers_in(
+                        before_text,
+                        before[o].start,
+                        before[o].end,
+                    );
                     edits.push(RevertEdit {
                         start: current[idx].start,
                         end: current[idx].end,
@@ -1724,7 +1751,7 @@ pub async fn revert_ai_write(
                 if current.iter().any(|u| u.norm == unit.norm) {
                     continue;
                 }
-                let text = crate::citations::strip_markers(&unit.text);
+                let text = crate::citations::strip_markers_in(before_text, unit.start, unit.end);
                 let text = text.trim();
                 let separator = if unit.blank_before { "\n\n" } else { "\n" };
                 let insertion = match (anchor, anchor_seen, unit.whole_line) {
@@ -2020,8 +2047,10 @@ pub async fn recheck_sentence(
                     .map_or_else(String::new, |(_, _, text)| text.clone()),
             })
             .collect::<Vec<_>>();
-        let sentence = crate::citations::strip_markers(&unit.text);
-        let paragraph = crate::citations::strip_markers(paragraph_at(&page.content, unit.start));
+        let sentence = crate::citations::strip_markers_in(&page.content, unit.start, unit.end);
+        let para = paragraph_at(&page.content, unit.start);
+        let from = para.as_ptr() as usize - page.content.as_ptr() as usize;
+        let paragraph = crate::citations::strip_markers_in(&page.content, from, from + para.len());
         let (_, scope, scores, supported) =
             crate::citations::claim_support(&sentence, &paragraph, &texts, &chunks);
         for (k, &i) in targets.iter().enumerate() {

@@ -363,7 +363,9 @@ pub(crate) fn keep_user_lines(
         else {
             continue;
         };
-        let text = crate::citations::strip_markers(current_lines[at]);
+        let raw = current_lines[at];
+        let from = raw.as_ptr() as usize - current.as_ptr() as usize;
+        let text = crate::citations::strip_markers_in(current, from, from + raw.len());
         let surviving = |raw: &&str| {
             let raw = comparable_line(raw)?;
             out.iter()

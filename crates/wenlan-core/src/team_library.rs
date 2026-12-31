@@ -1160,23 +1160,27 @@ pub fn draft_page_body(body: &str) -> String {
         .split(crate::store::format::page::SOURCES_START)
         .next()
         .unwrap_or_default();
+    let markers = crate::citations::marker_spans(body);
     let mut text = String::new();
-    let mut quote = String::new();
-    let flush_quote = |text: &mut String, quote: &mut String| {
-        if crate::citations::marker_spans(quote).is_empty() {
-            text.push_str(quote);
+    let mut quote_start = None;
+    let mut offset = 0;
+    let flush_quote = |text: &mut String, start: &mut Option<usize>, end: usize| {
+        if let Some(start) = start.take() {
+            if !markers.iter().any(|&(at, _)| (start..end).contains(&at)) {
+                text.push_str(&body[start..end]);
+            }
         }
-        quote.clear();
     };
     for line in body.split_inclusive('\n') {
         if line.trim_start().starts_with('>') {
-            quote.push_str(line);
+            quote_start.get_or_insert(offset);
         } else {
-            flush_quote(&mut text, &mut quote);
+            flush_quote(&mut text, &mut quote_start, offset);
             text.push_str(line);
         }
+        offset += line.len();
     }
-    flush_quote(&mut text, &mut quote);
+    flush_quote(&mut text, &mut quote_start, offset);
     crate::citations::strip_member_citation_markers(&text)
 }
 

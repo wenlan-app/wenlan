@@ -193,22 +193,15 @@ fn marker_free_body_with_offset_map(body: &str) -> (String, Vec<usize>, Vec<usiz
     start_offsets.push(0);
     end_offsets.push(0);
     let mut index = 0;
+    let mut markers = crate::citations::marker_spans(body).into_iter().peekable();
     while index < bytes.len() {
-        if bytes[index] == b'[' {
-            let mut close = index + 1;
-            while close < bytes.len() && bytes[close].is_ascii_digit() {
-                close += 1;
-            }
-            if close > index + 1 && close < bytes.len() && bytes[close] == b']' {
-                index = close + 1;
-                // The same bare boundary has two honest meanings around a
-                // removed marker: an ending span stops before it, while a
-                // starting span begins after it.
-                *start_offsets
-                    .last_mut()
-                    .expect("the zero boundary is always present") = index;
-                continue;
-            }
+        if let Some(&(_, end)) = markers.peek().filter(|&&(start, _)| start == index) {
+            index = end;
+            markers.next();
+            *start_offsets
+                .last_mut()
+                .expect("the zero boundary is always present") = index;
+            continue;
         }
         bare.push(bytes[index]);
         index += 1;

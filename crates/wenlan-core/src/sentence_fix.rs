@@ -67,7 +67,6 @@ line breaks.";
 static RE_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:#{1,6}\s+|>\s*|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)").unwrap()
 });
-static RE_MARKER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\d+\]").unwrap());
 
 /// What came of asking the AI to fix a flagged sentence.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,12 +123,20 @@ fn clip(text: &str, max_chars: usize) -> &str {
 
 /// The model's sentence, cleaned: markers, a repeated prefix and extra
 /// whitespace removed. `None` when it is not one sentence on one line.
-fn clean_rewrite(text: &str, prefix: &str) -> Option<String> {
+fn clean_rewrite(text: &str, prefix: &str, body: &str, start: usize, end: usize) -> Option<String> {
     let text = text.trim();
     if text.contains('\n') {
         return None;
     }
-    let text = RE_MARKER.replace_all(text, "");
+    let candidate = format!("{}{prefix}{text}{}", &body[..start], &body[end..]);
+    let from = start + prefix.len();
+    let to = from + text.len();
+    let mut text = text.to_string();
+    for (start, end) in crate::citations::marker_spans(&candidate).into_iter().rev() {
+        if start >= from && end <= to {
+            text.replace_range(start - from..end - from, "");
+        }
+    }
     let text = text.trim();
     let text = if prefix.is_empty() {
         text
@@ -137,7 +144,13 @@ fn clean_rewrite(text: &str, prefix: &str) -> Option<String> {
         RE_PREFIX.find(text).map_or(text, |m| &text[m.end()..])
     };
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    (authorship::sentence_units(&text).len() == 1).then_some(text)
+    let candidate = format!("{}{prefix}{text}{}", &body[..start], &body[end..]);
+    let replacement_end = start + prefix.len() + text.len();
+    let count = authorship::sentence_units(&candidate)
+        .iter()
+        .filter(|unit| unit.start < replacement_end && unit.end > start)
+        .count();
+    (count == 1).then_some(text)
 }
 
 /// Ask `llm` for a fix of the flagged sentence `sentence_hash` and file it as
@@ -200,8 +213,11 @@ pub async fn ask_ai_to_fix(
     }
 
     let prefix = RE_PREFIX.find(&unit.text).map_or("", |m| m.as_str());
-    let sentence = crate::citations::strip_markers(&unit.text[prefix.len()..]);
-    let context = crate::citations::strip_markers(paragraph_at(&page.content, unit.start));
+    let sentence =
+        crate::citations::strip_markers_in(&page.content, unit.start + prefix.len(), unit.end);
+    let para = paragraph_at(&page.content, unit.start);
+    let from = para.as_ptr() as usize - page.content.as_ptr() as usize;
+    let context = crate::citations::strip_markers_in(&page.content, from, from + para.len());
     let mut prompt = format!(
         "SENTENCE:\n{sentence}\n\nNEARBY TEXT:\n{}\n\nPERSON'S NOTE:\n{}\n\nSOURCES:\n",
         clip(&context, CONTEXT_CHARS),
@@ -244,18 +260,21 @@ pub async fn ask_ai_to_fix(
             let Some(text) = answer
                 .text
                 .as_deref()
-                .and_then(|text| clean_rewrite(text, prefix))
+                .and_then(|text| clean_rewrite(text, prefix, &page.content, unit.start, unit.end))
             else {
                 return Ok(FlagFixOutcome::Skipped("unusable_answer"));
             };
-            if authorship::normalize_sentence(&text) == authorship::normalize_sentence(&sentence) {
+            if crate::sentences::replacement_norm(&page.content, unit, &format!("{prefix}{text}"))
+                == unit.norm
+            {
                 return Ok(FlagFixOutcome::NoFix);
             }
             // The fix keeps what the sentence cites, after its full stop as
             // the page writes them.
-            let cites: String = RE_MARKER
-                .find_iter(&unit.text)
-                .map(|m| m.as_str())
+            let cites: String = crate::citations::marker_spans(&page.content)
+                .into_iter()
+                .filter(|&(start, end)| start >= unit.start && end <= unit.end)
+                .map(|(start, end)| &page.content[start..end])
                 .collect();
             format!("{prefix}{text}{cites}")
         }

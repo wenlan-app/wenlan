@@ -195,13 +195,19 @@ async fn generate(
 /// `body` without `[n]` citation markers (and the space before each). Numbers
 /// in code stay: `ports: [80, 443]` cites nothing.
 pub(crate) fn drop_markers(body: &str) -> String {
-    static MARKER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(
-            r"(?s)(?P<code>```.*?(?:```|\z)|~~~.*?(?:~~~|\z)|`[^`\n]+`)| ?\[\d+(?:\s*,\s*\d+)*\]",
-        )
-        .unwrap()
-    });
-    MARKER.replace_all(body, "$code").into_owned()
+    let body = crate::citations::normalize_markers(body);
+    let mut out = String::new();
+    let mut end = 0;
+    for (start, stop) in crate::citations::marker_spans(&body) {
+        out.push_str(
+            body[end..start]
+                .strip_suffix(' ')
+                .unwrap_or(&body[end..start]),
+        );
+        end = stop;
+    }
+    out.push_str(&body[end..]);
+    out
 }
 
 /// The reply without a code fence wrapped around all of it. A note that opens

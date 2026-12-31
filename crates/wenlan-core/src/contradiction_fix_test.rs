@@ -3194,38 +3194,43 @@ async fn ux_hand_17_a_correction_in_code_leaves_every_other_character() {
     let code = "```yaml\n{ store: Postgres, ports: [80, 443] }\n```";
     assert!(after.content.contains(code), "{}", after.content);
 
-    // `[0]` reads as a citation where a page is saved: refused, left as it is.
+    // `[0]` is part of the code too, so the line around it can change.
     let (db, _dir) = test_db().await;
     let body = "Notes.\n\n```js\nstores[0] = \"Redis\"\n```\n";
     store_page(&db, body).await;
     let one = answer(&[wrong(2, "Redis", Some("Postgres"))]);
     let (report, after) = settle_store(&db, &in_turn(&[one])).await;
-    assert_eq!(report.changed, 0);
-    assert_eq!(after.content, body);
-    assert!(after.stale_reason.is_some());
+    assert_eq!(report.changed, 1);
+    assert_eq!(after.content, body.replace("Redis", "Postgres"));
 
-    // Numbers only: no page is called right with the old ones on it. And a
-    // sentence that ends inside a stretch of code is left as it is.
-    for (body, idx, was, becomes) in [
+    // So can the numbers themselves. A sentence that ends inside a stretch of
+    // code is left as it is.
+    for (body, idx, was, becomes, changed) in [
         (
             "Notes.\n\n```js\nports = [80] // Redis\n```\n",
             2,
             "80",
             "443",
+            1,
         ),
         (
             "Use `log(\"Cache. Redis\", [80, 443])`.\n",
             1,
             "Redis",
             "Postgres",
+            0,
         ),
     ] {
         let (db, _dir) = test_db().await;
         store_page(&db, body).await;
         let one = answer(&[wrong(idx, was, Some(becomes))]);
         let (report, after) = settle_store(&db, &in_turn(&[one])).await;
-        assert_eq!((report.changed, after.content.as_str()), (0, body));
-        assert!(after.stale_reason.is_some(), "{body}");
+        let expected = match changed {
+            0 => body.to_string(),
+            _ => body.replace(was, becomes),
+        };
+        assert_eq!((report.changed, after.content), (changed, expected));
+        assert!(changed == 1 || after.stale_reason.is_some(), "{body}");
     }
 }
 

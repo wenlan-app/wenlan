@@ -969,7 +969,8 @@ async fn title_left(db: &MemoryDB, before: &Page) -> Result<bool, WenlanError> {
         let first = content.lines().find(|line| !line.trim().is_empty());
         let heading = first.and_then(|line| line.strip_prefix('#'));
         heading.is_some_and(|line| {
-            let line = crate::citations::strip_markers(line);
+            let from = line.as_ptr() as usize - content.as_ptr() as usize;
+            let line = crate::citations::strip_markers_in(content, from, from + line.len());
             line.trim_start_matches('#').trim() == before.title.trim()
         })
     };
@@ -2575,7 +2576,18 @@ async fn check_page_now(
                     let sentence = item.sentence;
                     if let Some(line) = said.filter(|_| may_be_theirs(sentence)) {
                         own.push(OwnSentenceChange {
-                            before: crate::citations::strip_markers(&sentence.text)
+                            before: crate::authorship::sentence_units(&page.content)
+                                .get(sentence.idx as usize)
+                                .map_or_else(
+                                    || sentence.text.clone(),
+                                    |unit| {
+                                        crate::citations::strip_markers_in(
+                                            &page.content,
+                                            unit.start,
+                                            unit.end,
+                                        )
+                                    },
+                                )
                                 .trim()
                                 .to_string(),
                             after: text.clone(),
@@ -3555,7 +3567,7 @@ fn parse<'a>(
             continue;
         }
         out.named.insert((sentence.idx, point_key(point)));
-        let long = words(&crate::citations::strip_markers(&sentence.text)).len();
+        let long = words(&without_marks(&sentence.text, code)).len();
         let wrong: usize = changes.iter().map(|change| words(&change.was).len()).sum();
         if after.is_some() && long > 12 && wrong >= long {
             out.again.push(Again {

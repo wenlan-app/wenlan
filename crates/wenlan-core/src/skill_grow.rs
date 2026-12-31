@@ -184,20 +184,13 @@ pub fn sentences_quoted(quote: &str, sentences: &[&str]) -> Vec<usize> {
 /// quote as a clean sentence; the model sees, and grounding checks against,
 /// this same marker-free text.
 pub fn citation_free(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find('[') {
-        let after = &rest[start + 1..];
-        let digits = after.chars().take_while(char::is_ascii_digit).count();
-        if (1..=3).contains(&digits) && after[digits..].starts_with(']') {
-            out.push_str(rest[..start].trim_end_matches(' '));
-            rest = &after[digits + 1..];
-        } else {
-            out.push_str(&rest[..=start]);
-            rest = after;
-        }
+    let mut out = String::new();
+    let mut end = 0;
+    for (start, stop) in crate::citations::marker_spans(text) {
+        out.push_str(text[end..start].trim_end_matches(' '));
+        end = stop;
     }
-    out.push_str(rest);
+    out.push_str(&text[end..]);
     out
 }
 
