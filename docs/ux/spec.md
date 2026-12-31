@@ -1422,8 +1422,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 - **UX-WHO-6** `shipped` Opening a sentence shows the lines of the
   conversation it came from: who said each one and when, at most three, each
   opening the whole conversation at that line. When no line says the same
-  thing, it shows the lines the AI tool sent along with the save, which open
-  nothing, and says so only when there are none (showing the sent lines came with the code in #1234 and fits UX-CLOUD-8; brought in line 2026-12-31, proposed by the agents, not yet confirmed by Qi-Xuan: the words below agree to showing the conversation's own lines, not these). Finding the lines is not checking
+  thing, it says so instead of guessing (open, noted 2026-12-31: since #1234 the code
+  instead shows the lines the AI tool sent along with the save, which open nothing, and says so
+  only when there are none; not confirmed by Qi-Xuan, so until they answer this is a difference
+  to fix or to ask about, not the requirement). Finding the lines is not checking
   them, so they never look verified. A chat Wenlan can't read itself
   (ChatGPT or Claude on the web) sends no lines (UX-CLOUD-8); a memory saved
   from one before that still shows the ones it came with, which open nothing
@@ -2089,10 +2091,11 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   (direction relayed by the coordinator)。
 - **UX-CHAT-21** `shipped` A rule-file review can be answered in the local AI
   tool's own question box when the whole change and its choices can be shown
-  safely. The question names the tool and shows every changed line. The box has room
-  for four rows, so it does not also say that only the person can answer; the
-  reply without a box still says it (came with the code in #2147; brought in line 2026-12-31, proposed by the agents, not yet confirmed by Qi-Xuan: their words of 2026-12-28 18:25Z, that a long
-  change shown whole is something no one reads, are about length and do not decide this). Lines show in place when every spot can be named;
+  safely. The question names the tool, shows every changed line and says only
+  the person can answer (open, noted 2026-12-31: since #2147 the box's question does not say
+  that only the person can answer, because the box has room for four rows, and the reply without a
+  box still says it; not confirmed by Qi-Xuan, so until they answer this is a difference to fix
+  or to ask about, not the requirement). Lines show in place when every spot can be named;
   otherwise (a new group with its heading, a kept line holding a path, a
   card older than the shared rules) only the lines taken out and put in show,
   with no spot claimed. A line naming a place on this computer is never shown. Its choices read as on the Rules screen, Use in all
