@@ -2043,10 +2043,6 @@ fn ux_ask_8_a_line_one_of_whose_sources_a_check_backed_is_settled() {
         &[]
     ));
     assert!(!super::not_backed(&[cite(1, "unevaluated")], &[]));
-    // One of the two it needs said so once and does not any more.
-    let mut lost = cite(1, "unverified");
-    lost.disproven = true;
-    assert!(super::not_backed(&[lost, cite(2, "verified")], &[]));
 }
 
 #[tokio::test]

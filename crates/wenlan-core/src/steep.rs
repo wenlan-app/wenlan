@@ -633,9 +633,7 @@ struct Cut {
 
 /// A check read what this line cites and backed none of it. It keeps the text
 /// it read as the one the line rests on, so nothing looks changed after it.
-/// A check that backed one of the line's citations settled the line, unless it
-/// no longer backs another that it once did. The line may need both, and one
-/// asked about needlessly costs less than a page called up to date that is not.
+/// A check that backed one of the line's citations settled the line.
 fn not_backed(
     cites: &[wenlan_types::authorship::SentenceCitation],
     records: &[wenlan_types::pages::PageCitation],
@@ -644,9 +642,6 @@ fn not_backed(
         let mut own = records.iter().filter(|r| r.occurrence == occurrence);
         own.any(|record| record.checked_by.is_some())
     };
-    if cites.iter().any(|cite| cite.disproven) {
-        return true;
-    }
     cites.iter().all(|cite| cite.status != "verified")
         && cites
             .iter()
@@ -755,10 +750,9 @@ async fn cut_from_sources(
             && !only_a_mark(&text)
             && cites.iter().all(|cite| readable(&cite.locator, &text))
             && cites.iter().any(|cite| said.contains(&cite.occurrence))
-            && (cites.iter().any(|cite| cite.disproven)
-                || ((cites.iter().any(may_have_changed) || not_backed(cites, &page.citations))
-                    && !supports(&text, &|id| cites.iter().any(|cite| cite.locator == id))
-                    && !supports(&text, &|_| true)))
+            && (cites.iter().any(may_have_changed) || not_backed(cites, &page.citations))
+            && !supports(&text, &|id| cites.iter().any(|cite| cite.locator == id))
+            && !supports(&text, &|_| true)
     });
     let text = |sentence: &wenlan_types::authorship::PageSentence| sentence.text.clone();
     let gone: Vec<String> = gone.map(text).collect();

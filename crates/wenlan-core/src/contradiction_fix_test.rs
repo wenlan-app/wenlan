@@ -4353,153 +4353,46 @@ async fn list_item_fenced_code_can_be_corrected_without_panicking() {
 
 #[tokio::test]
 async fn table_without_introduction_keeps_the_replacement_source() {
-    let (db, _dir) = test_db().await;
-    let body = "Job | Store\n--- | ---\nQueue | Redis [1]";
-    old_store_page(&db, body).await;
-    db.set_page_citations(
-        "page_store",
-        Some(
-            &serde_json::json!([{
-                "occurrence": 1, "marker": 1, "source_kind": "memory", "locator": "db_old",
-                "score": 1.0, "status": "verified", "scope": "sentence"
-            }])
-            .to_string(),
+    for (body, expected) in [
+        (
+            "Job | Store\n--- | ---\nQueue | Redis [1]",
+            "Job | Store\n--- | ---\nQueue | Postgres [1]",
         ),
-    )
-    .await
-    .unwrap();
-    save(
-        &db,
-        "db_new",
-        "We use Postgres.",
-        "decision",
-        Some("db_old"),
-    )
-    .await;
-    let changes: Vec<_> = crate::authorship::sentence_units(body)
-        .iter()
-        .enumerate()
-        .filter(|(_, u)| u.text.contains("Redis"))
-        .map(|(i, _)| wrong(i as u32, "Redis", Some("Postgres")))
-        .collect();
-    let (_, after) = settle_store(&db, &in_turn(&[answer(&changes)])).await;
-    assert_eq!(
-        after.content,
-        "Job | Store\n--- | ---\nQueue | Postgres [1]"
-    );
-    assert_eq!(after.citations[0].locator, "db_new");
-}
-
-/// One of its two sources no longer says its part: the page is not up to date,
-/// whatever the other still backs.
-#[tokio::test]
-async fn ux_ask_8_a_line_that_lost_one_of_two_sources_keeps_the_page_marked() {
-    let line = "- Which paw he lifts [1][2]";
-    let body = format!("### What to record\n\n{line}");
-    let text = "Record paw lifted, walking location and whether he stopped to rest.";
-    let (db, _dir) = test_db().await;
-    page(&db).await;
-    let ids = ["import_claude_a", "mem_b"];
-    for id in ids {
-        save(&db, id, text, "fact", None).await;
+        (
+            "| Job | Store |\n| --- | --- |\n| Queue | Redis [1] |",
+            "| Job | Store |\n| --- | --- |\n| Queue | Postgres [1] |",
+        ),
+    ] {
+        let (db, _dir) = test_db().await;
+        old_store_page(&db, body).await;
+        db.set_page_citations(
+            "page_store",
+            Some(
+                &serde_json::json!([{
+                    "occurrence": 1, "marker": 1, "source_kind": "memory", "locator": "db_old",
+                    "score": 1.0, "status": "verified", "scope": "sentence"
+                }])
+                .to_string(),
+            ),
+        )
+        .await
+        .unwrap();
+        save(
+            &db,
+            "db_new",
+            "We use Postgres.",
+            "decision",
+            Some("db_old"),
+        )
+        .await;
+        let changes: Vec<_> = crate::authorship::sentence_units(body)
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| u.text.contains("Redis"))
+            .map(|(i, _)| wrong(i as u32, "Redis", Some("Postgres")))
+            .collect();
+        let (_, after) = settle_store(&db, &in_turn(&[answer(&changes)])).await;
+        assert_eq!(after.content, expected);
+        assert_eq!(after.citations[0].locator, "db_new");
     }
-    let numbered: Vec<_> = ids
-        .iter()
-        .zip(1..)
-        .map(|(id, index)| crate::citations::NumberedSource {
-            index,
-            source_kind: "memory".into(),
-            locator: (*id).into(),
-            text: text.into(),
-        })
-        .collect();
-    let (_, cites, _) = crate::citations::process_citation_output(&body, &numbered);
-    assert_eq!(cites.len(), 2);
-    db.insert_page_with_kind(
-        "page_t",
-        "Notes",
-        None,
-        &body,
-        None,
-        Some("wenlan"),
-        &ids,
-        &chrono::Utc::now().to_rfc3339(),
-        "distilled",
-        "confirmed",
-        None,
-        Some(&serde_json::to_string(&cites).unwrap()),
-    )
-    .await
-    .unwrap();
-    // Both sources were checked before the chat grew.
-    let mut read = db.get_page("page_t").await.unwrap().unwrap();
-    for cite in &mut read.citations {
-        cite.status = "verified".into();
-        cite.checked_by = Some("test".into());
-        cite.score = 1.0;
-        cite.scope = "sentence".into();
-    }
-    db.set_page_citations(
-        "page_t",
-        Some(&serde_json::to_string(&read.citations).unwrap()),
-    )
-    .await
-    .unwrap();
-    let view = crate::sentences::page_sentences(&db, "page_t")
-        .await
-        .unwrap();
-    let hash = view
-        .sentences
-        .iter()
-        .find(|s| s.text == line)
-        .unwrap()
-        .hash
-        .clone();
-    let row_id = {
-        let conn = db.test_primary_session().await;
-        let mut rows = conn
-            .query(
-                "SELECT id FROM memories WHERE source_id = ?1 AND chunk_index = 0",
-                [ids[0]],
-            )
-            .await
-            .unwrap();
-        rows.next()
-            .await
-            .unwrap()
-            .unwrap()
-            .get::<String>(0)
-            .unwrap()
-    };
-    db.extend_raw_import_memory(&row_id, &format!("{text} Correction, leave the paw out."))
-        .await
-        .unwrap();
-    for _ in 0..2 {
-        crate::sentences::recheck_sentence(&db, "page_t", &hash, None)
-            .await
-            .unwrap();
-        assert!(db.get_page("page_t").await.unwrap().unwrap().citations[0].disproven);
-    }
-    save(
-        &db,
-        "mem_c",
-        "We decided to walk in the park.",
-        "decision",
-        None,
-    )
-    .await;
-    db.link_page_source("page_t", "mem_c", "manual")
-        .await
-        .unwrap();
-    super::settle_changed_page(&db, "page_t", &in_turn(&[NOTHING.into()]), None, false)
-        .await
-        .unwrap();
-    let read = db.get_page("page_t").await.unwrap().unwrap();
-    assert!(read.stale_reason.is_some(), "page mark was cleared");
-    assert!(read.citations[0].disproven, "lost source mark was cleared");
-    let view = crate::sentences::page_sentences(&db, "page_t")
-        .await
-        .unwrap();
-    let sentence = view.sentences.iter().find(|s| s.hash == hash).unwrap();
-    assert!(sentence.citations[0].disproven);
 }

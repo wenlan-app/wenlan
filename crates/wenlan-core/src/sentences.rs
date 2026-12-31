@@ -1001,7 +1001,15 @@ pub(crate) fn replace_sentence_in_context(
                 ) && range.start <= unit.start
                     && unit.start < range.end
             });
-    let inline = (!in_block || table_row) && !own.is_empty() && !after.ends_with('|');
+    let outer_table_row = table_row
+        && after.ends_with('|')
+        && unit
+            .text
+            .strip_suffix('|')
+            .and_then(|row| row.rsplit_once('|'))
+            .is_some_and(|(_, last_cell)| own.iter().any(|marker| last_cell.contains(*marker)));
+    let inline =
+        (!in_block || table_row) && !own.is_empty() && (!after.ends_with('|') || outer_table_row);
     let marker = crate::citations::source_ids_in_marker_order(sources, &kept)
         .iter()
         .position(|id| id == backed_by)
@@ -1029,8 +1037,19 @@ pub(crate) fn replace_sentence_in_context(
             body
         }
         (Some(n), _) => {
-            let words = after.trim_end_matches(['.', '!', '?', '。', '！', '？']);
-            let after = format!("{words} [{n}]{}", &after[words.len()..]);
+            let row = if outer_table_row {
+                &after[..after.len() - 1]
+            } else {
+                after
+            };
+            let words = row
+                .trim_end()
+                .trim_end_matches(['.', '!', '?', '。', '！', '？']);
+            let after = format!(
+                "{words} [{n}]{}{}",
+                &row[words.len()..],
+                if outer_table_row { "|" } else { "" }
+            );
             body_with(&page.content, unit, &after)
         }
         (None, _) => body_with(&page.content, unit, after),
@@ -2069,7 +2088,7 @@ pub async fn recheck_sentence(
                 citation.status = if verified { "verified" } else { "unverified" }.to_string();
                 citation.checked_by = None;
                 citation.words = None;
-                citation.disproven |= !verified && was_verified;
+                citation.disproven = !verified && was_verified;
                 citation.scope = scope.to_string();
             }
             citation.historical = false;
