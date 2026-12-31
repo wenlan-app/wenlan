@@ -134,7 +134,7 @@ through: `.github/ci-time-budget.txt` waits for the maintainer's yes. The rest i
   the refusal. Add handling for it only when real use shows people hit it.
 - Do not add compatibility code for state that no release ever produced; refuse it and
   say how to start over.
-- Simple design, four rules (sources: `docs/decisions.md`, 2026-12-31):
+- Simple design, five rules (sources: `docs/decisions.md`, 2026-12-31):
   - Build only what is needed today: a guessed need costs building, carrying and often
     repair. This never cuts tests or work that keeps the code easy to change.
   - Pick the simplest thing that works: it passes the tests, shows its intent, repeats
@@ -142,6 +142,8 @@ through: `.github/ci-time-budget.txt` waits for the maintainer's yes. The rest i
   - Do not generalize before the third case: two cases do not show what they share.
   - Use something proven before writing our own, and prefer deleting to adding: proven
     tools fail in known ways, and every line or dependency we add is ours to maintain.
+  - One home for every fact or rule; other places link to it. Two copies drift, and a
+    reader cannot tell which one is right.
 - Put setup that tests repeat (a fake home, tool folders, a scratch daemon) in a shared
   helper. Reuse or extend the helper instead of copying setup into a new test.
 

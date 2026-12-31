@@ -10,12 +10,12 @@ reversed, add a new entry and mark the old one "Replaced by"; do not delete it.
 Leave out private notes, names of people outside the project and anything not
 already public.
 
-## 2026-12-31: Four rules of simple design, and a check before a rule
+## 2026-12-31: Five rules of simple design, and a check before a rule
 
-- **Chosen:** four rules for every change, in `AGENTS.md` under "Writing changes":
+- **Chosen:** five rules for every change, in `AGENTS.md` under "Writing changes":
   build only what is needed today; pick the simplest thing that works; do not
   generalize before the third case; use something proven before writing our own,
-  and prefer deleting to adding. And for instructions to agents: a machine for
+  and prefer deleting to adding; one home for every fact or rule. And for instructions to agents: a machine for
   what must never go wrong, a short rule with its reason for what needs judgment
   ([how we check](how-we-check.md#a-check-or-a-rule)).
 - **Why:** the maintainer wants "only the sufficiently and necessary custom code"
@@ -29,6 +29,12 @@ already public.
   Don Roberts; it speaks of repeated code. The fourth follows Dan McKinley's
   [Choose Boring Technology](https://mcfunley.com/choose-boring-technology) (2015)
   for "proven"; "prefer deleting to adding" is the maintainer's own.
+  The fifth is "Don't repeat yourself" from Hunt and Thomas, *The Pragmatic
+  Programmer* (1999): "Every piece of knowledge must have a single, unambiguous,
+  authoritative representation within a system"
+  ([summary](https://en.wikipedia.org/wiki/Don%27t_repeat_yourself)). It is about
+  knowledge, so it does not ask for joining two pieces of code that only look
+  alike; the third rule covers those.
 - **Turned down:** a longer list. A dependency is also a cost, so "proven" does
   not mean "always add a library".
 
