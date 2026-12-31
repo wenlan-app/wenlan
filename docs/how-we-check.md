@@ -62,7 +62,7 @@ project's own files, because it holds what the maintainer found.
   it on" is not an owner.
 - It closes when the fix is merged and a test or a nightly line that would catch it
   is named. A small one may say why there is none. A serious one may not, and also
-  needs a real try, with the version or commit it was tried on. It does not wait for
+  needs a real try, with the version or PR it was tried on. It does not wait for
   the same thing to happen again on the maintainer's computer.
 - Too old means a serious one open for 3 days or a small one for 14, and a fixed one
   not closed after 7 or 14. One that waits for something is looked at again within

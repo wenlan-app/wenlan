@@ -54,15 +54,15 @@ def review_problem(body, head):
     text = section(body, "Independent review") or ""
     how = ('Independent review needs, as its last line, "- Reviewed by: <who, not the builder>, at '
            f'{head[:9]}: nothing open" (docs/how-we-check.md).')
-    lines = re.findall(r"^\W*Reviewed by\W*:\W*([^\n]*?),\s*at\W*([0-9a-f]{7,40})\b[^\n:]*:\s*([^\n]*)$", text, re.M | re.I)
-    if not lines or not re.match(r"\W*Reviewed by\b", text.splitlines()[-1], re.I):
+    last = re.fullmatch(r"\W*Reviewed by\W*:\W*([^\n]*?),\s*at\W*([0-9a-f]{7,40})\b[^\n:]*:(.*)", (text.splitlines() or [""])[-1], re.I)
+    if not last or len(re.findall(r"^##\s+Independent review\b", body, re.M | re.I)) > 1:
         return how
-    who, sha, said = lines[-1]
+    who, sha, said = last.groups()
     if not head.startswith(sha.lower()):
         return f"The last review was of {sha[:9]}, and {head[:9]} is about to land: have the newer commits looked at. " + how
-    if not re.search(r"\w", who) or re.fullmatch(r"\W*(me|myself|self|i|the (builder|author))\W*", who, re.I):
-        return "The review names nobody but the builder. " + how
-    if not re.fullmatch(r"\W*nothing open\W*", said, re.I):
+    if not re.search(r"\w", who) or re.match(r"(me|myself|self|i|nobody|none|no one|the (builder|author))\b", who, re.I):
+        return "The last review names nobody but the builder. " + how
+    if not re.fullmatch(r"[\s*_`]*nothing open[\s*_`.]*", said, re.I):
         return "The last review does not end in nothing open. " + how
     return None
 

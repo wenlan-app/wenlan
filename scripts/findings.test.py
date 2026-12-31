@@ -26,8 +26,9 @@ class Findings(unittest.TestCase):
         self.assertEqual(said(), "")
 
     def test_one_nobody_owns_is_named(self):
-        for owner in ("", None, "via coordinator 14 Dec", "unowned", "The coordinator will pass it on"):
+        for owner in ("", None, "via coordinator 14 Dec", "unowned", "The coordinator will pass it on", "the coordinator is passing it on"):
             self.assertIn("no thread owns it", said(owner=owner), owner)
+        self.assertEqual(said(owner="Coordinator"), "")
 
     def test_an_old_one_is_never_quiet(self):
         self.assertIn("open for 15 days", said(found="2026-12-15"))
@@ -42,7 +43,7 @@ class Findings(unittest.TestCase):
 
     def test_waiting_ends(self):
         self.assertEqual(said(found="2026-12-01", waits_for="the next release", wait_until="2027-01-05"), "")
-        self.assertIn("look again", said(found="2026-12-01", waits_for="the next release", wait_until="2026-12-29"))
+        self.assertIn("look again", said(found="2026-12-01", waits_for="the next release", wait_until="2026-12-30"))
         self.assertEqual(said(found="2026-12-01", waits_for="CI", wait_until="2026-12-31"), "")
         self.assertIn("look again within", said(waits_for="the next release", wait_until="2030-01-01"))
         self.assertIn("open for", said(found="2026-12-01", wait_until="2027-01-05"))
@@ -52,9 +53,10 @@ class Findings(unittest.TestCase):
         done = dict(stage="closed", fix="#7", held_by="a_real_test", tried=tried)
         self.assertEqual(said(**done), "")
         for change, says in [
-            ({"fix": ""}, "without a fix"), ({"held_by": ""}, "no test or check is named"),
+            ({"fix": ""}, "without a fix"), ({"fix": "No fix has been made"}, "without a fix"), ({"held_by": ""}, "no test or check is named"),
             ({"held_by": "gone"}, "nothing called gone exists"), ({"tried": ""}, "without a real try"),
             ({"tried": "Nobody has tried this yet at all"}, "without a real try"),
+            ({"tried": "Read the log on 20261230"}, "without a real try"),
             ({"held_by": "none: no check has been written"}, "serious, closed with no test"),
             ({"held_by": "none: hard", "weight": "small"}, "not why"),
         ]:
@@ -66,7 +68,7 @@ class Findings(unittest.TestCase):
         why = "two equal sentences on one page are rare"
         self.assertEqual(said(stage="accepted", why=why, look_again="2027-01-30"), "")
         self.assertIn("needs why", said(stage="accepted", why=why))
-        self.assertIn("look again", said(stage="accepted", why=why, look_again="2026-12-29"))
+        self.assertIn("look again", said(stage="accepted", why=why, look_again="2026-12-30"))
 
     def test_a_broken_nightly_line_needs_an_open_finding(self):
         red = findings.broken("broken: asks-rarely, layer-who")
@@ -75,10 +77,10 @@ class Findings(unittest.TestCase):
         self.assertEqual(findings.broken("worse: keys; broken: web_back_once, web_counts_once"), ["web_back_once", "web_counts_once"])
         now = datetime(2026, 12, 30, 12, tzinfo=timezone.utc)
         self.assertEqual(findings.broken("broken: keys", "2026-12-30T10:40:00Z", now), ["keys"])
-        for text, at in [("broken: keys", "2026-12-27T10:40:00Z"), (("broken: " + "keys, " * 40)[:140], "2026-12-30T10:40:00Z")]:
+        for text, at in [("broken: keys", "2026-12-27T10:40:00Z"), ("", "2026-12-30T10:40:00Z"), (("broken: " + "keys, " * 40)[:140], "2026-12-30T10:40:00Z")]:
             with self.assertRaises(RuntimeError):
                 findings.broken(text, at, now)
-        rows = [row(lines=["asks-rarely"]), row(id="D2", lines=["layer-who"], stage="closed", held_by="none: it was only seen that one night", weight="small", fix="#7")]
+        rows = [row(lines=["asks-rarely"]), row(id="D3", lines=None), row(id="D2", lines=["layer-who"], stage="closed", held_by="none: it was only seen that one night", weight="small", fix="#7")]
         lines, count = findings.report(rows, TODAY, lambda n: True, red)
         self.assertEqual(count, 1)
         self.assertIn("Nightly line layer-who is broken", " ".join(lines))
@@ -96,7 +98,8 @@ class Findings(unittest.TestCase):
         self.assertEqual(findings.report([row(), row()], TODAY, lambda n: True)[1], 1)
 
     def test_a_name_in_the_repository_is_found(self):
-        self.assertTrue(findings.in_repo("test_a_name_in_the_repository_is_found"))
+        self.assertTrue(findings.in_repo("test_the_commit_that_lands_was_reviewed"))
+        self.assertFalse(findings.in_repo("test_a_name_in_the_repository_is_found"), "its own samples prove nothing")
         self.assertFalse(findings.in_repo("no_such" + "_test_anywhere"))
 
 

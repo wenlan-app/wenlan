@@ -26,10 +26,10 @@ STAGES = ("open", "fixed", "closed", "accepted")
 FOUND_BY = ("maintainer", "nightly", "daily", "weekly", "review", "thread")
 # Chosen, not measured: most fixes so far were merged within two days.
 DAYS = {("open", "serious"): 3, ("open", "small"): 14, ("fixed", "serious"): 7, ("fixed", "small"): 14}
-NOBODY = re.compile(r"^\W*$|^(via|unowned|nobody|none|tbd)\b|\bcoordinator (will|should|to)\b|\bpass(es)? it on\b", re.I)
+# Passing it on through the coordinator is how findings lost their owner in December.
+NOBODY = re.compile(r"^\W*$|^(via|unowned|nobody|none|tbd)\b|coordinator\W*\w|\w\W*coordinator", re.I)
 WAIT = 31  # days a finding may wait before someone looks again; a guess too
-PR = re.compile(r"#\d+")
-BUILD = re.compile(r"\bv?\d+\.\d+\.\d+|#\d+|\b(?=[a-f]*\d)[0-9a-f]{7,40}\b")
+BUILD = re.compile(r"\bv?\d+\.\d+\.\d+\b|#\d+")
 
 
 def words(text):
@@ -60,15 +60,15 @@ def stuck(row, today, holds):
         if until and words(row.get("waits_for")):
             if until > today + timedelta(days=WAIT):
                 out.append(f"waits until {until}: look again within {WAIT} days")
-            elif today > until:
+            elif today >= until:
                 out.append(f"waited for {row['waits_for']} until {until}; look again")
         elif today >= since + timedelta(days=DAYS[stage, weight]):
             late = (today - since).days
             out.append(f"open for {late} days with no fix" if stage == "open" else f"fixed {late} days ago and never closed")
     elif stage == "closed":
         held = row.get("held_by") or ""
-        if not PR.search(row.get("fix") or "") and words(row.get("fix")) < 5:
-            out.append("closed without a fix (the PR, or what was changed outside the repository)")
+        if not re.search(r"#\d+|^outside the repository: \w", row.get("fix") or ""):
+            out.append("closed without a fix (the PR, or outside the repository: what changed)")
         if held.lower().startswith("none:"):
             if weight == "serious":
                 out.append("serious, closed with no test or check that would catch it coming back")
@@ -79,19 +79,19 @@ def stuck(row, today, holds):
         elif not holds(held):
             out.append(f"closed, but nothing called {held} exists")
         if weight == "serious" and not (words(row.get("tried")) >= 5 and BUILD.search(row["tried"])):
-            out.append("serious, closed without a real try (tried: where, which version or commit, what came back)")
+            out.append("serious, closed without a real try (tried: where, which version or PR, what came back)")
     else:
         again = day(row, "look_again")
         if words(row.get("why")) < 5 or not again:
             out.append("accepted needs why and look_again")
-        elif today > again:
+        elif today >= again:
             out.append(f"accepted until {again}; look again")
     return out
 
 
 def in_repo(name):
     """A test name, a test title or a nightly check id, anywhere in the tracked sources."""
-    found = subprocess.run(["git", "-C", str(ROOT), "grep", "-qF", "-e", name, "--", "*.rs", "*.ts", "*.tsx", "*.js", "*.cjs", "*.mjs", "*.py", "*.sh", "*.yml"])
+    found = subprocess.run(["git", "-C", str(ROOT), "grep", "-qF", "-e", name, "--", "*.rs", "*.ts", "*.tsx", "*.js", "*.cjs", "*.mjs", "*.py", "*.sh", "*.yml", ":!scripts/findings*"])
     if found.returncode > 1:
         raise RuntimeError("git grep failed")
     return found.returncode == 0
@@ -101,17 +101,21 @@ def last_night():
     """The lines the newest nightly run called broken."""
     def api(path):
         return json.loads(subprocess.run(["gh", "api", path], check=True, capture_output=True, text=True).stdout)
-    for commit in api(f"repos/{REPO}/commits?sha=main&per_page=100"):
-        for s in api(f"repos/{REPO}/commits/{commit['sha']}/statuses?per_page=100"):
-            if s["context"] == "product-check/found":
-                return broken(s["description"] or "", s["created_at"])
-    raise RuntimeError("no nightly result on main's last 100 commits")
+    # A night can test an older commit than another night did, so the newest mark wins, not the newest commit.
+    marks = [s for commit in api(f"repos/{REPO}/commits?sha=main&per_page=60")
+             for s in api(f"repos/{REPO}/commits/{commit['sha']}/statuses?per_page=100") if s["context"] == "product-check/found"]
+    if not marks:
+        raise RuntimeError("no nightly result on main's last 60 commits")
+    last = max(marks, key=lambda s: s["created_at"])
+    return broken(last["description"], last["created_at"])
 
 
 def broken(description, at=None, now=None):
     now = now or datetime.now(timezone.utc)
     if at and now - datetime.fromisoformat(at.replace("Z", "+00:00")) > timedelta(hours=36):
         raise RuntimeError(f"the last nightly result is from {at}")
+    if not description:
+        raise RuntimeError("the nightly result is empty")
     # A status holds 140 characters, so a longer list was cut off.
     if len(description) >= 140:
         raise RuntimeError("the nightly result was cut off: read the Nightly product check page")
@@ -131,7 +135,7 @@ def report(rows, today, holds, red=()):
             count += 1
             lines.append(f"{row.get('id')} ({row.get('weight')}, {row.get('owner') or 'no owner'}): {row.get('title')}")
             lines += [f"  - {p}" for p in problems]
-    alive = {line for r in rows if r.get("stage") != "closed" for line in r.get("lines", [])}
+    alive = {line for r in rows if r.get("stage") != "closed" for line in r.get("lines") or []}
     for line in red:
         if line not in alive:
             count += 1
