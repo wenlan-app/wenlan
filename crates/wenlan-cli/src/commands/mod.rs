@@ -4,6 +4,7 @@
 pub mod about_you;
 pub mod account;
 pub mod activity;
+mod activity_team;
 pub mod agents;
 pub mod ai_memory;
 pub mod backup;

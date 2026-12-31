@@ -34,7 +34,7 @@ pub enum Kind {
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct Entry {
+pub(super) struct Entry {
     what: &'static str,
     /// Empty when Wenlan kept no name for it.
     name: String,
@@ -45,6 +45,9 @@ struct Entry {
     at: i64,
     open: Option<String>,
     undo: Option<String>,
+    /// The team, and the Space in it, a page was published to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    published_to: Option<String>,
     /// The item's id, to tell two with one title apart.
     #[serde(skip)]
     id: String,
@@ -65,7 +68,7 @@ struct Activity {
     read: Vec<Entry>,
     reported: Vec<Entry>,
     not_read: Vec<String>,
-    /// There was too much to list, so an empty result is not "nothing".
+    /// Incomplete activity or unread team pages rule out "Nothing".
     #[serde(skip)]
     cut: bool,
 }
@@ -87,7 +90,7 @@ pub async fn run(
         kind,
     )
     .await?;
-    let was_cut = !not_read.is_empty();
+    let mut was_cut = !not_read.is_empty();
     let tools = match client.list_agents().await {
         Ok(agents) => agents
             .into_iter()
@@ -129,6 +132,13 @@ pub async fn run(
         not_read.push(format!("every older change to rules and skills: Wenlan keeps a rule change for {RULES_KEPT_DAYS} days and a skill change for {SKILLS_KEPT_DAYS}"));
     }
     changes.retain(|change| change.at >= since);
+    let (published, unread) = if matches!(kind, None | Some(Kind::Page)) {
+        super::activity_team::published(client, since).await
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    was_cut |= !unread.is_empty();
+    not_read.extend(unread);
     let mut found = gather(
         &rows,
         changes,
@@ -136,6 +146,8 @@ pub async fn run(
         &super::receipt::opener(client.base_url()),
         kind,
     );
+    found.changed.extend(published);
+    newest_first(&mut found.changed);
     found.not_read = not_read;
     found.cut = was_cut;
     if !quiet {
@@ -342,11 +354,7 @@ fn gather(
     }
     for list in [&mut found.changed, &mut found.read, &mut found.reported] {
         list.retain(|entry| kind.is_none_or(|kind| entry.kind == kind));
-        // Within one second, an item was made before it changed.
-        list.sort_by_key(|entry| {
-            let made = matches!(entry.what, "page created" | "memory saved");
-            (std::cmp::Reverse(entry.at), made)
-        });
+        newest_first(list);
     }
     let mut last: HashMap<(Kind, String, String, String), i64> = HashMap::new();
     found.read.retain(|entry| {
@@ -372,6 +380,14 @@ fn gather(
     found
 }
 
+fn newest_first(list: &mut [Entry]) {
+    // Within one second, an item was made before it changed.
+    list.sort_by_key(|entry| {
+        let made = matches!(entry.what, "page created" | "memory saved");
+        (std::cmp::Reverse(entry.at), made)
+    });
+}
+
 /// The memories and pages one search or lookup gave a tool.
 fn looked_up(row: &AgentActivityRow, tools: &HashMap<String, String>) -> Vec<Entry> {
     row.opens
@@ -389,6 +405,7 @@ fn looked_up(row: &AgentActivityRow, tools: &HashMap<String, String>) -> Vec<Ent
                 at: row.timestamp,
                 open: None,
                 undo: None,
+                published_to: None,
                 id: item.id.clone(),
                 lines: Vec::new(),
                 action: row.action.clone(),
@@ -452,6 +469,7 @@ fn one_item(
         at: row.timestamp,
         open: None,
         undo: None,
+        published_to: None,
         id: id.to_owned(),
         lines: Vec::new(),
         action: row.action.clone(),
@@ -494,6 +512,24 @@ fn name_in(detail: &str) -> Option<String> {
 }
 
 impl Entry {
+    /// A page published to a team, which has no address of its own here.
+    pub(super) fn published(id: &str, name: &str, at: i64, by: String, to: String) -> Self {
+        Self {
+            what: "page published",
+            name: name.into(),
+            kind: Kind::Page,
+            tool: by,
+            at,
+            open: None,
+            undo: None,
+            lines: vec![format!("To {to}")],
+            published_to: Some(to),
+            id: id.into(),
+            action: String::new(),
+            actor: String::new(),
+        }
+    }
+
     fn set_open(&mut self, opener: &Opener<'_>, item: &OpenItem<'_>) {
         let (url, line) = opener.open_parts(item);
         self.open = url;
@@ -537,6 +573,7 @@ fn from_change(
         at: change.at,
         open: None,
         undo: None,
+        published_to: None,
         id: id.clone(),
         lines: Vec::new(),
         action: String::new(),
@@ -860,6 +897,7 @@ mod tests {
     fn page_change(at: i64, code: &str, closed: Option<Closed>) -> Candidate {
         Candidate {
             code: code.into(),
+            also: None,
             what: "page updated",
             name: "Harbour lamp rota".into(),
             by: Some("claude-code".into()),

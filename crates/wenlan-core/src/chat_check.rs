@@ -543,13 +543,15 @@ pub const FACTS_PER_PROMPT: usize = 2;
 /// `limit.unwrap_or(10)`), or the most facts asked for when that is more.
 const RECALL_DEFAULT_LIMIT: usize = 10;
 
-/// Recall's ranking as [`FACT_FLOOR`] was measured on: place constant 60. With
-/// memory search's own 10 the same hits score lower, and no bar kept as many
-/// useful facts (2026-12-24, the same 400 prompts).
+/// The settings [`FACT_FLOOR`] was measured with that search has since changed:
+/// place constant 60, and settled memories aging 1% a day. With place constant 10
+/// every hit below the first place scores lower, and no bar kept as many useful facts (2026-12-24,
+/// the same 400 prompts). Any other change to search still moves these scores.
 fn reminder_scoring() -> SearchScoringConfig {
     SearchScoringConfig {
         confirmation_boost: 2.5,
         rrf_k: 60.0,
+        settled_aging: 0.01,
         ..Default::default()
     }
 }

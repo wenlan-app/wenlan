@@ -16,6 +16,9 @@ pub enum AccountState {
     SignedIn,
     /// The person removed this computer from another one.
     RemovedElsewhere,
+    /// Signed in to GitHub, and syncing, but the account's session here is
+    /// over. Only the person signing in once more opens a new one.
+    SignInAgain,
 }
 
 /// One way the person signs in.

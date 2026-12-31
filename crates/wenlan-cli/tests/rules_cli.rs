@@ -2477,6 +2477,7 @@ fn ux_skill_50_the_printed_undo_command_undoes_an_ai_tools_save() {
     let review = RulesReviewList {
         sent: vec![ToolChangeSentLine {
             id: id.into(),
+            undo_code: None,
             name: "standup".into(),
             tool: String::new(),
             tools: vec!["Codex".into(), "Cursor".into()],

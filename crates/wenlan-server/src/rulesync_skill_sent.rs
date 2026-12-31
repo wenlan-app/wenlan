@@ -499,6 +499,7 @@ fn listed(data: &Path) -> Result<Option<Listed>> {
         .map(|sent| (sent, changed_words(&root, &replaced(sent), &sent.after)))
         .map(|(sent, (changes, all_changes))| ToolChangeSentLine {
             id: sent.id.clone(),
+            undo_code: Some(undo_sent(&sent.id).code),
             name: sent.name.clone(),
             tool: sent.tool.display_name().to_owned(),
             tools: names(&sent.tools),
@@ -550,6 +551,7 @@ fn listed(data: &Path) -> Result<Option<Listed>> {
                 })
                 .map(|(flowed, (changes, all_changes))| ToolChangeSentLine {
                     id: flowed.id.clone(),
+                    undo_code: Some(flowed.undo().code),
                     name: flowed.name.clone(),
                     tool: String::new(),
                     tools: names(&flowed.tools),
@@ -1788,8 +1790,14 @@ impl FlowResult {
         };
         let to = if self.added { "to" } else { "in" };
         let tools = if self.tools == 1 { "tool" } else { "tools" };
+        // Only the person has Undo. An AI tool asked for it saves again.
+        let here = if self.added {
+            ""
+        } else {
+            " If they ask you to undo it, save the earlier text with save_skill."
+        };
         format!(
-            "{verb} {name} {to} {} {tools}. The person can undo it on the Skills page or with `{} {} undo`.",
+            "{verb} {name} {to} {} {tools}. The person can undo it on the Skills page or with `{} {} undo`.{here}",
             self.tools,
             wenlan_types::rulesync::TO_REVIEW_COMMAND,
             self.id
