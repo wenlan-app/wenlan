@@ -663,6 +663,18 @@ fn ux_sign_12_the_last_rule_taken_out_stays_out_when_the_other_computer_added_on
 }
 
 #[test]
+fn ux_sign_12_a_rule_added_beside_the_last_one_keeps_its_heading() {
+    let base = "# For work\n- Old\n";
+    for added in ["# For work\n- Old\n- New\n", "# For work\n- New\n- Old\n"] {
+        for (theirs, mine) in [("", added), (added, "")] {
+            let text = joined_texts(base, theirs, mine);
+            let lines: Vec<_> = text.lines().filter(|line| !line.is_empty()).collect();
+            assert_eq!(lines, ["# For work", "- New"], "{theirs:?} {mine:?}");
+        }
+    }
+}
+
+#[test]
 fn a_removal_lost_right_after_two_versions_came_together_stays() {
     let dir = tempfile::tempdir().unwrap();
     let mut mac = Computer::new(dir.path(), "mac").with("- One\n");
