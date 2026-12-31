@@ -2,22 +2,23 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { ArrowClockwise, ArrowSquareOut , CaretDown, DotsThree, MoonStars, Plus } from "@phosphor-icons/react";
+import { CaretDown, DotsThree, Plus } from "@phosphor-icons/react";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
 import {
   clipboardWrite, testRemoteMcpConnection, type RemoteConnectionTest,
 } from "../../lib/tauri";
 import { setPendingPairingCode } from "../../lib/pairingLink";
 import { classifyPairingCode } from "../../lib/pairingCode";
-import { Button, Card, Field, Input, SectionHeader, SettingRow, StatusChip, Tag, Toggle } from "./settings/primitives";
+import { Button, Field, Input, SectionHeader, SettingRow, StatusChip } from "./settings/primitives";
 import {
   Disclosure, InlineConfirm, RemoteErrorMessage, errorText, secondaryText,
 } from "./remoteAccessParts";
-import { ConnectedApps } from "./RemoteAccessApps";
+import { ConnectedApps, useConnectedGrants } from "./RemoteAccessApps";
 import { ConnectGuide } from "./ConnectGuide";
 import { RemoteScopeChooser } from "./RemoteScopeChooser";
 import { scopeLabel, wholeLibrary, type RemoteScope } from "./remoteScope";
 import { useRemoteAccess } from "./useRemoteAccess";
+import { clientIdentity } from "../../lib/remoteClient";
 
 /** The key is offered a renewal this long before it ends. */
 const EXPIRY_WARNING_MS = 14 * 24 * 60 * 60 * 1000;
@@ -64,6 +65,9 @@ export function RemoteAccessPanel({ currentSpace }: { currentSpace?: string }) {
   const [guide, setGuide] = useState<"claude" | "claude-link" | "chatgpt" | "other" | "work" | null>(null);
   const guideOpener = useRef<HTMLElement | null>(null);
   const [chatgptOpened, setChatgptOpened] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [managed, setManaged] = useState<"claude" | "chatgpt" | "other" | null>(null);
+  const grants = useConnectedGrants(profile?.revision, Boolean(profile?.enabled && connected && profile.credential_expires_at && profile.credential_expires_at > now));
   const [probe, setProbe] = useState<RemoteConnectionTest | null>(null);
 
   const spaceExists = (target: RemoteScope) => target.kind === "wholeLibrary" || spaces.some((item) => item.name === target.name);
@@ -123,8 +127,9 @@ export function RemoteAccessPanel({ currentSpace }: { currentSpace?: string }) {
     setProbe(null);
     setProbe(await testRemoteMcpConnection());
   });
-  const addToClaude = (url: string) => run(async () => { await openExternal(claudeAddConnectorUrl(url)); });
+  const addToClaude = (url: string, byLink: boolean) => run(async () => { await openExternal(byLink ? claudeAddConnectorUrl(url) : "https://claude.ai/"); });
   const addToChatGPT = (url: string) => run(async () => {
+    setChatgptOpened(false);
     await clipboardWrite(url);
     setChatgptOpened(true);
     await openExternal(CHATGPT_URL);
@@ -185,15 +190,20 @@ export function RemoteAccessPanel({ currentSpace }: { currentSpace?: string }) {
       <div className="min-w-0 space-y-6">
         <div className="min-w-0 space-y-3">
           <div className="web-status">
-            {connected && <span className="web-status-on">On</span>}
+            {connected && <span className="web-status-on">{t("remoteAccess.on")}</span>}
             {status?.status === "starting" && <StatusChip state={{ kind: "probing" }} label={t("remoteAccess.statusConnecting")} />}
-            {profile && <button type="button" className="web-status-scope" onClick={() => setConfirming({ kind: "choose" })}>{scopeLabel(t, profile.space)}<CaretDown size={12} aria-hidden="true" /></button>}
-            <button type="button" className="web-status-more" aria-label="More"><DotsThree size={20} weight="bold" aria-hidden="true" /></button>
+            {!connected && status?.status === "off" && <StatusChip state={{ kind: "idle" }} label={t("remoteAccess.statusOff")} />}
+            {profile && <button type="button" className="web-status-scope" disabled={busy || spacesFailed || !ready || (scope?.kind === "wholeLibrary" && spaces.length === 0)} aria-label={t("remoteAccess.changeSpace")} onClick={() => setConfirming({ kind: "choose" })}>{scopeLabel(t, profile.space)}<CaretDown size={12} aria-hidden="true" /></button>}
+            <button type="button" className="web-status-more" aria-label={t("remoteAccess.more")} aria-expanded={moreOpen} onClick={() => setMoreOpen(!moreOpen)}><DotsThree size={20} weight="bold" aria-hidden="true" /></button>
           </div>
 
+          {moreOpen && <div className="flex flex-wrap gap-2">
+            {profile?.enabled && <Button variant="ghost" size="sm" disabled={busy || !ready} onClick={() => run(async () => { await remote.reconnect(profile.revision); })}>{t("remoteAccess.reconnect")}</Button>}
+            {connected && <Button variant="ghost" size="sm" disabled={busy} onClick={testConnection}>{t("remoteAccess.testConnection")}</Button>}
+          </div>}
           {offReasonMessage && <p role="status" className={secondaryText}>{offReasonMessage}</p>}
           {retryReasonMessage && <p role="status" className={secondaryText}>{retryReasonMessage}</p>}
-          {failed && <RemoteErrorMessage error={status.error} />}
+          {failed && <><RemoteErrorMessage error={status.error} />{stopButton}</>}
 
           {expiringSoon && (
             <div role="status" className="space-y-2 rounded border border-[var(--mem-status-warning-border)] bg-[var(--mem-status-warning-bg)] p-3 text-sm text-[var(--mem-status-warning-text)]">
@@ -228,21 +238,37 @@ export function RemoteAccessPanel({ currentSpace }: { currentSpace?: string }) {
           )}
         </div>
 
+        {connected && grants.error && <div className="space-y-2"><RemoteErrorMessage error={grants.error} /><Button variant="secondary" size="sm" onClick={() => { void grants.refetch(); }}>{t("remoteAccess.refreshGrants")}</Button></div>}
         {connected && relayUrl && (
           <div className="min-w-0 space-y-3">
             <div className="app-tiles">
-              {([["claude", "Claude", "Can write", "Used 5m ago"], ["chatgpt", "ChatGPT", "Search only", "Not used yet"], ["other", "Other apps", "1 connected", ""]] as const).map(([id, name, access, used]) => (
-                <button key={id} type="button" className="app-tile" data-on={id === "claude" || id === "chatgpt" ? "true" : undefined} aria-label={id === "claude" ? "Add to Claude" : id === "chatgpt" ? "Add to ChatGPT" : "Other apps"}
-                  onClick={(event) => { guideOpener.current = event.currentTarget; setGuide(id); }}>
+              {(["claude", "chatgpt", "other"] as const).map((id) => {
+                const name = id === "claude" ? "Claude" : id === "chatgpt" ? "ChatGPT" : t("remoteAccess.otherApps");
+                const matches = grants.data?.items.filter((grant) => {
+                  const identity = clientIdentity({ knownClient: grant.knownClient, redirectHost: grant.redirectHost });
+                  return id === "other" ? identity.kind !== "known" || (identity.name !== "Claude" && identity.name !== "ChatGPT") : identity.kind === "known" && identity.name.toLowerCase() === id;
+                }) ?? [];
+                const active = matches.some((grant) => grant.status === "active");
+                const unknown = !grants.data || Boolean(grants.data.cursor);
+                return <div key={id} className="app-tile" data-on={active ? "true" : undefined}>
                   <span className="app-tile-name">{name}</span>
-                  {access ? <span className="app-tile-state">{access}{used && <><br />{used}</>}</span> : <span className="app-tile-state">{id === "other" ? "Muse and more" : "Not connected"}</span>}
-                  <span className="app-tile-do">{access && id !== "other" ? "Manage" : <><Plus size={13} weight="bold" aria-hidden="true" />Add</>}</span>
-                </button>
-              ))}
+                  <span className="app-tile-state">{active ? t("remoteAccess.connectedCard") : grants.error ? t("remoteAccess.connectionFailed") : unknown ? t("remoteAccess.checkConnections") : t("remoteAccess.notConnected")}</span>
+                  <button type="button" className="app-tile-do" aria-label={active || matches.length || unknown ? t("remoteAccess.manage", { app: name }) : t("remoteAccess.addApp", { app: name })} onClick={(event) => {
+                    if (active || matches.length || unknown) setManaged(managed === id ? null : id);
+                    else { guideOpener.current = event.currentTarget; setGuide(id); }
+                  }}>{active || matches.length || unknown ? t("remoteAccess.manage", { app: name }) : <><Plus size={13} weight="bold" aria-hidden="true" />{t("remoteAccess.addApp", { app: name })}</>}</button>
+                </div>;
+              })}
             </div>
-            <div className="web-anytime"><MoonStars size={20} aria-hidden="true" /><span><b>Also when this computer is off</b><small>AI apps read your online copy</small></span><Toggle enabled onToggle={() => {}} aria-label="Also when this computer is off" /></div>
+            {managed && <div className="space-y-3">
+              <Button variant="secondary" size="sm" onClick={(event) => { guideOpener.current = event.currentTarget; setGuide(managed); }}>{t("remoteAccess.addApp", { app: managed === "claude" ? "Claude" : managed === "chatgpt" ? "ChatGPT" : t("remoteAccess.otherApps") })}</Button>
+              {profile?.enabled && Boolean(profile.credential_expires_at) && <ConnectedApps key={profile.revision + managed} revision={profile.revision} app={managed} />}
+            </div>}
             {chatgptOpened && <p role="status" className={secondaryText}>{t("remoteAccess.chatgptHint")}</p>}
           </div>
+        )}
+        {connected && !relayUrl && profile?.enabled && Boolean(profile.credential_expires_at) && (
+          <Disclosure label={t("remoteAccess.connections")}><ConnectedApps key={profile.revision} revision={profile.revision} /></Disclosure>
         )}
       </div>
     );
@@ -273,12 +299,12 @@ export function RemoteAccessPanel({ currentSpace }: { currentSpace?: string }) {
 
   return (
     <div className="min-w-0 space-y-4" style={{ fontFamily: "var(--mem-font-body)", color: "var(--mem-text)" }}>
-      <SectionHeader label="Web and phone" />
-      <Card padding="rows">
+      <SectionHeader label={t("remoteAccess.screenTitle")} />
+      <div className="min-w-0">
         {/* The intro also says, once, that requests and results go through the relay. */}
         <SettingRow
-          title={"Use your library in Claude, ChatGPT and more"}
-          description={"Through Wenlan's relay."}
+          title={t("remoteAccess.screenIntro")}
+          description={t("remoteAccess.screenRelay")}
           enabled={isOn || choosing}
           onToggle={onToggle}
           valueUnknown={loading || cannotTurnOn || busy}
@@ -291,10 +317,10 @@ export function RemoteAccessPanel({ currentSpace }: { currentSpace?: string }) {
             {showCodeEntry && <CodeEntry />}
           </div>
         )}
-      </Card>
+      </div>
       {guide && relayUrl && guideAvailable && (
         <ConnectGuide guide={guide} relayUrl={relayUrl} returnFocus={guideOpener.current} onGuide={setGuide} onClose={() => setGuide(null)}
-          onOpen={(app) => (app.startsWith("claude") ? addToClaude(relayUrl) : addToChatGPT(relayUrl))} />
+          onOpen={(app) => (app === "chatgpt" ? addToChatGPT(relayUrl) : addToClaude(relayUrl, app === "claude-link"))} />
       )}
     </div>
   );

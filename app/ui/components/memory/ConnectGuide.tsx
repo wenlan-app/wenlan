@@ -21,7 +21,7 @@ function Step({ title, children }: { title: string; children?: ReactNode }) {
 }
 
 export function ConnectGuide({ guide, relayUrl, onOpen, onGuide, returnFocus, onClose }: {
-  guide: Guide; relayUrl: string; onOpen: (app: "claude" | "chatgpt") => void; onGuide: (guide: Guide) => void;
+  guide: Guide; relayUrl: string; onOpen: (app: "claude" | "claude-link" | "chatgpt") => void; onGuide: (guide: Guide) => void;
   returnFocus: HTMLElement | null; onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -30,59 +30,67 @@ export function ConnectGuide({ guide, relayUrl, onOpen, onGuide, returnFocus, on
   const [copied, setCopied] = useState(false);
   useEffect(() => { panel.current?.focus(); return () => { if (returnFocus?.isConnected) returnFocus.focus(); }; }, [returnFocus]);
   const copy = async (text: string) => { try { await clipboardWrite(text); setCopied(true); } catch { setCopied(false); } };
+  useEffect(() => { if (guide === "other") { void clipboardWrite(relayUrl).then(() => setCopied(true)).catch(() => setCopied(false)); } else setCopied(false); }, [guide, relayUrl]);
   const copyButton = (text: string, label: string) => (
     <Button variant="secondary" size="sm" onClick={() => { void copy(text); }}>
-      {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}{copied ? "Copied" : label}
+      {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}{copied ? t("remoteAccess.copied") : label}
     </Button>
   );
-  const message = `Could you add Wenlan to our Claude?\n1. Open Organization settings, then Connectors\n2. Press Add, Custom, Web\n3. Paste ${relayUrl}`;
-  const title = { claude: "Add Wenlan to Claude", "claude-link": "Add Wenlan to Claude", chatgpt: "Add Wenlan to ChatGPT", other: "Add Wenlan to another app", work: "Claude at work" }[guide];
+  const message = t("remoteAccess.ownerMessage", { url: relayUrl });
+  const titles = { claude: "remoteAccess.claudeTitle", "claude-link": "remoteAccess.claudeTitle", chatgpt: "remoteAccess.chatTitle", other: "remoteAccess.otherTitle", work: "remoteAccess.workTitle" } as const;
+  const title = t(titles[guide]);
   return (
     <div className="pairing-approval-backdrop">
       <div ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId} className="pairing-approval-panel remote-guide-panel"
-        onKeyDown={(event) => { if (event.key === "Escape") onClose(); }}>
+        onKeyDown={(event) => {
+          if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onClose(); return; }
+          if (event.key !== "Tab") return;
+          const controls = Array.from(panel.current?.querySelectorAll<HTMLElement>("button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])") ?? []);
+          const first = controls[0]; const last = controls[controls.length - 1];
+          if (!first || !last) { event.preventDefault(); panel.current?.focus(); }
+          else if (event.shiftKey && (document.activeElement === first || document.activeElement === panel.current)) { event.preventDefault(); last.focus(); }
+          else if (!event.shiftKey && (document.activeElement === last || document.activeElement === panel.current)) { event.preventDefault(); first.focus(); }
+        }}>
         <h2 id={titleId}>{title}</h2>
         <ol className="guide-steps">
           {guide === "claude" && <>
-            <Step title="Open Wenlan in Claude"><p>It's in Claude's plugin directory.</p>
-              <Button variant="secondary" size="sm" onClick={() => onOpen("claude")}>Open Claude<ArrowSquareOut size={14} aria-hidden="true" /></Button></Step>
-            <Step title="Press"><Press path={["Add", "Connect"]} /></Step>
+            <Step title={t("remoteAccess.openClaudeTitle")}><p>{t("remoteAccess.directoryHint")}</p><Button variant="secondary" size="sm" onClick={() => onOpen("claude")}>{t("remoteAccess.openClaude")}<ArrowSquareOut size={14} aria-hidden="true" /></Button></Step>
+            <Step title={t("remoteAccess.press")}><Press path={[t("remoteAccess.pathAdd")]} /></Step>
+            <Step title={t("remoteAccess.press")}><Press path={[t("remoteAccess.pathConnect")]} /></Step>
           </>}
           {guide === "claude-link" && <>
-            <Step title="Open Claude"><p>Add Wenlan by its link. The name and link are already filled in.</p>
-              <Button variant="secondary" size="sm" onClick={() => onOpen("claude")}>Open Claude<ArrowSquareOut size={14} aria-hidden="true" /></Button></Step>
-            <Step title="Press"><Press path={["Continue", "Add", "Connect"]} /></Step>
+            <Step title={t("remoteAccess.openLinkTitle")}><p>{t("remoteAccess.linkHint")}</p><Button variant="secondary" size="sm" onClick={() => onOpen("claude-link")}>{t("remoteAccess.openClaude")}<ArrowSquareOut size={14} aria-hidden="true" /></Button></Step>
+            {(["remoteAccess.pathContinue", "remoteAccess.pathAdd", "remoteAccess.pathConnect"] as const).map((key) => <Step key={key} title={t("remoteAccess.press")}><Press path={[t(key)]} /></Step>)}
           </>}
           {guide === "chatgpt" && <>
-            <Step title="Open ChatGPT"><p>Your link is copied for you.</p>
-              <Button variant="secondary" size="sm" onClick={() => onOpen("chatgpt")}>Open ChatGPT<ArrowSquareOut size={14} aria-hidden="true" /></Button></Step>
-            <Step title="Press"><Press path={["+", "Add custom MCP server"]} /></Step>
-            <Step title="Fill in"><dl><dt>Name</dt><dd>Wenlan</dd><dt>Server URL</dt><dd>Paste your link</dd></dl></Step>
-            <Step title="Finish"><Press path={["I understand", "Create as a plugin"]} /></Step>
+            <Step title={t("remoteAccess.openChatTitle")}><p>{t("remoteAccess.copiedHint")}</p><Button variant="secondary" size="sm" onClick={() => onOpen("chatgpt")}>{t("remoteAccess.openChat")}<ArrowSquareOut size={14} aria-hidden="true" /></Button></Step>
+            <Step title={t("remoteAccess.press")}><Press path={["+"]} /></Step>
+            <Step title={t("remoteAccess.press")}><Press path={[t("remoteAccess.pathCustom")]} /></Step>
+            <Step title={t("remoteAccess.fillName")} />
+            <Step title={t("remoteAccess.pasteServer")} />
+            <Step title={t("remoteAccess.press")}><Press path={[t("remoteAccess.pathUnderstand")]} /></Step>
+            <Step title={t("remoteAccess.press")}><Press path={[t("remoteAccess.pathCreate")]} /></Step>
           </>}
           {guide === "other" && <>
-            <Step title="In the app's settings"><Press path={["Connectors", "Add custom connector"]} /></Step>
-            <Step title="Paste your link"><span className="remote-guide-link"><code>{relayUrl}</code>{copyButton(relayUrl, "Copy")}</span></Step>
+            <Step title={t("remoteAccess.appSettings")}><Press path={[t("remoteAccess.pathConnectors")]} /></Step>
+            <Step title={t("remoteAccess.press")}><Press path={[t("remoteAccess.pathAddConnector")]} /></Step>
+            <Step title={t("remoteAccess.pasteLink")}><span className="remote-guide-link"><code>{relayUrl}</code>{copyButton(relayUrl, t("remoteAccess.copy"))}</span></Step>
           </>}
           {guide === "work" && <>
-            <Step title="Ask whoever runs Claude at your company">
-              <div className="guide-message">
-                <p>Could you add Wenlan to our Claude?</p>
-                <ol><li>Open Organization settings, then Connectors</li><li>Press Add, Custom, Web</li><li>Paste {relayUrl}</li></ol>
-              </div>
-              {copyButton(message, "Copy message")}</Step>
-            <Step title="When they've added it, in Claude"><Press path={["Connectors", "Connect"]} /></Step>
+            <Step title={t("remoteAccess.askOwner")}><p>{t("remoteAccess.ownerHint")}</p><div className="guide-message" style={{ whiteSpace: "pre-line" }}>{message}</div>{copyButton(message, t("remoteAccess.copyMessage"))}</Step>
+            <Step title={t("remoteAccess.workConnect")}><Press path={[t("remoteAccess.pathConnectors")]} /></Step>
+            <Step title={t("remoteAccess.press")}><Press path={[t("remoteAccess.pathConnect")]} /></Step>
           </>}
-          <Step title="Press Allow in Wenlan"><p>The question opens by itself.</p></Step>
+          <Step title={t("remoteAccess.allowStep")}><p>{t("remoteAccess.allowHint")}</p></Step>
         </ol>
         <div className="guide-foot">
           {guide.startsWith("claude") && <span className="guide-links">
-            <button type="button" className="claude-at-work" onClick={() => onGuide("work")}>Using Claude at work?</button>
-            {guide === "claude" && <button type="button" className="claude-at-work" onClick={() => onGuide("claude-link")}>Can't find it?</button>}
+            <button type="button" className="claude-at-work" onClick={() => onGuide("work")}>{t("remoteAccess.workLink")}</button>
+            {guide === "claude" && <button type="button" className="claude-at-work" onClick={() => onGuide("claude-link")}>{t("remoteAccess.findLink")}</button>}
           </span>}
-          {guide === "chatgpt" && <p>Can't find it? Some ChatGPT plans don't have it.</p>}
-          {guide === "work" && <p>Everyone connects their own library.</p>}
-          {guide === "other" && <p>For example Muse.</p>}
+          {guide === "chatgpt" && <p>{t("remoteAccess.chatHintShort")}</p>}
+          {guide === "work" && <p>{t("remoteAccess.workHint")}</p>}
+          {guide === "other" && <p>{t("remoteAccess.otherAppsExample")}</p>}
           <Button variant={guide.startsWith("claude") || guide === "chatgpt" ? "secondary" : "primary"} onClick={onClose}>{t("remoteAccess.done")}</Button>
         </div>
       </div>

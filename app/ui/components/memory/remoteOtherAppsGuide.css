@@ -12,7 +12,6 @@
 .guide-steps { margin: 22px 0 0; padding: 0; list-style: none; counter-reset: guide; }
 .guide-steps > li { position: relative; counter-increment: guide; display: grid; justify-items: start; gap: 8px; padding: 0 0 22px 42px; }
 .guide-steps > li::before { content: counter(guide); position: absolute; left: 0; top: -2px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 999px; background: var(--mem-indigo-bg); color: var(--mem-accent-indigo); font: 600 14px/1 var(--mem-font-body); }
-.guide-steps > li:not(:last-child)::after { content: ""; position: absolute; left: 13.5px; top: 32px; bottom: 6px; width: 1px; background: var(--mem-border); }
 .guide-steps > li:last-child { padding-bottom: 0; }
 .guide-steps strong { font-weight: 600; font-size: 15px; color: var(--mem-text); }
 .guide-steps p { margin: -6px 0 0; color: var(--mem-text-secondary); font-size: 13px; }
@@ -33,18 +32,14 @@
 .web-status-scope { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; border: 0; border-radius: 999px; background: var(--mem-hover); color: var(--mem-text); font: 500 13px/1.5 var(--mem-font-body); cursor: pointer; }
 .web-status-more { margin-left: auto; display: grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: var(--mem-r-8); background: none; color: var(--mem-text-secondary); cursor: pointer; }
 .app-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.app-tile { display: grid; grid-template-rows: auto 1fr auto; justify-items: start; gap: 6px; min-height: 148px; padding: 16px; border: 1px solid var(--mem-border); border-radius: var(--mem-r-12); background: var(--mem-hover); color: var(--mem-text); text-align: left; font: 13px/1.5 var(--mem-font-body); cursor: pointer; }
+.app-tile { display: grid; grid-template-rows: auto 1fr auto; justify-items: start; gap: 6px; min-height: 148px; padding: 16px; border: 1px solid var(--mem-border); border-radius: var(--mem-r-12); background: var(--mem-hover); color: var(--mem-text); text-align: left; font: 13px/1.5 var(--mem-font-body); }
 .app-tile[data-on="true"] { border-color: color-mix(in srgb, var(--mem-accent-indigo) 45%, transparent); background: var(--mem-indigo-bg); }
 .app-tile-name { font: 500 18px/1.3 var(--mem-font-heading); }
 .app-tile-state { color: var(--mem-text-secondary); }
 .app-tile-do { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; font-size: 13px; color: var(--mem-accent-indigo); }
-.guide-ways { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 18px; }
-.guide-ways button { display: grid; gap: 1px; padding: 11px 13px; border: 1px solid var(--mem-border); border-radius: var(--mem-r-10); background: none; color: var(--mem-text); text-align: left; font: 13px/1.45 var(--mem-font-body); cursor: pointer; }
-.guide-ways button span { color: var(--mem-text-secondary); }
-.guide-ways b { font-weight: 600; font-size: 14px; }
-.guide-ways button[aria-checked="true"] { border-color: var(--mem-accent-indigo); background: var(--mem-indigo-bg); }
-@media (max-width: 560px) { .app-tiles { grid-template-columns: 1fr; } .app-tile { min-height: 0; grid-template: "n d" "s d" / 1fr auto; } .app-tile-do { grid-area: d; align-self: center; } .app-tile-state br { display: none; } }
-.web-anytime { display: flex; align-items: center; gap: 13px; padding: 14px 16px; border-radius: var(--mem-r-12); background: var(--mem-hover); color: var(--mem-accent-indigo); }
-.web-anytime > span:first-of-type { flex: 1; display: grid; } .web-anytime b { color: var(--mem-text); font-size: 14px; font-weight: 500; } .web-anytime small { color: var(--mem-text-secondary); font-size: 13px; }
+@media (max-width: 560px) { .app-tiles { grid-template-columns: 1fr; } .app-tile { min-height: 0; grid-template: "n d" "s d" / 1fr auto; } .app-tile-name { grid-area: n; } .app-tile-state { grid-area: s; } .app-tile-do { grid-area: d; align-self: center; } .app-tile-state br { display: none; } }
 
 .guide-links { display: flex; gap: 18px; flex-wrap: wrap; }
+
+.app-tile-do { padding: 0; border: 0; background: none; cursor: pointer; text-align: left; }
+.app-tile-name, .app-tile-state, .app-tile-do { white-space: nowrap; }

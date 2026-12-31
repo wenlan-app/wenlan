@@ -40,11 +40,12 @@ async function connectedPanel() {
   mocks.getRemoteAccessProfile.mockResolvedValue(profile);
   mocks.getRemoteAccessStatus.mockResolvedValue(connected);
   const view = panel();
-  await screen.findByText("Connected");
+  await screen.findByText("On");
+  await waitFor(() => expect(view.client.getQueryData(["remote-access-grants", "r1", null])).toBeDefined());
   return view;
 }
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
-const TOGGLE = "Let web and phone AI apps use your library";
+const TOGGLE = "Use your library in Claude, ChatGPT and more";
 /** The switch is a button only once its value is known; before that it is a status. */
 const findToggle = () => screen.findByRole("button", { name: TOGGLE });
 /** Flips Web access on while Spaces exist, which asks the one question. */
@@ -81,7 +82,7 @@ describe("turning on", () => {
     panel();
     const toggle = await findToggle();
     expect(toggle).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByText("Claude, ChatGPT and others reach it through wenlan-relay. Keep this computer on.")).toBeInTheDocument();
+    expect(screen.getByText("Through Wenlan’s relay. Keep this computer on.")).toBeInTheDocument();
     expect(screen.queryByText("Off")).not.toBeInTheDocument();
     expect(screen.queryByRole("group")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Have a code?" })).toBeInTheDocument();
@@ -241,7 +242,7 @@ describe("turning on", () => {
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     mocks.getRemoteAccessProfile.mockResolvedValue(profile);
     await client.invalidateQueries({ queryKey: ["remote-access-profile"] });
-    expect(await screen.findByText("Connected")).toBeInTheDocument();
+    expect(await screen.findByText("On")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Stop access" })).not.toBeInTheDocument();
   });
 
@@ -256,24 +257,23 @@ describe("turning on", () => {
 describe("a connection that is on", () => {
   it("shows status, the Space, and one short instruction that adds Wenlan for you", async () => {
     await connectedPanel();
-    expect(screen.getByText("Sharing: review")).toBeInTheDocument();
-    expect(screen.getByText("Add Wenlan to your AI app, then click Allow when Wenlan asks.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add to Claude" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add to ChatGPT" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Other apps" })).toBeInTheDocument();
+    expect(button("Change")).toHaveTextContent("review");
+    expect(await screen.findByRole("button", { name: "Add Claude" })).toBeInTheDocument();
+    expect(button("Add ChatGPT")).toBeInTheDocument();
+    expect(button("Add Other apps")).toBeInTheDocument();
     // The link is not in the card; it lives in the Other apps guide.
     expect(screen.queryByText(relayUrl)).not.toBeInTheDocument();
     expect(screen.queryByText(/Another app/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Copy URL" })).not.toBeInTheDocument();
     expect(screen.queryByText(/use Add a tool above/)).not.toBeInTheDocument();
-    expect(await screen.findByText("No apps connected yet")).toBeInTheDocument();
+    expect(button("Add Other apps")).toBeInTheDocument();
   });
 
   it("separates its sections by space, never by horizontal rules", async () => {
     await connectedPanel();
-    await screen.findByText("No apps connected yet");
+    await screen.findByRole("button", { name: "Add Other apps" });
     // The card's own divider under the toggle row stays; everything in the body below it has none.
-    const body = screen.getByText("Connected").closest(".px-5.py-4") as HTMLElement;
+    const body = screen.getByText("On").closest(".px-5.py-4") as HTMLElement;
     expect(body).not.toBeNull();
     expect(body.querySelector("ol")).toBeNull();
     expect(body.querySelector("[class*='divide-y']")).toBeNull();
@@ -284,13 +284,15 @@ describe("a connection that is on", () => {
     mocks.getRemoteAccessProfile.mockResolvedValue({ ...profile, space: "*" });
     mocks.getRemoteAccessStatus.mockResolvedValue(connected);
     panel();
-    expect(await screen.findByText("Sharing: Whole library")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Change" })).toHaveTextContent("Whole library");
     expect(screen.queryByText(/\*/)).not.toBeInTheDocument();
   });
 
   it("Add to Claude opens Claude's add-connector form with Wenlan's link filled in", async () => {
     await connectedPanel();
-    fireEvent.click(button("Add to Claude"));
+    fireEvent.click(await screen.findByRole("button", { name: "Add Claude" }));
+    fireEvent.click(button("Can’t find it?"));
+    fireEvent.click(button("Open Claude"));
     await waitFor(() => expect(openExternal).toHaveBeenCalledTimes(1));
     const opened = new URL(vi.mocked(openExternal).mock.calls[0][0]);
     expect(opened.origin + opened.pathname).toBe("https://claude.ai/customize/connectors");
@@ -303,25 +305,37 @@ describe("a connection that is on", () => {
   it("ChatGPT copies the link first, opens ChatGPT, and says where to paste it", async () => {
     await connectedPanel();
     expect(screen.queryByText(/Developer mode/)).not.toBeInTheDocument();
-    fireEvent.click(button("Add to ChatGPT"));
+    fireEvent.click(await screen.findByRole("button", { name: "Add ChatGPT" }));
+    fireEvent.click(button("Open ChatGPT"));
     await waitFor(() => expect(openExternal).toHaveBeenCalledWith("https://chatgpt.com/plugins"));
     expect(mocks.clipboardWrite).toHaveBeenCalledWith(relayUrl);
     expect(mocks.clipboardWrite.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(openExternal).mock.invocationCallOrder[0]);
     expect(await screen.findByText(/Link copied\. In ChatGPT, click Add, then Add custom MCP server\./)).toBeInTheDocument();
   });
 
-  it("Other apps opens a three step guide with the link; the card itself never shows the link", async () => {
+  it("does not claim ChatGPT's link was copied when copying fails", async () => {
+    mocks.clipboardWrite.mockRejectedValue(new Error("denied"));
+    await connectedPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "Add ChatGPT" }));
+    fireEvent.click(button("Open ChatGPT"));
+    await waitFor(() => expect(mocks.clipboardWrite).toHaveBeenCalledWith(relayUrl));
+    expect(openExternal).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Link copied\./)).not.toBeInTheDocument();
+  });
+
+  it("Other apps opens a guide with the link; the card itself never shows the link", async () => {
     await connectedPanel();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    fireEvent.click(button("Other apps"));
-    const dialog = await screen.findByRole("dialog", { name: "Add Wenlan to another AI app" });
+    fireEvent.click(button("Add Other apps"));
+    const dialog = await screen.findByRole("dialog", { name: "Add Wenlan to another app" });
     expect(dialog).toHaveAttribute("aria-modal", "true");
     const steps = within(dialog).getAllByRole("listitem");
-    expect(steps).toHaveLength(3);
-    expect(steps[0]).toHaveTextContent("In the app's settings, open Connectors and add a custom connector.");
-    expect(steps[1]).toHaveTextContent("Paste this link.");
-    expect(steps[1]).toHaveTextContent(relayUrl);
-    expect(steps[2]).toHaveTextContent("When Wenlan asks, click Allow.");
+    expect(steps).toHaveLength(4);
+    expect(steps[0]).toHaveTextContent("In the app’s settingsConnectors");
+    expect(steps[1]).toHaveTextContent("Add custom connector");
+    expect(steps[2]).toHaveTextContent("Paste your link");
+    expect(steps[2]).toHaveTextContent(relayUrl);
+    expect(steps[3]).toHaveTextContent("Press Allow in Wenlan");
     expect(within(dialog).getByText("Works with apps that support custom MCP connectors, such as Muse.")).toBeInTheDocument();
     expect(dialog.textContent).not.toMatch(/[\u2013\u2014]/);
     expect(dialog.querySelector("hr, .border-t, [class*='divide-']")).toBeNull();
@@ -332,7 +346,7 @@ describe("a connection that is on", () => {
 
   it("opening the guide copies the relay URL, like Add to ChatGPT, and Copy copies it again", async () => {
     await connectedPanel();
-    fireEvent.click(button("Other apps"));
+    fireEvent.click(button("Add Other apps"));
     const dialog = await screen.findByRole("dialog");
     await waitFor(() => expect(mocks.clipboardWrite).toHaveBeenCalledWith(relayUrl));
     expect(mocks.clipboardWrite).toHaveBeenCalledTimes(1);
@@ -346,16 +360,16 @@ describe("a connection that is on", () => {
   it("a failed copy is not reported as copied", async () => {
     mocks.clipboardWrite.mockRejectedValue(new Error("denied"));
     await connectedPanel();
-    fireEvent.click(button("Other apps"));
+    fireEvent.click(button("Add Other apps"));
     const dialog = await screen.findByRole("dialog");
     await waitFor(() => expect(mocks.clipboardWrite).toHaveBeenCalled());
-    expect(within(dialog).getByRole("button", { name: "Copy URL" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Copy" })).toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: "Copied" })).not.toBeInTheDocument();
   });
 
   it("Escape closes the guide and returns focus to Other apps", async () => {
     await connectedPanel();
-    const trigger = button("Other apps");
+    const trigger = button("Add Other apps");
     fireEvent.click(trigger);
     const dialog = await screen.findByRole("dialog");
     fireEvent.keyDown(dialog, { key: "Escape" });
@@ -365,7 +379,7 @@ describe("a connection that is on", () => {
 
   it("Done closes the guide and returns focus to Other apps", async () => {
     await connectedPanel();
-    const trigger = button("Other apps");
+    const trigger = button("Add Other apps");
     fireEvent.click(trigger);
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
@@ -375,7 +389,7 @@ describe("a connection that is on", () => {
 
   it("the guide keeps Tab inside it", async () => {
     await connectedPanel();
-    fireEvent.click(button("Other apps"));
+    fireEvent.click(button("Add Other apps"));
     const dialog = await screen.findByRole("dialog");
     // Opening copied the link already, so the first control reads Copied.
     const copyAgain = await within(dialog).findByRole("button", { name: "Copied" });
@@ -391,7 +405,7 @@ describe("a connection that is on", () => {
     mocks.getRemoteAccessProfile.mockResolvedValue(profile);
     mocks.getRemoteAccessStatus.mockResolvedValue({ ...connected, relay_url: null });
     panel();
-    await screen.findByText("Connected");
+    await screen.findByText("On");
     expect(screen.queryByRole("button", { name: "Other apps" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add to Claude" })).not.toBeInTheDocument();
     expect(screen.queryByText("Add Wenlan to your AI app.")).not.toBeInTheDocument();
@@ -399,6 +413,7 @@ describe("a connection that is on", () => {
 
   it("reconnect restarts at the saved revision without turning off or reconfiguring", async () => {
     await connectedPanel();
+    fireEvent.click(button("More"));
     fireEvent.click(button("Reconnect"));
     await waitFor(() => expect(mocks.reconnectRemoteAccess).toHaveBeenCalledWith("r1"));
     expect(mocks.toggleRemoteAccess).not.toHaveBeenCalled();
@@ -409,6 +424,7 @@ describe("a connection that is on", () => {
   it("a failed reconnect never falls back to turning anything off or on", async () => {
     await connectedPanel();
     mocks.reconnectRemoteAccess.mockRejectedValue(new Error("Transport cleanup unconfirmed"));
+    fireEvent.click(button("More"));
     fireEvent.click(button("Reconnect"));
     expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong. Try again.");
     expect(mocks.toggleRemoteAccess).not.toHaveBeenCalled();
@@ -416,6 +432,7 @@ describe("a connection that is on", () => {
 
   it("Test connection says what it proved, and nothing more", async () => {
     await connectedPanel();
+    fireEvent.click(button("More"));
     fireEvent.click(button("Test connection"));
     expect(await screen.findByText("Connected. Wenlan's web service sees this computer (42 ms).")).toBeInTheDocument();
     expect(screen.queryByText(/backend and relay verified/i)).not.toBeInTheDocument();
@@ -424,6 +441,7 @@ describe("a connection that is on", () => {
   it("Test connection failure is plain, with the reason behind Details", async () => {
     mocks.testRemoteMcpConnection.mockResolvedValue({ ok: false, latency_ms: null, error: "relay does not see this device (HTTP 502)" });
     await connectedPanel();
+    fireEvent.click(button("More"));
     fireEvent.click(button("Test connection"));
     expect(await screen.findByRole("alert")).toHaveTextContent("Connection check failed");
     expect(screen.queryByText(/502/)).not.toBeInTheDocument();
@@ -437,7 +455,7 @@ describe("a connection that is on", () => {
     mocks.getRemoteAccessStatus.mockResolvedValue({ status: "error", error: warning });
     panel();
     expect(await screen.findByRole("alert")).toHaveTextContent("Can't reach Wenlan's web service. Check your internet connection.");
-    expect(screen.queryByText("Connected")).not.toBeInTheDocument();
+    expect(screen.queryByText("On")).not.toBeInTheDocument();
     expect(screen.queryByText(/revoke failed/)).not.toBeInTheDocument();
     fireEvent.click(button("Stop access"));
     await waitFor(() => expect(mocks.toggleRemoteAccess.mock.calls).toEqual([[false]]));
@@ -561,7 +579,7 @@ describe("turning off and changing what web apps reach", () => {
     mocks.getRemoteAccessProfile.mockResolvedValue({ ...profile, space: "*" });
     mocks.getRemoteAccessStatus.mockResolvedValue(connected);
     panel();
-    await screen.findByText("Connected");
+    await screen.findByText("On");
     await waitFor(() => expect(button("Change")).toBeEnabled());
     fireEvent.click(button("Change"));
     const question = await screen.findByRole("group", { name: "What can web apps search?" });
@@ -576,13 +594,14 @@ describe("turning off and changing what web apps reach", () => {
     mocks.getRemoteAccessProfile.mockResolvedValue({ ...profile, space: "*" });
     mocks.getRemoteAccessStatus.mockResolvedValue(connected);
     panel();
-    await screen.findByText("Connected");
+    await screen.findByText("On");
     expect(button("Change")).toBeDisabled();
   });
 
   it("removing an app asks, then revokes at the exact revision and grant", async () => {
     mocks.listRemoteGrants.mockResolvedValue({ items: [grant({ id: "g9" })], cursor: null });
     await connectedPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "Manage Claude" }));
     fireEvent.click(await screen.findByRole("button", { name: "Remove access" }));
     const ask = await screen.findByRole("group");
     expect(ask).toHaveTextContent("Remove access for Claude? It will need to connect again.");
@@ -598,6 +617,7 @@ describe("turning off and changing what web apps reach", () => {
     mocks.listRemoteGrants.mockResolvedValue({ items: [grant()], cursor: null });
     mocks.revokeRemoteGrant.mockResolvedValue({ revoked: true, cleanupPending: true });
     await connectedPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "Manage Claude" }));
     fireEvent.click(await screen.findByRole("button", { name: "Remove access" }));
     fireEvent.click(within(await screen.findByRole("group")).getByRole("button", { name: "Remove access" }));
     expect(await screen.findByText("Access revoked. Stored token cleanup is pending.")).toBeInTheDocument();
@@ -616,7 +636,9 @@ describe("connected apps", () => {
     mocks.getRemoteAccessProfile.mockResolvedValue(profile);
     mocks.getRemoteAccessStatus.mockResolvedValue(status);
     panel();
-    await screen.findByRole("button", { name: "Reconnect" });
+    await screen.findByRole("button", { name: "More" });
+    fireEvent.click(button("More"));
+    expect(button("Reconnect")).toBeInTheDocument();
     expect(screen.queryByText("Connected apps")).not.toBeInTheDocument();
     expect(mocks.listRemoteGrants).not.toHaveBeenCalled();
   });
@@ -633,21 +655,23 @@ describe("connected apps", () => {
       grant({ id: "g7", clientId: "client-seven", status: "inactive", endReason: "other" }),
     ], cursor: null });
     await connectedPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "Manage Claude" }));
     const date = new Date(endsAt).toLocaleDateString("en");
     expect(await screen.findByText(`Last used 5m ago · Ends ${date}`)).toBeInTheDocument();
+    expect(screen.getByText("Ended: it expired")).toBeInTheDocument();
+    expect(screen.getByText("Ended: a newer connection replaced it")).toBeInTheDocument();
+    expect(screen.getByText("Ended")).toBeInTheDocument();
+    expect(screen.queryByText("synthetic-client-id")).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Details" })[0]);
+    expect(screen.getByText("synthetic-client-id")).toBeInTheDocument();
+    fireEvent.click(button("Manage Other apps"));
     expect(screen.getByText("other.example")).toBeInTheDocument();
     expect(screen.getByText(/Not used yet/)).toBeInTheDocument();
     expect(screen.getByText("Unrecognized app")).toBeInTheDocument();
     expect(screen.queryByText("Mystery")).not.toBeInTheDocument();
-    expect(screen.getByText("ChatGPT")).toBeInTheDocument();
+    fireEvent.click(button("Manage ChatGPT"));
+    expect(screen.getByText("ChatGPT", { selector: "li span" })).toBeInTheDocument();
     expect(screen.getByText("Ended: Web access was renewed or what it shares changed")).toBeInTheDocument();
-    expect(screen.getByText("Ended: it expired")).toBeInTheDocument();
-    expect(screen.getByText("Ended: a newer connection replaced it")).toBeInTheDocument();
-    expect(screen.getByText("Ended")).toBeInTheDocument();
-    // The client id is not in the list, only behind Details.
-    expect(screen.queryByText("synthetic-client-id")).not.toBeInTheDocument();
-    fireEvent.click(screen.getAllByRole("button", { name: "Details" })[0]);
-    expect(screen.getByText("synthetic-client-id")).toBeInTheDocument();
   });
 
   it("tags each active app with what it may do, and reads a missing access as search only", async () => {
@@ -659,16 +683,23 @@ describe("connected apps", () => {
       grant({ id: "g4", clientId: "client-four", redirectHost: "notes.example.org", knownClient: false, status: "inactive", endReason: "revoked", access: "write" }),
     ], cursor: null });
     await connectedPanel();
-    expect(await screen.findAllByText("Search only")).toHaveLength(2);
-    expect(screen.getAllByText("Can write")).toHaveLength(1);
-    const claude = screen.getByText("Claude").closest("li")!;
-    expect(within(claude).getByText("Can write")).toBeInTheDocument();
-    const chatgpt = screen.getByText("ChatGPT").closest("li")!;
-    expect(within(chatgpt).getByText("Search only")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Manage Claude" }));
+    expect(await screen.findByText("Can write")).toBeInTheDocument();
+    const claude = screen.getByText("Can write").closest("li")!;
+    expect(within(claude).getByText("Claude")).toBeInTheDocument();
+    fireEvent.click(button("Manage ChatGPT"));
+    expect(await screen.findByText("Search only")).toBeInTheDocument();
+    const chatgpt = screen.getByText("Search only").closest("li")!;
+    expect(within(chatgpt).getByText("ChatGPT")).toBeInTheDocument();
+    expect(screen.queryByText("Can write")).not.toBeInTheDocument();
+    fireEvent.click(button("Manage Other apps"));
+    expect(await screen.findByText("Search only")).toBeInTheDocument();
+    expect(screen.queryByText("Can write")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Search only")).toHaveLength(1);
   });
 
-  it("tags the apps in Traditional Chinese", async () => {
-    await i18n.changeLanguage("zh-Hant");
+  it.each([["zh-Hant", "管理", "可以寫入", "只能搜尋"], ["zh-Hans", "管理", "可以写入", "只能搜索"]])("tags the apps in %s", async (locale, manage, write, search) => {
+    await i18n.changeLanguage(locale);
     mocks.listRemoteGrants.mockResolvedValue({ items: [
       grant({ access: "write" }),
       grant({ id: "g2", clientId: "client-two", redirectHost: "chatgpt.com", access: "query" }),
@@ -676,13 +707,16 @@ describe("connected apps", () => {
     mocks.getRemoteAccessProfile.mockResolvedValue(profile);
     mocks.getRemoteAccessStatus.mockResolvedValue(connected);
     panel();
-    expect(await screen.findByText("可以寫入")).toBeInTheDocument();
-    expect(screen.getByText("只能搜尋")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: `${manage} Claude` }));
+    expect(await screen.findByText(write)).toBeInTheDocument();
+    fireEvent.click(button(`${manage} ChatGPT`));
+    expect(await screen.findByText(search)).toBeInTheDocument();
   });
 
   it("names a whole-library connection in words behind Details", async () => {
     mocks.listRemoteGrants.mockResolvedValue({ items: [grant({ space: "*" })], cursor: null });
     await connectedPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "Manage Claude" }));
     fireEvent.click(await screen.findByRole("button", { name: "Details" }));
     expect(screen.getByText("Sharing: Whole library")).toBeInTheDocument();
   });
@@ -693,29 +727,37 @@ describe("connected apps", () => {
       { id: "old2", clientId: "legacy-two", space: "review", status: "inactive", cleanupPending: false, createdAt: Date.now(), expiresAt: Date.now() },
     ], cursor: null });
     await connectedPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "Manage Other apps" }));
     expect(await screen.findAllByText("Unrecognized app")).toHaveLength(2);
     expect(screen.queryByText(/Not used yet/)).not.toBeInTheDocument();
     expect(screen.getByText("Ended")).toBeInTheDocument();
     expect(screen.queryByText("legacy-client")).not.toBeInTheDocument();
   });
 
-  it("follows the app language for dates and wording", async () => {
+  it.each([
+    ["en", "Manage Claude", "Last used 5m ago", "Ends"],
+    ["zh-Hant", "管理 Claude", "上次使用：5 分鐘前", "結束"],
+    ["zh-Hans", "管理 Claude", "上次使用：5 分钟前", "结束"],
+  ])("follows %s for dates and wording", async (locale, manage, lastUsed, ends) => {
     const endsAt = Date.now() + 29 * DAY;
     mocks.listRemoteGrants.mockResolvedValue({ items: [grant({ expiresAt: endsAt })], cursor: null });
-    await i18n.changeLanguage("zh-Hant");
+    await i18n.changeLanguage(locale);
     mocks.getRemoteAccessProfile.mockResolvedValue(profile);
     mocks.getRemoteAccessStatus.mockResolvedValue(connected);
     panel();
-    const date = new Date(endsAt).toLocaleDateString("zh-Hant");
-    expect(await screen.findByText(`上次使用：5 分鐘前 · ${date} 結束`)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: manage }));
+    const date = new Date(endsAt).toLocaleDateString(locale);
+    const ending = locale === "en" ? `${ends} ${date}` : `${date} ${ends}`;
+    expect(await screen.findByText(`${lastUsed} · ${ending}`)).toBeInTheDocument();
   });
 
   it("pages through a long list", async () => {
     mocks.listRemoteGrants.mockResolvedValueOnce({ items: [grant()], cursor: "next" });
     await connectedPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "Manage ChatGPT" }));
     mocks.listRemoteGrants.mockResolvedValueOnce({ items: [grant({ id: "g2", redirectHost: "chatgpt.com" })], cursor: null });
     fireEvent.click(await screen.findByRole("button", { name: "Next page" }));
-    expect(await screen.findByText("ChatGPT")).toBeInTheDocument();
+    expect(await screen.findByText("ChatGPT", { selector: "li span" })).toBeInTheDocument();
     expect(mocks.listRemoteGrants).toHaveBeenLastCalledWith("r1", "next");
     fireEvent.click(button("First page"));
     await waitFor(() => expect(mocks.listRemoteGrants).toHaveBeenLastCalledWith("r1", null));
@@ -751,7 +793,7 @@ describe("when the key is running out or has run out", () => {
     panel();
     expect(await screen.findByText(`Web access ended on ${new Date(endedAt).toLocaleDateString("en")}.`)).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.queryByText("Connected")).not.toBeInTheDocument();
+    expect(screen.queryByText("On")).not.toBeInTheDocument();
     expect(screen.queryByText("Add Wenlan to your AI app.")).not.toBeInTheDocument();
     expect(screen.queryByText("Connected apps")).not.toBeInTheDocument();
     expect(mocks.listRemoteGrants).not.toHaveBeenCalled();
@@ -849,10 +891,9 @@ describe("Have a code?", () => {
 
 describe("in every language", () => {
   it.each([
-    ["zh-Hant", "網頁存取", "分享整個資料庫", "新增到 Claude", "正在分享：整個資料庫"],
-    ["zh-Hans", "网页访问", "共享整个资料库", "添加到 Claude", "正在共享：整个资料库"],
-  ])("renders %s without English fallback", async (locale, title, whole, addToClaude, sharingWhole) => {
-    const toggleTitle = locale === "zh-Hant" ? "讓網頁和手機上的 AI 使用你的資料庫" : "让网页和手机上的 AI 使用你的资料库";
+    ["zh-Hant", "網頁和手機", "分享整個資料庫", "加入 Claude", "整個資料庫", "在 Claude、ChatGPT 等應用程式中使用你的資料庫"],
+    ["zh-Hans", "网页和手机", "共享整个资料库", "添加 Claude", "整个资料库", "在 Claude、ChatGPT 等应用中使用你的资料库"],
+  ])("renders %s without English fallback", async (locale, title, whole, addToClaude, sharingWhole, toggleTitle) => {
     await i18n.changeLanguage(locale);
     panel();
     expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
@@ -864,25 +905,28 @@ describe("in every language", () => {
     mocks.getRemoteAccessProfile.mockResolvedValue({ ...profile, space: "*" });
     mocks.getRemoteAccessStatus.mockResolvedValue(connected);
     panel();
-    await screen.findByRole("button", { name: i18n.t("remoteAccess.testConnection") });
-    expect(screen.getByRole("button", { name: addToClaude })).toBeInTheDocument();
-    expect(screen.getByText(sharingWhole)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: addToClaude })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: i18n.t("remoteAccess.changeSpace") })).toHaveTextContent(sharingWhole);
     expect(screen.queryByText(/Connected|Add Wenlan|Add to Claude|Other apps|Sharing|Test connection|Turn off|Change/)).not.toBeInTheDocument();
   });
 });
 
 describe("the relay disclosure", () => {
-  it.each(["en", "zh-Hant", "zh-Hans"])("is on screen exactly once, off or on, in %s", async (locale) => {
+  it.each([
+    ["en", "Through Wenlan’s relay. Keep this computer on."],
+    ["zh-Hant", "透過 Wenlan 中繼連線。請保持這台電腦開機。"],
+    ["zh-Hans", "通过 Wenlan 中继连接。请保持这台电脑开机。"],
+  ])("is on screen exactly once, off or on, in %s", async (locale, disclosure) => {
     await i18n.changeLanguage(locale);
     panel();
-    await screen.findByRole("button", { name: i18n.t("remoteAccess.toggleTitle") });
-    expect(screen.getAllByText(/wenlan-relay/)).toHaveLength(1);
+    await screen.findByRole("button", { name: i18n.t("remoteAccess.screenIntro") });
+    expect(screen.getAllByText(disclosure)).toHaveLength(1);
     cleanup();
     mocks.getRemoteAccessProfile.mockResolvedValue(profile);
     mocks.getRemoteAccessStatus.mockResolvedValue(connected);
     panel();
-    await screen.findByRole("button", { name: i18n.t("remoteAccess.testConnection") });
-    expect(screen.getAllByText(/wenlan-relay/)).toHaveLength(1);
+    await screen.findByRole("button", { name: i18n.t("remoteAccess.more") });
+    expect(screen.getAllByText(disclosure)).toHaveLength(1);
   });
 });
 
@@ -898,7 +942,7 @@ describe("how often it asks", () => {
     mocks.getRemoteAccessStatus.mockResolvedValue(connected);
     const view = panel();
     await settle();
-    expect(screen.getByText("Connected")).toBeInTheDocument();
+    expect(screen.getByText("On")).toBeInTheDocument();
     return view;
   }
   const calls = () => mocks.listRemoteGrants.mock.calls.length;
@@ -926,7 +970,7 @@ describe("how often it asks", () => {
     mocks.listRemoteGrants.mockResolvedValue({ items: [grant({ createdAt: Date.now() + 1000 })], cursor: null });
     await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
     await settle();
-    expect(screen.getByText("Claude")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Manage Claude" })).toBeInTheDocument();
     const found = calls();
     await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     expect(calls()).toBe(found);
@@ -989,7 +1033,7 @@ describe("how often it asks", () => {
     fireEvent.click(button("Refresh"));
     await settle();
     expect(calls()).toBeGreaterThan(afterError);
-    expect(screen.getByText("No apps connected yet")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add Other apps" })).toBeInTheDocument();
     const recovered = calls();
     await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
     await settle();
@@ -1009,5 +1053,27 @@ describe("how often it asks", () => {
     view.unmount();
     await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000); });
     expect(calls()).toBe(afterDisconnect);
+  });
+});
+
+describe("Web and phone cards", () => {
+  it("puts reconnect and the connection check behind More", async () => {
+    await connectedPanel();
+    fireEvent.click(button("More"));
+    expect(button("Reconnect")).toBeInTheDocument();
+    expect(button("Test connection")).toBeInTheDocument();
+  });
+
+  it("lets a person manage and remove a connected app after confirmation", async () => {
+    mocks.listRemoteGrants.mockResolvedValue({ items: [grant()], cursor: null });
+    mocks.getRemoteAccessProfile.mockResolvedValue(profile);
+    mocks.getRemoteAccessStatus.mockResolvedValue(connected);
+    panel();
+    fireEvent.click(await screen.findByRole("button", { name: "Manage Claude" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove access" }));
+    expect(mocks.revokeRemoteGrant).not.toHaveBeenCalled();
+    const confirmation = screen.getByRole("group");
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Remove access" }));
+    await waitFor(() => expect(mocks.revokeRemoteGrant).toHaveBeenCalledWith("r1", "g1"));
   });
 });

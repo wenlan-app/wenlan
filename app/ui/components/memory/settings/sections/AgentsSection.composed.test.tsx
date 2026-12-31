@@ -60,10 +60,10 @@ describe("AgentsSection composed - remote consent boundary", () => {
 
     // Remote Access section has loaded (status: connected) — the warning is
     // unconditional once RemoteAccessPanel has rendered.
-    await screen.findByText(/reach it through wenlan-relay/);
+    await screen.findByText("Through Wenlan’s relay. Keep this computer on.");
 
-    expect(screen.getAllByText(/reach it through wenlan-relay/)).toHaveLength(1);
-    expect(screen.getAllByRole("heading", { name: "Web access" })).toHaveLength(1);
+    expect(screen.getAllByText("Through Wenlan’s relay. Keep this computer on.")).toHaveLength(1);
+    expect(screen.getAllByRole("heading", { name: "Web and phone" })).toHaveLength(1);
     expect(screen.queryByText(/no authentication for Claude\.ai and ChatGPT/)).not.toBeInTheDocument();
   });
 });

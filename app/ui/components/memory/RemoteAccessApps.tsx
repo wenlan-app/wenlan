@@ -33,23 +33,17 @@ function appName(grant: RemoteGrant, fallback: string): string {
 
 /**
  * The AI apps that can reach this library, in plain words: who, when it last
- * asked, when it ends. Client IDs stay behind "Details".
+ * asked, when it ends, and what is shared.
  */
-export function ConnectedApps({ revision, enabled }: { revision: string; enabled: boolean }) {
-  const { t, i18n } = useTranslation();
-  const language = i18n.resolvedLanguage ?? i18n.language;
-  const cache = useQueryClient();
+export function useConnectedGrants(revision: string | undefined, enabled: boolean) {
   const waitingSince = useAwaitingConnection();
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [removing, setRemoving] = useState<RemoteGrant | null>(null);
-  const listKey = [...REMOTE_GRANTS, revision, cursor];
 
   const grants = useQuery({
-    queryKey: listKey,
-    queryFn: () => listRemoteGrants(revision, cursor),
+    queryKey: [...REMOTE_GRANTS, revision, null],
+    queryFn: () => listRemoteGrants(revision!, null),
     enabled,
     retry: false,
-    // Pause after an error until a manual refresh or a return to the window.
+    // Pause after an error until a manual refresh succeeds.
     refetchInterval: (query) =>
       query.state.status === "error" || !enabled ? false
         : waitingSince !== null ? GRANTS_WAITING_REFRESH_MS : GRANTS_IDLE_REFRESH_MS,
@@ -63,7 +57,7 @@ export function ConnectedApps({ revision, enabled }: { revision: string; enabled
   useEffect(() => {
     if (!enabled) return;
     const onReturn = () => {
-      if (document.visibilityState === "hidden" || fetching) return;
+      if (document.visibilityState === "hidden" || fetching || grants.isError) return;
       void refetch();
     };
     window.addEventListener("focus", onReturn);
@@ -72,7 +66,7 @@ export function ConnectedApps({ revision, enabled }: { revision: string; enabled
       window.removeEventListener("focus", onReturn);
       document.removeEventListener("visibilitychange", onReturn);
     };
-  }, [enabled, refetch, fetching]);
+  }, [enabled, refetch, fetching, grants.isError]);
 
   // The app that was just allowed has shown up: stop looking so fast.
   useEffect(() => {
@@ -82,6 +76,18 @@ export function ConnectedApps({ revision, enabled }: { revision: string; enabled
       clearAwaitingConnection();
     }
   }, [waitingSince, grants.data]);
+
+  return grants;
+}
+
+export function ConnectedApps({ revision, app }: { revision: string; app?: "claude" | "chatgpt" | "other" }) {
+  const { t, i18n } = useTranslation();
+  const language = i18n.resolvedLanguage ?? i18n.language;
+  const cache = useQueryClient();
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<RemoteGrant | null>(null);
+  const listKey = [...REMOTE_GRANTS, revision, cursor];
+  const grants = useQuery({ queryKey: listKey, queryFn: () => listRemoteGrants(revision, cursor), retry: false, retryOnMount: false, staleTime: Infinity, refetchOnWindowFocus: false });
 
   const remove = useMutation({
     mutationFn: async (grant: RemoteGrant) => {
@@ -106,11 +112,15 @@ export function ConnectedApps({ revision, enabled }: { revision: string; enabled
           <ArrowClockwise size={16} aria-hidden="true" />
         </Button>
       </div>
-      {grants.isPending && enabled && <p className={secondaryText}>{t("remoteAccess.loadingGrants")}</p>}
+      {grants.isPending && <p className={secondaryText}>{t("remoteAccess.loadingGrants")}</p>}
       {grants.error && <RemoteErrorMessage error={grants.error} />}
       {grants.data?.items.length === 0 && <p className={secondaryText}>{t("remoteAccess.noGrants")}</p>}
       <ul className="space-y-5">
-        {grants.data?.items.map((grant) => (
+        {grants.data?.items.filter((grant) => {
+          if (!app) return true;
+          const identity = clientIdentity({ knownClient: grant.knownClient, redirectHost: grant.redirectHost });
+          return app === "other" ? identity.kind !== "known" || (identity.name !== "Claude" && identity.name !== "ChatGPT") : identity.kind === "known" && identity.name.toLowerCase() === app;
+        }).map((grant) => (
           <GrantRow key={grant.id} grant={grant} language={language}
             busy={remove.isPending} confirming={removing?.id === grant.id}
             onAskRemove={() => { remove.reset(); setRemoving(grant); }}
@@ -121,7 +131,7 @@ export function ConnectedApps({ revision, enabled }: { revision: string; enabled
       </ul>
       {remove.error && <RemoteErrorMessage error={remove.error} />}
       <div className="flex gap-2">
-        {cursor && <Button variant="secondary" size="sm" onClick={() => setCursor(null)}>{t("remoteAccess.firstPage")}</Button>}
+        {cursor && <Button variant="secondary" size="sm" onClick={() => { void cache.invalidateQueries({ queryKey: [...REMOTE_GRANTS, revision, null], exact: true }); setCursor(null); }}>{t("remoteAccess.firstPage")}</Button>}
         {grants.data?.cursor && <Button variant="secondary" size="sm" onClick={() => setCursor(grants.data!.cursor)}>{t("remoteAccess.nextPage")}</Button>}
       </div>
     </div>
@@ -173,8 +183,8 @@ function GrantRow({ grant, language, busy, confirming, onAskRemove, onCancelRemo
       )}
       <Disclosure label={t("remoteAccess.details")}>
         <dl className="text-xs space-y-1 break-all text-[var(--mem-text-secondary)]">
-          <div><dt className="inline">{t("remoteAccess.clientId")}: </dt><dd className="inline font-mono">{grant.clientId}</dd></div>
           <div><dd className="break-words">{t("remoteAccess.sharing", { space: scopeLabel(t, grant.space) })}</dd></div>
+          <div><dt className="inline">{t("remoteAccess.clientId")}: </dt><dd className="inline font-mono">{grant.clientId}</dd></div>
         </dl>
       </Disclosure>
     </li>
