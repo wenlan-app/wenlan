@@ -1820,6 +1820,49 @@ pub async fn revert_ai_write(
     })
 }
 
+/// Records that version `landed` put version `from` back, so its sentences
+/// keep the writer they had: asking for an undo does not make the AI's
+/// sentences the person's. The write has landed, so a failure is only logged.
+/// Boxed, because the page writes that call it have little stack to spare.
+#[inline(never)]
+pub(crate) fn record_put_back<'a>(
+    db: &'a MemoryDB,
+    page_id: &'a str,
+    from: i64,
+    landed: i64,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
+    Box::pin(async move {
+        let recorded = async {
+            let Some(earlier) = db.get_page_history_at(page_id, from).await? else {
+                return Ok(());
+            };
+            let hashes: Vec<String> = authorship::sentence_units(&earlier.content)
+                .into_iter()
+                .map(|unit| unit.hash)
+                .collect();
+            db.append_sentence_history(NewHistoryEntry {
+                ts: chrono::Utc::now().timestamp(),
+                tx: &format!("tx_{}", uuid::Uuid::new_v4().simple()),
+                actor: &person(),
+                op: OP_SENTENCE_REVERT,
+                target: &page_target(page_id),
+                version: Some(landed),
+                why: None,
+                text: None,
+                digest_before: None,
+                digest_after: None,
+                data: &serde_json::json!({ "restored_from": from, "restored_hashes": hashes }),
+            })
+            .await
+            .map(|_| ())
+        };
+        let recorded: Result<(), WenlanError> = recorded.await;
+        if let Err(error) = recorded {
+            log::warn!("[sentences] {page_id} v{landed}: who wrote what was not kept: {error}");
+        }
+    })
+}
+
 fn sentence_citation(
     occurrence: u32,
     content: &str,

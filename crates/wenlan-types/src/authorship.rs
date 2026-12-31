@@ -24,9 +24,9 @@ pub const OP_SENTENCE_ACCEPT: &str = "sentence.accept";
 pub const OP_SENTENCE_REJECT: &str = "sentence.reject";
 /// The `op` of a history entry that records the person's 「不對」 on a sentence.
 pub const OP_SENTENCE_FLAG: &str = "sentence.flag";
-/// The person undid one AI write's sentence changes. The page version it
-/// landed in restored `data.restored_hashes`, which keep the author they had
-/// before that AI write.
+/// The person undid one AI write's sentence changes, or put an earlier version
+/// back. The page version it landed in restored `data.restored_hashes`, which
+/// keep the author they had before.
 pub const OP_SENTENCE_REVERT: &str = "sentence.revert";
 
 /// Who wrote a sentence.

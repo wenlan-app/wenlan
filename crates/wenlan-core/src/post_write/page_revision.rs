@@ -657,6 +657,10 @@ pub(super) async fn accept_page_revision_card_with_edit(
         return Err(WenlanError::Conflict(msg));
     }
 
+    if let Some(from) = card.restored_from {
+        crate::sentences::record_put_back(db, &card.page_id, from, new_version).await;
+    }
+
     // A rule the person asked to be saved, which waited as this very card
     // because its page was locked, counts from this version on
     // (UX-SKILL-14). No other card's accept does that.

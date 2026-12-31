@@ -2451,6 +2451,9 @@ async fn update_page_db_impl(
                 if let Some(file_first) = file_first {
                     file_first.keep();
                 }
+                if let Some(from) = basis.restored_from {
+                    crate::sentences::record_put_back(db, page_id, from, new_version).await;
+                }
                 break 'cas (
                     delta_summary,
                     current_version,
