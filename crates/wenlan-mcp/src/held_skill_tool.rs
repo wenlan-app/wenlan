@@ -110,6 +110,11 @@ fn refusal_text(error: WenlanError) -> &'static str {
     }
 }
 
+/// A skill's own SKILL.md that cannot be shown, most often because it grew
+/// past the size limit. The version read before is kept, so the reply says
+/// why an edit from here is refused and how the person gets past it.
+const SKILL_TEXT_UNREADABLE: &str = "That skill's text is not returned: its SKILL.md is over 64 KiB or is not plain text. It can't be edited from here until it is shown again, so nothing is saved over a text you have not read. The person can shorten it in Wenlan or in the file, then call read_skill again.";
+
 /// A shared skill the person removed from some tools by hand: its reason
 /// says how the person puts it back, in their own terminal. Which tools is
 /// for the app's Skills page; the reason names them.
@@ -259,8 +264,15 @@ impl WenlanMcpServer {
                 if !web && request.file.is_none() && skill_gone(&request.name, &error) {
                     self.last_reads.not_shown(&request.name);
                 }
+                let text = if request.file.is_none()
+                    && reason_code(&error) == "held_skill_file_unreadable"
+                {
+                    SKILL_TEXT_UNREADABLE
+                } else {
+                    refusal_text(error)
+                };
                 Ok(CallToolResult::error(vec![
-                    rmcp::model::ContentBlock::text(refusal_text(error)),
+                    rmcp::model::ContentBlock::text(text),
                 ]))
             }
         }

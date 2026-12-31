@@ -444,6 +444,15 @@ async fn held_skill_a_refused_read_keeps_the_version_last_read() {
             .await
             .unwrap();
         assert_eq!(refused.is_error, Some(true), "{error}");
+        // A skill grown too long to show says so and what the person does,
+        // instead of the words for a file beside it.
+        let said = text_of(&refused);
+        assert_eq!(
+            said.contains("its SKILL.md is over 64 KiB")
+                && said.contains("shorten it in Wenlan or in the file"),
+            name == "meeting-notes" && error.starts_with("held_skill_file_unreadable"),
+            "{error}: {said}"
+        );
         assert_eq!(
             local.save_skill_path("meeting-notes", None).unwrap(),
             "/api/skills/registry/save?read_version=abc123",
