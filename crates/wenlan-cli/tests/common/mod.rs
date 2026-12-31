@@ -158,10 +158,11 @@ pub fn in_terminal(cmd: &assert_cmd::Command, args: &[&str], typed: &str) -> Str
     for arg in args {
         line.push_str(&format!(" '{arg}'"));
     }
-    let args: &[&str] = if cfg!(target_os = "macos") {
-        &["-q", "/dev/null", "sh", "-c", &line]
-    } else {
+    // Linux's `script` takes the command with -c; the others take it last.
+    let args: &[&str] = if cfg!(target_os = "linux") {
         &["-qec", &line, "/dev/null"]
+    } else {
+        &["-q", "/dev/null", "sh", "-c", &line]
     };
     let mut script = std::process::Command::new("script")
         .args(args)
