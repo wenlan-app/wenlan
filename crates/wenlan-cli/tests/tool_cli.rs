@@ -517,10 +517,17 @@ fn unsuccessful_page_delete_and_memory_confirm_fail_even_when_quiet() {
         } else {
             cmd.args(["--format", mode]);
         }
-        cmd.args(["memories", "confirm", "mem_missing"])
+        let output = cmd
+            .args(["memories", "confirm", "mem_missing"])
             .assert()
             .failure()
             .stderr(predicate::str::contains("Memory mem_missing not found."));
+        let stdout = output.get_output().stdout.as_slice();
+        if mode == "json" {
+            let _: serde_json::Value = serde_json::from_slice(stdout).unwrap();
+        } else {
+            assert!(stdout.is_empty());
+        }
         let mcp = stand_in(
             dir.path(),
             &[
@@ -538,13 +545,59 @@ fn unsuccessful_page_delete_and_memory_confirm_fail_even_when_quiet() {
         } else {
             cmd.args(["--format", mode]);
         }
-        cmd.args(["pages", "delete", "page_a", "--yes"])
+        let output = cmd
+            .args(["pages", "delete", "page_a", "--yes"])
             .assert()
             .failure()
             .stderr(predicate::str::contains(
                 "is not active; nothing was archived",
             ));
+        let stdout = output.get_output().stdout.as_slice();
+        if mode == "json" {
+            let _: serde_json::Value = serde_json::from_slice(stdout).unwrap();
+        } else {
+            assert!(stdout.is_empty());
+        }
+        let mcp = stand_in(
+            dir.path(),
+            &[
+                text(
+                    &json!({"page":{"id":"page_a","title":"Notes","version":1},"sources":[]})
+                        .to_string(),
+                ),
+                text("The page is already archived."),
+            ],
+        );
+        let mut cmd = cli(&mcp);
+        cmd.env("HOME", dir.path());
+        if mode == "quiet" {
+            cmd.arg("--quiet");
+        } else {
+            cmd.args(["--format", mode]);
+        }
+        let output = cmd
+            .args(["pages", "delete", "page_a", "--yes"])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("already archived"));
+        let stdout = output.get_output().stdout.as_slice();
+        if mode == "json" {
+            let _: serde_json::Value = serde_json::from_slice(stdout).unwrap();
+        } else {
+            assert!(stdout.is_empty());
+        }
     }
+    let dir = tempfile::tempdir().unwrap();
+    let title = "is not active; nothing was archived";
+    let mcp = stand_in(dir.path(), &[
+        text(&json!({"page":{"id":"page_a","title":title,"version":1},"sources":[]}).to_string()),
+        text(&format!("Page \"{title}\" archived. Its history is kept, and the person can restore it from the archive.")),
+    ]);
+    cli(&mcp)
+        .env("HOME", dir.path())
+        .args(["--format", "table", "pages", "delete", "page_a", "--yes"])
+        .assert()
+        .success();
     for format in ["table", "json", "quiet"] {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

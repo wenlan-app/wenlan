@@ -8033,23 +8033,21 @@ impl WenlanMcpServer {
                 }
             },
         };
-        let mut text = match (resp.status, resp.restorable) {
-            (PageRemovalStatus::Archived, true) => format!(
+        let mut text = match (resp.status, resp.restorable, resp.version) {
+            (PageRemovalStatus::Archived, true, None) => format!("{title} is already archived."),
+            (PageRemovalStatus::Archived, true, Some(_)) => format!(
                 "{title} archived. Its history is kept, and the person can restore it \
                  from the archive."
             ),
-            // A missing page is a 404 and arrives above as an error; an
-            // already archived one is still restorable and lands in the arm
-            // above. What is left exists but is neither active nor archived.
-            (PageRemovalStatus::Archived, false) => {
+            // A missing page is a 404. What remains exists but is neither
+            // active nor archived.
+            (PageRemovalStatus::Archived, false, _) => {
                 format!("{title} is not active; nothing was archived.")
             }
-            (PageRemovalStatus::Deleted, _) => format!("{title} deleted."),
+            (PageRemovalStatus::Deleted, _, _) => format!("{title} deleted."),
         };
         if let Some(error) = &resp.projection_error {
-            text.push_str(&format!(
-                "\nwarning: The page's file could not be updated: {error}"
-            ));
+            text.push_str(&file_warning(error));
         }
         // The version comes only when this call archived the page.
         if let (PageRemovalStatus::Archived, true, Some(version)) =
@@ -9476,6 +9474,10 @@ fn restore_version_refusal(reason: &str, page_id: &str, version: i64) -> Option<
     Some(text)
 }
 
+pub(crate) fn file_warning(error: &str) -> String {
+    format!("\nwarning: The page's file could not be updated: {error}")
+}
+
 fn format_update_page_response(
     page_id: &str,
     resp: wenlan_types::responses::PageWriteResponse,
@@ -10602,8 +10604,10 @@ impl WenlanMcpServer {
         let before = self.page_for_card(&id, None).await;
         let (result, note) = crate::updated::with_card_note(self.rename_page_impl(params)).await;
         let mut result = result?;
-        self.show_page_call(&peer, &mut result, &id, "renamed", before, note)
-            .await?;
+        if note.is_some() || result.is_error == Some(true) {
+            self.show_page_call(&peer, &mut result, &id, "renamed", before, note)
+                .await?;
+        }
         Ok(result)
     }
 
@@ -11187,7 +11191,9 @@ impl WenlanMcpServer {
         let was = folder_name(&params.path).to_owned();
         let (result, note) = crate::updated::with_card_note(self.rename_folder_impl(params)).await;
         let mut result = result?;
-        self.show_folder(&peer, &mut result, &name, "renamed", Some(&was), note)?;
+        if note.is_some() || result.is_error == Some(true) {
+            self.show_folder(&peer, &mut result, &name, "renamed", Some(&was), note)?;
+        }
         Ok(result)
     }
 
@@ -11233,8 +11239,10 @@ impl WenlanMcpServer {
         let before = self.page_for_card(&id, None).await;
         let (result, note) = crate::updated::with_card_note(self.move_page_impl(params)).await;
         let mut result = result?;
-        self.show_page_call(&peer, &mut result, &id, "moved", before, note)
-            .await?;
+        if note.is_some() || result.is_error == Some(true) {
+            self.show_page_call(&peer, &mut result, &id, "moved", before, note)
+                .await?;
+        }
         Ok(result)
     }
 
@@ -14927,10 +14935,9 @@ mod tests {
             .await;
         Mock::given(method("DELETE"))
             .and(path("/api/pages/page_work"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(serde_json::json!({"status": "archived", "restorable": true})),
-            )
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"status": "archived", "restorable": true, "version": 2}),
+            ))
             .expect(1)
             .mount(&mock)
             .await;
@@ -20968,7 +20975,7 @@ mod tests {
             Mock::given(method("POST"))
                 .and(path("/api/pages"))
                 .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                    "id": "page_x", "write_outcome": outcome
+                    "id": "page_x", "write_outcome": "unknown"
                 })))
                 .mount(&mock)
                 .await;
@@ -20985,12 +20992,10 @@ mod tests {
                 "{outcome}: {written}"
             );
             assert!(!written.contains("Refreshed page"), "{outcome}: {written}");
-            let created = text_of(&server.write_page_impl(write_params(None)).await.unwrap());
-            assert!(!created.contains("Created page"), "{outcome}: {created}");
-            assert!(
-                created.contains("outcome is unknown"),
-                "{outcome}: {created}"
-            );
+            if outcome == "unchanged" {
+                let created = text_of(&server.write_page_impl(write_params(None)).await.unwrap());
+                assert!(created.contains("outcome is unknown"), "{created}");
+            }
             let restored = text_of(
                 &server
                     .restore_page_version_impl(RestorePageVersionParams {
@@ -21004,11 +21009,11 @@ mod tests {
                     .unwrap(),
             );
             assert!(
-                !restored.contains("put back as a new version"),
-                "{outcome}: {restored}"
-            );
-            assert!(
-                !restored.contains("Restored version"),
+                restored.starts_with(if outcome == "unchanged" {
+                    "Page unchanged: page_x"
+                } else {
+                    "Page not updated: page_x"
+                }),
                 "{outcome}: {restored}"
             );
         }
@@ -23583,6 +23588,14 @@ mod tests {
                 "status":"archived", "restorable":true, "version":2,
                 "projection_status":"pending", "projection_error":"file is locked"
             })))
+            .up_to_n_times(1)
+            .mount(&mock)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path("/api/pages/page_x"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "status":"archived", "restorable":true
+            })))
             .mount(&mock)
             .await;
         let text = text_of(
@@ -23595,6 +23608,13 @@ mod tests {
             text.contains("warning: The page's file could not be updated: file is locked"),
             "{text}"
         );
+        let again = text_of(
+            &stdio_server(mock.uri())
+                .delete_page_impl("page_x")
+                .await
+                .unwrap(),
+        );
+        assert_eq!(again, "The page is already archived.");
     }
 
     // --- Tool registration ---

@@ -911,7 +911,10 @@ pub fn run_pages(
                         "Only a person can delete a page that may hold their own writing. Run it again without {without}, in your own terminal. Nothing was changed."
                     )
                 })?;
-            if text.contains("is not active; nothing was archived") {
+            // The reply starts with the page's title, so only its end tells.
+            if text.ends_with(" is not active; nothing was archived.")
+                || text.ends_with(" is already archived.")
+            {
                 if format == ResolvedFormat::Json {
                     show(format, quiet, &text)?;
                 }
@@ -1644,13 +1647,13 @@ async fn delete_page_as_person(
     if let Some(error) = &removed.projection_error {
         eprintln!("warning: The page's file could not be updated: {error}");
     }
-    let text = match (format, removed.version) {
-        (ResolvedFormat::Json, _) => serde_json::to_string(&removed)?,
-        (ResolvedFormat::Table, Some(version)) => {
+    let text = match format {
+        ResolvedFormat::Json => serde_json::to_string(&removed)?,
+        ResolvedFormat::Table => {
+            let version = removed.version.expect("checked above");
             let code = wenlan_types::undo::undo_code("page-archived", &id, version);
             removed_receipt(client.base_url(), &id, &title, Some(code))
         }
-        (ResolvedFormat::Table, None) => format!("Page \"{title}\" is already archived."),
     };
     show(format, quiet, &text)
 }
@@ -1845,20 +1848,31 @@ pub fn show_person_confirm(
     quiet: bool,
     id: &str,
     result: &PersonConfirm,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
 ) -> Result<()> {
+    if !result.confirmed {
+        writeln!(stderr, "{}", result.said)?;
+    }
     if quiet {
         return Ok(());
     }
     match format {
-        ResolvedFormat::Json => println!(
+        ResolvedFormat::Json => writeln!(
+            stdout,
             "{}",
             serde_json::to_string_pretty(&json!({
                 "memory_id": id,
                 "confirmed": result.confirmed,
                 "text": result.said,
             }))?
-        ),
-        ResolvedFormat::Table => println!("{}", result.receipt.as_deref().unwrap_or(&result.said)),
+        )?,
+        ResolvedFormat::Table if result.confirmed => writeln!(
+            stdout,
+            "{}",
+            result.receipt.as_deref().unwrap_or(&result.said)
+        )?,
+        ResolvedFormat::Table => {}
     }
     Ok(())
 }
@@ -2924,6 +2938,23 @@ pub(crate) mod tests {
         .unwrap();
         assert!(!said.confirmed);
         assert_eq!(said.said, "Memory mem_gone not found.");
+        for (format, quiet) in [
+            (ResolvedFormat::Table, false),
+            (ResolvedFormat::Table, true),
+            (ResolvedFormat::Json, false),
+        ] {
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+            show_person_confirm(format, quiet, "mem_gone", &said, &mut stdout, &mut stderr)
+                .unwrap();
+            assert_eq!(stderr, b"Memory mem_gone not found.\n");
+            if format == ResolvedFormat::Json && !quiet {
+                let value: Value = serde_json::from_slice(&stdout).unwrap();
+                assert_eq!(value["confirmed"], false);
+            } else {
+                assert!(stdout.is_empty());
+            }
+        }
         assert_eq!(served.join().unwrap().len(), 1);
     }
 
