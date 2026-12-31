@@ -627,15 +627,15 @@ struct Cut {
     gone: Vec<String>,
     /// With a source gone, those whose words say nothing either way: very short,
     /// in another script than the sources left, or citing a link that is still
-    /// there. Also a line one of its sources still backs and another no longer
-    /// does. The AI tool is told of them, and they may stay.
+    /// there. The AI tool is told of them, and they may stay.
     unsure: Vec<String>,
 }
 
 /// A check read what this line cites and backed none of it. It keeps the text
 /// it read as the one the line rests on, so nothing looks changed after it.
 /// A check that backed one of the line's citations settled the line, unless it
-/// no longer backs another that it once did.
+/// no longer backs another that it once did. The line may need both, and one
+/// asked about needlessly costs less than a page called up to date that is not.
 fn not_backed(
     cites: &[wenlan_types::authorship::SentenceCitation],
     records: &[wenlan_types::pages::PageCitation],
@@ -759,18 +759,12 @@ async fn cut_from_sources(
             && !supports(&text, &|id| cites.iter().any(|cite| cite.locator == id))
             && !supports(&text, &|_| true)
     });
-    let (split, gone): (Vec<_>, Vec<_>) = gone.partition(|sentence| {
-        let backed = sentence.citations.iter().any(|c| c.status == "verified");
-        backed && sentence.citations.iter().any(|c| c.disproven)
-    });
     let text = |sentence: &wenlan_types::authorship::PageSentence| sentence.text.clone();
-    let gone: Vec<String> = gone.into_iter().map(text).collect();
+    let gone: Vec<String> = gone.map(text).collect();
     let unsure = view
         .sentences
         .iter()
-        .filter(|sentence| unsaid(sentence) && unsure(sentence))
-        .chain(split)
-        .filter(|sentence| !gone.contains(&sentence.text));
+        .filter(|sentence| unsaid(sentence) && unsure(sentence) && !gone.contains(&sentence.text));
     Ok(Cut {
         unsure: unsure.map(text).collect(),
         gone,
@@ -1305,7 +1299,7 @@ async fn claim_as(
         }
         if !cut.unsure.is_empty() {
             note.push_str(&format!(
-                " Wenlan can't tell whether the sources still say all of these. Keep each one \
+                " Wenlan can't tell whether these rested on the removed source. Keep each one \
                  a source or link left still supports, and leave the others out with why \
                  source_gone:{}\n",
                 shown(&cut.unsure)

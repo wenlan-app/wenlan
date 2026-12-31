@@ -2223,10 +2223,10 @@ async fn ux_who_2_a_move_and_rename_leave_the_text_the_ais_own() {
     }
 }
 
-/// One of its two sources still says it and the other no longer does: that is
-/// asked about, not called gone.
+/// One of its two sources no longer says its part: the page is not up to date,
+/// whatever the other still backs.
 #[tokio::test]
-async fn ux_ask_8_a_line_one_source_still_backs_is_not_called_gone() {
+async fn ux_ask_8_a_line_that_lost_one_of_two_sources_keeps_the_page_marked() {
     let line = "- Which paw he lifts [1][2]";
     let body = format!("### What to record\n\n{line}");
     let text = "Record paw lifted, walking location and whether he stopped to rest.";
@@ -2263,7 +2263,7 @@ async fn ux_ask_8_a_line_one_source_still_backs_is_not_called_gone() {
     )
     .await
     .unwrap();
-    for (other, gone) in [("verified", false), ("unverified", true)] {
+    for other in ["verified", "unverified"] {
         let mut read = page(&db, "page_t").await;
         for (cite, status) in read.citations.iter_mut().zip(["unverified", other]) {
             cite.status = serde_json::from_value(serde_json::json!(status)).unwrap();
@@ -2272,7 +2272,7 @@ async fn ux_ask_8_a_line_one_source_still_backs_is_not_called_gone() {
         }
         let json = serde_json::to_string(&read.citations).unwrap();
         db.set_page_citations("page_t", Some(&json)).await.unwrap();
-        assert_eq!(says_what_was_cut(&db, "page_t").await.unwrap(), gone);
+        assert!(says_what_was_cut(&db, "page_t").await.unwrap(), "{other}");
         let read = page(&db, "page_t").await;
         let cut = said_no_more(&db, &read).await.unwrap();
         assert!(cut.iter().any(|text| text == line), "{other}: {cut:?}");
