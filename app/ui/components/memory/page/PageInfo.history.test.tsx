@@ -10,7 +10,7 @@ vi.mock("../../../lib/tauri", async (importOriginal) => ({
 }));
 
 import PageInfo from "./PageInfo";
-import { entryForItem, listedVersionAtOrBefore } from "./historyItems";
+import { entryForItem } from "./historyItems";
 
 const entry = (version: number): PageChangelogEntry => ({ version, at: 100 + version, edited_by: "manual_edit", char_delta: 10 });
 
@@ -63,14 +63,10 @@ describe("PageInfo history", () => {
     expect(screen.getByText(/2 revisions/)).toBeInTheDocument();
   });
 
-  it("UX-HIST-1: a rename asked for by its number still opens, and a put-back names the listed version before it", () => {
+  it("UX-HIST-1: a rename asked for by its number still opens", () => {
     const rename: PageHistoryItem = { kind: "ai_edit", at: 300, version: 5, edited_by: "title_rename" };
     const { onOpenedVersion } = setup(5, [...history, rename], [entry(1), entry(2), entry(3), entry(4), { ...entry(5), edited_by: "title_rename" }]);
     expect(onOpenedVersion).toHaveBeenCalled();
-    const rows = [{ kind: "ai_edit" as const, version: 2, edited_by: "agent_refresh" }, { kind: "ai_edit" as const, version: 3, edited_by: "space_move" }, { kind: "ai_edit" as const, version: 4, edited_by: "title_rename" }];
-    expect(listedVersionAtOrBefore(rows, 4)).toBe(2);
-    expect(listedVersionAtOrBefore(rows, 2)).toBe(2);
-    expect(listedVersionAtOrBefore(rows, 9)).toBe(9);
   });
 
   it("UX-HIST-3: a burst of saves counts as one revision", () => {

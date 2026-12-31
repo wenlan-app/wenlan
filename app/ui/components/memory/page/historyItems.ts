@@ -121,24 +121,6 @@ export function historyRows(
 }
 
 /**
- * The version a put-back names as restored: `version`, or the last listed one
- * before it when `version` is a rename or a move, which the list does not show
- * and which left the text as that one had it.
- */
-export function listedVersionAtOrBefore(
-  history: readonly Pick<PageHistoryItem, "kind" | "version" | "edited_by">[],
-  version: number,
-): number {
-  let found = version;
-  for (;;) {
-    const at = found;
-    const row = history.find((item) => item.kind !== "source_update" && item.version === at);
-    if (!row || isListedVersion(row) || found <= 1) return found;
-    found -= 1;
-  }
-}
-
-/**
  * The changelog entry a history row summarizes. A run of saves listed as one
  * change (UX-HIST-3) adds up the run's entries, so its summary covers every
  * save in it, not only the last one.

@@ -8,7 +8,6 @@ import { useTranslation } from "react-i18next";
 import { getPageRevisions, updatePage, type PageHistoryItem } from "../../../lib/tauri";
 import { Button } from "../settings/primitives";
 import { historyTexts } from "./HistoryChangeDialog";
-import { listedVersionAtOrBefore } from "./historyItems";
 
 interface Props {
   readonly pageId: string;
@@ -35,9 +34,7 @@ export function PutBackButton({ pageId, item, onDone }: Props) {
   const now = history.find((entry) => entry.kind !== "source_update" && entry.version === revisions.data?.current_version)?.text;
   const earlier = current ? texts.before : texts.after;
   const text = item.kind === "source_update" || !revisions.data || earlier === now ? null : earlier;
-  const fromAny = current ? (item.first_version ?? item.version ?? 0) - 1 : item.version;
-  // A rename or a move is in no list, so the new version names the one before it.
-  const from = fromAny == null ? fromAny : listedVersionAtOrBefore(history, fromAny);
+  const from = current ? (item.first_version ?? item.version ?? 0) - 1 : item.version;
   const revert = useMutation({
     mutationFn: async () => {
       if (text == null || !revisions.data) throw new Error("nothing to put back");
