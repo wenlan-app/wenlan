@@ -393,6 +393,118 @@ async fn ux_skill_50_a_save_names_the_version_that_was_read() {
     assert_eq!(saves, [None, Some("read_version=abc123".to_owned())]);
 }
 
+/// A connection that read one skill, the shared rules and a waiting rules
+/// text, talking to a daemon that refuses every skill read this way.
+async fn held_skill_read_refused(status: u16, error: &str) -> (MockServer, WenlanMcpServer) {
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/rules/personal/skills/read"))
+        .respond_with(
+            ResponseTemplate::new(status).set_body_json(serde_json::json!({"error": error})),
+        )
+        .mount(&mock)
+        .await;
+    let local = server(mock.uri(), TransportMode::Stdio);
+    local.last_reads.saw("meeting-notes", "abc123", "Old.");
+    local
+        .last_reads
+        .saw(super::last_reads::SHARED_RULES, "rules1", "- tabs\n");
+    local.last_reads.waits("- waiting\n");
+    (mock, local)
+}
+
+/// UX-SKILL-50: only an answer that a skill does not exist any more clears
+/// the version last read. A text too long to show, a withheld skill or a
+/// request Wenlan cannot take leaves the next save checked against that
+/// version, and a name no skill has (empty, or with a line break) never
+/// clears a rules text.
+#[tokio::test]
+async fn held_skill_a_refused_read_keeps_the_version_last_read() {
+    for (status, name, error) in [
+        (
+            422,
+            "meeting-notes",
+            "held_skill_file_unreadable: That file is not returned: only text files of at most 64 KiB that cannot run are read.",
+        ),
+        (
+            422,
+            "meeting-notes",
+            "held_skill_withheld: That skill's text is not returned.",
+        ),
+        (400, "meeting-notes", "That request could not be read."),
+        (422, "", "held_skill_unknown: No such skill."),
+        (422, "\n", "held_skill_unknown: No such skill."),
+    ] {
+        let (_mock, local) = held_skill_read_refused(status, error).await;
+        let refused = local
+            .read_skill_impl(ReadSkillParams {
+                name: Some(name.into()),
+                file: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(refused.is_error, Some(true), "{error}");
+        assert_eq!(
+            local.save_skill_path("meeting-notes", None).unwrap(),
+            "/api/skills/registry/save?read_version=abc123",
+            "{error}"
+        );
+        assert_eq!(
+            local
+                .last_reads
+                .base(super::last_reads::SHARED_RULES, None)
+                .unwrap()
+                .unwrap()
+                .version,
+            "rules1",
+            "{error}"
+        );
+        assert_eq!(local.last_reads.waiting().as_deref(), Some("- waiting\n"));
+    }
+    // Gone, it can be made again on no older text, even when the edit names
+    // the version that was read before.
+    let (_mock, local) = held_skill_read_refused(422, "held_skill_unknown: No such skill.").await;
+    local
+        .read_skill_impl(ReadSkillParams {
+            name: Some("meeting-notes".into()),
+            file: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        local
+            .save_skill_path("meeting-notes", Some("abc123"))
+            .unwrap(),
+        "/api/skills/registry/save"
+    );
+}
+
+/// UX-SKILL-50: the read back after a save is the same. A skill that cannot
+/// be shown now stays on the version known before the save, which the daemon
+/// refuses rather than dropping lines; only a skill that does not exist any
+/// more clears it.
+#[tokio::test]
+async fn held_skill_a_saved_skill_that_cannot_be_read_back_keeps_its_version() {
+    let (_mock, local) = held_skill_read_refused(
+        422,
+        "held_skill_file_unreadable: That file is not returned: only text files of at most 64 KiB that cannot run are read.",
+    )
+    .await;
+    local.knows_saved_skill("meeting-notes").await;
+    assert_eq!(
+        local.save_skill_path("meeting-notes", None).unwrap(),
+        "/api/skills/registry/save?read_version=abc123"
+    );
+    let (_mock, local) = held_skill_read_refused(422, "held_skill_unknown: No such skill.").await;
+    local.knows_saved_skill("meeting-notes").await;
+    assert_eq!(
+        local
+            .save_skill_path("meeting-notes", Some("abc123"))
+            .unwrap(),
+        "/api/skills/registry/save"
+    );
+}
+
 /// UX-SKILL-50: a refused save says to put the edit onto today's text, and
 /// reading a file beside SKILL.md does not make an older text current.
 #[tokio::test]
