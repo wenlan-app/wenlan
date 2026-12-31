@@ -518,6 +518,8 @@ fn joined_when(base: &str, one: &str, other: &str) -> String {
     };
     let (base, one, other) = (times(base), times(one), times(other));
     let both = &(&one & &other) | &(&(&one | &other) - &base);
+    // Each took out what the other kept: a rule needs one, so both stay.
+    let both = if both.is_empty() { &one | &other } else { both };
     let both: Vec<String> = both.into_iter().collect();
     format!("When: {}", both.join("; "))
 }
@@ -691,6 +693,12 @@ struct RHeld {
     /// it was sent, as in a power cut, these say what the person has changed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     before: Vec<String>,
+    /// The library emptied this part, and it was handed on to be emptied here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    emptying: bool,
+    /// It went here at once with every other rule, and was kept elsewhere.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    lost: bool,
 }
 
 type AllHeld = BTreeMap<String, RHeld>;
@@ -860,25 +868,30 @@ pub async fn exchange(
     take.map(Some)
 }
 
-/// Whether nothing is left here of more than one rule. The person takes out
-/// the last one alone; all of them at once can be a loss.
-fn emptied(mine: &Texts, held: &AllHeld) -> bool {
-    let left = mine
-        .iter()
-        .any(|(part, text)| *part != Part::Undone && !text.trim().is_empty());
-    let undone = Part::Undone.id();
-    let had: usize = held
-        .iter()
-        .filter(|(id, held)| **id != undone && !held.text.trim().is_empty())
-        .map(|(id, held)| {
-            if id.starts_with("when-") {
-                return 1;
-            }
-            let blocks = placed(&held.text, false).into_iter();
-            blocks.filter(|(_, block)| !is_heading(block)).count()
-        })
-        .sum();
-    !left && had > 1
+/// How many rules a part holds. A heading is none.
+fn rules_in(id: &str, text: &str) -> usize {
+    if id == Part::Undone.id() || text.trim().is_empty() {
+        0
+    } else if id.starts_with("when-") {
+        1
+    } else {
+        let blocks = blocks(text).into_iter();
+        blocks.filter(|block| !is_heading(block)).count()
+    }
+}
+
+/// Whether nothing is left here of more than one rule that the library still
+/// has. The person takes out the last one alone; all of them at once can be a
+/// loss.
+fn emptied(mine: &Texts, held: &AllHeld, read: &FolderRead<Part>) -> bool {
+    let left = |(part, text): (&Part, &String)| rules_in(&part.id(), text) > 0;
+    let there = |(part, versions): (&Part, &Vec<RuleVersion>)| {
+        let tip = tip_of(part, versions).1;
+        tip.is_none_or(|text| rules_in(&part.id(), &text) > 0)
+    };
+    let had = held.iter().filter(|(_, held)| !held.emptying);
+    let had: usize = had.map(|(id, held)| rules_in(id, &held.text)).sum();
+    had > 1 && !mine.iter().any(left) && read.parts.iter().any(there)
 }
 
 fn pass(
@@ -895,7 +908,10 @@ fn pass(
         held.clear();
     }
     let mine = mine.unwrap_or(&none);
-    if emptied(mine, held) {
+    if emptied(mine, held, &read) {
+        for held in held.values_mut() {
+            held.lost = true;
+        }
         log::warn!("[shared_space] every rule here is gone at once; none is removed elsewhere");
         stay.push(NotSynced {
             kind: NotSyncedKind::Rules,
@@ -904,6 +920,9 @@ fn pass(
         });
         return Ok(Texts::new());
     }
+    // There are rules here again: the ones that were lost come back beside
+    // them, and are not taken out elsewhere.
+    held.retain(|_, held| !held.lost);
     let parts: BTreeSet<&Part> = mine.keys().chain(read.parts.keys()).collect();
     let mut take = Texts::new();
     for part in parts {
@@ -978,10 +997,15 @@ fn pass(
                     sha,
                     text: text.to_owned(),
                     before,
+                    emptying: false,
+                    lost: false,
                 },
             );
         }
         if let Some(text) = next.take {
+            if let Some(held) = held.get_mut(&part.id()) {
+                held.emptying = text.trim().is_empty();
+            }
             take.insert(part.clone(), text);
         }
     }

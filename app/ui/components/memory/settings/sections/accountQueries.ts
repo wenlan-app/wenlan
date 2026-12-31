@@ -43,6 +43,8 @@ export function useSignInOpen(): boolean | undefined {
   if (known) return true;
   // One that failed is asked again and again, and is no reason to show nothing.
   if (notRead(signIn) === "loading" || notRead(account) === "loading") return undefined;
+  // Neither says that nobody can sign in.
+  if (notRead(signIn) && notRead(account)) return undefined;
   return account.data !== undefined && account.data.state !== "off";
 }
 

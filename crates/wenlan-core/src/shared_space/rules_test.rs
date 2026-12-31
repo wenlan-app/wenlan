@@ -521,6 +521,20 @@ fn ux_sign_12_rules_all_gone_at_once_are_not_removed_elsewhere() {
     assert_eq!(said, [NotSyncedWhy::AllGone]);
     pc.sync();
     assert_eq!(pc.shared(), many);
+    // A heading alone is no rule.
+    mac.set(SHARED, "# Rules\n");
+    assert!(mac.look().is_empty());
+    assert_eq!(files(dir.path()), files_before);
+    // A new one here comes beside the ones that were lost.
+    let mut again = Computer::new(dir.path(), "again");
+    again.held = mac.held.clone();
+    again.set(SHARED, "- New\n");
+    settle(&mut again, &mut pc);
+    let mut lines: Vec<_> = pc.shared().lines().collect();
+    lines.sort_unstable();
+    assert_eq!(lines, ["- A", "- B", "- New"]);
+    pc.set(SHARED, many);
+    pc.sync();
     // No record of rules at all: the library's come back.
     let take = pass(
         &mac.settings,
@@ -546,6 +560,26 @@ fn ux_sign_12_rules_all_gone_at_once_are_not_removed_elsewhere() {
         settle(&mut mac, &mut pc);
         assert_eq!(pc.rules[&part], "");
     }
+}
+
+#[test]
+fn ux_sign_12_rules_taken_out_one_by_one_go_from_a_computer_that_was_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mac = Computer::new(dir.path(), "mac").with("- A\n- B\n");
+    let mut pc = Computer::new(dir.path(), "pc");
+    settle(&mut mac, &mut pc);
+    for text in ["- B\n", ""] {
+        mac.set(SHARED, text);
+        mac.sync();
+    }
+    pc.sync();
+    assert_eq!(pc.shared(), "");
+    // Before its next look, a new one is there.
+    mac.set(SHARED, "- C\n");
+    mac.sync();
+    pc.sync();
+    assert_eq!(pc.shared(), "- C\n");
+    assert!(pc.stay.is_empty());
 }
 
 #[test]

@@ -88,7 +88,10 @@ export default function AccountSection() {
   };
 
   const thisLibrary = shares.data?.find((share) => share.kind === "library");
-  if (signInOpen === undefined) return null;
+  const unread = notRead(signIn) === "unavailable";
+  const problem = failed ?? (signIn.isError || unread ? daemonErrorMessage(signIn.error) ?? t("account.unavailable") : null);
+  const says = problem && <p className="account-failed" role="alert">{problem}</p>;
+  if (signInOpen === undefined) return says;
   // Nobody can sign in yet: only what keeps the library in a cloud folder.
   if (!signInOpen && !kept) {
     return (
@@ -98,9 +101,6 @@ export default function AccountSection() {
       </>
     );
   }
-
-  const unread = notRead(signIn) === "unavailable";
-  const problem = failed ?? (signIn.isError || unread ? daemonErrorMessage(signIn.error) ?? t("account.unavailable") : null);
 
   return (
     <>
@@ -126,7 +126,7 @@ export default function AccountSection() {
           <Button key="in" variant="primary" onClick={() => open(again ? "code" : "choose")}>{t(again ? "githubFolder.signInAgain" : "account.signIn")}</Button>
         ))}
       </div>
-      {problem && <p className="account-failed" role="alert">{problem}</p>}
+      {says}
       {(signedIn || again) && (
         <SettingsGroup heading={t("account.signInWith")} className="mem-fade-up">
           <div className="settings-row account-row">

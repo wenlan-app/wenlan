@@ -62,7 +62,7 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 20 | Alex deletes the repository and makes it again, to clear its history | Wenlan stops; `wenlan github library` starts again from what is there | test `ux_sign_9_a_repository_made_again_gets_the_library_once_the_person_says_so` |
 | 21 | The library already syncs through a folder in Google Drive | Refused until Alex stops that | test `ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_stops_it` |
 | 22 | Alex signs in from Settings and has no repository yet | They type the code, make `alex/wenlan` on GitHub, let Wenlan use it, and the library says Synced | test `ux_sign_1_signing_in_leads_to_the_library` |
-| 23 | Alex signs in on a new computer | It says the library is waiting; one button brings it there | test `ux_sign_10_signing_in_finds_the_library_and_the_other_computers_also_offline` |
+| 23 | Alex signs in on a new computer | It says that the pages, rules, skills and memories are waiting; one button brings them there | test `ux_sign_10_signing_in_finds_the_library_and_the_other_computers_also_offline` |
 | 24 | Alex removes the old laptop from the desktop | The laptop is signed out and stops syncing; its pages stay | test `ux_sign_10_signing_in_to_github_signs_in_to_wenlan_and_removal_ends_both` |
 | 25 | The account's service is down | GitHub sign-in and syncing go on | test `ux_sign_10_signing_in_finds_the_library_and_the_other_computers_also_offline` |
 | 26 | Alex looks at the bottom of the sidebar | One row: Sign in with a gear, or their picture and name | test `ux_sign_11_signed_out_one_click_signs_in_and_the_gear_opens_settings` |

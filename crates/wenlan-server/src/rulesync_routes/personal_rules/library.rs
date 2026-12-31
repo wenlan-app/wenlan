@@ -48,6 +48,10 @@ pub(crate) async fn library_tick(state: &SharedState, db: &wenlan_core::db::Memo
     let travels = travels();
     STAYS_HERE.store(!travels, Ordering::Relaxed);
     if !travels {
+        // What was said about a library on GitHub is over with it.
+        for by in ["rules", "skills", "rules to come", "skills to come"] {
+            to_come(by, Vec::new());
+        }
         return;
     }
     // A step already changing the rules goes first.
@@ -78,7 +82,7 @@ pub(crate) async fn sidebar_order_tick(db: &wenlan_core::db::MemoryDB) {
 /// cloud folder takes along what they were told when they chose it
 /// (UX-SIGN-17).
 fn travels() -> bool {
-    crate::github_library_routes::on_or_starting()
+    crate::github_library_routes::connected().is_some()
 }
 
 async fn pass(state: &SharedState, db: &wenlan_core::db::MemoryDB) -> Result<()> {
