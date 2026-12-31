@@ -11,8 +11,8 @@
 use rmcp::model::{CallToolResult, ContentBlock};
 use wenlan_mcp::client::{AgentIdentity, WenlanClient};
 use wenlan_mcp::tools::{
-    CaptureParams, CreateRelationParams, ListPendingImportsParams, ListPendingParams,
-    ListRejectionsParams, RecallParams, TransportMode, WenlanMcpServer,
+    CaptureParams, CreateRelationParams, DistillParams, ListPendingImportsParams,
+    ListPendingParams, ListRejectionsParams, RecallParams, TransportMode, WenlanMcpServer,
 };
 use wenlan_types::import::PendingImport;
 use wenlan_types::memory::{IndexedFileInfo, SearchResult};
@@ -1159,9 +1159,10 @@ async fn list_pending_imports_happy_path() {
     let (mock, client) = setup().await;
     Mock::given(method("GET"))
         .and(path("/api/import/state"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(vec![sample_pending_import("imp_1")]),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_json(vec![
+            sample_pending_import("imp_1"),
+            sample_pending_import("imp_2"),
+        ]))
         .mount(&mock)
         .await;
 
@@ -1170,8 +1171,13 @@ async fn list_pending_imports_happy_path() {
         .await
         .unwrap();
     let text = text_of(&result);
-    let expected = serde_json::to_string_pretty(&vec![sample_pending_import("imp_1")]).unwrap();
-    assert_eq!(text, format!("1 pending import(s)\n{expected}"));
+    // One import on each line, without indenting its fields.
+    let lines = ["imp_1", "imp_2"]
+        .iter()
+        .map(|id| serde_json::to_string(&sample_pending_import(id)).unwrap())
+        .collect::<Vec<_>>()
+        .join(",\n");
+    assert_eq!(text, format!("2 pending import(s)\n[\n{lines}\n]"));
 }
 
 #[tokio::test]
@@ -1262,6 +1268,8 @@ async fn list_rejections_happy_path() {
         .unwrap();
     let text = text_of(&result);
     assert!(text.starts_with("1 rejection(s)"), "got: {text}");
+    assert!(text.contains("\n[\n{\"id\":\"rej_abc1\","), "got: {text}");
+    assert!(text.ends_with("}\n]"), "got: {text}");
     assert!(text.contains("rej_abc1"), "got: {text}");
     assert!(text.contains("low_quality"), "got: {text}");
 }
@@ -1354,9 +1362,10 @@ async fn list_pending_revisions_happy_path() {
 
     let text = text_of(&result);
     assert!(
-        text.contains("mem_target"),
-        "target_source_id must appear in output: {text}"
+        text.contains("\n[\n{\"target_source_id\":\"mem_target\","),
+        "one revision on each line: {text}"
     );
+    assert!(text.ends_with("}\n]"), "got: {text}");
     assert!(
         text.contains("Revised body"),
         "revision_content must appear in output: {text}"
@@ -1593,13 +1602,10 @@ async fn dismiss_revision_happy_path() {
         .await
         .unwrap();
     let text = text_of(&result);
-    assert!(
-        text.contains("mem_target"),
-        "expected target_source_id in output; got: {text}"
-    );
-    assert!(
-        text.contains("true"),
-        "expected wrote=true in output; got: {text}"
+    // A single object, without indenting its fields.
+    assert_eq!(
+        text,
+        r#"{"target_source_id":"mem_target","wrote":true,"dismissed":false}"#
     );
 }
 
@@ -1734,6 +1740,10 @@ async fn t_list_pending_uses_post_with_confirmed_false() {
         text.contains("mem_pending1"),
         "expected source_id in output; got: {text}"
     );
+    // One memory on each line, without indenting its fields.
+    assert!(text.starts_with("[\n{"), "got: {text}");
+    assert!(text.ends_with("}\n]"), "got: {text}");
+    assert_eq!(text.lines().count(), 3, "got: {text}");
 
     // Verify the request used POST with confirmed=false in the body
     let body = captured_body(&mock).await;
@@ -1741,5 +1751,56 @@ async fn t_list_pending_uses_post_with_confirmed_false() {
         body["confirmed"],
         serde_json::json!(false),
         "list_pending must send confirmed=false in POST body; got: {body}"
+    );
+}
+
+/// Replies stay in the chat and are paid for again on every turn, so a
+/// single object carries no indentation.
+#[tokio::test]
+async fn distill_and_revision_objects_carry_no_indentation() {
+    let (mock, client) = setup().await;
+    Mock::given(method("POST"))
+        .and(path("/api/distill"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"pages": 1, "pending": []})),
+        )
+        .mount(&mock)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/memory/mem_1/revisions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "current_source_id": "mem_1", "chain_depth": 1, "entries": []
+        })))
+        .mount(&mock)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/pages/page_1/revisions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "page_id": "page_1", "current_version": 2,
+            "user_edited": false, "entries": []
+        })))
+        .mount(&mock)
+        .await;
+    let server = make_server(client);
+
+    let distilled = server
+        .distill_impl(DistillParams {
+            target: None,
+            force: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(text_of(&distilled), r#"{"pages":1,"pending":[]}"#);
+    let memory = server.get_memory_revisions_impl("mem_1").await.unwrap();
+    assert_eq!(
+        text_of(&memory),
+        "chain depth 1\n{\"current_source_id\":\"mem_1\",\"chain_depth\":1,\"entries\":[]}"
+    );
+    let page = server.get_page_revisions_impl("page_1").await.unwrap();
+    assert_eq!(
+        text_of(&page),
+        "version 2 (0 entries)\n{\"page_id\":\"page_1\",\"current_version\":2,\
+         \"user_edited\":false,\"entries\":[]}"
     );
 }

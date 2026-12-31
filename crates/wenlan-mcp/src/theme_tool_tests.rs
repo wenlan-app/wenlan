@@ -141,6 +141,13 @@ async fn apply_with_a_theme_saves_and_applies_it_in_one_call() {
     assert!(text.contains("description"), "ignored field named: {text}");
     assert!(text.contains("accent #7C3AED -> #8344EE"), "{text}");
     assert!(text.contains("Theme purple is in use"), "{text}");
+    // A single object, without indenting its fields.
+    assert!(
+        text.ends_with(
+            r#"{"id":"purple","name":"Purple","base":"dark","revision":"r1","tokens":{},"problems":[]}"#
+        ),
+        "{text}"
+    );
 
     let sent = requests(&mock).await;
     let routes: Vec<&str> = sent.iter().map(|(route, _)| route.as_str()).collect();
@@ -182,6 +189,8 @@ async fn a_refused_theme_is_not_saved_and_every_problem_comes_back() {
     let text = text_of(&result);
     assert!(text.contains("was not saved"), "{text}");
     assert!(text.contains("Try #C9C3D0"), "{text}");
+    assert!(text.contains("\n[\n{\"field\":\"colors.text\","), "{text}");
+    assert!(text.ends_with("}\n]"), "{text}");
     let routes: Vec<String> = requests(&mock).await.into_iter().map(|(r, _)| r).collect();
     assert_eq!(routes, ["POST /api/themes/check"]);
 }
@@ -206,6 +215,10 @@ async fn an_empty_list_says_the_built_in_look_is_in_use_and_how_to_make_one() {
         .unwrap();
     let text = text_of(&result);
     assert!(text.contains("No custom themes yet"), "{text}");
+    assert!(
+        text.contains(r#"{"themes_dir":"/tmp/themes","themes":[],"allowed_fonts":["Fraunces"]}"#),
+        "{text}"
+    );
     assert!(
         text.contains(r#"theme(action="save", id="purple""#),
         "{text}"
