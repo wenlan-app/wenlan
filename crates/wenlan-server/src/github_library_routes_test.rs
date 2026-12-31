@@ -284,7 +284,7 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
     come_back(&alex).await;
     assert!(!tried(&settled().await), "the old one came back");
     // They pick the old one again themselves, and GitHub is away: it comes back.
-    connect(
+    let _ = connect(
         State(alex.clone()),
         person,
         Json(ConnectLibraryRequest {
@@ -400,7 +400,7 @@ async fn a_cloud_folder_cancels_a_planned_retry_before_stopping() {
     assert!(!on_or_starting());
     // Without person headers the GitHub branch refuses, but a cloud folder
     // can be stopped through the normal shared-folder branch.
-    crate::spaces_routes::handle_library_shared_leave(HeaderMap::new())
+    let _ = crate::spaces_routes::handle_library_shared_leave(HeaderMap::new())
         .await
         .unwrap();
     assert!(library_folder().is_none());
