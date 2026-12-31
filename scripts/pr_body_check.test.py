@@ -59,6 +59,15 @@ class PrBodyCheck(unittest.TestCase):
             with self.subTest(text=text, numbers=numbers):
                 self.assertEqual(len(check.problems(body.replace("## Overlaps checked", "## Overlaps checked\n" + text), IDS, numbers)), count)
 
+    def test_a_fix_says_where_else_its_cause_was_looked_for(self):
+        for text, count in [("Same cause: searched `open(`, 2 other places, both fixed here.", 0),
+                            ("- **Same cause:** none, searched every caller of `save`", 0),
+                            ("None", 1), ("Same cause:", 1), ("<!-- Same cause: x -->", 1)]:
+            with self.subTest(text=text):
+                body = filled("none", "ran it").replace("## Overlaps checked", "## Overlaps checked\n" + text)
+                self.assertEqual(len(check.problems(body, IDS, fix=True)), count)
+                self.assertEqual(check.problems(body, IDS), [])
+
 
 if __name__ == "__main__":
     unittest.main()

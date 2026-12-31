@@ -29,7 +29,7 @@ def section(body, heading):
     return None if m is None else m.group(1).strip()
 
 
-def problems(body, ids, must_name=()):
+def problems(body, ids, must_name=(), fix=False):
     out = []
     intent = section(body, "Intent served")
     if not intent:
@@ -41,6 +41,9 @@ def problems(body, ids, must_name=()):
     for number in must_name:
         if not re.search(r"(?<![\w/])#" + re.escape(str(number)) + r"(?![0-9])", overlap):
             out.append(f"Overlaps checked does not name open PR #{number}, which changes some of the same files: say in a line whether both changes can land.")
+    if fix and not re.search(r"^\W*Same cause:\W*\w+", overlap, flags=re.M | re.I):
+        out.append('Overlaps checked does not say where else this fix\'s cause can be: add "Same cause: searched <what>, '
+                   '<number> other places, <fixed here or why not>".')
     return out
 
 
@@ -48,9 +51,10 @@ def main(argv):
     parser = argparse.ArgumentParser()
     parser.add_argument("body_file", nargs="?")
     parser.add_argument("--must-name", default="")
+    parser.add_argument("--fix", action="store_true", help="a fix also says where else its cause was looked for")
     args = parser.parse_args(argv[1:])
     body = Path(args.body_file).read_text() if args.body_file else sys.stdin.read()
-    found = problems(body, intent_ids(), filter(None, args.must_name.split(",")))
+    found = problems(body, intent_ids(), filter(None, args.must_name.split(",")), args.fix)
     for p in found:
         print(p)
     if found:
