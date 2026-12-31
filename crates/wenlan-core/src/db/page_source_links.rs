@@ -306,12 +306,17 @@ impl MemoryDB {
             page_export::saved_citations_on(&conn, page_id, version, &earlier.content).await?
         };
         let kinds = self.resolve_source_kinds(&linked).await?;
+        let Some(page) = self.get_page(page_id).await? else {
+            return Ok(None);
+        };
         let citations = crate::citations::restored_citations(
             &earlier.content,
             recorded,
             &linked,
             &kinds,
             &source_ids,
+            &page.content,
+            &page.citations,
         );
         Ok(Some(RestoredLinks {
             source_ids,

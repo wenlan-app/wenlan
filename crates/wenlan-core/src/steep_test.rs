@@ -2046,6 +2046,121 @@ fn ux_ask_8_a_line_one_of_whose_sources_a_check_backed_is_settled() {
 }
 
 #[tokio::test]
+async fn ux_ask_8_one_lost_citation_keeps_the_page_marked_but_not_the_sentence_gone() {
+    let words = "Nightly backups copy the SQLite file to iCloud Drive";
+    let line = format!("{words} [1][2].");
+    for other in ["verified", "unverified"] {
+        let (db, _dir) = test_db().await;
+        memory(&db, "mem_a", words).await;
+        memory(
+            &db,
+            "mem_b",
+            &format!("{words}. Restores work every Friday."),
+        )
+        .await;
+        let sources: Vec<_> = ["mem_a", "mem_b"]
+            .iter()
+            .zip(1..)
+            .map(|(id, index)| crate::citations::NumberedSource {
+                index,
+                source_kind: "memory".into(),
+                locator: (*id).into(),
+                text: words.into(),
+            })
+            .collect();
+        let (_, cites, _) = crate::citations::process_citation_output(&line, &sources);
+        db.insert_page_with_kind(
+            "page_t",
+            "Notes",
+            None,
+            &line,
+            None,
+            Some("test"),
+            &["mem_a", "mem_b"],
+            &chrono::Utc::now().to_rfc3339(),
+            "distilled",
+            "confirmed",
+            None,
+            Some(&serde_json::to_string(&cites).unwrap()),
+        )
+        .await
+        .unwrap();
+        db.update_memory("mem_a", "The backup schedule is undecided.")
+            .await
+            .unwrap();
+        db.set_page_stale("page_t", "source_updated").await.unwrap();
+        let mut read = page(&db, "page_t").await;
+        read.citations[0].disproven = true;
+        read.citations[0].status = "unverified".into();
+        read.citations[0].checked_by = Some("test".into());
+        read.citations[1].status = other.into();
+        read.citations[1].checked_by = Some("test".into());
+        db.set_page_citations(
+            "page_t",
+            Some(&serde_json::to_string(&read.citations).unwrap()),
+        )
+        .await
+        .unwrap();
+        assert!(says_what_was_cut(&db, "page_t").await.unwrap(), "{other}");
+        let read = page(&db, "page_t").await;
+        let named = said_no_more(&db, &read).await.unwrap();
+        assert!(named.contains(&line), "{other}: {named:?}");
+        let sources = surviving_sources(&db, &read.source_memory_ids)
+            .await
+            .unwrap();
+        let cut = cut_from_sources(&db, &read, &sources, &[], false)
+            .await
+            .unwrap();
+        assert!(!cut.gone.contains(&line), "{other}");
+        let claim = claim(&db, "page_t", &ReadScope::Global, None)
+            .await
+            .unwrap();
+        let token = claim.token.unwrap();
+        let error = commit(
+            &db,
+            &token,
+            STEEP_ACTION_STILL_ACCURATE,
+            None,
+            &[],
+            None,
+            None,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains(&line) && error.contains("another source") && error.contains("[1]"),
+            "{error}"
+        );
+        let left = [SteepLeftOut {
+            sentence: line.clone(),
+            why: "source_gone".into(),
+            quote: None,
+        }];
+        let error = commit_saying(
+            &db,
+            &token,
+            STEEP_ACTION_REWRITE,
+            Some("Restores work every Friday [2]."),
+            &[],
+            &left,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("Not accepted"), "{error}");
+        let rewritten = format!("{words} [2].");
+        assert_eq!(
+            rewrite(&db, &token, &rewritten).await.unwrap().outcome,
+            "written"
+        );
+        assert_eq!(page(&db, "page_t").await.content, rewritten);
+    }
+}
+
+#[tokio::test]
 async fn ux_ask_8_a_short_line_counts_as_gone_only_once_its_note_changed() {
     let cases = [
         (

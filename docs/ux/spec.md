@@ -548,8 +548,10 @@ says otherwise, build to these.
   decision. A sentence an AI wrote on a page never becomes a rule (UX-SKILL-51).
 - **UX-ASK-8** `planned` An update changes only the sentences the news is about; every
   other sentence stays letter for letter, and Wenlan never deletes a sentence by itself
-  (UX-HAND-7). A page update by Wenlan's own background work goes on under UX-ASK-6 only
-  once a test on pages not used to build it shows no damaged page in at least 100 (the
+  (UX-HAND-7). Proposed by the agents, not yet confirmed by Qi-Xuan: when one citation
+  loses support but another readable source still supports the sentence, an update may
+  keep its words and remove only the unsupported citation. A page update by Wenlan's
+  own background work goes on under UX-ASK-6 only once a test on pages not used to build it shows no damaged page in at least 100 (the
   number is proposed by the agents); 5 of 130 were damaged in the 60-day trial. Until
   then today's rules hold.
 - **UX-ASK-9** `planned` A change made while the person is away is shown in their next

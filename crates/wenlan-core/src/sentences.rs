@@ -2088,7 +2088,7 @@ pub async fn recheck_sentence(
                 citation.status = if verified { "verified" } else { "unverified" }.to_string();
                 citation.checked_by = None;
                 citation.words = None;
-                citation.disproven = !verified && was_verified;
+                citation.disproven |= !verified && was_verified;
                 citation.scope = scope.to_string();
             }
             citation.historical = false;

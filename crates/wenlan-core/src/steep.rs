@@ -598,6 +598,9 @@ pub(crate) async fn says_what_was_cut(db: &MemoryDB, page_id: &str) -> Result<bo
     let sources = surviving_sources(db, &page.source_memory_ids).await?;
     let links = typed_links(db.get_page_evidence(page_id).await?);
     let cut = cut_from_sources(db, &page, &sources, &links, false).await?;
+    if !cut.marked.is_empty() {
+        return Ok(true);
+    }
     if cut.gone.is_empty() {
         return Ok(false);
     }
@@ -615,6 +618,11 @@ pub(crate) async fn said_no_more(
     let links = typed_links(db.get_page_evidence(&page.id).await?);
     let mut cut = cut_from_sources(db, page, &sources, &links, false).await?;
     cut.gone.append(&mut cut.unsure);
+    for (sentence, _) in cut.marked {
+        if !cut.gone.contains(&sentence.text) {
+            cut.gone.push(sentence.text);
+        }
+    }
     Ok(cut.gone)
 }
 
@@ -629,6 +637,8 @@ struct Cut {
     /// in another script than the sources left, or citing a link that is still
     /// there. The AI tool is told of them, and they may stay.
     unsure: Vec<String>,
+    marked: Vec<(wenlan_types::authorship::PageSentence, bool)>,
+    supported: Vec<String>,
 }
 
 /// A check read what this line cites and backed none of it. It keeps the text
@@ -688,19 +698,36 @@ async fn cut_from_sources(
             index,
             source_kind: kinds.get(id).map_or("memory", String::as_str).to_string(),
             locator: id.clone(),
-            text: text.clone(),
+            text: read
+                .iter()
+                .position(|known| known == id)
+                .and_then(|at| whole.get(at))
+                .unwrap_or(text)
+                .clone(),
         })
         .collect();
     let readable = |id: &str, sentence: &str| {
-        let source = sources.iter().find(|(known, _)| known == id);
-        source
-            .is_some_and(|(_, text)| !text.contains(SOURCE_GOES_ON) && same_script(text, sentence))
+        let source = numbered.iter().find(|source| source.locator == id);
+        source.is_some_and(|source| {
+            !source.text.contains(SOURCE_GOES_ON) && same_script(&source.text, sentence)
+        })
     };
     // First as at the commit, by what the sentence cites alone: joined with the
     // others, a short source no longer counts as said in full.
     let supports = |text: &str, one: &dyn Fn(&str) -> bool| {
         let cited: Vec<_> = numbered.iter().filter(|s| one(&s.locator)).collect();
         crate::citations::supported(text, &cited)
+    };
+    let supported = |sentence: &wenlan_types::authorship::PageSentence| {
+        let text = crate::citations::strip_markers(&sentence.text);
+        numbered.iter().any(|source| {
+            readable(&source.locator, &text)
+                && !sentence
+                    .citations
+                    .iter()
+                    .any(|cite| cite.locator == source.locator && cite.disproven)
+                && supports(&text, &|id| id == source.locator)
+        })
     };
     // Those of `read` that a sentence cites, by their place in it.
     let cited = |sentence: &wenlan_types::authorship::PageSentence| -> Vec<usize> {
@@ -741,6 +768,9 @@ async fn cut_from_sources(
                         && !whole.iter().any(|text| same_script(text, &sentence.text)))))
     };
     let gone = view.sentences.iter().filter(|sentence| {
+        if supported(sentence) {
+            return false;
+        }
         if unsaid(sentence) && !unsure(sentence) {
             return true;
         }
@@ -763,6 +793,18 @@ async fn cut_from_sources(
     Ok(Cut {
         unsure: unsure.map(text).collect(),
         gone,
+        marked: view
+            .sentences
+            .iter()
+            .filter(|s| s.citations.iter().any(|c| c.disproven))
+            .map(|s| (s.clone(), supported(s)))
+            .collect(),
+        supported: view
+            .sentences
+            .iter()
+            .filter(|s| supported(s))
+            .map(text)
+            .collect(),
     })
 }
 
@@ -935,7 +977,7 @@ pub async fn list_work(
         let waits = if code_work {
             None
         } else {
-            crate::page_waits::waits(db, page).await?
+            waits_for_person(db, page).await?
         };
         let needs_you = waits.is_some()
             || over_cap
@@ -1098,6 +1140,31 @@ async fn code_goes_first(
     Ok(code.any(|(_, rewrite, _)| *rewrite > 0 || judge_instructions.is_some()))
 }
 
+// A supported sentence with one lost citation needs the tool, not a person,
+// to remove that number. Other reasons for waiting still apply.
+async fn waits_for_person(
+    db: &MemoryDB,
+    page: &crate::pages::Page,
+) -> Result<Option<crate::page_waits::Waits>, WenlanError> {
+    let waits = crate::page_waits::waits(db, page).await?;
+    if matches!(
+        waits,
+        Some(crate::page_waits::Waits::LinesGone | crate::page_waits::Waits::NewDetail)
+    ) {
+        let sources = surviving_sources(db, &current_source_ids(db, page).await?).await?;
+        let links = typed_links(db.get_page_evidence(&page.id).await?);
+        let cut = cut_from_sources(db, page, &sources, &links, false).await?;
+        if cut.gone.is_empty()
+            && cut.unsure.is_empty()
+            && !cut.marked.is_empty()
+            && cut.marked.iter().all(|(_, supported)| *supported)
+        {
+            return Ok(None);
+        }
+    }
+    Ok(waits)
+}
+
 /// [`claim`] for `holder`: the automatic run claims through the same path.
 async fn claim_as(
     db: &MemoryDB,
@@ -1149,7 +1216,7 @@ async fn claim_as(
             return claim_code(db, page, fence, scope, judge_instructions, holder).await;
         }
     };
-    if let Some(waits) = crate::page_waits::waits(db, &page).await? {
+    if let Some(waits) = waits_for_person(db, &page).await? {
         return Ok(needs_you(&page, waits.why().into()));
     }
     let basis_work = stale_reason == STEEP_REASON_BASIS_CHANGED;
@@ -1299,6 +1366,21 @@ async fn claim_as(
                  source_gone:{}\n",
                 shown(&cut.unsure)
             ));
+        }
+        for (sentence, supported) in &cut.marked {
+            if *supported {
+                let numbers = sentence
+                    .citations
+                    .iter()
+                    .filter(|c| c.disproven)
+                    .map(|c| format!("[{}]", c.marker))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                note.push_str(&format!(
+                    " Another source still supports {}. Drop {numbers}; its words can stay.\n",
+                    sentence.text
+                ));
+            }
         }
     }
     let open: Vec<String> = sources
@@ -2368,6 +2450,14 @@ async fn sentences_left_out(
                 "no_longer_true" => not_shown_untrue(&text, said, snapshot, &bases, &changed),
                 _ => not_shown_elsewhere(said, &page.content, body, &bases),
             };
+            let missing = missing.or_else(|| {
+                (said.why == "source_gone"
+                    && cut
+                        .supported
+                        .iter()
+                        .any(|supported| norm(supported) == norm(&text)))
+                .then_some("another source still supports it")
+            });
             match missing {
                 Some(missing) => silent.push(format!("{text}\n  Not accepted: {missing}.")),
                 None => explained.push(SteepLeftOut {
@@ -2377,7 +2467,13 @@ async fn sentences_left_out(
             }
             continue;
         }
-        if source_gone && cited_only_what_is_gone {
+        if source_gone
+            && cited_only_what_is_gone
+            && !cut
+                .supported
+                .iter()
+                .any(|supported| norm(supported) == norm(&text))
+        {
             explained.push(SteepLeftOut {
                 sentence: text,
                 why: "source_gone".to_string(),
@@ -2593,6 +2689,29 @@ pub async fn commit_saying(
         Vec::new()
     };
 
+    if action == STEEP_ACTION_STILL_ACCURATE {
+        let page = page.as_ref().expect("page was checked above");
+        if page.citations.iter().any(|citation| citation.disproven) {
+            let cut =
+                cut_from_sources(db, page, &snapshot.sources, &snapshot.attached_links, false)
+                    .await?;
+            for (sentence, supported) in &cut.marked {
+                if *supported {
+                    let numbers = sentence
+                        .citations
+                        .iter()
+                        .filter(|c| c.disproven)
+                        .map(|c| format!("[{}]", c.marker))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    return Err(SteepError::Invalid(format!(
+                        "not still accurate: another source still supports {}. Drop {numbers}; the sentence's words can stay.", sentence.text
+                    )));
+                }
+            }
+            return Err(SteepError::Invalid("not still accurate: a citation lost its source; rewrite the page or check it again".into()));
+        }
+    }
     if action == STEEP_ACTION_STILL_ACCURATE && !code_rows.is_empty() {
         // The main model read the changed code and finds the note still
         // agrees with it: the code bases are settled at the lines it read.
@@ -2835,6 +2954,32 @@ pub async fn commit_saying(
         let removed = snapshot.stale_reason == "source_removed";
         let links = &snapshot.attached_links;
         let cut = cut_from_sources(db, page, &snapshot.sources, links, removed).await?;
+        let units = crate::authorship::sentence_units(&body);
+        let owners = crate::sentences::occurrence_units(&body, &units);
+        for (sentence, supported) in &cut.marked {
+            let still_cited = cites.iter().any(|cite| {
+                sentence
+                    .citations
+                    .iter()
+                    .any(|old| old.disproven && old.locator == cite.locator)
+                    && cite
+                        .occurrence
+                        .checked_sub(1)
+                        .and_then(|i| owners.get(i as usize))
+                        .copied()
+                        .flatten()
+                        .and_then(|i| units.get(i))
+                        .is_some_and(|unit| bare(&unit.text) == bare(&sentence.text))
+            });
+            if still_cited {
+                let hint = if *supported {
+                    "Another source still supports it; drop the lost number and keep the words."
+                } else {
+                    "Check the source again or change the sentence."
+                };
+                return Err(SteepError::Invalid(format!("the rewrite was not saved: {} still cites a source that no longer supports it. {hint}", sentence.text)));
+            }
+        }
         let mut kept = cut.gone;
         kept.retain(|text| after.contains(&bare(text)));
         if !kept.is_empty() {

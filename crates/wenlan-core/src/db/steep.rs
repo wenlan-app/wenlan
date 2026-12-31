@@ -55,10 +55,11 @@ impl MemoryDB {
                 "SELECT id, title, summary, content, entity_id, space, source_memory_ids, version, status, created_at, last_compiled, last_modified, COALESCE(sources_updated_count, 0), stale_reason, COALESCE(user_edited, 0), COALESCE(changelog, '[]'), COALESCE(creation_kind, 'distilled'), COALESCE(review_status, 'confirmed'), workspace, citations, COALESCE(kind, 'concept'), refresh_blocked_reason, COALESCE(review_required, 0)
                  FROM pages
                  WHERE status = 'active' AND COALESCE(kind, 'concept') != 'entity'
-                   AND last_compiled >= (SELECT value FROM app_metadata WHERE key = ?1)
-                   AND (citations LIKE '%\"status\":\"unverified\"%'
-                        OR (citations LIKE '%\"status\":\"unevaluated\"%'
-                            AND citations LIKE '%\"words\":true%'))
+                   AND (citations LIKE '%\"disproven\":true%'
+                        OR (last_compiled >= (SELECT value FROM app_metadata WHERE key = ?1)
+                            AND (citations LIKE '%\"status\":\"unverified\"%'
+                                 OR (citations LIKE '%\"status\":\"unevaluated\"%'
+                                     AND citations LIKE '%\"words\":true%'))))
                    AND NOT EXISTS (SELECT 1 FROM memories card
                          WHERE card.supersedes = pages.id AND card.pending_revision = 1
                            AND card.source = 'memory')",
@@ -69,7 +70,11 @@ impl MemoryDB {
         let mut ids = Vec::new();
         while let Some(row) = rows.next().await.map_err(failed)? {
             let page = Self::row_to_page(&row)?;
-            if page.citations.iter().any(crate::source_check::waits) {
+            if page
+                .citations
+                .iter()
+                .any(|citation| citation.disproven || crate::source_check::waits(citation))
+            {
                 ids.push(page.id);
             }
         }
@@ -80,7 +85,10 @@ impl MemoryDB {
         let mut pages = Vec::new();
         for id in ids {
             if let Some(page) = self.get_page(&id).await? {
-                if page.citations.iter().any(crate::source_check::waits) {
+                if !crate::source_check::waiting_citations(self, &page)
+                    .await?
+                    .is_empty()
+                {
                     pages.push(page);
                 }
             }

@@ -1896,6 +1896,7 @@ carrying the authority of agreement.
 | `core/steep.rs::list_work` | `pub` | no | **yes** | `server/steep_routes.rs::handle_steep_worklist` | `core/steep.rs::steep_work` |
 | `core/steep.rs::said_no_more` | `pub(crate)` | no | no | — | `core/steep.rs::cut_from_sources` |
 | `core/steep.rs::says_what_was_cut` | `pub(crate)` | no | no | — | `core/steep.rs::cut_from_sources` |
+| `core/steep.rs::waits_for_person` | `private` | no | no | — | `core/steep.rs::cut_from_sources` |
 | `core/steep_new.rs::all_left` | `private` | no | no | — | `core/steep_new.rs::read_by_runs` |
 | `core/steep_new.rs::attach_claimed` | `private` | no | no | — | `core/steep_new.rs::existing_page`, `core/steep_new.rs::page_to_join` |
 | `core/steep_new.rs::claim_items` | `private` | no | no | — | `core/steep_new.rs::existing_page`, `core/steep_new.rs::link_targets`, `core/steep_new.rs::page_to_join` |
@@ -2126,6 +2127,7 @@ carrying the authority of agreement.
 | `core/shared_space/mod.rs::sync_missing` | `private` | yes | no | — | `core/db.rs::get_page`, `core/shared_space/member_import.rs::apply_hosted_create` |
 | `core/shared_space/mod.rs::sync_space` | `pub` | no | **yes** | `server/rulesync_routes/personal_rules/tests/library.rs::ux_sign_17_the_sidebar_order_stays_here_until_people_can_sign_in`, `server/spaces_routes.rs::host_sync`, `server/spaces_routes.rs::shared_sync` | `core/db.rs::get_page` |
 | `core/source_check.rs::claim` | `pub(crate)` | yes | no | — | `core/source_check.rs::readable_sources` |
+| `core/source_check.rs::waiting_citations` | `pub(crate)` | no | no | — | `core/source_check.rs::readable_sources` |
 | `core/sources/page_watcher.rs::archive_deleted_pages` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/sources/page_watcher.rs::bring_back_archived_page` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/sources/page_watcher.rs::create_adopted_page` | `pub(crate)` | no | no | — | `core/db.rs::get_page` |

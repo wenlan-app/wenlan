@@ -436,7 +436,6 @@ pub(crate) fn restore_unchanged_member_sentence_markers(
                     citation.checked_by = None;
                     citation.words = None;
                     citation.score = 0.0;
-                    citation.disproven = false;
                 }
             }
             citations.push(citation);
@@ -520,7 +519,6 @@ pub(crate) fn retain_unchanged_sentence_references(
                     citation.checked_by = None;
                     citation.words = None;
                     citation.score = 0.0;
-                    citation.disproven = false;
                 }
                 kept.push(citation);
             }
@@ -797,7 +795,54 @@ pub(crate) fn retain_unchanged_manual_references(
             retained.push(citation);
         }
     }
+    keep_lost_citations(old_body, old_citations, new_body, &mut retained, false);
     (!retained.is_empty()).then_some(retained)
+}
+
+/// A lost-source mark belongs to the same source on the same sentence, even
+/// when another sentence in its paragraph changes or its number moves. When
+/// `restoring` an earlier version, a sentence the page no longer has keeps the
+/// mark it had in that version.
+fn keep_lost_citations(
+    old: &str,
+    previous: &[PageCitation],
+    new: &str,
+    records: &mut [PageCitation],
+    restoring: bool,
+) {
+    let old_units = crate::authorship::sentence_units(old);
+    let new_units = crate::authorship::sentence_units(new);
+    let old_owners = crate::sentences::occurrence_units(old, &old_units);
+    let new_owners = crate::sentences::occurrence_units(new, &new_units);
+    let words =
+        |units: &[crate::authorship::SentenceUnit], owners: &[Option<usize>], occurrence: u32| {
+            occurrence
+                .checked_sub(1)
+                .and_then(|i| owners.get(i as usize))
+                .copied()
+                .flatten()
+                .and_then(|i| units.get(i))
+                .map(|unit| strip_markers(&unit.text))
+        };
+    for record in records {
+        let new_words = words(&new_units, &new_owners, record.occurrence);
+        let mut matches = previous.iter().filter(|old| {
+            new_words.is_some()
+                && old.locator == record.locator
+                && old.source_kind == record.source_kind
+                && words(&old_units, &old_owners, old.occurrence) == new_words
+        });
+        let first = matches.next();
+        record.disproven = match (first, matches.next()) {
+            (Some(one), None) => one.disproven,
+            (Some(one), Some(two)) => std::iter::once(one)
+                .chain(std::iter::once(two))
+                .chain(matches)
+                .find(|old| old.occurrence == record.occurrence)
+                .is_some_and(|old| old.disproven),
+            _ => restoring && record.disproven,
+        };
+    }
 }
 
 /// Remove every `[N]` marker from body prose, collapsing the resulting
@@ -2345,6 +2390,9 @@ pub async fn check_write_citations_keeping(
                 citation.cited_digest = Some(source.snapshot.text_digest.clone());
             }
         }
+        if let Some(current) = &current {
+            keep_lost_citations(current.body, current.citations, body, &mut citations, false);
+        }
         *citations_json = serde_json::to_string(&citations)?;
         *snapshots = resolved
             .into_iter()
@@ -2542,6 +2590,8 @@ pub(crate) fn restored_citations(
     linked: &[String],
     kinds: &std::collections::HashMap<String, String>,
     source_ids: &[String],
+    current_body: &str,
+    current_citations: &[PageCitation],
 ) -> Option<Vec<PageCitation>> {
     let mut records = match recorded {
         Some(records) if citations_line_up(body, &records) => records,
@@ -2578,13 +2628,13 @@ pub(crate) fn restored_citations(
         record.checked_by = None;
         record.words = None;
         record.score = 0.0;
-        record.disproven = false;
         if source_ids.contains(&record.locator) {
             record.historical = false;
         } else if linked.contains(&record.locator) {
             record.historical = true;
         }
     }
+    keep_lost_citations(current_body, current_citations, body, &mut records, true);
     (!records.is_empty()).then_some(records)
 }
 
@@ -2688,7 +2738,11 @@ pub fn carry_citations_over_one_change(
             record.checked_by = None;
             record.words = None;
             record.score = 0.0;
-            record.disproven = false;
+            if before.get(index).is_some_and(|&(sentence, _)| sentence)
+                || after.get(index).is_some_and(|&(sentence, _)| sentence)
+            {
+                record.disproven = false;
+            }
             // The passage was picked for the words that changed.
             record.pdf_target = None;
         }
@@ -2809,7 +2863,15 @@ mod tests {
         let ids = ["a".to_string(), "b".to_string()];
         let kinds = std::collections::HashMap::new();
         let read = |kept| {
-            super::restored_citations("Water boils at sea level [2].", kept, &ids, &kinds, &ids)
+            super::restored_citations(
+                "Water boils at sea level [2].",
+                kept,
+                &ids,
+                &kinds,
+                &ids,
+                "",
+                &[],
+            )
         };
         assert!(read(Some(Vec::new())).is_none());
         assert_eq!(read(None).unwrap()[0].locator, "b");
@@ -3055,6 +3117,65 @@ mod tests {
     }
 
     #[test]
+    fn lost_citation_survives_only_while_its_sentence_is_unchanged() {
+        let old = "First claim [1]. Other words.";
+        let mut citation = sentence_reference(1, 1, "file::first");
+        citation.disproven = true;
+        citation.scope = "paragraph".into();
+        let records = vec![citation];
+        for (changed, body) in [
+            (false, "First claim [1]. New words."),
+            (true, "First revised claim [1]. Other words."),
+        ] {
+            let manual = retain_unchanged_manual_references(old, body, &records).unwrap();
+            assert_eq!(manual[0].disproven, !changed, "manual {body}");
+            let carried = carry_citations_over_one_change(old, &records, body).unwrap();
+            assert_eq!(carried[0].disproven, !changed, "carry {body}");
+            let retained = retain_unchanged_sentence_references(old, body, &records);
+            assert_eq!(
+                retained.first().is_some_and(|c| c.disproven),
+                !changed,
+                "sentence {body}"
+            );
+            let projected = strip_member_citation_markers(body);
+            let restored = restore_unchanged_member_sentence_markers(old, &projected, &records)
+                .unwrap()
+                .unwrap()
+                .1;
+            assert_eq!(
+                restored.first().is_some_and(|c| c.disproven),
+                !changed,
+                "member {body}"
+            );
+            let ids = vec!["file::first".to_string()];
+            let saved = restored_citations(
+                body,
+                Some(vec![sentence_reference(1, 1, "file::first")]),
+                &ids,
+                &Default::default(),
+                &ids,
+                old,
+                &records,
+            )
+            .unwrap();
+            assert_eq!(saved[0].disproven, !changed, "version {body}");
+        }
+        // The page no longer has the sentence, so the version's own mark stands.
+        let ids = vec!["file::first".to_string()];
+        let back = restored_citations(
+            old,
+            Some(records),
+            &ids,
+            &Default::default(),
+            &ids,
+            "Something else.",
+            &[],
+        )
+        .unwrap();
+        assert!(back[0].disproven);
+    }
+
+    #[test]
     fn manual_edit_with_deleted_marker_keeps_other_41_reference_targets() {
         // Marker order from the saved native v8 page, including repetitions.
         let markers = [
@@ -3141,7 +3262,7 @@ mod tests {
                 assert_eq!(new.cited_digest, old.cited_digest);
                 assert_eq!(new.status, "unevaluated");
                 assert_eq!(new.score, 0.0);
-                assert!(!new.disproven);
+                assert_eq!(new.disproven, old.occurrence == 1 && case < 2);
                 if old.occurrence == 1 && case < 2 {
                     assert_eq!(new.pdf_target, old.pdf_target);
                 } else {

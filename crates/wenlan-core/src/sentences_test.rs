@@ -1012,11 +1012,11 @@ async fn citations_record_the_cited_version_and_go_stale_only_when_the_text_chan
     );
     assert_eq!(other_before.len(), stored.citations.len());
 
-    // Once the source says it again, a recheck restores support.
+    // A word-only recheck cannot clear the lost-source mark.
     set_memory(&db, "mem-port", "The daemon binds port 7878 by default", 4).await;
     let restored = recheck_sentence(&db, "c", &hash, None).await.unwrap();
-    assert_eq!(restored.sentence.evidence, EvidenceState::Unevaluated);
-    assert_eq!(restored.sentence.weak, []);
+    assert_eq!(restored.sentence.evidence, EvidenceState::Unverified);
+    assert_eq!(restored.sentence.weak, [WeakReason::Disproven]);
     let judge = crate::source_check::tests::Reader::new("recheck");
     let restored = recheck_sentence(&db, "c", &hash, Some(&judge))
         .await

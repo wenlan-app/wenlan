@@ -118,6 +118,72 @@ fn a_source_that_states_no_fact_is_not_confirmed_by_the_one_beside_it() {
     );
 }
 
+#[tokio::test]
+async fn a_lost_citation_waits_again_after_an_inconclusive_read() {
+    let (db, _dir) =
+        page("The alarm is armed every night. The alarm is not armed on Sundays.").await;
+    let mut citations = db.get_page("p").await.unwrap().unwrap().citations;
+    citations[0].disproven = true;
+    citations[0].checked_by = Some("earlier/model".into());
+    citations[0].status = "unverified".into();
+    citations[1].checked_by = Some("earlier/model".into());
+    db.set_page_citations("p", Some(&serde_json::to_string(&citations).unwrap()))
+        .await
+        .unwrap();
+    let (asked, questions) = claim(&db, "p").await.unwrap().unwrap();
+    assert_eq!(questions.len(), PROBES.len() + 1);
+    let quote = |text: &str, backed: bool| {
+        serde_json::json!({
+            "facts": [{"fact": "f", "quote": if backed { text } else { "NONE" }}],
+            "backed": backed
+        })
+        .to_string()
+    };
+    let mut answers: Vec<Vec<String>> = PROBES
+        .iter()
+        .map(|(_, source, backed)| vec![quote(source, *backed)])
+        .collect();
+    answers.push(vec![quote("", false), r#"{"problem":"none"}"#.into()]);
+    let replies: Vec<Vec<&str>> = answers
+        .iter()
+        .map(|a| a.iter().map(String::as_str).collect())
+        .collect();
+    land(&db, "p", &asked, &replies, "codex").await.unwrap();
+    let mut stored = db.get_page("p").await.unwrap().unwrap().citations;
+    assert!(stored[0].disproven);
+    assert_eq!(
+        stored[0].checked_by.as_deref(),
+        Some(format!("{UNSETTLED}/{}", chrono::Utc::now().date_naive()).as_str())
+    );
+    assert!(!waits(&stored[0]));
+    assert!(claim(&db, "p").await.unwrap().is_none());
+    stored[0].checked_by = Some(format!(
+        "{UNSETTLED}/{}",
+        chrono::Utc::now().date_naive().pred_opt().unwrap()
+    ));
+    assert!(waits(&stored[0]));
+    db.set_page_citations("p", Some(&serde_json::to_string(&stored).unwrap()))
+        .await
+        .unwrap();
+    let (asked, questions) = claim(&db, "p").await.unwrap().unwrap();
+    assert_eq!(questions.len(), PROBES.len() + 1);
+    answers[PROBES.len()][1] = r#"{"problem":"different"}"#.into();
+    let replies: Vec<Vec<&str>> = answers
+        .iter()
+        .map(|a| a.iter().map(String::as_str).collect())
+        .collect();
+    land(&db, "p", &asked, &replies, "codex").await.unwrap();
+    let read = db.get_page("p").await.unwrap().unwrap();
+    assert!(read.citations[0].disproven);
+    assert!(!waits(&read.citations[0]));
+    assert!(waiting_citations(&db, &read).await.unwrap().is_empty());
+    db.update_memory("alarm", "The alarm is armed every night and on Sundays.")
+        .await
+        .unwrap();
+    let read = db.get_page("p").await.unwrap().unwrap();
+    assert!(waiting_citations(&db, &read).await.unwrap().contains(&0));
+}
+
 const BODY: &str = "The alarm is armed every night.[1] The alarm is not armed on Sundays.[1]";
 
 async fn page(source: &str) -> (MemoryDB, tempfile::TempDir) {
