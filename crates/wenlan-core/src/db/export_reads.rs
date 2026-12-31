@@ -156,7 +156,7 @@ impl MemoryDB {
                 "SELECT source_id, content, origin_class, source_agent FROM memories \
                  WHERE source = 'memory' AND source_id IN ({marks}) \
                  AND {} ORDER BY source_id, chunk_index",
-                super::not_self_archived("memories")
+                super::not_forgotten("memories")
             );
             let params: Vec<libsql::Value> = chunk
                 .iter()

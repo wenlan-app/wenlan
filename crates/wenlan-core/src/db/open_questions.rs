@@ -105,7 +105,7 @@ impl MemoryDB {
             .query(
                 &format!("SELECT 1 FROM memories
                   WHERE source = 'memory' AND source_id = ?1 AND chunk_index = 0 AND content = ?2 AND {}",
-                  super::not_self_archived("memories")),
+                  super::not_forgotten("memories")),
                 libsql::params![id, text],
             )
             .await

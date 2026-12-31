@@ -189,7 +189,7 @@ impl MemoryDB {
                          AND NOT ({})) \
                  ORDER BY CASE WHEN source_id = ?1 THEN 0 ELSE 1 END, last_modified DESC \
                  LIMIT 1",
-                    super::not_self_archived("memories"),
+                    super::not_forgotten("memories"),
                     "COALESCE(target.supersede_mode, '') <> 'evicted'"
                 ),
                 libsql::params![id.to_string()],

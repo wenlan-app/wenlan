@@ -319,7 +319,7 @@ impl MemoryDB {
         let flagged = format!(
             "NOT ({}) AND {}",
             not_chat_turn("m"),
-            super::not_self_archived("m")
+            super::not_forgotten("m")
         );
         let conn = self.conn.lock().await;
         let mut report = ChatTurnReport::default();

@@ -546,7 +546,7 @@ impl MemoryDB {
             "m.content",
             &format!(
                 "CROSS JOIN memories m ON m.source = 'memory' AND m.source_id = c.source_id AND {}",
-                super::not_self_archived("m")
+                super::not_forgotten("m")
             ),
         )
         .await

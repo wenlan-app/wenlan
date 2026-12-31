@@ -21,7 +21,7 @@ pub(super) async fn fill(
                     AND COALESCE(source_agent, '') <> 'folder'
                     AND {}
                   ORDER BY chunk_index",
-                    super::not_self_archived("memories")
+                    super::not_forgotten("memories")
                 ),
                 libsql::params![id.as_str()],
             )

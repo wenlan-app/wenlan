@@ -718,7 +718,7 @@ impl MemoryDB {
                ON me.memory_id = c.source_id
              WHERE me.entity_id IN ({placeholders})
                AND c.source = 'memory' AND c.chunk_index = 0 AND c.held_reason IS NULL AND {} {scope_sql}",
-            super::not_self_archived("c")
+            super::not_forgotten("c")
         );
         let mut params: Vec<libsql::Value> = ranked_anchor_ids
             .iter()
@@ -977,7 +977,7 @@ impl MemoryDB {
             "m",
             "superseder.pending_revision = 0 AND superseder.source = 'memory'",
         );
-        let self_visible = super::not_self_archived("m");
+        let self_visible = super::not_forgotten("m");
         let memory_scope_sql = match scope {
             ReadScope::Global => "",
             ReadScope::Space(_) => "AND m.space = ?1",

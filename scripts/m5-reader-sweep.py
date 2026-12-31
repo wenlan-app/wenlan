@@ -502,7 +502,7 @@ def forgotten_readers(index, constants=()):
             continue
         one = len(queries) == 1 and not named and len(MEMORY_SQL.findall(queries[0])) == 1
         if not (one and (FORGOTTEN_GUARD.search(queries[0])
-                         or re.search(r'\bnot_self_archived\s*\(', code))):
+                         or re.search(r'\bnot_(?:self_archived|forgotten)\s*\(', code))):
             found.add(function['locator'])
     return found
 

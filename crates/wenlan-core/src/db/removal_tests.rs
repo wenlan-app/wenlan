@@ -192,6 +192,33 @@ async fn forgotten_memory_leaves_type_readers() {
     assert!(items.iter().any(|item| item.source_id == "mem-live-detail"));
 }
 
+/// Only 'evicted' means forgotten. A memory folded into another, or one that
+/// carries 'archive' for another reason, still answers when asked for by id.
+#[tokio::test]
+async fn a_memory_marked_archive_is_not_taken_for_forgotten() {
+    let (db, _tmp) = test_db().await;
+    db.upsert_documents(vec![memory_doc()]).await.unwrap();
+    let ids = [SOURCE_ID.to_string()];
+    for (mode, shown) in [("archive", 1), ("evicted", 0)] {
+        {
+            let conn = db.conn.lock().await;
+            conn.execute(
+                "UPDATE memories SET supersede_mode = ?2, memory_type = 'fact' WHERE source_id = ?1",
+                libsql::params![SOURCE_ID, mode],
+            )
+            .await
+            .unwrap();
+        }
+        let scoped = db
+            .get_memories_by_source_ids_scoped(&ids, &ReadScope::Global)
+            .await
+            .unwrap();
+        assert_eq!(scoped.len(), shown, "scoped, {mode}");
+        let unscoped = db.get_memories_by_source_ids(&ids).await.unwrap();
+        assert_eq!(unscoped.len(), shown, "unscoped, {mode}");
+    }
+}
+
 #[tokio::test]
 async fn forgotten_memory_leaves_recent_activity_readers() {
     let (db, _tmp) = test_db().await;

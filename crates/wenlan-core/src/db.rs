@@ -492,6 +492,12 @@ pub(crate) fn not_self_archived(alias: &str) -> String {
     )
 }
 
+/// TRUE unless the memory was forgotten. Unlike [`not_self_archived`], it keeps
+/// a memory that was folded into another one or only carries 'archive'.
+pub(crate) fn not_forgotten(alias: &str) -> String {
+    format!("COALESCE({alias}.supersede_mode, '') <> 'evicted'")
+}
+
 /// A point on hold (a tool's note contradicted it) is kept out of recall,
 /// the brief and per-prompt context until the person confirms or corrects it,
 /// or it is replaced. A forgotten point keeps its hold, so an Undo brings it
@@ -28196,7 +28202,7 @@ impl MemoryDB {
                  GROUP BY source_id
                  ORDER BY MAX(last_modified) DESC
                  LIMIT ?1",
-                    not_self_archived("memories")
+                    not_forgotten("memories")
                 ),
                 libsql::params![limit as i64],
             )
@@ -32951,7 +32957,7 @@ impl MemoryDB {
              WHERE me.entity_id IN ({ph})
                AND c.source = 'memory' AND c.chunk_index = 0 AND {} AND {}",
             not_held("c"),
-            not_self_archived("c"),
+            not_forgotten("c"),
             ph = placeholders.join(",")
         );
         let params: Vec<libsql::Value> = ranked_anchor_ids
@@ -36153,7 +36159,7 @@ impl MemoryDB {
                  FROM memories
                  WHERE source = 'memory' AND source_id = ?1 AND {}
                  ORDER BY chunk_index ASC, id ASC",
-                    not_self_archived("memories")
+                    not_forgotten("memories")
                 ),
                 [source_id],
             )
@@ -36292,7 +36298,7 @@ impl MemoryDB {
         let mut canonical_conditions = vec![
             "source IN ('memory', 'file')".to_string(),
             "source_id = ?".to_string(),
-            not_self_archived("memories"),
+            not_forgotten("memories"),
         ];
         let mut values = vec![libsql::Value::Text(source_id.to_string())];
         push_read_scope_filter_folded(scope, "space", &mut canonical_conditions, &mut values);
@@ -36300,7 +36306,7 @@ impl MemoryDB {
         let mut locator_conditions = vec![
             "source IN ('memory', 'file')".to_string(),
             "id = ?".to_string(),
-            not_self_archived("memories"),
+            not_forgotten("memories"),
         ];
         values.push(libsql::Value::Text(source_id.to_string()));
         push_read_scope_filter_folded(scope, "space", &mut locator_conditions, &mut values);
@@ -36309,7 +36315,7 @@ impl MemoryDB {
             "chunks.source IN ('memory', 'file')".to_string(),
             "chunks.source_id = (SELECT source_id FROM target)".to_string(),
             "chunks.source = (SELECT source FROM target)".to_string(),
-            not_self_archived("chunks"),
+            not_forgotten("chunks"),
         ];
         push_read_scope_filter_folded(scope, "chunks.space", &mut chunk_conditions, &mut values);
         let sql = format!(
@@ -36378,7 +36384,7 @@ impl MemoryDB {
             "source_id = ?".to_string(),
             "source = 'webpage'".to_string(),
             "pending_revision = 0".to_string(),
-            not_self_archived("memories"),
+            not_forgotten("memories"),
         ];
         let mut values = vec![libsql::Value::Text(source_id.to_string())];
         push_read_scope_filter_folded(scope, "space", &mut conditions, &mut values);
@@ -36428,7 +36434,7 @@ impl MemoryDB {
         let mut conditions = vec![
             "source = ?".to_string(),
             "source_id = ?".to_string(),
-            not_self_archived("memories"),
+            not_forgotten("memories"),
         ];
         let mut values = vec![
             libsql::Value::Text(source.to_string()),
@@ -36671,7 +36677,7 @@ impl MemoryDB {
                         semantic_unit, byte_start, byte_end, summary
                  FROM memories
                  WHERE source = ?1 AND source_id = ?2 AND chunk_index = ?3 AND {}",
-                    not_self_archived("memories")
+                    not_forgotten("memories")
                 ),
                 libsql::params![
                     source.to_string(),
@@ -37960,7 +37966,7 @@ impl MemoryDB {
                         "SELECT content, structured_fields FROM memories
                      WHERE source_id = ?1 AND source = 'memory' AND chunk_index = 0 AND {}
                      LIMIT 1",
-                        not_self_archived("memories")
+                        not_forgotten("memories")
                     ),
                     libsql::params![parent_id.to_string()],
                 )
@@ -38494,7 +38500,7 @@ impl MemoryDB {
         // `get_memory_detail`.
         let is_archived = superseder_archives(&ReadScope::Global, "memories");
         let columns = Self::memory_item_columns("title", &is_archived);
-        let self_visible = not_self_archived("memories");
+        let self_visible = not_forgotten("memories");
         let sql = format!(
             "SELECT {columns}
              FROM memories
@@ -38627,7 +38633,7 @@ impl MemoryDB {
             format!("source_id IN ({placeholders})"),
         ];
         if !include_forgotten {
-            conditions.push(not_self_archived("memories"));
+            conditions.push(not_forgotten("memories"));
         }
         let mut values = source_ids
             .iter()
@@ -38684,7 +38690,7 @@ impl MemoryDB {
                 format!("id IN ({id_placeholders})"),
             ];
             if !include_forgotten {
-                id_conditions.push(not_self_archived("memories"));
+                id_conditions.push(not_forgotten("memories"));
             }
             let mut id_values = unresolved
                 .iter()
@@ -43628,7 +43634,7 @@ impl MemoryDB {
                    AND {} \
                  ORDER BY source_id \
                  LIMIT ?1",
-                    not_self_archived("memories")
+                    not_forgotten("memories")
                 ),
                 libsql::params![limit as i64],
             )
@@ -45563,7 +45569,7 @@ impl MemoryDB {
                    AND space = ?3 \
                  ORDER BY last_modified ASC \
                  LIMIT 10",
-                    not_self_archived("memories")
+                    not_forgotten("memories")
                 ),
                 libsql::params![source_agent, cutoff, persisted_space],
             )
@@ -45653,7 +45659,7 @@ impl MemoryDB {
                 "source = 'memory'".to_string(),
                 "source_id = ?".to_string(),
                 "chunk_index = 0".to_string(),
-                not_self_archived("memories"),
+                not_forgotten("memories"),
             ];
             let mut values = vec![libsql::Value::Text(source_id.to_string())];
             push_read_scope_filter_folded(scope, "space", &mut conditions, &mut values);
@@ -46571,7 +46577,7 @@ impl MemoryDB {
                     ON m.source_id = es.source_id
                  WHERE es.status = 'failed' AND es.step_name != 'title_enrich'
                    AND es.attempts < ?1
-                 ORDER BY es.updated_at ASC LIMIT ?2", not_self_archived("memories")),
+                 ORDER BY es.updated_at ASC LIMIT ?2", not_forgotten("memories")),
                 libsql::params![max_attempts as i64, limit as i64],
             )
             .await
@@ -46614,7 +46620,7 @@ impl MemoryDB {
                    AND es.attempts < ?1
                    AND {}
                  ORDER BY es.updated_at ASC LIMIT ?2",
-                    not_self_archived("m")
+                    not_forgotten("m")
                 ),
                 libsql::params![max_attempts as i64, limit as i64],
             )
@@ -46654,7 +46660,7 @@ impl MemoryDB {
                    AND es.status = 'ok'
                    AND {}
                  LIMIT ?1",
-                    not_self_archived("m")
+                    not_forgotten("m")
                 ),
                 libsql::params![limit as i64],
             )
@@ -47296,7 +47302,7 @@ impl MemoryDB {
             .query(
                 &format!(
                     "SELECT COUNT(DISTINCT source_id) FROM memories WHERE source = 'memory' AND {}",
-                    not_self_archived("memories")
+                    not_forgotten("memories")
                 ),
                 libsql::params![],
             )
@@ -47315,7 +47321,7 @@ impl MemoryDB {
                     "SELECT COUNT(DISTINCT source_id) FROM memories \
                     WHERE source = 'memory' AND last_modified > ?1 \
                       AND source_id NOT LIKE 'merged_%' AND {}",
-                    not_self_archived("memories")
+                    not_forgotten("memories")
                 ),
                 libsql::params![today_start],
             )
@@ -47333,7 +47339,7 @@ impl MemoryDB {
                 &format!(
                     "SELECT COUNT(DISTINCT source_id) FROM memories \
                     WHERE source = 'memory' AND confirmed = 1 AND {}",
-                    not_self_archived("memories")
+                    not_forgotten("memories")
                 ),
                 libsql::params![],
             )
@@ -47570,7 +47576,7 @@ impl MemoryDB {
                  FROM access_log a \
                  JOIN memories c ON c.source_id = a.source_id AND c.source != 'episode' AND c.chunk_index = 0 \
                  WHERE a.accessed_at > ?1 AND {} \
-                 GROUP BY a.source_id ORDER BY cnt DESC LIMIT 3", not_self_archived("c")),
+                 GROUP BY a.source_id ORDER BY cnt DESC LIMIT 3", not_forgotten("c")),
                 libsql::params![week_start],
             )
             .await
@@ -47604,7 +47610,7 @@ impl MemoryDB {
                 .query(
                     &format!("SELECT source_id, SUBSTR(content, 1, 200), memory_type, space, access_count \
                      FROM memories WHERE source = 'memory' AND access_count > 0 AND chunk_index = 0 AND {} \
-                     ORDER BY access_count DESC LIMIT 3", not_self_archived("memories")),
+                     ORDER BY access_count DESC LIMIT 3", not_forgotten("memories")),
                     libsql::params![],
                 )
                 .await
@@ -47712,7 +47718,7 @@ impl MemoryDB {
                  (SELECT COUNT(DISTINCT source_id) FROM scoped
                    WHERE confirmed = 1
                      AND memory_type IN ('identity', 'preference', 'decision', 'lesson', 'gotcha', 'fact'))",
-            conditions.join(" AND "), not_self_archived("scoped"), not_self_archived("scoped"), not_self_archived("scoped")
+            conditions.join(" AND "), not_forgotten("scoped"), not_forgotten("scoped"), not_forgotten("scoped")
         );
 
         let conn = self.conn.lock().await;
@@ -47742,10 +47748,7 @@ impl MemoryDB {
         let corrections_active = row.get::<u64>(14).unwrap_or(0);
         drop(rows);
 
-        let mut top_conditions = vec![
-            "source = 'memory'".to_string(),
-            not_self_archived("memories"),
-        ];
+        let mut top_conditions = vec!["source = 'memory'".to_string(), not_forgotten("memories")];
         let mut top_values = Vec::new();
         push_read_scope_filter_folded(scope, "space", &mut top_conditions, &mut top_values);
         top_values.push(libsql::Value::Integer(week_start));
@@ -47789,7 +47792,7 @@ impl MemoryDB {
                 "source = 'memory'".to_string(),
                 "access_count > 0".to_string(),
                 "chunk_index = 0".to_string(),
-                not_self_archived("memories"),
+                not_forgotten("memories"),
             ];
             let mut fallback_values = Vec::new();
             push_read_scope_filter_folded(
@@ -49013,7 +49016,7 @@ impl MemoryDB {
                c.confidence ASC,
                c.last_modified DESC
              LIMIT ?1",
-            not_self_archived("c"), space_clause
+            not_forgotten("c"), space_clause
         );
 
         let mut rows = match scope {
@@ -49443,7 +49446,7 @@ impl MemoryDB {
                    AND {} AND NOT EXISTS (SELECT 1 FROM memories target \
                        WHERE target.source = 'memory' AND target.source_id = memories.supersedes \
                          AND NOT ({})) LIMIT 1",
-                    not_self_archived("memories"),
+                    not_forgotten("memories"),
                     "COALESCE(target.supersede_mode, '') <> 'evicted'"
                 ),
                 libsql::params![target_source_id.to_string()],
@@ -49521,7 +49524,7 @@ impl MemoryDB {
                AND {}
                AND NOT EXISTS (SELECT 1 FROM memories target WHERE target.source = 'memory' AND target.source_id = r.supersedes AND NOT ({}))
                {scope_sql}
-             LIMIT 1", not_self_archived("r"), "COALESCE(target.supersede_mode, '') <> 'evicted'"
+             LIMIT 1", not_forgotten("r"), "COALESCE(target.supersede_mode, '') <> 'evicted'"
         );
         let conn = self.conn.lock().await;
         let mut rows = conn
@@ -49583,7 +49586,7 @@ impl MemoryDB {
                        WHERE target.source = 'memory' AND target.source_id = memories.supersedes \
                          AND NOT ({})) \
                  ORDER BY last_modified DESC \
-                 LIMIT ?1", not_self_archived("memories"), "COALESCE(target.supersede_mode, '') <> 'evicted'"),
+                 LIMIT ?1", not_forgotten("memories"), "COALESCE(target.supersede_mode, '') <> 'evicted'"),
                 libsql::params![limit as i64],
             )
             .await
@@ -49773,7 +49776,7 @@ impl MemoryDB {
                AND NOT EXISTS (SELECT 1 FROM memories target WHERE target.source = 'memory' AND target.source_id = revision.supersedes AND NOT ({}))
                {scope_sql}
              ORDER BY revision.last_modified DESC
-             LIMIT ?{limit_param}", not_self_archived("revision"), "COALESCE(target.supersede_mode, '') <> 'evicted'"
+             LIMIT ?{limit_param}", not_forgotten("revision"), "COALESCE(target.supersede_mode, '') <> 'evicted'"
         );
         let conn = self.conn.lock().await;
         let mut rows = conn
@@ -50306,7 +50309,7 @@ impl MemoryDB {
                                  WHEN 'thought' THEN 'quick_thought' ELSE cr.source END \
                              AND NOT ({})) \
                      ORDER BY cr.timestamp",
-                    not_self_archived("m")
+                    not_forgotten("m")
                 ),
                 [snapshot_id],
             )
@@ -50353,7 +50356,7 @@ impl MemoryDB {
             return self.get_captures_for_snapshot(snapshot_id).await;
         }
 
-        let mut conditions = vec!["cr.snapshot_id = ?".to_string(), not_self_archived("m")];
+        let mut conditions = vec!["cr.snapshot_id = ?".to_string(), not_forgotten("m")];
         let mut values = vec![libsql::Value::Text(snapshot_id.to_string())];
         push_read_scope_filter_folded(scope, "m.space", &mut conditions, &mut values);
         match scope {
@@ -50451,7 +50454,7 @@ impl MemoryDB {
         let mut conditions = vec![
             "source = ?".to_string(),
             "source_id = ?".to_string(),
-            not_self_archived("memories"),
+            not_forgotten("memories"),
         ];
         let mut values = vec![
             libsql::Value::Text(source.to_string()),
@@ -50684,7 +50687,7 @@ impl MemoryDB {
                    AND {} \
                    AND memory_type IN ('identity', 'preference') \
                  ORDER BY last_modified DESC LIMIT ?1",
-                    not_self_archived("memories")
+                    not_forgotten("memories")
                 ),
                 libsql::params![limit as i64],
             )
@@ -50720,7 +50723,7 @@ impl MemoryDB {
                  WHERE source = 'memory' AND confirmed = 1 AND chunk_index = 0 \
                    AND {} \
                    AND memory_type IN ('identity', 'preference')",
-                    not_self_archived("memories")
+                    not_forgotten("memories")
                 ),
                 (),
             )
@@ -51012,7 +51015,7 @@ impl MemoryDB {
                AND {}
                AND is_recap = 0
              ORDER BY last_modified DESC
-             LIMIT ?2", not_self_archived("memories")),
+             LIMIT ?2", not_forgotten("memories")),
                 libsql::params![cutoff, limit as i64],
             )
             .await
@@ -51053,7 +51056,7 @@ impl MemoryDB {
             "chunk_index = 0".to_string(),
             "last_modified > ?".to_string(),
             "is_recap = 0".to_string(),
-            not_self_archived("memories"),
+            not_forgotten("memories"),
         ];
         let mut values = vec![libsql::Value::Integer(cutoff)];
         push_read_scope_filter_folded(scope, "space", &mut conditions, &mut values);
@@ -51117,7 +51120,7 @@ impl MemoryDB {
                AND last_modified > ?2
                AND {}
              ORDER BY last_modified DESC
-             LIMIT 10", not_self_archived("memories")),
+             LIMIT 10", not_forgotten("memories")),
                 libsql::params![memory_type, cutoff],
             )
             .await
@@ -51199,7 +51202,7 @@ impl MemoryDB {
         // An imported chat turn's stored type is not the person's, so it is
         // never a same-type memory (UX-ADD-4).
         let not_chat_turn = chat_turns::not_chat_turn("");
-        let live = not_self_archived("memories");
+        let live = not_forgotten("memories");
         let conn = self.conn.lock().await;
         let (sql, params): (String, Vec<libsql::Value>) = if let Some(d) = space {
             (
@@ -52486,7 +52489,7 @@ impl MemoryDB {
                    AND (title LIKE '%...' OR length(title) >= 75
                         OR title LIKE '% session %'
                         OR title = substr(content, 1, length(title))) AND {}",
-                    not_self_archived("memories")
+                    not_forgotten("memories")
                 ),
                 (),
             )
@@ -52526,7 +52529,7 @@ impl MemoryDB {
                    AND chunk_index = 0
                    AND is_recap = 0
                    AND importance IS NULL AND {}",
-                    not_self_archived("memories")
+                    not_forgotten("memories")
                 ),
                 (),
             )
@@ -52826,7 +52829,7 @@ impl MemoryDB {
                AND chunk_index = 0
              ORDER BY last_modified DESC
              LIMIT ?1",
-                    not_self_archived("memories")
+                    not_forgotten("memories")
                 ),
                 libsql::params![limit as i64],
             )
@@ -52865,7 +52868,7 @@ impl MemoryDB {
                    AND is_recap = 0
                    AND {}
                  ORDER BY rowid ASC",
-                    not_self_archived("memories")
+                    not_forgotten("memories")
                 ),
                 (),
             )
@@ -53166,7 +53169,7 @@ impl MemoryDB {
                  FROM memories
                  WHERE source='memory' AND source_id=?1 AND version=?2 AND {}
                  ORDER BY chunk_index ASC, rowid ASC",
-                    not_self_archived("memories")
+                    not_forgotten("memories")
                 ),
                 libsql::params![source_id, version],
             )
@@ -53227,7 +53230,7 @@ impl MemoryDB {
                                AND other.space IS NOT ?5))
                    )
                  ORDER BY chunk_index ASC, rowid ASC",
-                    not_self_archived("memories")
+                    not_forgotten("memories")
                 ),
                 libsql::params![source_id, version, mode, space, UNFILED_SPACE_ID],
             )
@@ -54067,7 +54070,7 @@ impl MemoryDB {
         for source_id in source_ids {
             let mut rows = conn
                 .query(
-                    &format!("SELECT content FROM memories WHERE source_id = ?1 AND source != 'episode' AND chunk_index = 0 AND {} LIMIT 1", not_self_archived("memories")),
+                    &format!("SELECT content FROM memories WHERE source_id = ?1 AND source != 'episode' AND chunk_index = 0 AND {} LIMIT 1", not_forgotten("memories")),
                     [source_id.as_str()],
                 )
                 .await
@@ -54632,7 +54635,7 @@ impl MemoryDB {
                         &format!("SELECT id, title FROM pages
                          WHERE status = 'active' AND source_memory_ids LIKE ?1
                            AND NOT EXISTS (SELECT 1 FROM memories m WHERE m.source_id = ?2 AND NOT ({}))
-                         LIMIT 5", not_self_archived("m")),
+                         LIMIT 5", not_forgotten("m")),
                         libsql::params![pattern, id.as_str()],
                     )
                     .await
@@ -54670,7 +54673,7 @@ impl MemoryDB {
                        AND {} \
                        AND m.chunk_index = ( \
                            SELECT MIN(chunk_index) FROM memories m2 WHERE m2.source != 'episode' AND m2.source_id = m.source_id \
-                       )", not_self_archived("m")
+                       )", not_forgotten("m")
                 );
                 let snippet_params: Vec<libsql::Value> = ids
                     .iter()
@@ -54800,7 +54803,7 @@ impl MemoryDB {
                           WHERE status = 'active' AND source_memory_ids LIKE ?1
                             AND workspace = ?2
                             AND NOT EXISTS (SELECT 1 FROM memories m WHERE m.source_id = ?3 AND NOT ({}))
-                          LIMIT 5", not_self_archived("m")),
+                          LIMIT 5", not_forgotten("m")),
                             vec![
                                 libsql::Value::Text(pattern),
                                 libsql::Value::Text(space.clone()),
@@ -54812,7 +54815,7 @@ impl MemoryDB {
                           WHERE status = 'active' AND source_memory_ids LIKE ?1
                             AND workspace = '00000000-0000-4000-8000-000000000001'
                             AND NOT EXISTS (SELECT 1 FROM memories m WHERE m.source_id = ?2 AND NOT ({}))
-                          LIMIT 5", not_self_archived("m")),
+                          LIMIT 5", not_forgotten("m")),
                             vec![libsql::Value::Text(pattern), libsql::Value::Text(id.clone())],
                         ),
                         ReadScope::Global => unreachable!(),
@@ -54863,7 +54866,7 @@ impl MemoryDB {
                         SELECT MIN(m2.chunk_index) FROM memories m2
                          WHERE m2.source != 'episode' AND m2.source_id = m.source_id
                     )",
-                    not_self_archived("m")
+                    not_forgotten("m")
                 );
                 let mut snippet_values = ids
                     .iter()
@@ -55606,7 +55609,7 @@ impl MemoryDB {
                         .collect();
                     let title_sql = format!(
                         "SELECT DISTINCT title FROM memories WHERE source != 'episode' AND source_id IN ({}) AND {} GROUP BY source_id",
-                        placeholders.join(","), not_self_archived("memories")
+                        placeholders.join(","), not_forgotten("memories")
                     );
                     let title_params: Vec<libsql::Value> = ids
                         .iter()
@@ -55880,7 +55883,7 @@ impl MemoryDB {
                   WHERE source != 'episode' AND source_id IN ({placeholders}) {scope_sql}
                     AND {}
                   GROUP BY source_id",
-                    not_self_archived("memories")
+                    not_forgotten("memories")
                 );
                 let mut title_values = ids
                     .iter()
@@ -59923,7 +59926,7 @@ impl MemoryDB {
             "m.source != 'episode' AND {} AND {} AND NOT EXISTS (\
                  SELECT 1 FROM memories part WHERE part.source=m.source \
                    AND part.source_id=m.source_id AND NOT ({}))",
-            not_self_archived("m"),
+            not_forgotten("m"),
             not_hidden_by_superseder(&ReadScope::Global, "m"),
             page_source_chunk_is_live("part")
         );
@@ -63968,7 +63971,7 @@ impl MemoryDB {
                           ELSE 2 END, \
                      last_modified DESC \
                    LIMIT ?4",
-            not_self_archived("memories")
+            not_forgotten("memories")
         );
 
         struct Row {
@@ -64192,7 +64195,7 @@ impl MemoryDB {
             .query(
                 &format!("SELECT content, embedding, entity_id, space, memory_type, \
                         structured_fields, event_date, created_at \
-                 FROM memories WHERE source_id = ?1 AND chunk_index = 0 AND source = 'memory' AND {} LIMIT 1", not_self_archived("memories")),
+                 FROM memories WHERE source_id = ?1 AND chunk_index = 0 AND source = 'memory' AND {} LIMIT 1", not_forgotten("memories")),
                 libsql::params![source_id],
             )
             .await

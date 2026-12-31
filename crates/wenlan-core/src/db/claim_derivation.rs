@@ -1990,7 +1990,7 @@ impl MemoryDB {
                          WHERE newer.supersedes = m.id AND newer.pending_revision = 0
                     )
                   ORDER BY m.source_id, m.chunk_index, m.id",
-                    super::not_self_archived("m")
+                    super::not_forgotten("m")
                 ),
                 libsql::params![
                     job.page_id.as_str(),
