@@ -183,8 +183,8 @@ function scrollDestinationKey(view: View): string {
   }
 }
 
-/** The project and topic open in Memories; none while its list shows. */
-const memoryGroupKey = (view: View) => view.kind === "settings" && view.byProject?.project ? JSON.stringify([view.byProject.project, view.byProject.topic ?? null]) : "";
+/** Memories read by project, with the project and topic open in it; none for the list of all. */
+const memoryGroupKey = (view: View) => view.kind === "settings" && view.byProject ? JSON.stringify([view.byProject.project ?? null, view.byProject.topic ?? null]) : "";
 
 // Compare destinations rather than object identity. A fresh unsaved draft is
 // always a new intent; persisted drafts retain their session through history.
@@ -931,8 +931,13 @@ export default function Main({
     toast.error(t(teamSide.hosted ? "sidebar.teamHasNoSpace" : "sidebar.cannotCreateInTeam", { team: teamLabel(t, teamSide.team) }), { id: "team-new-page" });
     return true;
   };
+  /** Memories opens the way it was last read, all or by project. */
+  const readByProjectRef = useRef(false);
+  useEffect(() => { if (view.kind === "settings" && view.section === "memories") readByProjectRef.current = !!view.byProject; }, [view]);
+  const asLastRead = (next: View): View => next.kind === "settings" && next.section === "memories" && !next.byProject && readByProjectRef.current
+    ? { ...next, byProject: {} } : next;
   const navigateTo = (requested: View, onRefused?: () => void, preview?: { title?: string }, onAccepted?: () => void) => {
-    let next = onSide(requested);
+    let next = asLastRead(onSide(requested));
     // Until the teams load, a new page has no side to go to; a draft already
     // started has one.
     if (scopeBlocked(scope) && next.kind === "page-draft" && next.sessionKey == null && !next.draftId) { onRefused?.(); return; }
@@ -1207,11 +1212,10 @@ export default function Main({
   const [sortMode, setSortMode] = useState<SortMode>("recent");
   const [memoryCollectionFilter, setMemoryCollectionFilter] = useState("");
   const [memorySourceFilter, setMemorySourceFilter] = useState("all");
-  // The view says which project and topic are open, so Back and a refresh keep
-  // them; the choice between all and by project also outlives leaving Memories.
-  const [memoriesByProjectChosen, setMemoriesByProject] = useState(false);
+  // The view says how Memories is read and which project and topic are open, so
+  // Back and a refresh keep them.
   const memoryGroup = view.kind === "settings" ? view.byProject : undefined;
-  const memoriesByProject = memoriesByProjectChosen || !!memoryGroup;
+  const memoriesByProject = !!memoryGroup;
   const openMemoryProject = memoryGroup?.project;
   const openMemoryTopic = memoryGroup?.topic;
   const [stabilityFilter, setStabilityFilter] = useState<string | null>(null);
@@ -1840,7 +1844,7 @@ export default function Main({
   const shownSources = memorySources.data && openGroup ? sourcesIn(memorySources.data, openGroup) : memorySources.data;
   // Going up a level is Back when that is where the person came from.
   const showMemoryProjects = (byProject: boolean, project?: MemoryProject, topic?: MemoryTopic) => {
-    setMemoriesByProject(byProject);
+    readByProjectRef.current = byProject;
     const next: View = { kind: "settings", section: "memories", ...(byProject ? { byProject: { ...(project ? { project } : {}), ...(topic ? { topic } : {}) } } : {}) };
     const last = viewHistoryRef.current[viewHistoryRef.current.length - 1];
     if (sameDestination(viewRef.current, next)) replaceView(next);
@@ -1848,7 +1852,7 @@ export default function Main({
     else navigateTo(next);
   };
   // What was typed narrowed the other list.
-  const memoryListKey = isMemories ? `${memoriesByProject}${memoryGroupKey(view)}` : null;
+  const memoryListKey = isMemories ? memoryGroupKey(view) : null;
   const typedForRef = useRef(memoryListKey);
   useEffect(() => {
     if (memoryListKey === null) return;
@@ -2389,7 +2393,7 @@ export default function Main({
                   });
                   updateHistory([{ kind: "home" }], []);
                 } else {
-                  replaceView({ kind: "settings", section: "memories" });
+                  replaceView(asLastRead({ kind: "settings", section: "memories" }));
                 }
               }}
             />
@@ -2581,7 +2585,7 @@ export default function Main({
                 addressRef.current = null;
                 const matches = (candidate: View) => candidate.kind === "memory" && candidate.sourceId === view.sourceId;
                 updateHistory(viewHistoryRef.current.filter(candidate => !matches(candidate)), viewForwardRef.current.filter(candidate => !matches(candidate)));
-                showView({ kind: "settings", section: "memories", gone: true });
+                showView(asLastRead({ kind: "settings", section: "memories", gone: true }));
               } : undefined}
               onBack={navigateBack}
               onNavigateEntity={handleEntityClick}
