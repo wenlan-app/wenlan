@@ -10830,7 +10830,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Search the public site skills.sh for a skill that could help with a task. Never send the name of one of the person's own skills: use list_skills. Returns ids and safety verdicts; skills that fail a check are never returned, and ones with warnings only with include_warnings. Read-only: you cannot install. Tell the person which one fits; they look at it and install it with `wenlan skills install <owner/repo/skill>` or in the Wenlan app. Local stdio only.",
+        description = "Search the public site skills.sh for a skill. Never send the name of one of the person's own skills: use list_skills. Returns ids and safety verdicts; ones that fail a check are never returned, ones with warnings only with include_warnings. You cannot install: tell the person which one fits; they install it with `wenlan skills install <owner/repo/skill>` or in the Wenlan app. Local stdio only.",
         annotations(
             title = "Search skills",
             read_only_hint = true,
