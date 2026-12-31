@@ -102,10 +102,10 @@ def last_night():
     def api(path):
         return json.loads(subprocess.run(["gh", "api", path], check=True, capture_output=True, text=True).stdout)
     # A night can test an older commit than another night did, so the newest mark wins, not the newest commit.
-    marks = [s for commit in api(f"repos/{REPO}/commits?sha=main&per_page=60")
+    marks = [s for commit in api(f"repos/{REPO}/commits?sha=main&per_page=100")
              for s in api(f"repos/{REPO}/commits/{commit['sha']}/statuses?per_page=100") if s["context"] == "product-check/found"]
     if not marks:
-        raise RuntimeError("no nightly result on main's last 60 commits")
+        raise RuntimeError("no nightly result on main's last 100 commits")
     last = max(marks, key=lambda s: s["created_at"])
     return broken(last["description"], last["created_at"])
 
