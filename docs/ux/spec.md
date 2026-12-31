@@ -1122,9 +1122,15 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   could not save are kept in that browser for 30 days and come back, saved, when the page
   is opened there again; if the same paragraph changed meanwhile it asks. A
   change from elsewhere never takes the caret out of the text (both proposed
-  by an agent, 2026-12-30, not yet settled by the maintainer). Tests:
+  by an agent, 2026-12-30, not yet settled by the maintainer). Lines added
+  directly above and below one paragraph count as the same paragraph and ask. A memory
+  edited in its own editor is sent when its tab closes, and is still refused if the
+  memory changed elsewhere (both proposed by an agent, 2026-12-31, not yet settled by
+  the maintainer). Tests:
   `pageAutosave.test.ts`, `PageDetail.test.tsx`,
-  `UX-SAVE-1 a tab closed right after an AI tool changed the page`.
+  `UX-SAVE-1 a tab closed right after an AI tool changed the page`,
+  `UX-SAVE-1 asks about lines added on both sides of one paragraph`,
+  `sends the memory save before unload even with no read answer`.
 - **UX-SAVE-2** `shipped` When Wenlan stops and is back, an open screen reads
   again by itself what it could not load; nobody has to reload it. Proposed by
   an agent (2026-12-29), not yet settled by the maintainer. Test
