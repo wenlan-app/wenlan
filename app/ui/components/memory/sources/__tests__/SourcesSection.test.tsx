@@ -273,7 +273,7 @@ describe("SourcesSection", () => {
       vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(status({ undecided: true, ready: false }));
       const second = render(<SourcesSection />, { wrapper });
       row = await screen.findByTestId("sources-ai-memory-row");
-      expect(row).toHaveTextContent("On · your next Claude Code or Codex conversation reads them");
+      expect(row).toHaveTextContent("On · your next longer Claude Code or Codex conversation reads them");
       expect(within(row).queryByRole("button", { name: /Turn on|Start/ })).not.toBeInTheDocument();
       second.unmount();
 
@@ -283,7 +283,7 @@ describe("SourcesSection", () => {
       vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(again);
       const third = render(<SourcesSection />, { wrapper });
       row = await screen.findByTestId("sources-ai-memory-row");
-      expect(row).toHaveTextContent("On · your next Claude Code or Codex conversation reads them");
+      expect(row).toHaveTextContent("On · your next longer Claude Code or Codex conversation reads them");
       third.unmount();
 
       // A conversation read them and kept nothing: nobody is said to read them.

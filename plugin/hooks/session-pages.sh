@@ -75,11 +75,14 @@ try:
     total = int(listing.get("total") or 0)
     oldest = get(f"/api/steep/new?limit=1&cursor={total - 1}")["items"][-1]["last_modified"]
     days = int((time.time() - oldest) // 86400)
-    if days > 7:
+    if days >= 7:
         overdue = (
             f" Some have waited {days} days, so when none of them is on that subject, write one "
             "page on any other."
         )
+        # The workflow lists only the newest ones.
+        if total > 110:
+            overdue += f" `steep(action=\"new\", limit=20, cursor=\"{total - 20}\")` lists the oldest."
 except Exception:
     pass
 
