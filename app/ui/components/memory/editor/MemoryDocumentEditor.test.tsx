@@ -126,6 +126,26 @@ describe("MemoryDocumentEditor", () => {
     expect(saveMemory).toHaveBeenCalledOnce();
   });
 
+  it("lets Back finish when hiding the tab saves during preflight", async () => {
+    const { flush } = setup();
+    const pendingRead = deferred<MemoryItem | null>();
+    readMemory.mockReturnValueOnce(pendingRead.promise);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Draft" } });
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      await act(async () => {
+        const back = flush()!();
+        fireEvent(document, new Event("visibilitychange"));
+        expect(saveMemory).toHaveBeenCalledWith("memory-a", "Draft", undefined, undefined, undefined, "Original source");
+        pendingRead.resolve(memory());
+        expect(await back).toBe(true);
+      });
+      expect(saveMemory).toHaveBeenCalledOnce();
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
   it("retains a failed draft, reports registered flush failure, and retries explicitly", async () => {
     saveMemory.mockRejectedValueOnce(new Error("offline"));
     const { flush } = setup();
