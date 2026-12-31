@@ -20,6 +20,8 @@ import { postTeamFollowNotice, useRulesOverview } from "./RulesStoreList";
 import { isCommit } from "./SkillsNeedYou";
 import "./rulesSetup.css";
 
+/** The daemon's refusal of a yes that no longer fits what was shown; the change stays. */
+const WAITING_PLAN_OUT_OF_DATE = "Your rules or AI tools changed after this was suggested, so nothing was changed. This change is still waiting. Say no to it, or have it suggested again.";
 /** The daemon's refusal when the skipped tools changed after the preview; it is shown in the person's language. */
 const SKIPPED_CHANGED_AFTER_PREVIEW = "A tool was reviewed after this preview";
 
@@ -423,7 +425,7 @@ function answeredWithPlan(plan: PersonalRulePlan, apply: boolean, item: RulesRev
 export function usePlanAnswer(plan: PersonalRulePlan, same: readonly string[] = []) {
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<"rulesSetup.skippedChangedAfterPreview" | "rulesSetup.changeFailed" | "rulesSetup.busyNothingChanged" | false>(false);
+  const [failed, setFailed] = useState<"rulesSetup.waitingPlanOutOfDate" | "rulesSetup.skippedChangedAfterPreview" | "rulesSetup.changeFailed" | "rulesSetup.busyNothingChanged" | false>(false);
   async function answer(apply: boolean) {
     setBusy(true);
     setFailed(false);
@@ -437,7 +439,8 @@ export function usePlanAnswer(plan: PersonalRulePlan, same: readonly string[] = 
     } catch (error) {
       // A tool reviewed after the preview changes who gets the change, so the
       // card says that instead of the generic failure (UX-SKILL-39).
-      setFailed(String(error).includes(SKIPPED_CHANGED_AFTER_PREVIEW) ? "rulesSetup.skippedChangedAfterPreview"
+      setFailed(String(error).includes(WAITING_PLAN_OUT_OF_DATE) ? "rulesSetup.waitingPlanOutOfDate"
+        : String(error).includes(SKIPPED_CHANGED_AFTER_PREVIEW) ? "rulesSetup.skippedChangedAfterPreview"
         : isRulesBusy(error) ? "rulesSetup.busyNothingChanged" : "rulesSetup.changeFailed");
     } finally {
       await refreshRulesSetup(client);

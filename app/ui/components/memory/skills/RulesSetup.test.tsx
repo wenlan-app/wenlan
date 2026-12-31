@@ -10,6 +10,7 @@ import type { PullbackAction, PullbackCard, RulesAdoptionPlan, RulesReviewItem, 
 import { plainRulesSetupDiff, RulesSetupDiff, RulesSetupDiffArea, wordChanges } from "./RulesSetupDiff";
 import { planParts, reviewItemWhy, RulesSetupReviews } from "./RulesSetupReviews";
 import { rulesSetupDiffParts, rulesSetupNotice, skillSummary, toolList } from "./rulesSetupText";
+import { needRows, RulesNeedYou } from "./RulesNeedYou";
 import { RulesSetupSettings } from "./RulesSetupSettings";
 import { useRulesSetupReview } from "./useRulesSetup";
 import { createRulesSetupFixture } from "../../../../../tooling/preview/rulesSetupFixture";
@@ -2567,4 +2568,21 @@ describe("Rules page review fixes from the real-setup walk", () => {
     }
     expect(container.textContent).not.toMatch(/notes|private|Users|\[|［/u);
   });
+});
+
+it("UX-SKILL-36: stale changes from different proposers remain separate and show why", async () => {
+  const reason = "Your rules or AI tools changed after this was suggested, so nothing was changed. This change is still waiting. Say no to it, or have it suggested again.";
+  await i18n.changeLanguage("en");
+  mock.mockImplementation(async (command) => { if (command === "rules_setup_apply_personal_plan") throw reason; return undefined; });
+  const item = (id: string, proposer: string) => ({ id, kind: "personal_plan" as const, answers: [], plan: {
+    id, proposer, changes: [{ layer: { kind: "shared" }, before: "Before", after: "After", affected_tools: ["claudecode"], diff: diff("shared", "Before", "After") }],
+    blocked_tools: [], unmanaged_tools: [], skipped_tools: [],
+  } });
+  const review = { items: [item("one", "Muse"), item("two", "Codex")], review_tools: {} } as RulesReviewList;
+  const rows = needRows(review, [], []);
+  expect(rows).toHaveLength(2);
+  mount(<RulesNeedYou rows={rows} review={review} focusTool={null} onFocused={() => undefined} onOpenPage={() => undefined} />);
+  await userEvent.click(screen.getAllByRole("button", { name: /apply/i })[0]);
+  expect(await screen.findByRole("alert")).toHaveTextContent(reason);
+  expect(screen.getAllByRole("button", { name: /apply/i })).toHaveLength(2);
 });

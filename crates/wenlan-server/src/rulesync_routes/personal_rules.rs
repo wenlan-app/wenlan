@@ -4010,6 +4010,7 @@ impl Setup {
                 current_merge.context("Preview the page rules again.")?,
             ));
         }
+        let person_change = held.pages.is_none() && held.restore.is_none() && held.auto.is_none();
         // Another change approved since this one was shown does not void it.
         let mut held = self.carried_over(held, generated, render)?;
         if held.auto.is_none() {
@@ -4018,10 +4019,18 @@ impl Setup {
             held.auto = applied::approved_change(&held, &answer, hosts_a_team);
         }
         let result = self.commit_rule_plan(&held, generated, answer, render);
+        if person_change
+            && result
+                .as_ref()
+                .is_err_and(|error| error.downcast_ref::<PlanOutOfDate>().is_some())
+        {
+            tracing::warn!(plan_id = %id, "waiting rule change is out of date");
+            return Err(anyhow::anyhow!(refusal::WAITING_PLAN_OUT_OF_DATE));
+        }
         self.settle_plan(id, true, result)
     }
 
-    /// How every plan ends: it leaves once applied, or with a refusal that
+    /// How other plans end: they leave once applied, or with a refusal that
     /// means it can never apply as shown (`PlanOutOfDate`). A waiting card
     /// held back by a tool or a write stays for another try; a plan that was
     /// never a waiting card (a change the person already confirmed) leaves on

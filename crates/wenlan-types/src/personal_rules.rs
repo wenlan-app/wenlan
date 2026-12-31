@@ -1324,6 +1324,8 @@ pub mod refusal {
         SavedSkillTool::MuseCode,
     ];
 
+    pub const WAITING_PLAN_OUT_OF_DATE: &str = "Your rules or AI tools changed after this was suggested, so nothing was changed. This change is still waiting. Say no to it, or have it suggested again.";
+
     pub const SETUP_WRITE_PENDING: &str =
         "A setup write is pending. Finish or undo it before changing rules.";
 
@@ -1470,7 +1472,8 @@ pub mod refusal {
                 .map(|(_, tool)| tool.display_name())
                 .collect::<Vec<_>>()
         });
-        reason == SETUP_WRITE_PENDING
+        reason == WAITING_PLAN_OUT_OF_DATE
+            || reason == SETUP_WRITE_PENDING
             || reason == RULES_CHANGED_SINCE_READ
             || reason == RULE_CHANGED_SINCE_READ
             || reason == NO_SUCH_RULE

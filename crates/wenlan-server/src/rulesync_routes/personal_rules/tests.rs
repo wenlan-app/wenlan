@@ -1830,7 +1830,7 @@ fn personal_rule_plan_refuses_stale_tool_projection_without_mutating_rules_or_hi
     fixture.write(super::super::tests::CLAUDE, local_edit);
 
     let error = apply(&fixture, &plan).unwrap_err().to_string();
-    assert!(error.contains("changed after the preview"), "{error}");
+    assert_eq!(error, refusal::WAITING_PLAN_OUT_OF_DATE);
     let after = fixture.setup.load().unwrap().unwrap();
     assert_eq!(after.master.shared, before.master.shared);
     assert_eq!(after.master.overlays, before.master.overlays);
@@ -2009,17 +2009,14 @@ fn personal_plan_refuses_a_forged_displayed_diff_without_writing_rules() {
     std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
 
     let error = apply(&fixture, &plan).unwrap_err().to_string();
-    assert!(
-        error.contains("The plan changed after it was shown. Propose the change again."),
-        "{error}"
-    );
+    assert!(error == refusal::WAITING_PLAN_OUT_OF_DATE, "{error}");
     assert_eq!(fixture.text(super::super::tests::CLAUDE), claude_before);
     assert_eq!(fixture.text(super::super::tests::CODEX), codex_before);
     assert_eq!(fixture.text(SHARED_RULES), shared_before);
     let after = fixture.setup.load().unwrap().unwrap();
     assert_eq!(after.master.shared, before.master.shared);
     assert_eq!(after.master.overlays, before.master.overlays);
-    assert!(find_plan(&fixture.setup, &plan.id, false).is_err());
+    assert!(find_plan(&fixture.setup, &plan.id, false).is_ok());
 }
 
 #[test]
@@ -2090,7 +2087,7 @@ fn a_change_waiting_since_before_an_update_still_applies() {
         .replace("Second rule.", "Another rule.");
     fixture.setup.save(&manifest).unwrap();
     let error = apply(&fixture, &plan).unwrap_err().to_string();
-    assert!(error.contains("Propose the change again"), "{error}");
+    assert_eq!(error, refusal::WAITING_PLAN_OUT_OF_DATE);
     // The same rules are known as such whichever version signed them.
     assert!(same_signature("0.24.0:ab12", "ab12") && same_signature("0.24.0:ab12", "0.25.0:ab12"));
     assert!(!same_signature("0.24.0:ab12", "0.24.0:cd34"));
@@ -2117,7 +2114,7 @@ fn reloaded_plan_refuses_changed_shared_text() {
         )
         .unwrap_err()
         .to_string();
-    assert!(error.contains("changed after the preview"), "{error}");
+    assert_eq!(error, refusal::WAITING_PLAN_OUT_OF_DATE);
 }
 
 #[test]
@@ -7160,4 +7157,27 @@ fn ux_skill_38_rulesync_home_file_drops_the_old_project_part() {
         .unwrap()
         .trim_end();
     assert!(after.starts_with(own), "{after}");
+}
+
+#[test]
+fn ux_skill_36_removed_tool_keeps_waiting_plan_after_two_yes_answers() {
+    use super::super::tests::{CLAUDE, CODEX};
+    let f = adopted_fixture();
+    let plan = add_shared_line(&f, "Shared for every tool.");
+    let before = f.setup.load().unwrap().unwrap().master;
+    let claude = f.text(CLAUDE);
+    std::fs::remove_dir_all(f.setup.home.join(CODEX).parent().unwrap()).unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            apply(&f, &plan).unwrap_err().to_string(),
+            refusal::WAITING_PLAN_OUT_OF_DATE
+        );
+        assert_eq!(find_plan(&f.setup, &plan.id, false).unwrap().response, plan);
+        let after = f.setup.load().unwrap().unwrap().master;
+        assert_eq!(after.shared, before.shared);
+        assert_eq!(after.overlays, before.overlays);
+        assert_eq!(f.text(CLAUDE), claude);
+    }
+    decline_and_settle(&f.setup, &plan.id).unwrap();
+    assert!(find_plan(&f.setup, &plan.id, false).is_err());
 }
