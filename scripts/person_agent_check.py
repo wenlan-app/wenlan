@@ -143,7 +143,7 @@ def spec_problems(body, files, spec, product=""):
            'nobody can see a change: "Spec: none, <why>".')
     lines = [" ".join(line.split()) for line in SPEC_LINE.findall(section(body, "Intent served") or "")]
     if not lines and re.search(r"\bux_[a-z_]+_\d+_\w+|^\+- \*\*UX-", added_lines(files, "docs/ux/spec.md"), re.M):
-        return []  # the PR writes its rule or its check in the spec itself
+        return []  # the PR writes its requirement or its check in the spec itself
     if not lines:
         return [f"No Spec line: this changes what a person or their AI tool sees ({seen[0]['filename']}). {how}"]
     out, rules = [], set(re.findall(r"^- \*\*(UX-[A-Z-]+-\d+)\*\*", spec, re.M))

@@ -442,7 +442,7 @@ and wait for evidence that people need them.
 
 Qi-Xuan approved this on 2026-12-29 ("Yes, build it"), after a trial on 60 days of real
 changes. Every change Wenlan or an AI tool makes to a page, memory, rule or skill is
-judged by these rules, in this order: the first that fits wins. They are `planned` until
+judged by these requirements, in this order: the first that fits wins. They are `planned` until
 built. Until then the shipped requirements below still say what happens; where one of these
 says otherwise, build to these.
 
