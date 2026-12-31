@@ -24,6 +24,102 @@ function setup() {
 afterEach(() => vi.useRealTimers());
 
 describe("MemoryAutosave", () => {
+  it("confirms A when closing during the first retry read", async () => {
+    const { autosave, read, write } = setup();
+    let stored = "Original source";
+    write.mockImplementation(async (_id, content, expected) => {
+      if (expected !== stored) throw new Error("guard refused");
+      stored = content;
+    });
+    write.mockImplementationOnce(async (_id, content) => { stored = content; throw new Error("reply lost"); });
+    autosave.setSource("A");
+    expect(await autosave.flush()).toBe(false);
+    const pending = deferred<MemoryAutosaveRecord | null>();
+    read.mockReturnValueOnce(pending.promise).mockImplementation(async () => record(stored));
+    const retrying = autosave.retry();
+    const closing = autosave.flush(true);
+    expect(await Promise.all([retrying, closing])).toEqual([true, true]);
+    expect(stored).toBe("A");
+    expect(autosave.snapshot).toMatchObject({ phase: "idle", dirty: false, baseline: { content: "A" } });
+    pending.resolve(record("A"));
+    autosave.dispose();
+  });
+
+  it("saves B guarded by A when closing during the first retry read", async () => {
+    const { autosave, read, write } = setup();
+    let stored = "Original source";
+    write.mockImplementation(async (_id, content, expected) => {
+      if (expected !== stored) throw new Error("guard refused");
+      stored = content;
+    });
+    write.mockImplementationOnce(async (_id, content) => { stored = content; throw new Error("reply lost"); });
+    autosave.setSource("A");
+    expect(await autosave.flush()).toBe(false);
+    autosave.setSource("B");
+    const pending = deferred<MemoryAutosaveRecord | null>();
+    read.mockReturnValueOnce(pending.promise).mockImplementation(async () => record(stored));
+    const retrying = autosave.retry();
+    const closing = autosave.flush(true);
+    expect(await Promise.all([retrying, closing])).toEqual([true, true]);
+    expect(write.mock.calls).toEqual([
+      ["memory-a", "A", "Original source"], ["memory-a", "B", "Original source"], ["memory-a", "B", "A"],
+    ]);
+    expect(stored).toBe("B");
+    expect(autosave.snapshot).toMatchObject({ phase: "idle", dirty: false, baseline: { content: "B" } });
+    pending.resolve(record("A"));
+    autosave.dispose();
+  });
+
+  it("retains the earlier uncertain save when readback and another retry read fail", async () => {
+    const { autosave, read, write } = setup();
+    let stored = "Original source";
+    write.mockImplementation(async (_id, content, expected) => {
+      if (expected !== stored) throw new Error("guard refused");
+      stored = content;
+    });
+    write.mockImplementationOnce(async (_id, content) => { stored = content; throw new Error("reply lost"); });
+    autosave.setSource("A");
+    expect(await autosave.flush()).toBe(false);
+    autosave.setSource("B");
+    const pending = deferred<MemoryAutosaveRecord | null>();
+    read.mockReturnValueOnce(pending.promise).mockRejectedValueOnce(new Error("readback offline"))
+      .mockRejectedValueOnce(new Error("retry offline")).mockImplementation(async () => record(stored));
+    const retrying = autosave.retry();
+    const closing = autosave.flush(true);
+    expect(await Promise.all([retrying, closing])).toEqual([false, false]);
+    expect(await autosave.retry()).toBe(false);
+    expect(await autosave.retry()).toBe(true);
+    expect(write).toHaveBeenLastCalledWith("memory-a", "B", "A");
+    expect(stored).toBe("B");
+    pending.resolve(record("A"));
+    autosave.dispose();
+  });
+
+  it("never overwrites an external change during close reconciliation", async () => {
+    const { autosave, read, write } = setup();
+    let stored = "Original source";
+    write.mockImplementation(async (_id, content, expected) => {
+      if (expected !== stored) throw new Error("guard refused");
+      stored = content;
+    });
+    write.mockImplementationOnce(async (_id, content) => { stored = content; throw new Error("reply lost"); });
+    autosave.setSource("A");
+    expect(await autosave.flush()).toBe(false);
+    autosave.setSource("B");
+    stored = "Someone else";
+    const pending = deferred<MemoryAutosaveRecord | null>();
+    read.mockReturnValueOnce(pending.promise).mockImplementation(async () => record(stored));
+    const retrying = autosave.retry();
+    const closing = autosave.flush(true);
+    expect(await Promise.all([retrying, closing])).toEqual([false, false]);
+    expect(await autosave.retry()).toBe(false);
+    expect(autosave.snapshot).toMatchObject({ phase: "conflict", latest: { content: "Someone else" } });
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(stored).toBe("Someone else");
+    pending.resolve(record("Someone else"));
+    autosave.dispose();
+  });
+
   it("sends B guarded by A on close during readback", async () => {
     const { autosave, read, write } = setup();
     const readback = deferred<MemoryAutosaveRecord | null>();
