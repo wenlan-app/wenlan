@@ -58,9 +58,9 @@ static STOPS: AtomicU64 = AtomicU64::new(0);
 /// on GitHub. It can end long after the box that started it was closed, and
 /// Settings says it then. Nothing after a [`stop`].
 static FIRST_TIME: Mutex<Option<FirstTime>> = Mutex::new(None);
-/// The person is setting up another repository than the one kept here before.
-/// Only signing in again brings that one back then.
-static ANOTHER_CHOSEN: AtomicBool = AtomicBool::new(false);
+/// The person stopped this or chose another repository. Do not bring the old
+/// one back by itself until they sign in again.
+static NOT_BY_ITSELF: AtomicBool = AtomicBool::new(false);
 
 struct FirstTime {
     repository: String,
@@ -184,7 +184,7 @@ impl Starting {
     /// is the one that was kept here before. If the read fails, the person
     /// connects by hand then.
     fn try_again(&self, login: &str) {
-        if ANOTHER_CHOSEN.load(Ordering::SeqCst) {
+        if NOT_BY_ITSELF.load(Ordering::SeqCst) {
             return;
         }
         let before = library_before_at(&settings_path());
@@ -267,6 +267,7 @@ pub(crate) fn on_or_starting() -> bool {
 /// they are. It does not come back by itself, unless the person signed out
 /// here ([`SigningOut`]).
 pub(crate) fn stop() -> Result<(), ServerError> {
+    NOT_BY_ITSELF.store(true, Ordering::SeqCst);
     STOPS.fetch_add(1, Ordering::SeqCst);
     *first_time() = None;
     leave()?;
@@ -329,11 +330,15 @@ fn repository_before(login: &str) -> Option<String> {
 /// The person signed in just now: keep the library where it was kept when
 /// they signed out here. The answer does not wait for it, but says it starts.
 pub(crate) async fn signed_in(state: &SharedState) {
-    ANOTHER_CHOSEN.store(false, Ordering::SeqCst);
+    NOT_BY_ITSELF.store(false, Ordering::SeqCst);
     bring_back(state).await;
 }
 
 async fn bring_back(state: &SharedState) {
+    let since = STOPS.load(Ordering::SeqCst);
+    if NOT_BY_ITSELF.load(Ordering::SeqCst) {
+        return;
+    }
     let sign_in = state.read().await.github_sign_in.clone();
     let login = sign_in.and_then(|sign_in| sign_in.status().login);
     let before = login.and_then(|login| repository_before(&login));
@@ -341,7 +346,7 @@ async fn bring_back(state: &SharedState) {
         return;
     };
     if library_folder().is_none() && !starting() {
-        start(state, repository, By::SigningIn);
+        start(state, repository, By::SigningIn, since);
     }
 }
 
@@ -356,7 +361,7 @@ pub(crate) async fn come_back(state: &SharedState) {
         Some(sign_in) => sign_in.status().state == GithubSignInState::SignedIn,
         None => false,
     };
-    if !waits && signed_in_here && !ANOTHER_CHOSEN.load(Ordering::SeqCst) {
+    if !waits && signed_in_here && !NOT_BY_ITSELF.load(Ordering::SeqCst) {
         bring_back(state).await;
     }
 }
@@ -458,8 +463,9 @@ pub async fn connect(
         Ok(None) => false,
         Ok(Some(before)) => !before.repository.eq_ignore_ascii_case(&repository),
     };
-    ANOTHER_CHOSEN.store(another, Ordering::SeqCst);
-    let problem = start(&state, repository.clone(), By::ThePerson)
+    NOT_BY_ITSELF.store(another, Ordering::SeqCst);
+    let since = STOPS.load(Ordering::SeqCst);
+    let problem = start(&state, repository.clone(), By::ThePerson, since)
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))??;
     answer(&state, problem.map(|problem| (Some(repository), problem))).await
@@ -486,8 +492,8 @@ fn start(
     state: &SharedState,
     repository: String,
     by: By,
+    since: u64,
 ) -> JoinHandle<Result<Option<FolderSyncProblem>, ServerError>> {
-    let since = STOPS.load(Ordering::SeqCst);
     let starting = Starting::now(&repository);
     let state = state.clone();
     tokio::spawn(async move {

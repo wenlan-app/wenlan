@@ -46,10 +46,21 @@ pub(super) async fn keep(client: &WenlanClient, repository: Option<String>) -> R
         .or_else(|| now.suggested.clone())
         .context("GitHub did not say who you are. Sign out, then sign in again")?;
     if !ask(&question(&repository))? {
-        println!("Nothing was connected.");
+        println!("{}", declined(&now));
         return Ok(());
     }
     connect(client, &repository).await
+}
+
+pub(super) fn declined(now: &LibraryOnGithub) -> String {
+    match now.suggested.as_deref().filter(|_| now.starting) {
+        Some(repository) => format!(
+            "Nothing was changed. Your library is still on its way to github.com/{}. \
+             `wenlan github library --stop` ends that.",
+            one_line(repository)
+        ),
+        None => "Nothing was connected.".into(),
+    }
 }
 
 /// What the person says yes to.

@@ -284,7 +284,7 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
     come_back(&alex).await;
     assert!(!tried(&settled().await), "the old one came back");
     // They pick the old one again themselves, and GitHub is away: it comes back.
-    ANOTHER_CHOSEN.store(false, Ordering::SeqCst);
+    NOT_BY_ITSELF.store(false, Ordering::SeqCst);
     let old = Starting::now("alex/notes");
     old.ended(worth_saying(&offline, By::ThePerson));
     old.try_again("alex");
@@ -377,13 +377,20 @@ async fn ux_sign_9_one_that_waits_can_be_stopped_and_another_repository_waits_fo
     }
     let alex = daemon_of(scratch.path(), "alex").await;
     sign_in(&alex).await;
-    let come_back = || start(&alex, "alex/notes".into(), By::SigningIn);
+    let begin = || {
+        start(
+            &alex,
+            "alex/notes".into(),
+            By::SigningIn,
+            STOPS.load(Ordering::SeqCst),
+        )
+    };
     // This GitHub opens no repository, so one that is looked at says so.
     let looked = |ended: Result<Option<FolderSyncProblem>, ServerError>| ended.unwrap().is_some();
-    assert!(looked(come_back().await.unwrap()));
+    assert!(looked(begin().await.unwrap()));
 
     let folders = turn().await;
-    let waits = come_back();
+    let waits = begin();
     stop().unwrap();
     drop(folders);
     assert!(!looked(waits.await.unwrap()), "stopped");
@@ -393,7 +400,7 @@ async fn ux_sign_9_one_that_waits_can_be_stopped_and_another_repository_waits_fo
         repository: "alex/notes".into(),
     }));
     let folders = turn().await;
-    let waits = come_back();
+    let waits = begin();
     assert!(not_beside_another("Alex/Notes").is_ok(), "the same one");
     let refused = not_beside_another("alex/other").unwrap_err().to_string();
     assert!(refused.contains("github.com/alex/notes. Stop that first"));
@@ -405,6 +412,22 @@ async fn ux_sign_9_one_that_waits_can_be_stopped_and_another_repository_waits_fo
 
     stop().unwrap();
     assert!(not_beside_another("alex/other").is_ok() && !remembered());
+
+    // Even when the remembered repository could not be forgotten, a stop
+    // holds until the person signs in again.
+    remember(Some(LibraryBefore {
+        login: "alex".into(),
+        repository: "alex/notes".into(),
+    }));
+    let lock = settings_path().with_extension("lock");
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::create_dir(&lock).unwrap();
+    stop().unwrap();
+    assert!(remembered(), "forgetting failed");
+    std::fs::remove_dir(&lock).unwrap();
+    come_back(&alex).await;
+    assert!(!on_its_way() && first_time().is_none(), "stopped");
+    assert_eq!(sign_in(&alex).await["problem"]["why"], "not_allowed");
 }
 
 #[test]

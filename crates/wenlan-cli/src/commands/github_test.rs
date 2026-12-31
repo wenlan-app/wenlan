@@ -35,6 +35,28 @@ fn signed_in() -> GithubSignInStatus {
 }
 
 #[test]
+fn ux_sign_9_declining_a_retry_says_the_library_is_still_on_its_way() {
+    let mut now = wenlan_types::github_folder::LibraryOnGithub {
+        suggested: Some("alex/notes".into()),
+        create: String::new(),
+        allow: String::new(),
+        library: None,
+        starting: true,
+        other_folder: None,
+        problem: Some(FolderSyncProblem::KeepsFailing {
+            said: "no answer".into(),
+        }),
+    };
+    let expected = "Nothing was changed. Your library is still on its way to \
+                    github.com/alex/notes. `wenlan github library --stop` ends that.";
+    assert_eq!(library::declined(&now), expected);
+    now.problem = None;
+    assert_eq!(library::declined(&now), expected);
+    now.starting = false;
+    assert_eq!(library::declined(&now), "Nothing was connected.");
+}
+
+#[test]
 fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
     let standing = Standing {
         sign_in: Some(signed_in()),
