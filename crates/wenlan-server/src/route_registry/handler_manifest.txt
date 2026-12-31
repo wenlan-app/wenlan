@@ -546,5 +546,6 @@ main|get|/api/library/github|wenlan_server::github_library_routes::status
 main|post|/api/library/github|wenlan_server::github_library_routes::connect
 main|post|/api/library/github/sync|wenlan_server::github_library_routes::sync_now
 main|get|/api/account|wenlan_server::account_routes::status
+main|post|/api/account|wenlan_server::account_routes::sign_in
 main|delete|/api/account|wenlan_server::account_routes::delete_account
 main|delete|/api/account/computers/{id}|wenlan_server::account_routes::remove_computer

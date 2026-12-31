@@ -69,6 +69,9 @@ fn d_050() -> f32 {
 fn d_0001() -> f64 {
     0.001
 }
+fn d_0003() -> f64 {
+    0.003
+}
 fn d_001() -> f64 {
     0.01
 }
@@ -503,6 +506,11 @@ pub struct SearchScoringConfig {
     /// T8 salience prior band ceil: importance=10 maps to this multiplier.
     #[serde(default = "d_115_f32")]
     pub salience_ceil: f32,
+    /// Share of its search score a settled memory (fact, decision, lesson,
+    /// gotcha) loses per day of age. Search only: how confidence fades is
+    /// [`ConfidenceConfig::standard_decay`].
+    #[serde(default = "d_0003")]
+    pub settled_aging: f64,
 }
 
 // Remaining manual Default impls for sub-configs with serde default helpers.
@@ -613,6 +621,7 @@ impl Default for SearchScoringConfig {
             domain_boost: 1.5,
             salience_floor: 0.85,
             salience_ceil: 1.15,
+            settled_aging: d_0003(),
         }
     }
 }

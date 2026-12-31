@@ -12,6 +12,10 @@ pub const SYNC_COMMAND: &str = "wenlan rules status --sync";
 pub const TO_REVIEW_COMMAND: &str = "wenlan rules review";
 pub const RESTORE_COMMAND: &str = "wenlan rules restore";
 
+/// Said to the AI tool, so it can tell the person what left their list.
+pub const REPLACED_OLDER: &str =
+    "It replaced an earlier suggestion that still waited; tell the person.";
+
 /// How long a skill update, a sent or shared change and a removed skill can
 /// be undone.
 pub const UNDO_KEPT_SECS: u64 = 14 * 24 * 60 * 60;
@@ -915,6 +919,10 @@ pub const MOST_WORDS_SHOWN: usize = 30;
 pub struct ToolChangeSentLine {
     /// Names this line for Undo.
     pub id: String,
+    /// The code the AI tool that made the change was given for it, which
+    /// `wenlan undo` lists and takes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_code: Option<String>,
     /// The command or subagent.
     pub name: String,
     /// The tool the edit was made in.

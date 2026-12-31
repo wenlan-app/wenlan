@@ -340,6 +340,7 @@ async fn lost_rules_come_back_and_a_file_that_is_in_no_backup_is_said() {
     assert_eq!(read(&rules.join(UNFINISHED_SKILL_FILE)), SKILL);
     assert!(!rules.join(SIGN_IN_FILE).exists());
     assert!(done.rules_need_a_new_start);
+    assert!(rules.join(SKILLS_GO_BACK).is_file());
 
     // A backup from before there were rules moves them aside with their key;
     // the undo brings both back.
@@ -357,6 +358,8 @@ async fn lost_rules_come_back_and_a_file_that_is_in_no_backup_is_said() {
     restore(&places, &kept, NOON + 3 * DAY).await.unwrap();
     assert_eq!(read(&rules.join("settings-hmac.key")), "secret");
     assert_eq!(read(&rules.join(SIGN_IN_FILE)), SIGN_IN);
+    // An undo puts back what was there, so it asks for no copies.
+    assert!(!rules.join(SKILLS_GO_BACK).exists());
 }
 
 #[tokio::test]

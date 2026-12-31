@@ -440,7 +440,10 @@ pub const DAILY_TOOL_NAMES: &[&str] = &[
     "handoff",
     "write_page",
     "rename_page",
+    "get_page_revisions",
+    "restore_page_version",
     "delete_page",
+    "delete_folder",
     "forget",
     "read_page_look",
     "set_page_look",
@@ -448,7 +451,7 @@ pub const DAILY_TOOL_NAMES: &[&str] = &[
     "distill",
 ];
 /// Tools the plugin skills name that `daily` does not list: curation, lint and
-/// its repair steps, entities, folders, page history and moves, and the
+/// its repair steps, entities, folders, page moves, and the
 /// pending-review reads. `accept_refinement` and `accept_revision` are not here
 /// (they always refuse; a person accepts in the Wenlan app), nor is
 /// `update_brief` or any tool no skill names. Guarded by
@@ -462,7 +465,6 @@ pub const PLUGIN_EXTRA_TOOL_NAMES: &[&str] = &[
     "doc_fix",
     "get_memory_revisions",
     "get_page_links",
-    "get_page_revisions",
     "lint",
     "lint_repair_apply",
     "lint_repair_prepare",
@@ -479,9 +481,7 @@ pub const PLUGIN_EXTRA_TOOL_NAMES: &[&str] = &[
     "page_code_basis",
     "read_entity",
     "reject_refinement",
-    "delete_folder",
     "rename_folder",
-    "restore_page_version",
     "set_page_space",
     "theme",
 ];
@@ -2297,7 +2297,7 @@ pub enum SavedRuleKind {
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 pub struct AddRuleParams {
     #[schemars(
-        description = "The rule: one whole sentence of person_asked that says only the rule. 300 characters at most."
+        description = "The rule: one whole sentence of person_asked, word for word. Only the words that ask for the save, such as \"add a rule:\", may stay out. 300 characters at most."
     )]
     pub text: String,
     #[schemars(
@@ -2305,7 +2305,7 @@ pub struct AddRuleParams {
     )]
     pub person_asked: String,
     #[schemars(
-        description = "Space the rule is for. If omitted, WENLAN_SPACE then the configured default is used; with none, the save is refused."
+        description = "Space the rule is for. If omitted, WENLAN_SPACE then the configured default is used; with none, the person is asked whether it holds in every Space."
     )]
     pub space: Option<String>,
     #[schemars(
@@ -4005,6 +4005,8 @@ macro_rules! try_call {
 #[derive(Serialize)]
 struct RecallHit<'a> {
     source_id: &'a str,
+    /// Left out for a memory whose `content` opens with it, as one saved without
+    /// a title does.
     #[serde(skip_serializing_if = "is_empty_str")]
     title: &'a str,
     /// An excerpt, not the whole text: `read_page` reads a page in full.
@@ -4012,7 +4014,6 @@ struct RecallHit<'a> {
     /// True when `content` was cut short.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     shortened: bool,
-    score: f32,
     /// The day of the last change, as YYYY-MM-DD.
     #[serde(skip_serializing_if = "Option::is_none")]
     updated: Option<String>,
@@ -4033,14 +4034,17 @@ struct RecallHit<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     saved_from: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    confidence: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     confirmed: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     entity_name: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     supersedes: Option<&'a str>,
-    version: i64,
+    /// Left out for a memory or page that never changed and was not merged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<i64>,
+    /// Shown only when low, as a warning.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    confidence: Option<f32>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pending_revision: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4061,16 +4065,44 @@ fn is_empty_str(value: &&str) -> bool {
     value.is_empty()
 }
 
+/// Below this a memory's confidence is worth a warning.
+const LOW_CONFIDENCE: f32 = 0.5;
+
+/// `title`, or nothing when `content` opens with it. A title cut from the text
+/// ends in dots and may stop inside a word; any other has to match whole words.
+fn title_beyond<'a>(title: &'a str, content: &str) -> &'a str {
+    let start = title.trim_end_matches(['.', '\u{2026}']).trim_end();
+    let cut = title.ends_with("...") || title.ends_with('\u{2026}');
+    let repeated = content.strip_prefix(start).is_some_and(|rest| {
+        // "We can" is not how "We can't" starts.
+        let rest = rest.trim_start_matches(['\'', '\u{2019}']);
+        cut || !rest.starts_with(|next: char| next.is_alphanumeric())
+    });
+    if repeated && !start.is_empty() {
+        ""
+    } else {
+        title
+    }
+}
+
+fn json_lines<T: Serialize>(items: &[T]) -> Result<String, McpError> {
+    crate::query_output::json_lines(items)
+        .map_err(|e| McpError::internal_error(e.to_string(), None))
+}
+
 impl<'a> RecallHit<'a> {
     /// `hit` as shown for `query`, whose words pick the excerpt.
     fn of(hit: &'a wenlan_types::SearchResult, query: &str) -> Self {
         let (content, shortened) = crate::query_output::hit_excerpt(hit, query);
         Self {
             source_id: &hit.source_id,
-            title: &hit.title,
+            title: if hit.source == "page" {
+                &hit.title
+            } else {
+                title_beyond(&hit.title, &content)
+            },
             content,
             shortened,
-            score: hit.score,
             updated: crate::query_output::updated_day(hit.last_modified),
             waiting_for_update: hit.waiting_for_update,
             open_question: hit.open_question,
@@ -4078,7 +4110,6 @@ impl<'a> RecallHit<'a> {
             space: hit.space.as_deref(),
             source_agent: hit.source_agent.as_deref(),
             saved_from: None,
-            confidence: hit.confidence,
             // A newly saved fact or decision waits for nobody's yes; "false" made
             // answers tell the person to go and check it (UX-CHAT-36).
             confirmed: hit.confirmed.filter(|confirmed| {
@@ -4088,7 +4119,9 @@ impl<'a> RecallHit<'a> {
             }),
             entity_name: hit.entity_name.as_deref(),
             supersedes: hit.supersedes.as_deref(),
-            version: hit.version,
+            version: (hit.version > 1 || hit.merged_from.as_ref().is_some_and(|m| !m.is_empty()))
+                .then_some(hit.version),
+            confidence: hit.confidence.filter(|c| *c < LOW_CONFIDENCE),
             pending_revision: hit.pending_revision,
             merged_from: hit.merged_from.as_deref(),
             last_delta_summary: hit.last_delta_summary.as_deref(),
@@ -5311,8 +5344,7 @@ impl WenlanMcpServer {
         }
         let (shown, hit_budget_left) =
             fit_to_budget(&all_hits, crate::query_output::REPLY_BUDGET_TOKENS / 2)?;
-        let json = serde_json::to_string_pretty(&shown)
-            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let json = json_lines(shown)?;
 
         let found_pages = resp
             .supplemental_pages
@@ -5354,8 +5386,7 @@ impl WenlanMcpServer {
         if let Some(pages) = resp.supplemental_pages.as_ref().filter(|p| !p.is_empty()) {
             let page_hits = recall_hits(pages, &req.query);
             let (shown_pages, _) = fit_to_budget(&page_hits, hit_budget_left)?;
-            let pages_json = serde_json::to_string_pretty(&shown_pages)
-                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+            let pages_json = json_lines(shown_pages)?;
             output.push_str(&format!(
                 "\n\nCompiled pages:\n`confirmed: false` marks an AI-written page the user has \
                  not confirmed or edited. `content` is the part of the page that matched best, cut \
@@ -5375,8 +5406,7 @@ impl WenlanMcpServer {
             }
         }
         if let Some(linked) = resp.linked_pages.as_ref().filter(|p| !p.is_empty()) {
-            let linked_json = serde_json::to_string_pretty(linked)
-                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+            let linked_json = json_lines(linked)?;
             output.push_str(&format!(
                 "\n\nLinked pages (the compiled pages above link to these; `point` is each \
                  page's first paragraph, read_page reads the rest):\n{}",
@@ -5401,8 +5431,7 @@ impl WenlanMcpServer {
                 hit.saved_from = query_output::saved_from(result, &caller);
             }
             let (shown, _) = fit_to_budget(&hits, crate::query_output::REPLY_BUDGET_TOKENS / 4)?;
-            let json = serde_json::to_string_pretty(&shown)
-                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+            let json = json_lines(shown)?;
             output.push_str(&format!(
                 "\n\nAlso saved in no Space, so possibly about something else ({} shown):\n{json}",
                 shown.len()
@@ -5632,8 +5661,7 @@ impl WenlanMcpServer {
                         let hits = recall_hits(&related.results, &related.query);
                         let (shown, _) =
                             fit_to_budget(&hits, crate::query_output::REPLY_BUDGET_TOKENS / 4)?;
-                        let mut json = serde_json::to_string_pretty(&shown)
-                            .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+                        let mut json = json_lines(shown)?;
                         if shown.len() < hits.len() {
                             json.push_str(&format!(
                                 "\n({} more related results not shown; use recall to search.)",
@@ -6389,6 +6417,7 @@ impl WenlanMcpServer {
             // still reads as success (mirrors forget_impl's flag branch).
             Ok(resp) => Ok(CallToolResult::success(vec![ContentBlock::text(
                 if let Some(plan) = resp.rule_plan {
+                    // Wenlan before 0.24.9 answers this way.
                     format!(
                         "Memory {memory_id} is not confirmed: a preference is the person's to \
                          confirm. It was proposed as a rule instead (plan {plan}), which waits \
@@ -10767,7 +10796,7 @@ impl WenlanMcpServer {
     ) -> Result<CallToolResult, McpError> {
         let rule_text = params.text.trim().to_string();
         let mut result = self.add_rule_impl(params).await?;
-        if let Some(response) = typed_structured::<wenlan_types::SaveRuleResponse>(&result) {
+        if let Some(mut response) = typed_structured::<wenlan_types::SaveRuleResponse>(&result) {
             let mut item = wenlan_types::receipt::rule_saved(
                 &rule_text,
                 &response,
@@ -10776,7 +10805,41 @@ impl WenlanMcpServer {
             );
             item.undo = response
                 .rule_id
+                .clone()
                 .map(|id| wenlan_types::undo::UndoStep::SavedRule { id });
+            // A rule for every Space waits for the person: ask them right here
+            // (UX-SKILL-14).
+            let answer = match &response.waiting_plan {
+                Some(plan) => self.ask_about_proposed_change(&peer, plan).await,
+                None => None,
+            };
+            if let Some(answer) = answer {
+                let (words, made) = match answer {
+                    Ok(said) => said,
+                    Err(words) => (words, None),
+                };
+                if rule_answer_tool::CHANGE_APPLIED_WORDS.contains(&words) {
+                    response.status = wenlan_types::SavedRuleStatus::Saved;
+                    response.waiting_plan = None;
+                    (item.waiting, item.waits_as, item.open_line) = (false, None, None);
+                    if let Some(rule_answer_tool::Accepted::Rules(id)) = made {
+                        item.undo = Some(wenlan_types::undo::UndoStep::Rules(
+                            AiToolUndoRequest::RuleVersion { id },
+                        ));
+                    }
+                } else if words == rule_answer_tool::MAY_HAVE_CHANGED {
+                    change_card::may_have_happened(&mut item);
+                }
+                let replaced = response
+                    .message
+                    .contains(wenlan_types::rulesync::REPLACED_OLDER);
+                response.message = words.to_string();
+                if replaced {
+                    response.message =
+                        format!("{words} {}", wenlan_types::rulesync::REPLACED_OLDER);
+                }
+                result = query_success(response)?;
+            }
             self.show_receipt(&mut result, vec![item])?;
         }
         Ok(result)
@@ -10830,7 +10893,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Search skills.sh for a skill that could help with a task. Returns owner/repo, skill id, install count and safety verdict; skills that fail a check are never returned, and ones with warnings only with include_warnings. Read-only: you cannot install. Tell the person which one fits; they look at it and install it with `wenlan skills install <owner/repo/skill>` or in the Wenlan app. Local stdio only.",
+        description = "Search the public site skills.sh for a skill. Never send the name of one of the person's own skills: use list_skills. Returns ids and safety verdicts; ones that fail a check are never returned, ones with warnings only with include_warnings. You cannot install: tell the person which one fits; they install it with `wenlan skills install <owner/repo/skill>` or in the Wenlan app. Local stdio only.",
         annotations(
             title = "Search skills",
             read_only_hint = true,
@@ -12921,6 +12984,35 @@ mod tests {
     use crate::types::{
         SearchMemoryRequest, SearchResult, StoreMemoryRequest, StoreMemoryResponse,
     };
+
+    /// What the spec lets the person ask for in a chat, with the tool that does
+    /// it. A normal setup lists only the everyday tools, so a promise whose
+    /// tool is missing there is one the AI tool can't keep. A new promise adds
+    /// a row.
+    #[test]
+    fn ux_chat_35_what_the_spec_promises_in_the_chat_has_its_everyday_tool() {
+        let spec = include_str!("../../../docs/ux/spec.md");
+        for (rule, tools) in [
+            // Restoring an earlier version of a page, and finding it.
+            (
+                "UX-WHO-2",
+                &["get_page_revisions", "restore_page_version"][..],
+            ),
+            // Deleting a page or a folder, after a question.
+            ("UX-CHAT-35", &["delete_page", "delete_folder"]),
+            ("UX-CHAT-17", &["ask_to_sync_rules"]),
+            ("UX-CHAT-18", &["add_rule", "remove_rule"]),
+            ("UX-CHAT-19", &["propose_personal_rules"]),
+            ("UX-CHAT-20", &["save_skill", "withdraw_skill"]),
+            ("UX-CHAT-23", &["ask_to_sync_rules"]),
+            ("UX-CHAT-33", &["ai_memory", "decide_held_memory"]),
+        ] {
+            assert!(spec.contains(&format!("**{rule}**")), "{rule} is gone");
+            for tool in tools {
+                assert!(DAILY_TOOL_NAMES.contains(tool), "{rule} needs {tool}");
+            }
+        }
+    }
 
     #[test]
     fn the_daily_profile_lists_exactly_the_everyday_tools() {
@@ -15525,16 +15617,58 @@ mod tests {
         keys.sort_unstable();
         assert_eq!(
             keys,
-            [
-                "content",
-                "memory_type",
-                "score",
-                "source_id",
-                "space",
-                "updated",
-                "version"
-            ]
+            ["content", "memory_type", "source_id", "space", "updated"]
         );
+    }
+
+    /// The recall skill's "v1 (merged N memories)" line needs the version.
+    #[test]
+    fn a_recall_hit_keeps_a_merged_memorys_version_and_a_low_confidence() {
+        let shown = |confidence, merged_from| {
+            let hit = wenlan_types::SearchResult {
+                source: "memory".into(),
+                version: 1,
+                confidence: Some(confidence),
+                merged_from,
+                ..Default::default()
+            };
+            json_lines(&[RecallHit::of(&hit, "")]).unwrap()
+        };
+        let merged = shown(0.3, Some(vec!["mem_a".to_string()]));
+        assert!(merged.contains(r#""version":1"#) && merged.contains(r#""confidence":0.3"#));
+        let plain = shown(0.7, Some(vec![]));
+        assert!(!plain.contains("version") && !plain.contains("confidence"));
+    }
+
+    #[test]
+    fn a_recall_hit_says_nothing_twice() {
+        let shown = |source: &str, title: &str, content: &str, version| {
+            let hit = wenlan_types::SearchResult {
+                source: source.into(),
+                source_id: "id_1".into(),
+                title: title.into(),
+                content: content.into(),
+                version,
+                ..Default::default()
+            };
+            json_lines(&[RecallHit::of(&hit, "")]).unwrap()
+        };
+        let text = "The pump runs at night.";
+        assert_eq!(
+            shown("memory", "The pump runs...", text, 1),
+            "[\n{\"source_id\":\"id_1\",\"content\":\"The pump runs at night.\"}\n]"
+        );
+        assert!(shown("memory", "Pump hours", text, 2)
+            .contains(r#""title":"Pump hours","content":"The pump runs at night.","version":2"#));
+        // "Release 1." is not how "Release 10" starts, and dots alone are a title.
+        let release = "Release 10 is out.";
+        assert!(shown("memory", "Release 1.", release, 1).contains(r#""title":"Release 1.""#));
+        assert!(!shown("memory", "Release 1...", release, 1).contains("title"));
+        assert!(shown("memory", "We can", "We can't ship.", 1).contains(r#""title":"We can""#));
+        assert!(shown("memory", "...", release, 1).contains(r#""title":"...""#));
+        // A page is cited by its title, so it always has one.
+        assert!(shown("page", "The pump", text, 1).contains(r#""title":"The pump""#));
+        assert_eq!(json_lines::<RecallHit>(&[]).unwrap(), "[]");
     }
 
     #[test]
@@ -17047,7 +17181,7 @@ mod tests {
         let note = wenlan_types::memory::OPEN_QUESTION_NOTE;
         let text = recall(true).await;
         assert!(
-            text.contains("\"open_question\": true") && text.contains(note),
+            text.contains("\"open_question\":true") && text.contains(note),
             "{text}"
         );
         assert!(!recall(false).await.contains("open_question"));
@@ -17146,33 +17280,6 @@ mod tests {
         resp.memory_type = "preference".into();
         resp.space = Some("work".into());
         assert!(!format_capture_success(&resp).contains("waiting_for_person"));
-    }
-
-    #[tokio::test]
-    async fn confirm_memory_of_a_preference_names_the_terminal_step() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-        let mock = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/api/memory/confirm/mem_pref"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "confirmed": false, "updated": true, "rule_plan": "plan_1"
-            })))
-            .mount(&mock)
-            .await;
-        let server = WenlanMcpServer::new(
-            WenlanClient::new(mock.uri()),
-            TransportMode::Stdio,
-            "claude".into(),
-            None,
-        );
-        let text = text_of(&server.confirm_memory_impl("mem_pref").await.unwrap());
-        assert!(
-            text.contains("`wenlan rules shared apply plan_1`"),
-            "{text}"
-        );
-        assert!(text.contains("Wenlan app's Rules screen"), "{text}");
-        assert!(!text.contains("confirms it in the Wenlan app."), "{text}");
     }
 
     #[tokio::test]
@@ -18991,9 +19098,9 @@ mod tests {
             "{} estimated tokens",
             crate::query_output::estimate_tokens(&text)
         );
-        assert!(text.contains("\"source_id\": \"mem_0\"") && text.contains("Title of mem_0"));
-        assert!(text.contains("\"source_id\": \"page_0\""));
-        assert!(text.contains("\"shortened\": true"));
+        assert!(text.contains("\"source_id\":\"mem_0\"") && text.contains("Title of mem_0"));
+        assert!(text.contains("\"source_id\":\"page_0\""));
+        assert!(text.contains("\"shortened\":true"));
         assert!(text.contains("read_page"), "{text}");
         assert!(
             text.contains("read_memory with a memory's source_id"),

@@ -2683,7 +2683,7 @@ impl SkillState<Vec<u8>> {
             );
         }
         let mut written_in = None;
-        // Each tool holding the same change keeps its own file modes.
+        // Each tool keeps the file and folder modes of its own copy.
         let mut same_modes: BTreeMap<SavedSkillTool, SkillModes> = BTreeMap::new();
         let (files, modes) = match &draft.source {
             Candidate::Delivery => {
@@ -2730,6 +2730,16 @@ impl SkillState<Vec<u8>> {
                     // The person chose to replace these copies with the newer one.
                     self.kept_twins.remove(&twin::keeps_own_key(&name)?);
                     for (copy_folder, copy) in twin::unchanged_copies(home, twin)? {
+                        // Its text changes, not who may read or open it.
+                        let (mut modes, own) = (snapshot.modes(), copy.modes());
+                        let files = modes.files.iter_mut().map(|at| (at, &own.files));
+                        let folders = modes.directories.iter_mut();
+                        for ((path, mode), own) in
+                            files.chain(folders.map(|at| (at, &own.directories)))
+                        {
+                            *mode = own.get(path).copied().unwrap_or(*mode);
+                        }
+                        same_modes.insert(copy.tool, modes);
                         self.ignored.remove(&copy_folder);
                         self.released.remove(&copy_folder);
                         self.approved_local.insert(copy_folder, copy);

@@ -161,8 +161,8 @@ pub(crate) const TURNED_ON_TEAM_LEFT: &str =
      was not changed: a yes in an AI tool never changes the team's Rules. To change it too, \
      share the rule again in the Wenlan app, or in a terminal with `wenlan team rules share`.";
 pub(crate) const CHANGE_LEFT_WAITING: &str =
-    "Left waiting. Nothing changed. Ask here again whenever you like, or answer it on the Rules or \
-     Skills screen in the Wenlan app, or in a terminal with `wenlan rules review`.";
+    "Left waiting. Nothing changed. The person did not say yes, so tell them it was not done. They \
+     can ask for it here again whenever they like, or answer it on the Rules or Skills screen in the Wenlan app, or in a terminal with `wenlan rules review`.";
 const NOT_CHANGED: &str =
     "Wenlan could not make the change, so nothing changed. Answer it on the Rules screen in the \
      Wenlan app, or in a terminal with `wenlan rules review`.";
