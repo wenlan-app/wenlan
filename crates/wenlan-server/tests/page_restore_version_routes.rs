@@ -1658,6 +1658,24 @@ async fn ux_who_8_a_sentence_sent_back_without_its_source_number_keeps_it() {
 }
 
 #[tokio::test]
+async fn ux_who_8_a_source_number_is_not_put_into_code() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let page = SpreadPage::new().await;
+    let ids = NOTES.map(|(id, _)| id);
+    let line = page.full.split("\n\n").next().unwrap();
+    let bare = NOTES[0].1;
+    for code in [format!("```\n{bare}\n```"), format!("`{bare}`")] {
+        let moved = page.now().await.content.replacen(line, &code, 1);
+        let (status, body) = page.write(&moved, &ids, None, Caller::Agent).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(page.now().await.content, moved);
+        let (status, body) = page.write(&page.full, &ids, None, Caller::Agent).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+}
+
+#[tokio::test]
 async fn ux_who_8_the_person_can_have_source_numbers_taken_off() {
     let _guard = data_dir_lock().lock().await;
     let _vault = ScratchVault::new();

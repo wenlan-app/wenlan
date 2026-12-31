@@ -21,7 +21,7 @@ vi.mock("../../../lib/tauri", async (importOriginal) => ({
   getDaemonVersion,
 }));
 
-const ALL_GROUPS = ["General", "Appearance", "Intelligence", "Diagnostics", "Connections", "Sync", "Sources", "Memories", "Team", "Experiments"];
+const ALL_GROUPS = ["About you", "General", "Appearance", "Intelligence", "Diagnostics", "Connections", "Sync", "Sources", "Memories", "Team", "Experiments"];
 
 function InClient({ children }: { readonly children: React.ReactNode }) {
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));

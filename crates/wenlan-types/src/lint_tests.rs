@@ -991,7 +991,7 @@ fn the_model_source_checks_render_with_a_plain_sentence_and_no_findings() {
 
     assert!(rendered.contains(" 0 to fix,"), "{rendered}");
     assert!(!rendered.contains("To fix"), "{rendered}");
-    assert!(rendered.contains("Waiting on you (2):"), "{rendered}");
+    assert!(rendered.contains("Optional (2):"), "{rendered}");
     for check_id in ["kg.substrate_liveness", "serving.channel.graph"] {
         assert!(
             rendered.contains(&format!(
@@ -1041,5 +1041,5 @@ fn ux_cli_13_a_finding_says_what_it_looked_at_and_what_to_do() {
         rendered.contains("To fix (1):\n  Pages and page files that don't match"),
         "{rendered}"
     );
-    assert!(!rendered.contains("Waiting on you"), "{rendered}");
+    assert!(!rendered.contains("Optional"), "{rendered}");
 }

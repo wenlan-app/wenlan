@@ -418,6 +418,7 @@ pub const DAILY_TOOL_NAMES: &[&str] = &[
     "read_personal_rules",
     "propose_personal_rules",
     "ask_to_sync_rules",
+    "ask_to_change_team",
     // The card's own link; every tool that shows a card is in this list.
     "card_click",
     "card_undo",
@@ -3158,11 +3159,25 @@ fn daemon_setup_hint(address: &str) -> String {
     )
 }
 
+/// The `wenlan` command runs this server and prints its replies as they are, so
+/// they hold nothing meant only for an AI tool.
+fn shown_in_terminal() -> bool {
+    std::env::var_os("WENLAN_MCP_IN_TERMINAL").is_some()
+}
+
 /// The reply for a daemon that did not answer, for the AI tool to pass on.
-fn daemon_not_running_message(address: &str, verb: &str) -> String {
+/// The terminal shows it too, where there is no one to pass it on to.
+fn daemon_not_running_message(address: &str, verb: &str, in_terminal: bool) -> String {
+    let tell = if in_terminal {
+        "Try again once it is running."
+    } else {
+        "Unless the person asked otherwise, your answer also tells them, in one short \
+         line of its own, that Wenlan did not answer and the first step below. Try again once it \
+         is running."
+    };
     format!(
         "Wenlan is not running at {address} (retried 3x over ~6s). The {verb} was NOT done, so \
-         nothing was saved. Tell the person, and try again once it is running.\n\n{}",
+         nothing was saved. {tell}\n\n{}",
         daemon_setup_hint(address)
     )
 }
@@ -3812,7 +3827,11 @@ fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
         crate::updated::note_change(crate::updated::CardNote::Unsure);
     }
     let msg = match &e {
-        WenlanError::Unreachable(address) => daemon_not_running_message(address, verb),
+        WenlanError::Unreachable(address) => daemon_not_running_message(
+            address,
+            verb,
+            shown_in_terminal(),
+        ),
         WenlanError::Api {
             reason: Some(reason),
             ..
@@ -7350,12 +7369,17 @@ impl WenlanMcpServer {
                 .client
                 .post::<_, FindPageFileResponse>(
                     &format!("{route}/find"),
-                    &FindPageFileRequest { path, at: None },
+                    &FindPageFileRequest {
+                        path: path.clone(),
+                        at: None,
+                    },
                 )
                 .await
                 .map(|found| {
                     let next = if found.found.is_empty() {
                         "Not found near where it was. Ask the user where it is now."
+                    } else if found.only_where_named(&path, dirs::home_dir().as_deref()) {
+                        "Found where the page says."
                     } else {
                         "Replace the old path on the page with write_page."
                     };
@@ -7419,13 +7443,20 @@ impl WenlanMcpServer {
         content: &str,
         mut text: String,
     ) -> String {
-        for file in self.page_files_to_check(client, page_id, content).await {
+        let files = self.page_files_to_check(client, page_id, content).await;
+        for file in &files {
             text.push_str(&format!(
                 "\nwarning: {}: {} ({})",
                 file.card,
-                page_file_problem(&file),
+                page_file_problem(file),
                 file.path
             ));
+        }
+        if !files.is_empty() && !shown_in_terminal() {
+            text.push_str(
+                "\ntell_user: unless the person asked otherwise, your answer also tells \
+                 them, in one short line of its own, what the file warnings above say.",
+            );
         }
         text
     }
@@ -9605,6 +9636,9 @@ use ai_memory_tool::{AiMemoryParams, DecideHeldMemoryParams};
 #[path = "rule_answer_tool.rs"]
 pub(crate) mod rule_answer_tool;
 pub use rule_answer_tool::{AnswerRulePlanParams, AskToSyncRulesParams};
+#[path = "team_change_tool.rs"]
+mod team_change_tool;
+pub use team_change_tool::AskToChangeTeamParams;
 #[path = "team_rule_offer_tool.rs"]
 mod team_rule_offer_tool;
 pub use team_rule_offer_tool::OfferTeamRuleChangeParams;
@@ -11382,7 +11416,24 @@ impl WenlanMcpServer {
         self.offer_team_skill_change_impl(params).await
     }
     #[tool(
-        description = "When the person asks what waits for them: asks here about each waiting rule change or skill (or only `id`), and says what waits elsewhere. Only the person answers.",
+        description = "Only if owner asks here. Invite, set Spaces, remove. Asks first.",
+        annotations(
+            title = "Ask about changing the team",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn ask_to_change_team(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(params): Parameters<AskToChangeTeamParams>,
+    ) -> Result<CallToolResult, McpError> {
+        Ok(self.ask_to_change_team_impl(&peer, params).await)
+    }
+    #[tool(
+        description = "When the person asks what waits for them: asks about each waiting rule change or skill (or only `id`), and says what waits elsewhere. Only the person answers.",
         annotations(
             title = "Ask about waiting rules and skills",
             read_only_hint = false,
@@ -11868,6 +11919,7 @@ const LOCAL_ONLY_TOOL_NAMES: &[&str] = &[
     // computer's Wenlan.
     "ask_to_sync_rules",
     "answer_rule_plan",
+    "ask_to_change_team",
     // An offer to a team's rules or skills, sent with this computer's
     // member key.
     "offer_team_rule_change",
@@ -12321,6 +12373,9 @@ impl WenlanMcpServer {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
+        if request.name == "ask_to_change_team" && !self.can_ask_about_team(&context.peer) {
+            return Ok(team_change_tool::people());
+        }
         if let Some((_, lookup)) = &self.team_library {
             if let Some(pin) = &self.space_pin {
                 if hosted_team::rules_allowed(request.name.as_ref(), self.tool_profile) {
@@ -12372,6 +12427,9 @@ impl WenlanMcpServer {
         let mut result =
             crate::lock_state::with_session_pin(self.space_pin.clone(), self.tool_router.call(tcc))
                 .await?;
+        if tool == "ask_to_change_team" {
+            return Ok(result);
+        }
         if self.transport == TransportMode::Stdio {
             self.card_links.add_keys(&mut result);
         }
@@ -12482,9 +12540,12 @@ impl ServerHandler for WenlanMcpServer {
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
-        let tools = self.visible_tools();
+        let mut tools = self.visible_tools();
+        if !self.can_ask_about_team(&context.peer) {
+            tools.retain(|tool| tool.name != "ask_to_change_team");
+        }
         let tools = if crate::lock_state::is_locked() || self.space_pin.is_some() {
             tools
                 .into_iter()
@@ -16575,6 +16636,14 @@ mod tests {
         }
     }
 
+    #[test]
+    fn ux_cli_4_the_terminal_gets_no_words_meant_for_an_ai_tool() {
+        let text = |in_terminal| daemon_not_running_message("http://x:1", "save", in_terminal);
+        assert!(text(false).contains("your answer also tells them"));
+        assert!(!text(true).contains("the person"));
+        assert!(text(true).contains("First step: run `wenlan status`"));
+    }
+
     /// An unmatched reason code still gets the step its status calls for,
     /// and a 403 gets one with or without a reason.
     #[test]
@@ -19914,6 +19983,10 @@ mod tests {
         );
         let dropped = format!("\nwarning: Mist: {dropped} (/footage/mist.mp4)");
         assert!(written.contains(&dropped), "{written}");
+        assert!(
+            written.ends_with("what the file warnings above say."),
+            "{written}"
+        );
         assert!(!written.contains("Gorge") && !written.contains("Hall"));
     }
 
@@ -20085,6 +20158,41 @@ mod tests {
             let refused = server.page_files_impl(fine(asked)).await.unwrap();
             assert_eq!(refused.is_error, Some(true));
             assert!(text_of(&refused).contains(says), "{refused:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn page_files_find_asks_for_a_new_path_only_when_the_file_moved() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, ResponseTemplate};
+
+        for (found, says) in [
+            (serde_json::json!(["/f/a.mp4"]), "Found where the page says"),
+            (serde_json::json!(["/new/a.mp4"]), "Replace the old path"),
+            (
+                serde_json::json!(["/f/a.mp4", "/new/a.mp4"]),
+                "Replace the old path",
+            ),
+            (serde_json::json!([]), "Ask the user"),
+        ] {
+            let mock = mock_material_page().await;
+            Mock::given(method("POST"))
+                .and(path("/api/pages/page_m/files/find"))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_json(serde_json::json!({ "found": found })),
+                )
+                .mount(&mock)
+                .await;
+            let answer = stdio_server(mock.uri())
+                .page_files_impl(PageFilesParams {
+                    page_id: "page_m".into(),
+                    action: PageFilesAction::Find,
+                    path: Some("/f/a.mp4".into()),
+                })
+                .await
+                .unwrap();
+            let next = answer.structured_content.unwrap()["next"].to_string();
+            assert!(next.contains(says), "{next}");
         }
     }
 
@@ -23394,6 +23502,7 @@ mod tests {
             ("read_personal_rules", (true, false, false)),
             ("propose_personal_rules", (false, false, false)),
             ("ask_to_sync_rules", (false, false, false)),
+            ("ask_to_change_team", (false, true, false)),
             ("answer_rule_plan", (false, false, false)),
             ("card_click", (true, false, false)),
             ("card_undo", (false, false, false)),
@@ -23852,6 +23961,7 @@ mod tests {
             "propose_personal_rules",
             "ask_to_sync_rules",
             "answer_rule_plan",
+            "ask_to_change_team",
             "card_click",
             "card_undo",
             "ai_memory",
@@ -23953,6 +24063,7 @@ mod tests {
             "accept_refinement",
             "accept_revision",
             "answer_rule_plan",
+            "ask_to_change_team",
             "create_folder",
             "decide_held_memory",
             "propose_personal_rules",
@@ -24011,7 +24122,8 @@ mod tests {
     #[test]
     fn first_run_scripts_expect_the_locked_tool_count() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/first-run");
-        let expected = expected_tool_surface().len().to_string();
+        // The roundtrip client offers no question box.
+        let expected = (expected_tool_surface().len() - 1).to_string();
         let mut seen = 0;
         let mut wrong = Vec::new();
         for entry in std::fs::read_dir(&dir).unwrap().flatten() {

@@ -29,15 +29,20 @@ use serde::{Deserialize, Serialize};
 
 use super::merge::merge3;
 use super::rules::{
-    and_replaced, read_versions, still_there, that_joins, write_text, Kept, RuleVersion, Written,
-    MAX_BYTES,
+    and_replaced, has_hidden_character, read_versions, still_there, that_joins, write_text, Kept,
+    RuleVersion, Written, MAX_BYTES,
 };
 use super::version::{head_of, is_lost, sha256_hex, write_version_under, SKILLS_DIR};
 use super::{common_base, common_bases, share_settings_at, Scope, ShareSettings, LIBRARY_KEY};
+use wenlan_types::rulesync_skill::{
+    MAX_SAVED_SKILL_BYTES, MAX_SAVED_SKILL_FILES, MAX_SAVED_SKILL_FILE_BYTES,
+};
+use wenlan_types::shared_space::{NotSynced, NotSyncedWhy};
+
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
-use crate::rulesync_skill::{preview, skill_name};
-use crate::skill_registry::front_matter_text;
+use crate::rulesync_skill::{preview, skill_name, SkillFiles};
+use crate::skill_registry::{front_matter_text, PREVIEW_CHARS};
 
 /// A skill's files: path to text.
 pub type SkillTexts = BTreeMap<String, String>;
@@ -127,6 +132,39 @@ pub struct Mine {
     /// The names of the ones that stay on this computer: nothing goes out or
     /// comes in under them.
     pub stay: BTreeSet<String>,
+    /// The ones among them the person would expect elsewhere, and why not.
+    pub not_synced: Vec<NotSynced>,
+}
+
+/// Why a skill cannot travel, `None` when it can. `refused` says no other
+/// computer would take it.
+pub fn why_not(files: &SkillFiles, refused: bool) -> Option<NotSyncedWhy> {
+    let texts: Option<Vec<&str>> = files
+        .values()
+        .map(|bytes| std::str::from_utf8(bytes).ok())
+        .collect();
+    let Some(texts) = texts else {
+        return Some(NotSyncedWhy::NotText);
+    };
+    if !refused {
+        return None;
+    }
+    let bytes = || texts.iter().map(|text| text.len());
+    Some(
+        if files.len() > MAX_SAVED_SKILL_FILES
+            || bytes().any(|bytes| bytes > MAX_SAVED_SKILL_FILE_BYTES)
+            || bytes().sum::<usize>() > MAX_SAVED_SKILL_BYTES
+            || texts
+                .iter()
+                .any(|text| text.chars().nth(PREVIEW_CHARS).is_some())
+        {
+            NotSyncedWhy::TooLarge
+        } else if texts.iter().any(|text| has_hidden_character(text)) {
+            NotSyncedWhy::HiddenCharacters
+        } else {
+            NotSyncedWhy::Unsupported
+        },
+    )
 }
 
 /// What a pass found.
@@ -150,6 +188,7 @@ pub async fn exchange(
     let Some((settings, folder)) = library(settings_path)? else {
         return Ok(Found::default());
     };
+    super::say_not_synced(settings_path, "skills", mine.not_synced.clone());
     super::forget_held_of_other_folder(db, &seen_key(), &folder).await?;
     let mut seen = load(db).await?;
     let before = seen.clone();
