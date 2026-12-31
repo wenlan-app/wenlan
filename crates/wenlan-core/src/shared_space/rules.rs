@@ -527,11 +527,11 @@ fn joined_tools(base: &str, one: &str, other: &str) -> Option<String> {
 }
 
 fn joined_texts(base: &str, theirs: &str, mine: &str) -> String {
-    // Emptied on one side: line by line, a heading would go and leave the new
-    // rule under it with none.
-    let emptied = theirs.is_empty() || mine.is_empty();
+    if theirs.is_empty() || mine.is_empty() {
+        return only_new(base, &format!("{theirs}{mine}"));
+    }
     match merge_rule_text(base, theirs, mine) {
-        Ok(text) if !(base.is_empty() || emptied) => text,
+        Ok(text) if !base.is_empty() => text,
         _ => joined_by_blocks(base, theirs, mine),
     }
 }
@@ -566,11 +566,33 @@ fn joined_by_blocks(base: &str, theirs: &str, mine: &str) -> String {
         }
         text = put_under(&text, &under, block, untitled);
     }
-    // With everything here gone, the title is gone as well.
-    match title(mine) {
-        Some(title) if theirs.is_empty() && !text.is_empty() => format!("{title}\n{text}"),
-        _ => text,
+    text
+}
+
+/// `text` without the rules of `base`, whatever heading they stand under now:
+/// the other computer took all of those out. A heading stays with what is new
+/// under it.
+fn only_new(base: &str, text: &str) -> String {
+    let words = |block: &str| block.split_whitespace().collect::<Vec<_>>().join(" ");
+    let gone: HashSet<String> = blocks(base).into_iter().map(words).collect();
+    let all = placed(text, false);
+    let is_new = |block: &str| !is_heading(block) && !gone.contains(&words(block));
+    let new: Vec<_> = all.iter().filter(|(_, block)| is_new(block)).collect();
+    let (mut kept, mut at) = (String::new(), 0);
+    for (under, block) in &all {
+        let stays = if is_heading(block) {
+            new.iter().any(|(above, _)| above.starts_with(under))
+        } else {
+            is_new(block)
+        };
+        if !stays {
+            let from = block.as_ptr() as usize - text.as_ptr() as usize;
+            kept.push_str(&text[at..from]);
+            at = from + block.len();
+        }
     }
+    kept.push_str(&text[at..]);
+    kept.trim_start().to_owned()
 }
 
 /// `block` after the last block that stands right under the headings `under`
