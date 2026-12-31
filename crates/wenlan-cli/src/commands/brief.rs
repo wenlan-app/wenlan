@@ -5,9 +5,9 @@ use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use std::path::{Path, PathBuf};
 use wenlan_types::{
-    Brief, BriefHistoryResponse, BriefItem, BriefPlainView, BriefReadRequest, BriefReadResponse,
-    BriefReadState, BriefUpdateReceipt, BriefUpdateRequest, BriefVersionResponse, OutboxEnvelope,
-    OutboxPayload, OUTBOX_SCHEMA,
+    Brief, BriefConflictReason, BriefHistoryResponse, BriefItem, BriefPlainView, BriefReadRequest,
+    BriefReadResponse, BriefReadState, BriefUpdateReceipt, BriefUpdateRequest,
+    BriefVersionResponse, OutboxEnvelope, OutboxPayload, OUTBOX_SCHEMA,
 };
 
 use crate::client::WenlanClient;
@@ -123,9 +123,14 @@ pub async fn run(
             if !quiet {
                 match format {
                     ResolvedFormat::Json => print_json(&receipt)?,
-                    ResolvedFormat::Table => print!("{}", format_update_receipt(&receipt)),
+                    ResolvedFormat::Table => {
+                        if receipt.unsaved_add_details(&request).is_empty() {
+                            print!("{}", format_update_receipt(&receipt));
+                        }
+                    }
                 }
             }
+            refuse_unsaved("Brief update", &request, &receipt)?;
         }
         None => {
             let response = client
@@ -394,13 +399,71 @@ fn format_items(output: &mut String, heading: &str, items: &[BriefItem], plain: 
     }
 }
 
+/// UX-HAND-6: a write with refused changes ends as a failure that says so, and
+/// what a script reads as success is a write that saved everything.
+pub(super) fn refuse_unsaved(
+    what: &str,
+    request: &BriefUpdateRequest,
+    receipt: &BriefUpdateReceipt,
+) -> Result<()> {
+    let details = receipt.unsaved_add_details(request);
+    let refused = receipt.conflicts.len() + details.len();
+    if refused == 0 {
+        return Ok(());
+    }
+    let saved = match receipt.applied.len() {
+        0 => format!("The {what} was not saved"),
+        applied => format!("The {what} was saved only in part ({applied} saved, {refused} not)"),
+    };
+    let quoted = |text: &str| format!("'{}'", text.replace('\'', "'\\''"));
+    let space = quoted(&receipt.space);
+    let read_all = format!("`wenlan --space={space} --format json brief`");
+    let read_one = |id: &str| {
+        let argument = quoted(&serde_json::json!({"item": id}).to_string());
+        format!("`wenlan --space={space} tool call brief --json {argument}` and put your change into the details it shows now")
+    };
+    let mut lines = String::new();
+    for text in details {
+        lines.push_str(&format!(
+            "\n  - {text}: details were not saved because the line was already on this Brief\
+             \n    Find its id with {read_all}, then read {}.",
+            read_one("ID")
+        ));
+    }
+    for conflict in &receipt.conflicts {
+        let change = conflict
+            .mutation_index
+            .map_or(String::new(), |index| format!("change {}, ", index + 1));
+        let on = conflict.item_id.as_deref().unwrap_or("the summary");
+        let why = match (&conflict.reason, conflict.current_version) {
+            (BriefConflictReason::ItemNotFound, _) => "is not on this Brief".to_string(),
+            (_, Some(version)) => format!("changed after it was read, now version {version}"),
+            (_, None) => "changed after it was read".to_string(),
+        };
+        lines.push_str(&format!("\n  - {change}{on}: {why}"));
+        if conflict.reason == BriefConflictReason::ItemNotFound {
+            lines.push_str(&format!("\n    Find the current lines with {read_all}."));
+        } else if let Some(id) = &conflict.item_id {
+            lines.push_str(&format!("\n    Read {}.", read_one(id)));
+        }
+    }
+    bail!(
+        "{saved} on the Brief for Space '{space}'. Not saved:{lines}\nFor a refused summary, read \
+         {read_all}. Then send only what was not saved, \
+         with a new operation_id.",
+        space = receipt.space
+    )
+}
+
 fn format_update_receipt(receipt: &BriefUpdateReceipt) -> String {
-    let mut output = format!(
-        "Updated Brief for '{}': {} applied, {} conflict(s).\n",
-        receipt.space,
-        receipt.applied.len(),
-        receipt.conflicts.len()
-    );
+    let mut output = String::new();
+    if receipt.conflicts.is_empty() {
+        output.push_str(&format!(
+            "Updated Brief for '{}': {} applied.\n",
+            receipt.space,
+            receipt.applied.len()
+        ));
+    }
     if let Some(path) = &receipt.projection_path {
         output.push_str(&format!("Receipt: {path}\n"));
     }

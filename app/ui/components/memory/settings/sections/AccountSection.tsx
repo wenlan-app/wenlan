@@ -173,7 +173,7 @@ export default function AccountSection() {
             controlLayout="inline"
             control={(
               <div className="github-folder-control">
-                <GithubState>{t("githubFolder.syncing")}</GithubState>
+                <GithubState>{t(ended ? "githubFolder.later" : "githubFolder.syncing")}</GithubState>
                 <Button variant="ghost" size="sm" onClick={() => void act(stopSharingLibrary)}>{t("githubFolder.stop")}</Button>
               </div>
             )}

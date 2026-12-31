@@ -20,6 +20,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
+# One line, filled in: "Same cause: searched <what>; also in <each place, or none>; ..."
+SAME_CAUSE = re.compile(r"^(?![^\n]*(?:<what>|<each place, or none>|<fixed here, or why not>))[ \t>*+\-\d.]*Same cause\**:\**[ \t]*searched[ \t]+[^\s<][^\n]*\balso in:?[ \t]+[^\s<]", re.M | re.I)
+
+
 def intent_ids():
     text = (ROOT / "scripts/product_check.py").read_text()
     return set(re.findall(r'\{"id": "([a-z-]+)"', text))
@@ -32,7 +36,7 @@ def section(body, heading):
     return None if m is None else m.group(1).strip()
 
 
-def problems(body, ids, must_name=()):
+def problems(body, ids, must_name=(), fix=False):
     out = []
     intent = section(body, "Intent served")
     if not intent:
@@ -42,8 +46,11 @@ def problems(body, ids, must_name=()):
         out.append("How verified is missing or empty: say what you ran and what it showed, or none and why.")
     overlap = section(body, "Overlaps checked") or ""
     for number in must_name:
-        if not re.search(r"(?<![\w/])#" + re.escape(str(number)) + r"(?![0-9])", overlap):
+        if not re.search(r"(?<![\w/])#" + re.escape(str(number)) + r"(?!\w)", overlap):
             out.append(f"Overlaps checked does not name open PR #{number}, which changes some of the same files: say in a line whether both changes can land.")
+    if fix and not SAME_CAUSE.search(overlap):
+        out.append('Overlaps checked does not say where else this fix\'s cause can be: add "Same cause: searched <what>; '
+                   'also in <each place, or none>; <fixed here, or why not>".')
     return out
 
 
@@ -73,14 +80,17 @@ def main(argv):
     parser = argparse.ArgumentParser()
     parser.add_argument("body_file", nargs="?")
     parser.add_argument("--must-name", default="")
+    parser.add_argument("--fix", action="store_true", help="a fix also says where else its cause was looked for")
     parser.add_argument("--reviewed", metavar="HEAD_SHA")
     args = parser.parse_args(argv[1:])
     body = Path(args.body_file).read_text() if args.body_file else sys.stdin.read()
+    if args.reviewed and (args.must_name or args.fix):
+        parser.error("--reviewed checks only the review; run --must-name and --fix without it")
     if args.reviewed:
         problem = review_problem(body, args.reviewed)
         print(problem or "An independent review of this commit found nothing open.")
         return 1 if problem else 0
-    found = problems(body, intent_ids(), filter(None, args.must_name.split(",")))
+    found = problems(body, intent_ids(), filter(None, args.must_name.split(",")), args.fix)
     for p in found:
         print(p)
     if found:

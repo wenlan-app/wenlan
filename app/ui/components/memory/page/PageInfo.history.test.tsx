@@ -20,15 +20,15 @@ const history: PageHistoryItem[] = [
   { kind: "ai_edit", at: 101, version: 1, edited_by: "create" },
 ];
 
-function setup(openVersion?: number) {
+function setup(openVersion?: number, listed: PageHistoryItem[] | undefined = history, revisions = [entry(1), entry(2), entry(3), entry(4)]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   const onOpenedVersion = vi.fn();
   render(<QueryClientProvider client={client}><PageInfo
     sourceCount={0}
     sources={[]}
     inbound={[]}
-    revisions={[entry(1), entry(2), entry(3), entry(4)]}
-    history={history}
+    revisions={revisions}
+    history={listed}
     citations={undefined}
     citationState="none"
     onMemoryClick={vi.fn()}
@@ -42,6 +42,33 @@ function setup(openVersion?: number) {
 afterEach(cleanup);
 
 describe("PageInfo history", () => {
+  it("UX-HIST-1: a rename and a move to another Space are not listed, the page's own or a source's", () => {
+    const shown = () => screen.getAllByRole("listitem").map((row) => row.textContent);
+    const unlisted = ["title_rename", "space_move"];
+    setup(undefined, [
+      ...unlisted.map((edited_by, i): PageHistoryItem => ({ kind: "ai_edit", at: 300 + i, version: 5 + i, edited_by })),
+      ...unlisted.map((edited_by, i): PageHistoryItem => ({
+        kind: "source_update", at: 200 + i, version: 4, edited_by,
+        source: { page_id: "page-src", title: "Lisbon trams", version: 2 + i, relied_on_version: 1, pending: false },
+      })),
+      ...history,
+    ]);
+    expect(shown()).toEqual([expect.stringContaining("v2–v4"), expect.stringContaining("v1")]);
+    expect(screen.getByText(/2 revisions/)).toBeInTheDocument();
+    cleanup();
+
+    // An older service sends only the changelog.
+    setup(undefined, [], [entry(1), entry(2), ...unlisted.map((edited_by, i) => ({ ...entry(3 + i), edited_by }))]);
+    expect(shown()).toEqual([expect.stringContaining("v2"), expect.stringContaining("v1")]);
+    expect(screen.getByText(/2 revisions/)).toBeInTheDocument();
+  });
+
+  it("UX-HIST-1: a rename asked for by its number still opens", () => {
+    const rename: PageHistoryItem = { kind: "ai_edit", at: 300, version: 5, edited_by: "title_rename" };
+    const { onOpenedVersion } = setup(5, [...history, rename], [entry(1), entry(2), entry(3), entry(4), { ...entry(5), edited_by: "title_rename" }]);
+    expect(onOpenedVersion).toHaveBeenCalled();
+  });
+
   it("UX-HIST-3: a burst of saves counts as one revision", () => {
     setup();
     expect(screen.getByText(/2 revisions/)).toBeInTheDocument();

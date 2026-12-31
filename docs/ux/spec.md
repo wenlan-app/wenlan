@@ -720,22 +720,31 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `a_refused_team_page_write_sends_the_ai_back_to_read`.
 - **UX-HAND-5** `shipped` Starting a Claude Code or Codex session
   automatically brings in each Brief item's one line and id, capped at about
-  2,000 tokens. If Wenlan is down, the hook prints nothing and exits
-  successfully. A normal `brief` read omits every item's details; passing an
+  2,000 tokens. If Wenlan is down, the hook exits successfully and prints
+  nothing, except one line when a handoff file waits in the project
+  (UX-HAND-6). A normal `brief` read omits every item's details; passing an
   item id returns details for that item only.
   Test `ux_hand_5_session_start_brief_is_wired_to_its_behavioral_test` and
   `plugin/hooks/test-brief-context.sh`; server test
   `brief_omits_details_by_default_and_returns_only_requested_item_details`.
-- **UX-HAND-6** `shipped` A failed save is never reported as saved. If the
-  daemon is unreachable, the terminal says the handoff is in the project
+- **UX-HAND-6** `shipped` A failed save is never reported as saved. When the Brief
+  changed since it was read, the terminal says what of a handoff or Brief update was not
+  saved and what to do, and ends as a failure, also when only a part was refused. One
+  refused while it waited in the queue is kept, also when it is sent again. An add
+  left out as already present with non-empty details is reported as unsaved, and a
+  waiting request that contains it is kept. If the daemon is unreachable, the terminal
+  says the handoff is in the project
   folder and names the file. SessionStart imports pending files from that
   project root only after resolving the same project Space, preserving
   operation ids. Each file is atomically claimed before posting; a replacement
   written while the request is in flight stays pending. Successful or duplicate
   claims move without overwrite into a real, non-symlink `imported/` directory;
   malformed, mismatched, conflicting, or symlink files stay pending with a
-  one-line note.
-  Tests `ux_hand_6_offline_file_is_project_local_and_same_operation_is_stable`,
+  one-line note, and the import ends as a failure. It says how many lines the Brief
+  already had.
+  Tests `ux_hand_6_a_refused_change_is_never_reported_as_saved`,
+  `ux_hand_6_a_waiting_handoff_that_was_not_taken_ends_as_a_failure`,
+  `ux_hand_6_offline_file_is_project_local_and_same_operation_is_stable`,
   `import_pending_moves_success_replays_once_and_keeps_bad_file`,
   `import_pending_requires_the_resolved_matching_space`,
   `import_pending_claims_before_posting_and_leaves_a_replacement_pending`, and
@@ -1045,7 +1054,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   closed) it goes to Docs, never reopening a page you just left. A refresh
   keeps exactly what the browser tab showed: whatever screen it was (a list,
   a page, a new page being written, a skill or rule tab, a Space, Settings,
-  Review, a topic) and the tabs open beside it, with the same one active, not
+  Review, a topic, a project open in Memories), the tabs open beside it, with the same one active,
+  and the screens Back goes to, not
   Docs or the page read last ("refresh, taking me back to docs page, which is
   wrong", 2026-12-09; reported again 2026-12-12). The sidebar
   has no Home row; while a library still has a home, it opens from the button
@@ -1123,11 +1133,14 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   is opened there again; if the same paragraph changed meanwhile it asks. A
   change from elsewhere never takes the caret out of the text (both proposed
   by an agent, 2026-12-30, not yet settled by the maintainer). Lines added
-  directly above and below one paragraph count as the same paragraph and ask (proposed
-  by an agent, 2026-12-31, not yet settled by the maintainer). Tests:
+  directly above and below one paragraph count as the same paragraph and ask. A memory
+  edited in its own editor is sent when its tab closes, and is still refused if the
+  memory changed elsewhere (both proposed by an agent, 2026-12-31, not yet settled by
+  the maintainer). Tests:
   `pageAutosave.test.ts`, `PageDetail.test.tsx`,
   `UX-SAVE-1 a tab closed right after an AI tool changed the page`,
-  `UX-SAVE-1 asks about lines added on both sides of one paragraph`.
+  `UX-SAVE-1 asks about lines added on both sides of one paragraph`,
+  `sends the memory save before unload even with no read answer`.
 - **UX-SAVE-2** `shipped` When Wenlan stops and is back, an open screen reads
   again by itself what it could not load; nobody has to reload it. Proposed by
   an agent (2026-12-29), not yet settled by the maintainer. Test
@@ -3003,7 +3016,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   memories came from each tool, how many were kept once and how many are on hold,
   with Manage for everything else. Manage shows the same number for each tool.
   Filters cover all memories; each memory
-  shows where it comes from. What was left out is shown in counts, never text or names.
+  shows where it comes from, also one an AI tool saved itself. What was left out is shown in counts, never text or names.
   It is its own page in Settings, right after Sources; that is the only way in.
   原文：選擇卡「Yes, build it as sketched」（2026-12-15 22:51Z，問「Build the Memories view as in the sketch?」）。「memories can be one tab/page of the setting there」（2026-12-16 04:44Z）。選擇卡「Yes, one summary line」（2026-12-16 05:09Z，問「Shrink the three boxes on top of Memories to one summary line?」）。
 
@@ -3041,7 +3054,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   one now, and only the person can. Opening a sorted project shows one tile per topic, most memories first and
   "Not filed yet" last, each with its count and the first line of its two newest
   memories; a tile opens that topic's list, with one way back to the project. The
-  tool filters work in both, and typing searches the whole project. Later memories
+  tool filters work in both, and typing searches the whole project. Back at the top of the window
+  goes up the same way, one step at a time. Later memories
   join the topics already there. "Sort again" asks first, then rebuilds them. When
   no AI is ready or it fails, the page says what to do and nothing changes. The memories
   are never rewritten, and one on hold or with personal details is never shown to
@@ -7340,6 +7354,12 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   locks and source imports keep their own output; undoing a change is
   UX-CLI-19. Tests
   `ux_cli_18_receipts_have_one_wording` and `ux_cli_18_terminal_receipts_match_the_ai_tool`.
+  A page command says what actually changed, including when nothing changed
+  or a file could not be updated, and a command that did nothing ends as a
+  failure, also with `--quiet` (proposed by the agents, not yet confirmed by
+  Qi-Xuan). Tests `unchanged_page_and_folder_moves_and_renames_say_so`,
+  `page_writers_do_not_claim_a_write_that_did_not_happen` and
+  `unsuccessful_page_delete_and_memory_confirm_fail_even_when_quiet`.
   原文：「Sounds good, let's go build, you as the lead」（2026-12-16，經協調者轉述）。
 
 - **UX-CLI-19** `shipped` A receipt ends with `Undo wenlan undo CODE` when that
@@ -7536,9 +7556,13 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   the library syncs, and never syncs a notes folder with that repository. Edits
   on two computers come together, and signing out leaves every page here and on
   GitHub. When the same person signs in again here, the library comes back to
-  the same repository by itself, unless they had stopped it. AI tools can see
-  where the library is kept and how it stands, in `wenlan github`, and cannot
-  change it.
+  the same repository by itself, unless they had stopped it, also when GitHub
+  cannot be reached just then or Wenlan restarts. While it waits, Settings and
+  `wenlan github` say it is tried again, and it can be stopped, which comes
+  before picking another repository. While they set up another one, the old one
+  stays away until they sign in again. After a stop no upload starts; one that
+  is already going out finishes. AI tools can see where the library is kept and
+  how it stands, in `wenlan github`, and cannot change it.
   原文：「simple one's better」（2026-12-27 06:53Z，對象：儲存庫名字）；選擇卡「In your own Google or GitHub」（2026-12-27 16:56Z）
 - **UX-SIGN-10** `planned` The Wenlan account knows how a person signs in, where
   their library is and which computers they use, and never holds a page. On a
@@ -7584,6 +7608,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   key. The same for rules and skills from another computer that could not be
   saved here yet. It asks nothing, and goes away when it no longer holds. A
   skill meant for only some tools, or installed from an author, is not listed.
+  Test: `a_picture_that_does_not_fit_stays_and_nothing_is_written_over` (also a
+  synced picture drawn over outside Wenlan).
   原文：（尚無本人原話；2026-12-28 夜間由協調者提出「Nothing stays behind silently」，待本人看過）
 - **UX-SIGN-16** `shipped` The person's own order of the sidebar (UX-FIND-4)
   comes along with the library, once people can sign in (UX-SIGN-17): Spaces,

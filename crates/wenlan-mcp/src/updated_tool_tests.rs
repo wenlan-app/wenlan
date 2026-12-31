@@ -1201,6 +1201,19 @@ async fn ux_chat_22_only_the_key_on_a_card_opens_that_cards_page() {
         )
         .mount(&mock)
         .await;
+    Mock::given(method("GET"))
+        .and(path("/api/pages/page_1"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(page_body(1, json!({"creation_kind":"generated"}))),
+        )
+        .mount(&mock)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/pages/page_1"))
+        .and(wiremock::matchers::query_param("added_version", "1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status":"archived", "restorable":true, "version":2, "projection_error":"file is locked"})))
+        .mount(&mock).await;
     let opened = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let seen = opened.clone();
     let (mut client, _, task) = McpTestClient::connect(
@@ -1252,6 +1265,14 @@ async fn ux_chat_22_only_the_key_on_a_card_opens_that_cards_page() {
     let clicked = client.call_tool("card_click", json!({"key": key})).await;
     assert_ne!(clicked["result"]["isError"], true, "{clicked}");
     assert_eq!(*opened.lock().unwrap(), [url]);
+    let undone = client
+        .call_tool("card_undo", json!({"key": undo_key(&saved)}))
+        .await;
+    assert_eq!(
+        said(&undone),
+        "Undone.\nwarning: The page's file could not be updated: file is locked",
+        "{undone}"
+    );
     task.abort();
 }
 
@@ -1457,7 +1478,7 @@ async fn ux_chat_29_archive_and_forget_are_told_and_undone() {
         ))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "id": "page_1", "title": "Budget", "version": 6, "status": "active",
-            "projection_status": "synced"
+            "projection_status": "pending", "projection_error": "file is locked"
         })))
         .expect(1)
         .mount(&mock)
@@ -1498,7 +1519,11 @@ async fn ux_chat_29_archive_and_forget_are_told_and_undone() {
     let undone = client
         .call_tool("card_undo", json!({"key": undo_key(&archived)}))
         .await;
-    assert_eq!(said(&undone), "Undone.", "{undone}");
+    assert_eq!(
+        said(&undone),
+        "Undone.\nwarning: The page's file could not be updated: file is locked",
+        "{undone}"
+    );
 
     let forgotten = client
         .call_tool("forget", json!({"memory_id": "mem_1"}))
@@ -2562,6 +2587,34 @@ async fn ux_chat_31_what_did_not_happen_is_never_told_as_done() {
             .mount(&mock)
             .await;
     }
+    Mock::given(method("POST"))
+        .and(path("/api/knowledge/folders/rename"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"path":"guides"})))
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/pages/page_1/move"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"storage_path":"guides/notes.md"})),
+        )
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/pages/page_1/rename"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"id":"page_1", "title":"Budget", "version":4})),
+        )
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/pages/page_1/space"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "page_id":"page_1", "space":"work", "version":4,
+            "unreadable_source_positions":[], "projection_status":"pending"
+        })))
+        .mount(&mock)
+        .await;
     let (mut client, task) = claude_code(&mock).await;
     for (tool, arguments, why) in [
         (
@@ -2590,6 +2643,35 @@ async fn ux_chat_31_what_did_not_happen_is_never_told_as_done() {
         let told = card.items.first().and_then(|item| item.not_done.as_deref());
         assert_eq!(told, why, "{tool}: {reply}");
         assert_eq!(card.items.len(), usize::from(why.is_some()), "{tool}");
+    }
+    for (tool, args) in [
+        ("rename_folder", json!({"path":"guides", "name":"guides"})),
+        (
+            "move_page",
+            json!({"page_id":"page_1", "expected_storage_path":"guides/notes.md", "folder_path":"guides", "operation_id":"op"}),
+        ),
+        (
+            "rename_page",
+            json!({"page_id":"page_1", "title":"Budget", "expected_version":4}),
+        ),
+        (
+            "set_page_space",
+            json!({"page_id":"page_1", "space":"work", "expected_version":4}),
+        ),
+    ] {
+        let reply = client.call_tool(tool, args).await;
+        assert_eq!(reply["result"]["isError"], false, "{tool}: {reply}");
+        if tool == "set_page_space" {
+            assert_eq!(
+                said(&reply),
+                "The page is already in that Space. Nothing changed. The page's Markdown file has not caught up yet."
+            );
+        }
+        assert_eq!(
+            reply["result"]["_meta"]["wenlan/updated"]["items"],
+            json!([]),
+            "{tool}: {reply}"
+        );
     }
     task.abort();
 }

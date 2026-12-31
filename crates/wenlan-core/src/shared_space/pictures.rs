@@ -63,6 +63,11 @@ pub(super) fn exchange(
         };
         let kept = there.get(hash);
         let moved = match (std::fs::symlink_metadata(&file), kept) {
+            // Drawn on here since: it stays as the person left it, and only here.
+            (Ok(found), Some(copy)) if found.is_file() && found.len() != copy.bytes => {
+                stays(&as_the_person_named(name, hash), NotFromWenlan);
+                continue;
+            }
             (Ok(_), Some(_)) => continue,
             (Ok(found), None) if !found.is_file() => continue,
             (Ok(found), None) if found.len() > LARGEST.min(room) => {
@@ -239,7 +244,8 @@ mod tests {
 
         // Drawn on here since: it stays as the person left it.
         std::fs::write(here.join(&sent), png(40)).unwrap();
-        exchange(&folder, &pages, &names, &names);
+        let stay = exchange(&folder, &pages, &names, &names);
         assert_eq!(std::fs::read(here.join(&sent)).unwrap(), png(40));
+        assert_eq!(stay.len(), 4, "and it is said: {stay:?}");
     }
 }

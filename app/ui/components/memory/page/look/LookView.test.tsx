@@ -174,8 +174,8 @@ describe("UX-LOOK-3 a look that cannot be shown falls back to the text", () => {
   });
 });
 
-function Probe({ version = "1", supported = true }: { version?: string; supported?: boolean }) {
-  const look = usePageLook({ pageId: "pg_a", supported, version });
+function Probe({ pageId = "pg_a", version = "1", supported = true }: { pageId?: string; version?: string; supported?: boolean }) {
+  const look = usePageLook({ pageId, supported, version });
   return (
     <div>
       <span data-testid="state">{JSON.stringify({ has: look.hasLook, mode: look.mode, shown: look.shown, failed: look.failed })}</span>
@@ -211,6 +211,18 @@ describe("UX-LOOK-2 one switch, remembered per page", () => {
     view.unmount();
     render(<Probe />, { wrapper: wrapper() });
     await waitFor(() => expect(state().has).toBe(true));
+    expect(state()).toMatchObject({ mode: "look", shown: true });
+  });
+
+  it("UX-LOOK-1 opens on the look again after going to another page and back", async () => {
+    mocks.getPageLook.mockResolvedValue({ look: LOOK, versions: [] });
+    const view = render(<Probe />, { wrapper: wrapper() });
+    await waitFor(() => expect(state().has).toBe(true));
+    fireEvent.click(screen.getByText("text"));
+    expect(state()).toMatchObject({ mode: "text", shown: false });
+    view.rerender(<Probe pageId="pg_b" />);
+    await waitFor(() => expect(state()).toMatchObject({ mode: "look", shown: true }));
+    view.rerender(<Probe />);
     expect(state()).toMatchObject({ mode: "look", shown: true });
   });
 
