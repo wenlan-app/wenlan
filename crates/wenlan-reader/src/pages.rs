@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use wenlan_format::format::page::Locator;
 use wenlan_format::memory_version::MemVersion;
-use wenlan_format::version::{self, AuthorKind};
+use wenlan_format::version;
 
 use crate::{arguments, matches_space, memory_title, Connection, Copy, Page, Reply, BAD_ARGUMENTS};
 
@@ -41,10 +41,8 @@ impl Page {
     }
 
     fn creation_kind(&self) -> &'static str {
-        match self.at.meta.author.kind {
-            AuthorKind::Ai => "distilled",
-            _ => "authored",
-        }
+        // The synced author is the last writer, not the creation mechanism.
+        "distilled" // Page's wire default
     }
 }
 
@@ -81,33 +79,9 @@ impl Copy {
             .collect()
     }
 
-    fn basis<'a>(&'a self, grant: &Connection, page: &'a Page) -> Vec<BasisRef<'a>> {
-        page.at
-            .page
-            .basis
-            .iter()
-            .filter_map(|line| {
-                let (id, version) = match &line.locator {
-                    Locator::Wenlan { id, version } => (id.as_str(), *version),
-                    // The synced form deliberately drops the local version.
-                    // It cannot establish a basis state or confirmed version.
-                    Locator::Other(_) => return None,
-                };
-                let other = self.pages.get(id).filter(|p| grant.sees(p.at.space()))?;
-                Some(BasisRef {
-                    page_id: id,
-                    title: &other.at.page.title,
-                    state: if other.revision == version {
-                        "ok"
-                    } else {
-                        "pending"
-                    },
-                    from_version: version,
-                    to_version: Some(other.revision),
-                    minor_only: false,
-                })
-            })
-            .collect()
+    fn basis<'a>(&'a self, _grant: &Connection, _page: &'a Page) -> Vec<BasisRef<'a>> {
+        // Confirmed local revision numbers are not in the copy.
+        Vec::new()
     }
 
     pub(super) fn page_sources(&self, grant: &Connection, args: &str) -> Reply {
@@ -135,9 +109,22 @@ impl Copy {
         let citations = citations(&file.body, &by_marker);
         let mut ids = Vec::new();
         let mut sources = Vec::new();
-        for m in unique(by_marker.into_values()) {
-            ids.push(&m.file.id);
-            sources.push(read_source(self, grant, m));
+        for citation in &file.citations {
+            let Some(id) = target(&citation.locator) else {
+                continue;
+            };
+            if ids.contains(&id) {
+                continue;
+            }
+            ids.push(id);
+            if let Some(memory) = by_marker.get(&citation.marker) {
+                sources.push(read_source(self, grant, memory));
+            } else {
+                // A whole-library read keeps the link even when the memory is unavailable.
+                sources.push(
+                    json!({"source": {"memory_source_id": id, "linked_at": 0}, "memory": null}),
+                );
+            }
         }
         let basis = self.basis(grant, page);
 
@@ -148,13 +135,13 @@ impl Copy {
             "title": file.title,
             "content": self.redact_links(grant, &file.body),
             "source_memory_ids": ids,
-            "version": page.revision,
+            "version": 0, // local version is unknown
             "status": "active",
             "created_at": file.created.as_deref().unwrap_or(&page.at.meta.ts),
             "last_compiled": page.modified(),
             "last_modified": page.modified(),
             "sources_updated_count": 0,
-            "user_edited": page.at.meta.author.kind == AuthorKind::Person,
+            "user_edited": false, // local edit history is unknown
             "creation_kind": page.creation_kind(),
             "review_status": "unconfirmed",
             "review_required": page.at.meta.locked,
@@ -200,7 +187,14 @@ impl Copy {
             .skip(offset)
             .take(limit)
             .map(|page| {
-                let count = unique(self.sources(grant, page).into_values()).count();
+                let count = page
+                    .at
+                    .page
+                    .citations
+                    .iter()
+                    .filter_map(|c| target(&c.locator))
+                    .collect::<BTreeSet<_>>()
+                    .len();
                 let mut row = json!({
                     "page_id": page.at.page.id,
                     "title": page.at.page.title,

@@ -6867,6 +6867,11 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `list_pages`. Recall says “From your online copy, sent <sent_at_text>.
   Matched by words only.” A save gets “Your computer is off. Nothing was saved.
   Try again when it is on.”
+  The answer, not the library, is capped: cut results from the end. A readable
+  replacement hides the memory it replaced even when its next revision is damaged.
+  A whole-library page read keeps an unavailable source link with `memory: null`.
+  Local page version and authorship are not invented, and recall includes eligible
+  linked pages. The copy uses UTC when the computer uses its local day.
   The check: `crates/wenlan-reader/src/tests.rs` exercises the connection,
   Space, version and size limits. `online_reader_matches_mcp_replies` in
   `wenlan-mcp` checks all four replies against the computer's tool outputs.

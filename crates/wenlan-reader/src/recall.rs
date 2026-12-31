@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{json, Value};
 use wenlan_format::version;
 use wenlan_types::memory::about_the_person;
 
@@ -119,16 +119,168 @@ impl Copy {
             .iter()
             .any(|hit| hit.saved_from.is_some())
             .then_some(wenlan_types::saved_from::SAVED_FROM_NOTE);
+        let pages = best(pages, 3);
+        let linked = self.linked_pages(grant, &pages, args.space.as_deref(), &args.query);
         let mut reply = json!({
             "results": results,
-            "supplemental_pages": best(pages, 3),
+            "supplemental_pages": pages,
             "note": note,
         });
+        if !linked.is_empty() {
+            reply["linked_pages"] = json!(linked);
+        }
         if let Some(note) = saved_from_note {
             reply["saved_from_note"] = note.into();
         }
         Ok(reply)
     }
+    fn linked_pages(
+        &self,
+        grant: &Connection,
+        hits: &[Hit<'_>],
+        space: Option<&str>,
+        query: &str,
+    ) -> Vec<Value> {
+        if query == "recent context" {
+            return Vec::new();
+        }
+        let hit_ids: BTreeSet<_> = hits.iter().map(|h| h.source_id).collect();
+        let mut order: Vec<&str> = Vec::new();
+        let mut from: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for hit in hits {
+            let Some(page) = self.pages.get(hit.source_id) else {
+                continue;
+            };
+            for label in wikilinks(&page.at.page.body) {
+                let candidates: Vec<_> = self
+                    .pages
+                    .iter()
+                    .filter(|(_, p)| {
+                        grant.sees(p.at.space())
+                            && matches_space(p.at.space(), space)
+                            && p.at.page.title.trim().to_lowercase() == label.trim().to_lowercase()
+                    })
+                    .collect();
+                let same: Vec<_> = candidates
+                    .iter()
+                    .filter(|(_, p)| p.at.space() == page.at.space())
+                    .collect();
+                let target = if same.len() == 1 {
+                    Some(same[0].0.as_str())
+                } else if !same.is_empty() {
+                    None
+                } else {
+                    let qualified = label.rmatch_indices('/').find_map(|(at, _)| {
+                        let named_space = label[..at].trim().to_lowercase();
+                        let named_title = label[at + 1..].trim().to_lowercase();
+                        let named: Vec<_> = self
+                            .pages
+                            .iter()
+                            .filter(|(_, p)| {
+                                grant.sees(p.at.space())
+                                    && matches_space(p.at.space(), space)
+                                    && p.at
+                                        .space()
+                                        .is_some_and(|s| s.trim().to_lowercase() == named_space)
+                                    && p.at.page.title.trim().to_lowercase() == named_title
+                            })
+                            .collect();
+                        (named.len() == 1).then(|| named[0].0.as_str())
+                    });
+                    qualified.or_else(|| (candidates.len() == 1).then(|| candidates[0].0.as_str()))
+                };
+                let Some(id) = target.filter(|id| !hit_ids.contains(id)) else {
+                    continue;
+                };
+                let sources = from.entry(id).or_default();
+                if sources.is_empty() {
+                    order.push(id);
+                }
+                if !sources.contains(&hit.title) {
+                    sources.push(hit.title);
+                }
+            }
+        }
+        order.sort_by_key(|id| Reverse(from.get(id).map_or(0, Vec::len)));
+        order.into_iter().take(2).map(|id| {
+            let page = &self.pages[id];
+            let text = self.redact_links(grant, &page.at.page.body);
+            let point = page_point(&text);
+            let mut value = json!({"id": id, "title": page.at.page.title, "point": point, "linked_from": from[id]});
+            if let Some(at) = version::ts_key(page.modified()) {
+                value["updated"] = at.date_naive().to_string().into();
+            }
+            value
+        }).collect()
+    }
+}
+
+fn wikilinks(body: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut fenced = false;
+    for line in body.lines() {
+        if line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        let mut inline = false;
+        let mut rest = line;
+        while !rest.is_empty() {
+            if rest.starts_with('`') {
+                inline = !inline;
+                rest = &rest[1..];
+                continue;
+            }
+            if !inline && rest.starts_with("[[") {
+                if let Some(end) = rest.find("]]") {
+                    let label = rest[2..end].split(['|', '#']).next().unwrap_or("").trim();
+                    if !label.is_empty() && !label.contains('[') && !label.contains(']') {
+                        out.push(label);
+                    }
+                    rest = &rest[end + 2..];
+                    continue;
+                }
+            }
+            if (rest.starts_with('!') || rest.starts_with('\\')) && rest[1..].starts_with("[[") {
+                if let Some(end) = rest.find("]]") {
+                    rest = &rest[end + 2..];
+                    continue;
+                }
+            }
+            rest = &rest[rest.chars().next().unwrap().len_utf8()..];
+        }
+    }
+    out
+}
+
+fn page_point(content: &str) -> String {
+    let mut lines = Vec::new();
+    for line in content.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            if lines.is_empty() {
+                continue;
+            } else {
+                break;
+            }
+        }
+        if lines.is_empty() && (line.starts_with('#') || line == "---" || line.starts_with("<!--"))
+        {
+            continue;
+        }
+        lines.push(line);
+    }
+    let point = lines.join(" ");
+    if point.chars().count() <= 600 {
+        return point;
+    }
+    format!(
+        "{}…",
+        point.chars().take(600).collect::<String>().trim_end()
+    )
 }
 
 fn best(mut hits: Vec<(usize, Hit<'_>)>, limit: usize) -> Vec<Hit<'_>> {

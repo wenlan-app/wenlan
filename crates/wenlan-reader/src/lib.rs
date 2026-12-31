@@ -104,6 +104,8 @@ impl<V: Versioned> Versions<V> {
             *damaged = true;
             return None;
         }
+        // Use the format winner even when a missing parent makes heads concurrent,
+        // just as the computer does with the same files.
         let winner = version::head_of(&self.whole)?.winner;
         let index = self.whole.iter().position(|v| std::ptr::eq(v, winner))?;
         Some((self.whole.swap_remove(index), self.whole))
@@ -113,7 +115,6 @@ impl<V: Versioned> Versions<V> {
 #[derive(Default)]
 struct Loading {
     bytes: usize,
-    answer_bytes: usize,
     access: Option<Access>,
     pages: BTreeMap<String, Versions<PageVersion>>,
     memories: BTreeMap<String, Versions<MemVersion>>,
@@ -154,10 +155,6 @@ impl Loading {
         ) else {
             return Ok(());
         };
-        self.answer_bytes = self
-            .answer_bytes
-            .saturating_add(bytes.len())
-            .saturating_add(id.len());
         match kind {
             version::PAGES_DIR => {
                 let page = version::parse(name, bytes)
@@ -204,6 +201,14 @@ impl Loading {
                 (!at.meta.archived).then(|| (id, Page::from_history(at, &history)))
             })
             .collect();
+        // A readable historical replacement remains evidence even if another
+        // revision of that memory is damaged.
+        let replaced: BTreeSet<_> = self
+            .memories
+            .values()
+            .flat_map(|versions| &versions.whole)
+            .filter_map(|m| m.file.supersedes.clone())
+            .collect();
         let mut memories: BTreeMap<_, _> = self
             .memories
             .into_iter()
@@ -212,12 +217,6 @@ impl Loading {
                 (!memory.meta.deleted && memory.file.supersede_mode.as_deref() != Some("evicted"))
                     .then_some((id, memory))
             })
-            .collect();
-        // Resolve replacements globally too. A move must never bring the
-        // superseded memory back through a narrower connection.
-        let replaced: BTreeSet<_> = memories
-            .values()
-            .filter_map(|m| m.file.supersedes.clone())
             .collect();
         memories.retain(|id, m| {
             !id.starts_with("mem_earlier_")
@@ -229,31 +228,18 @@ impl Loading {
             pages,
             memories,
             damaged,
-            answer_bytes: self.answer_bytes,
         })
     }
 }
 
 struct Page {
     at: PageVersion,
-    /// A computer's local revision number isn't synced. Count the winning
-    /// parent chain in the copy, excluding concurrent edits.
-    revision: i64,
 }
 
 impl Page {
-    fn from_history(at: PageVersion, history: &[PageVersion]) -> Self {
-        let mut parents: BTreeMap<_, _> = history
-            .iter()
-            .map(|v| (v.sha.as_str(), v.meta.parent.as_deref()))
-            .collect();
-        let mut revision = 1;
-        let mut next = at.meta.parent.as_deref();
-        while let Some(parent) = next.and_then(|sha| parents.remove(sha)) {
-            revision += 1;
-            next = parent;
-        }
-        Self { at, revision }
+    fn from_history(at: PageVersion, _history: &[PageVersion]) -> Self {
+        // Local revision and creation metadata are not part of the copy.
+        Self { at }
     }
 }
 
@@ -262,7 +248,6 @@ struct Copy {
     pages: BTreeMap<String, Page>,
     memories: BTreeMap<String, MemVersion>,
     damaged: bool,
-    answer_bytes: usize,
 }
 
 enum State {
@@ -334,6 +319,12 @@ impl Library {
         arguments_json: &str,
         sent_at_text: &str,
     ) -> Value {
+        if !matches!(
+            tool,
+            "recall" | "get_page_sources" | "read_page" | "list_pages"
+        ) {
+            return json!({"error": OFFLINE});
+        }
         let copy = match &self.state {
             State::Ready(copy) => copy,
             State::Refused(reason) => return json!({"error": reason}),
@@ -347,7 +338,7 @@ impl Library {
         else {
             return json!({"error": DENIED});
         };
-        if arguments_json.len() > 4096 || sent_at_text.len() > 1000 || !copy.fits_answer() {
+        if arguments_json.len() > 4096 || sent_at_text.len() > 1000 {
             return json!({"error": ANSWER_TOO_LARGE});
         }
         let result = match tool {
@@ -358,12 +349,57 @@ impl Library {
             "read_page" | "list_pages" => Err(DENIED),
             _ => Err(OFFLINE),
         };
-        let result = result.unwrap_or_else(|reason| json!({"error": reason}));
-        if serde_json::to_vec(&result).map_or(true, |bytes| bytes.len() > MAX_ANSWER) {
-            json!({"error": ANSWER_TOO_LARGE})
-        } else {
-            result
+        let mut result = result.unwrap_or_else(|reason| json!({"error": reason}));
+        // Cut list entries from the end, keeping the highest-ranked results.
+        while serde_json::to_vec(&result).map_or(true, |bytes| bytes.len() > MAX_ANSWER) {
+            let keys: &[&str] = match tool {
+                "recall" => &["linked_pages", "supplemental_pages", "results"],
+                "get_page_sources" | "read_page" => &["sources"],
+                "list_pages" => &["pages"],
+                _ => &[],
+            };
+            let removed = keys.iter().any(|key| {
+                result
+                    .get_mut(*key)
+                    .and_then(Value::as_array_mut)
+                    .is_some_and(|items| items.pop().is_some())
+            });
+            if !removed {
+                return json!({"error": ANSWER_TOO_LARGE});
+            }
+            if tool == "recall" {
+                if result
+                    .get("linked_pages")
+                    .and_then(Value::as_array)
+                    .is_some_and(Vec::is_empty)
+                {
+                    result.as_object_mut().unwrap().remove("linked_pages");
+                }
+                let has_saved_from = result["results"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(|item| item.get("saved_from").is_some()));
+                if !has_saved_from {
+                    result.as_object_mut().unwrap().remove("saved_from_note");
+                }
+            }
+            if tool == "list_pages" {
+                let count = result["pages"].as_array().map_or(0, Vec::len);
+                result["count"] = count.into();
+                // The omitted rows still exist. Keep a continuation for them.
+                let offset = serde_json::from_str::<Value>(arguments_json)
+                    .ok()
+                    .and_then(|v| v.get("offset").and_then(Value::as_u64))
+                    .unwrap_or(0);
+                let next = offset.saturating_add(count as u64);
+                if let Some(object) = result.as_object_mut() {
+                    object.remove("total");
+                    object.remove("total_at_most");
+                    object.insert("total_at_least".into(), next.saturating_add(1).into());
+                    object.insert("next_offset".into(), next.into());
+                }
+            }
         }
+        result
     }
 }
 
@@ -397,50 +433,6 @@ fn truncate_title(title: &mut String) {
 }
 
 impl Copy {
-    // Bound allocations before constructing any JSON. Six bytes per input
-    // byte covers JSON escaping; the fixed allowances cover keys and IDs.
-    fn fits_answer(&self) -> bool {
-        let mut size = 12_000usize.saturating_add(self.answer_bytes.saturating_mul(18));
-        let longest_id = self
-            .memories
-            .keys()
-            .chain(self.pages.keys())
-            .map(String::len)
-            .max()
-            .unwrap_or(0);
-        for m in self.memories.values() {
-            size = size
-                .saturating_add(m.file.text.len().saturating_mul(6))
-                .saturating_add(
-                    m.file
-                        .source_text
-                        .as_ref()
-                        .map_or(0, |s| s.len().saturating_mul(6)),
-                )
-                .saturating_add(memory_title(m).len().saturating_mul(6))
-                .saturating_add(m.file.id.len().saturating_mul(6))
-                .saturating_add(1024);
-        }
-        for p in self.pages.values() {
-            let f = &p.at.page;
-            size = size
-                .saturating_add(f.body.len().saturating_mul(6))
-                .saturating_add(f.title.len().saturating_mul(6))
-                .saturating_add(
-                    f.citations
-                        .len()
-                        .saturating_mul(2048usize.saturating_add(longest_id.saturating_mul(6))),
-                )
-                .saturating_add(
-                    f.basis
-                        .len()
-                        .saturating_mul(16_000usize.saturating_add(longest_id.saturating_mul(6))),
-                )
-                .saturating_add(2048);
-        }
-        size <= MAX_ANSWER
-    }
-
     fn memory_visible(&self, grant: &Connection, memory: &MemVersion) -> bool {
         let mut todo = vec![memory];
         let mut seen = BTreeSet::new();
