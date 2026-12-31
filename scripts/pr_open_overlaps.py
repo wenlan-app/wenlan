@@ -16,13 +16,16 @@ Usage: pr_open_overlaps.py              (files this branch changes against origi
 Exit 2 when GitHub could not be asked; never "no overlap" on a failed lookup.
 """
 import argparse
+import fnmatch
 import json
 import os
 import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
+OWNERS = Path(__file__).resolve().parent.parent / '.github/part-owners.txt'
 UX_SPEC = 'docs/ux/spec.md'
 # Files that many changes touch without meaning to meet there.
 SHARED = re.compile(r'(^|/)(Cargo\.lock|pnpm-lock\.yaml|package-lock\.json|CHANGELOG\.md)$|/i18n/|/contracts/|generated')
@@ -105,6 +108,20 @@ def spec_counts(mine, other):
         mine['patches'].get(UX_SPEC) and other['patches'].get(UX_SPEC))
 
 
+def owned_parts():
+    """(pattern, lane) pairs of .github/part-owners.txt, in order."""
+    lines = OWNERS.read_text(encoding='utf-8').splitlines() if OWNERS.exists() else []
+    # A line without a lane names no owner; it must not stop the warning.
+    return [tuple(line.split(None, 1)) for line in lines if len(line.split(None, 1)) == 2 and not line.startswith('#')]
+
+
+def owner(place, parts):
+    """The lane that owns a file or a spec requirement, or None. The last line that fits wins."""
+    lanes = [lane.strip() for pattern, lane in parts
+             if (place.startswith(pattern) if pattern.startswith('UX-') else fnmatch.fnmatchcase(place, pattern))]
+    return lanes[-1] if lanes and lanes[-1].strip() != 'shared' else None
+
+
 def run(*args):
     return subprocess.run(args, check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
 
@@ -140,11 +157,18 @@ def comment(repo, number, found):
     new = [(other, title, places) for other, title, places in found if f' {other} ' not in told]
     if not new:
         return
+    parts = owned_parts()
+
+    def named(place):
+        lane = owner(place, parts)
+        return '`' + place.replace('`', '') + '`' + (f' (owner: {lane})' if lane else '')
+
     marks = ' '.join(str(other) for other, _, _ in new)
     lines = [f'{MARK} {marks} -->', 'Another open pull request changes the same place:', '']
-    lines += [f"- #{other}: {', '.join('`' + place.replace('`', '') + '`' for place in places[:5])}{' and more' if len(places) > 5 else ''}"
+    lines += [f"- #{other}: {', '.join(named(place) for place in places[:5])}{' and more' if len(places) > 5 else ''}"
               for other, _, places in new]
     lines += ['', 'Read it before you go on, and agree with its thread who lands first or whether one change can do both. '
+              'Where an owner is named, that lane decides. '
               'This is a warning and blocks nothing.']
     run('gh', 'api', f'repos/{repo}/issues/{number}/comments', '-f', 'body=' + '\n'.join(lines))
 

@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::db::MemoryDB;
-use crate::github_sign_in::github_sign_in_test::{signed_in, FakeGithub};
+use crate::github_sign_in::github_sign_in_test::{private_data_dir, signed_in, FakeGithub};
 use crate::shared_space::{self, Scope, SyncTarget};
 use serde_json::json;
 use wenlan_types::requests::{CreateConceptRequest, UpdatePageRequest};
@@ -37,7 +37,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 impl World {
     /// A new, empty, private repository.
     async fn new() -> Self {
-        let root = tempfile::tempdir().unwrap();
+        let root = private_data_dir();
         git(
             root.path(),
             &["init", "-q", "--bare", "-b", "main", "github.git"],
