@@ -5,6 +5,7 @@
 use super::*;
 use crate::github_folder_routes::github_folder_routes_test::send;
 use crate::github_sign_in_routes::github_sign_in_routes_test::{ask, daemon_of};
+use crate::person_key::person_key_test::private_data_dir;
 use axum::http::StatusCode;
 use serde_json::{json, Value};
 use wenlan_types::requests::{CALLER_HEADER, PERSON_CALLER_VALUE, PERSON_KEY_HEADER};
@@ -185,7 +186,7 @@ async fn sign_out(state: &SharedState) {
 
 #[tokio::test]
 async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = private_data_dir();
     if !crate::person_key::person_key_test::in_isolated_child(
         "github_library_routes::github_library_routes_test::ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again",
         &[("WENLAN_NO_AUTOSTART", "1")],
