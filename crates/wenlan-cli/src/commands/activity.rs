@@ -68,7 +68,7 @@ struct Activity {
     read: Vec<Entry>,
     reported: Vec<Entry>,
     not_read: Vec<String>,
-    /// There was too much to list, so an empty result is not "nothing".
+    /// Incomplete activity or unread team pages rule out "Nothing".
     #[serde(skip)]
     cut: bool,
 }
@@ -90,7 +90,7 @@ pub async fn run(
         kind,
     )
     .await?;
-    let was_cut = !not_read.is_empty();
+    let mut was_cut = !not_read.is_empty();
     let tools = match client.list_agents().await {
         Ok(agents) => agents
             .into_iter()
@@ -137,6 +137,7 @@ pub async fn run(
     } else {
         (Vec::new(), Vec::new())
     };
+    was_cut |= !unread.is_empty();
     not_read.extend(unread);
     let mut found = gather(
         &rows,
