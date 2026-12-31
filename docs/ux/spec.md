@@ -2493,7 +2493,13 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   the example, that screen lists the folders as cards and then the pages in no folder instead. The Skills tab under Plugins and the
   Rules page still list their pages. On a team's side, Rules lists that
   team's rules and Skills its skills, for the owner and for a teammate, and none
-  of the person's own; "No rules yet" shows only once the team was read. An
+  of the person's own; "No rules yet" shows only once the team was read. Two
+  questions about the person's whole library wait on the private side: the new
+  rules found in their pages across all Spaces, and whether to arrange folders
+  by Space.
+  A Space's own screen still asks about that Space's new rules. Test
+  `UX-FIND-4: every screen with a team chosen shows that team's things and none
+  of the person's own` opens every screen that has a team's side. An
   empty section's list says so in a few words. A person's own folders live
   under Docs. Nothing moves on disk: Rules is the pages in a folder named
   Rules (規則, 规则) and the "How I work" pages, Skills is the pages in a folder
