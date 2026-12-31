@@ -564,9 +564,10 @@ fn rule_lines(text: &str) -> impl Iterator<Item = (&str, bool)> {
         let line = lines.next()?;
         let outside = fence.is_none();
         fence = super::merge::in_code(fence, line);
-        let continued = lines
-            .peek()
-            .is_some_and(|next| next.starts_with([' ', '\t']));
+        let continued = lines.peek().is_some_and(|next| {
+            let next = next.trim_end();
+            !next.is_empty() && !is_item(next) && !is_heading(next)
+        });
         Some((line, outside && is_item(line) && !continued))
     })
 }

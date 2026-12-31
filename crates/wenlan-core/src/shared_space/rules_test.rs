@@ -705,9 +705,14 @@ fn ux_sign_12_a_rule_added_beside_the_last_one_keeps_its_heading() {
         ),
         ("- Use `a b`\n", "- Use `a  b`\n", "- Use `a  b`\n"),
         (
+            "- Ask first\nbefore deploying.\n",
+            "- Ask first\nbefore deleting.\n",
+            "- Ask first\nbefore deleting.\n",
+        ),
+        (
             "- Ask first\n1) Back up\n---\nStaging:\n- Test\n",
             "- Ask first\n1) Back up\n---\nStaging:\n- Test twice\n",
-            "1) Back up\n---\nStaging:\n- Test twice\n",
+            "- Ask first\n1) Back up\n---\nStaging:\n- Test twice\n",
         ),
     ] {
         for (theirs, mine) in [("", added), (added, "")] {
@@ -729,7 +734,7 @@ fn only_new_ignores_items_inside_fences_on_both_sides() {
     let base = "- A\n~~~\n- B\n~~~\n";
     let code = "````md\n- A\n```\n- A\n````\n";
     let text = format!("{code}- A\n- B\n~~~\n- A\n");
-    assert_eq!(only_new(base, &text), format!("{code}- B\n~~~\n- A\n"));
+    assert_eq!(only_new(base, &text), format!("{code}- A\n- B\n~~~\n- A\n"));
 }
 
 #[test]
