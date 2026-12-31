@@ -23,6 +23,9 @@ struct ModelPage {
     // Device IDs of copies that deleted this page for good.
     permanent: BTreeSet<String>,
     permanently_deleted_ids: BTreeSet<String>,
+    had_delete_ids: BTreeSet<String>,
+    edited_on: BTreeSet<usize>,
+    deletion_safe: bool,
 }
 
 struct Random(u64);
@@ -133,7 +136,23 @@ async fn snapshot(members: &[Member]) -> Vec<(Pages, Pages)> {
     result
 }
 
-async fn run_seed(seed: u64, step: &mut usize, steps: &mut Vec<String>, progress: &mut Progress) {
+fn check(failures: &mut Vec<String>, name: &str, run: impl FnOnce()) {
+    if let Err(error) = std::panic::catch_unwind(AssertUnwindSafe(run)) {
+        let message = error
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| error.downcast_ref::<&str>().copied())
+            .unwrap_or("non-string panic");
+        failures.push(format!("{name}: {}", message.replace('\n', " ")));
+    }
+}
+
+async fn run_seed(
+    seed: u64,
+    step: &mut usize,
+    steps: &mut Vec<String>,
+    progress: &mut Progress,
+) -> Vec<String> {
     let folder = tempfile::tempdir().unwrap();
     let mut members = vec![
         Member::new("One").await,
@@ -179,7 +198,7 @@ async fn run_seed(seed: u64, step: &mut usize, steps: &mut Vec<String>, progress
     for n in 1..=60 {
         *step = n;
         let copy = rng.pick(3);
-        let action = rng.pick(17);
+        let action = rng.pick(18);
         let mut did_something = true;
         let label = [
             "create",
@@ -199,6 +218,7 @@ async fn run_seed(seed: u64, step: &mut usize, steps: &mut Vec<String>, progress
             "sync",
             "sync",
             "sync",
+            "person add",
         ][action];
         // Log before calling any helper, including helpers that panic.
         steps.push(format!("{n}: copy {} {label}", copy + 1));
@@ -322,8 +342,17 @@ async fn run_seed(seed: u64, step: &mut usize, steps: &mut Vec<String>, progress
                     .unwrap_or_else(|| id.clone())
             };
             model.entry(record_id.clone()).or_default();
+            if matches!(action, 1..=6 | 11 | 17) {
+                let record = model.get_mut(&record_id).unwrap();
+                if record.deleted {
+                    record.deletion_safe = false;
+                }
+                if matches!(action, 1..=4 | 11 | 17) {
+                    record.edited_on.insert(copy);
+                }
+            }
             match action {
-                1 | 2 | 3 | 11 => {
+                1 | 2 | 3 | 11 | 17 => {
                     let mut lines: Vec<String> = content.lines().map(str::to_owned).collect();
                     let text = format!(
                         "{} {seed}-{n}-0.",
@@ -331,7 +360,7 @@ async fn run_seed(seed: u64, step: &mut usize, steps: &mut Vec<String>, progress
                     );
                     let record = model.get_mut(&record_id).unwrap();
                     record.all_lines.insert(text.clone());
-                    if action == 2 || action == 3 || action == 11 {
+                    if matches!(action, 2 | 3 | 11 | 17) {
                         lines.push(text.clone());
                     } else if !lines.is_empty() {
                         let index = rng.pick(lines.len());
@@ -379,7 +408,13 @@ async fn run_seed(seed: u64, step: &mut usize, steps: &mut Vec<String>, progress
                 5 => members[copy].archive(&id).await,
                 6 => {
                     members[copy].restore(&id).await;
-                    model.get_mut(&record_id).unwrap().deleted = false;
+                    let record = model.get_mut(&record_id).unwrap();
+                    record.deleted = false;
+                    record.permanent.clear();
+                    record.permanently_deleted_ids.clear();
+                    for pending in &mut progress.pending_deletes {
+                        pending.retain(|(pending_id, _, _)| pending_id != &record_id);
+                    }
                 }
                 8 => {
                     let device = share_settings_at(&members[copy].settings(), &Scope::Library)
@@ -387,9 +422,26 @@ async fn run_seed(seed: u64, step: &mut usize, steps: &mut Vec<String>, progress
                         .unwrap()
                         .device_id;
                     assert!(!device.is_empty(), "library copy has no device ID");
+                    // Only assert deletion when no other copy has made an edit
+                    // that this copy might not have seen, and their bodies agree.
+                    let mut deletion_safe = model[&record_id].permanent.is_empty()
+                        && model[&record_id]
+                            .edited_on
+                            .iter()
+                            .all(|other| *other == copy);
+                    for (other, member) in members.iter().enumerate() {
+                        if other != copy {
+                            deletion_safe &= member
+                                .page(&id)
+                                .await
+                                .is_some_and(|page| page.content == content);
+                        }
+                    }
                     members[copy].delete_for_good(&id).await;
                     let record = model.get_mut(&record_id).unwrap();
                     record.deleted = true;
+                    record.deletion_safe = deletion_safe;
+                    record.had_delete_ids.insert(id.clone());
                     record.permanent.insert(device.clone());
                     record.permanently_deleted_ids.insert(id.clone());
                     progress.pending_deletes[copy].push((record_id, id, device));
@@ -412,100 +464,288 @@ async fn run_seed(seed: u64, step: &mut usize, steps: &mut Vec<String>, progress
             break;
         }
     }
-    assert!(settled, "did not settle in 12 rounds");
-    let states = snapshot(&members).await;
-    for state in &states[1..] {
-        assert_eq!(state.0, states[0].0, "active pages differ");
-        assert_eq!(state.1, states[0].1, "archived pages differ");
+    let mut failures = Vec::new();
+    if !settled {
+        failures.push("settle: did not settle in 12 rounds".to_string());
     }
-    for (copy, (active, archived)) in states.iter().enumerate() {
-        let mut titles = BTreeSet::new();
-        for (_, title, _) in active.iter().chain(archived) {
-            assert!(
-                !title.trim().is_empty(),
-                "copy {} has an empty title",
-                copy + 1
+    let states = snapshot(&members).await;
+    let deleted_ids: BTreeSet<_> = model
+        .values()
+        .flat_map(|record| record.had_delete_ids.iter().cloned())
+        .collect();
+    let devices: Vec<_> = members
+        .iter()
+        .map(|member| {
+            share_settings_at(&member.settings(), &Scope::Library)
+                .unwrap()
+                .unwrap()
+                .device_id
+        })
+        .collect();
+    let files = folder_files(folder.path());
+
+    check(&mut failures, "active pages", || {
+        for state in &states[1..] {
+            assert_eq!(state.0, states[0].0, "active pages differ");
+        }
+    });
+    check(&mut failures, "archived pages", || {
+        let comparable = |pages: &Pages| -> Pages {
+            pages
+                .iter()
+                .filter(|(id, _, _)| !deleted_ids.contains(id))
+                .cloned()
+                .collect()
+        };
+        for state in &states[1..] {
+            assert_eq!(
+                comparable(&state.1),
+                comparable(&states[0].1),
+                "archived pages differ"
             );
         }
-        for (_, title, _) in active {
-            assert!(
-                titles.insert(title),
-                "copy {} repeats title {title:?}",
-                copy + 1
-            );
-        }
-        for (id, record) in &model {
-            let contents = active.iter().chain(archived).map(|(_, _, text)| text);
-            for line in &record.person_lines {
-                let found = contents
-                    .clone()
-                    .any(|text| text.lines().any(|got| got == line));
-                assert_eq!(
-                    found,
-                    !record.deleted,
-                    "copy {} page {id} person line {line:?}",
+    });
+    check(&mut failures, "titles", || {
+        for (copy, (active, archived)) in states.iter().enumerate() {
+            let mut titles = BTreeSet::new();
+            for (_, title, _) in active.iter().chain(archived) {
+                assert!(
+                    !title.trim().is_empty(),
+                    "copy {} has an empty title",
                     copy + 1
                 );
             }
-            if !record.permanent.is_empty() {
-                for deleted_id in &record.permanently_deleted_ids {
+            for (_, title, _) in active {
+                assert!(
+                    titles.insert(title),
+                    "copy {} repeats title {title:?}",
+                    copy + 1
+                );
+            }
+        }
+    });
+    check(&mut failures, "person lines", || {
+        for (copy, (active, archived)) in states.iter().enumerate() {
+            for (id, record) in &model {
+                if record.deleted {
+                    continue;
+                }
+                for line in &record.person_lines {
+                    assert!(
+                        active
+                            .iter()
+                            .chain(archived)
+                            .any(|(_, _, text)| text.lines().any(|got| got == line)),
+                        "copy {} page {id} missing person line {line:?}",
+                        copy + 1
+                    );
+                }
+            }
+        }
+    });
+    check(&mut failures, "permanent deletion", || {
+        for (copy, (active, archived)) in states.iter().enumerate() {
+            for record in model.values().filter(|record| {
+                record.deleted && record.deletion_safe && record.permanent.contains(&devices[copy])
+            }) {
+                for id in &record.permanently_deleted_ids {
                     assert!(
                         !active
                             .iter()
                             .chain(archived)
-                            .any(|(page_id, _, _)| page_id == deleted_id),
-                        "copy {} has permanently deleted page {deleted_id}",
+                            .any(|(page_id, _, _)| page_id == id),
+                        "copy {} has permanently deleted page {id}",
                         copy + 1
                     );
                 }
                 for line in &record.all_lines {
                     assert!(
-                        !contents
-                            .clone()
-                            .any(|text| text.lines().any(|got| got == line)),
+                        !active
+                            .iter()
+                            .chain(archived)
+                            .any(|(_, _, text)| text.lines().any(|got| got == line)),
                         "copy {} has permanently deleted text {line:?}",
                         copy + 1
                     );
                 }
             }
         }
-    }
-    // Library page versions record the writing device. Track other changed
-    // folder files at each sync as well, so they are checked too.
-    for (path, bytes) in folder_files(folder.path()) {
-        let mut devices = writers.get(&path).cloned().unwrap_or_default();
-        if path
-            .components()
-            .any(|part| part.as_os_str() == version::PAGES_DIR)
-        {
-            if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
-                if version::version_sha(name).is_some() {
-                    if let Some(device) = version::parse(name, &bytes).unwrap().meta.device {
-                        devices.insert(device);
+        // A deleting copy removes its own files, not the other copies' files.
+        for (path, bytes) in &files {
+            let mut file_devices = writers.get(path).cloned().unwrap_or_default();
+            if path
+                .components()
+                .any(|part| part.as_os_str() == version::PAGES_DIR)
+            {
+                if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+                    if version::version_sha(name).is_some() {
+                        if let Some(device) = version::parse(name, bytes).unwrap().meta.device {
+                            file_devices.insert(device);
+                        }
                     }
                 }
             }
-        }
-        for record in model
-            .values()
-            .filter(|record| !record.permanent.is_disjoint(&devices))
-        {
-            for line in &record.all_lines {
-                assert!(
-                    !String::from_utf8_lossy(&bytes).contains(line),
-                    "deleted text {line:?} remains in {}",
-                    path.display()
-                );
+            for record in model.values().filter(|record| {
+                record.deleted
+                    && record.deletion_safe
+                    && !record.permanent.is_disjoint(&file_devices)
+            }) {
+                for line in &record.all_lines {
+                    assert!(
+                        !String::from_utf8_lossy(bytes).contains(line),
+                        "deleted text {line:?} remains in {}",
+                        path.display()
+                    );
+                }
             }
         }
+    });
+    let result = AssertUnwindSafe(round(&members, folder.path(), &person, &mut writers))
+        .catch_unwind()
+        .await;
+    check(&mut failures, "another sync", || {
+        assert!(result.is_ok(), "sync panicked");
+        assert_eq!(
+            files,
+            folder_files(folder.path()),
+            "another round changed the folder"
+        );
+    });
+    failures
+}
+
+async fn fixed_copies(count: usize, folder: &Path) -> (Vec<Member>, String, Writers, String) {
+    let mut members = Vec::new();
+    for name in ["One", "Two", "Three"].into_iter().take(count) {
+        members.push(Member::new(name).await);
     }
-    let before = folder_files(folder.path());
-    round(&members, folder.path(), &person, &mut writers).await;
-    assert_eq!(
-        before,
-        folder_files(folder.path()),
-        "another round changed the folder"
-    );
+    let mut writers = Writers::new();
+    sync_one(&members[0], folder, None, &mut writers).await;
+    let person = members[0].library_member_id();
+    for member in &members[1..] {
+        sync_one(member, folder, Some(&person), &mut writers).await;
+    }
+    let id = members[0]
+        .write(
+            "Page",
+            "First line.\nSecond line.",
+            WriteSpaceTarget::Uncategorized,
+        )
+        .await;
+    settle(&members, folder, &person, &mut writers).await;
+    (members, person, writers, id)
+}
+
+async fn settle(members: &[Member], folder: &Path, person: &str, writers: &mut Writers) {
+    for _ in 0..12 {
+        let before_files = folder_files(folder);
+        let before_pages = snapshot(members).await;
+        round(members, folder, person, writers).await;
+        if before_files == folder_files(folder) && before_pages == snapshot(members).await {
+            return;
+        }
+    }
+    panic!("did not settle in 12 rounds");
+}
+
+async fn assert_line_on_every_copy(members: &[Member], line: &str) {
+    for (copy, member) in members.iter().enumerate() {
+        let active = pages(member, "active").await;
+        let archived = pages(member, "archived").await;
+        assert!(
+            active
+                .iter()
+                .chain(&archived)
+                .any(|(_, _, body)| body.lines().any(|got| got == line)),
+            "copy {} lost {line:?}",
+            copy + 1
+        );
+    }
+}
+
+#[tokio::test]
+async fn person_line_under_a_later_ai_edit_is_not_lost() {
+    let folder = tempfile::tempdir().unwrap();
+    let (members, person, mut writers, id) = fixed_copies(2, folder.path()).await;
+    let line = "A person's new line.";
+    members[0]
+        .edit(&id, "First line.\nSecond line.\nA person's new line.")
+        .await;
+    sync_one(&members[0], folder.path(), Some(&person), &mut writers).await;
+    members[0]
+        .ai_edit(
+            &id,
+            "First line.\nSecond line.\nA person's new line.\nAI line.",
+        )
+        .await;
+    members[1]
+        .edit(&id, "First line.\nSecond line edited by a person.")
+        .await;
+    settle(&members, folder.path(), &person, &mut writers).await;
+    assert_line_on_every_copy(&members, line).await;
+}
+
+#[tokio::test]
+async fn person_line_under_a_later_ai_edit_survives_delete_and_restore() {
+    let folder = tempfile::tempdir().unwrap();
+    let (members, person, mut writers, id) = fixed_copies(3, folder.path()).await;
+    let line = "A person's new line.";
+    members[0]
+        .edit(&id, "First line.\nSecond line.\nA person's new line.")
+        .await;
+    sync_one(&members[0], folder.path(), Some(&person), &mut writers).await;
+    members[0]
+        .ai_edit(
+            &id,
+            "First line.\nSecond line.\nA person's new line.\nAI line.",
+        )
+        .await;
+    members[2].delete_for_good(&id).await;
+    sync_one(&members[2], folder.path(), Some(&person), &mut writers).await;
+    members[1]
+        .edit(&id, "First line.\nSecond line edited by a person.")
+        .await;
+    sync_one(&members[1], folder.path(), Some(&person), &mut writers).await;
+    assert_eq!(members[1].page(&id).await.unwrap().status, "archived");
+    members[1].restore(&id).await;
+    settle(&members, folder.path(), &person, &mut writers).await;
+    assert_line_on_every_copy(&members, line).await;
+}
+
+#[tokio::test]
+async fn rename_reaches_a_copy_where_the_page_is_archived() {
+    let folder = tempfile::tempdir().unwrap();
+    let (members, person, mut writers, id) = fixed_copies(2, folder.path()).await;
+    members[1].rename(&id, "Renamed page").await;
+    sync_one(&members[1], folder.path(), Some(&person), &mut writers).await;
+    members[0].archive(&id).await;
+    settle(&members, folder.path(), &person, &mut writers).await;
+    let title = members[0].page(&id).await.unwrap().title;
+    for member in &members {
+        assert_eq!(member.page(&id).await.unwrap().title, title);
+    }
+    assert_eq!(members[0].page(&id).await.unwrap().status, "archived");
+    members[0].restore(&id).await;
+    settle(&members, folder.path(), &person, &mut writers).await;
+    for member in &members {
+        assert_eq!(member.page(&id).await.unwrap().title, "Renamed page");
+    }
+}
+
+#[tokio::test]
+async fn restore_made_after_a_delete_wins_even_if_the_deleting_copy_syncs_late() {
+    let folder = tempfile::tempdir().unwrap();
+    let (members, person, mut writers, id) = fixed_copies(3, folder.path()).await;
+    // Copy 1 already has an archived page it can restore while copy 3 is offline.
+    members[0].archive(&id).await;
+    members[2].archive(&id).await;
+    members[0].restore(&id).await;
+    sync_one(&members[0], folder.path(), Some(&person), &mut writers).await;
+    sync_one(&members[2], folder.path(), Some(&person), &mut writers).await;
+    settle(&members, folder.path(), &person, &mut writers).await;
+    for member in &members {
+        assert_eq!(member.page(&id).await.unwrap().status, "active");
+    }
 }
 
 #[tokio::test]
@@ -578,6 +818,15 @@ async fn three_copies_random_steps() {
             "seed {seed}: {} steps did something, {} pairs of edits on the same page across copies between syncs",
             progress.done, progress.clashes
         );
+        if let Ok(check_failures) = &result {
+            if !check_failures.is_empty() {
+                failures.push(format!(
+                    "seed {seed}, step {step}: {}\nsteps: {}",
+                    check_failures.join(" | "),
+                    steps.join(" | ")
+                ));
+            }
+        }
         if let Err(error) = result {
             let message = error
                 .downcast_ref::<String>()
