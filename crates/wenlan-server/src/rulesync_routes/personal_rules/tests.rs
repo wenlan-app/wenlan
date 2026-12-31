@@ -2053,6 +2053,34 @@ fn ux_skill_36_forged_diff_and_changed_rules_remove_the_plan() {
 }
 
 #[test]
+fn ux_skill_36_altered_edits_or_tool_lists_remove_the_plan() {
+    for alter in ["edits", "unmanaged_tools"] {
+        let fixture = adopted_fixture();
+        let (edits, _, _) = shared_and_claude_edits(&fixture);
+        let plan = propose(&fixture, edits);
+        let shared_before = fixture.text(SHARED_RULES);
+        let path = fixture.setup.data.join(PLANS_FILE);
+        let mut file: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let mut shown = plan.clone();
+        if alter == "edits" {
+            file[plan.id.as_str()]["edits"][0]["text"] = "Another rule.\n".into();
+        } else {
+            file[plan.id.as_str()]["response"]["unmanaged_tools"] = serde_json::json!(["cursor"]);
+            shown.unmanaged_tools = vec!["cursor".into()];
+        }
+        std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+        let error = apply(&fixture, &shown).unwrap_err().to_string();
+        assert!(
+            error.contains("The plan changed after it was shown."),
+            "{alter}: {error}"
+        );
+        assert_eq!(fixture.text(SHARED_RULES), shared_before);
+        assert!(find_plan(&fixture.setup, &plan.id, false).is_err());
+    }
+}
+
+#[test]
 fn a_space_rule_added_after_the_preview_keeps_a_waiting_shared_rule_plan() {
     let fixture = adopted_fixture();
     let manifest = fixture.setup.load().unwrap().unwrap();

@@ -4037,8 +4037,21 @@ impl Setup {
                     &change.before,
                     &change.after,
                 );
-                wenlan_core::skill_registry::printable(&diff).replace('\t', "<U+0009>")
-                    != change.diff
+                let edited = held.edits.iter().any(|edit| {
+                    edit.layer == change.layer
+                        && match &edit.layer {
+                            PersonalRuleLayer::ReadWhenNeeded { .. } if !edit.remove => {
+                                wenlan_core::rulesync_personal::ReadWhenNeeded::parse_document(
+                                    &edit.text,
+                                )
+                                .is_ok_and(|item| item.document() == change.after)
+                            }
+                            _ => edit.text == change.after,
+                        }
+                });
+                !edited
+                    || wenlan_core::skill_registry::printable(&diff).replace('\t', "<U+0009>")
+                        != change.diff
             })
         {
             return self.settle_plan(id, true, Err(InvalidPlan.into()));
@@ -4140,6 +4153,18 @@ impl Setup {
         };
         let now_skipped = skipped_ids(&prepared.plan.skipped_tools);
         let shown_skipped = skipped_ids(&held.response.skipped_tools);
+        let signed_the_same = same_signature(&prepared.signature, &held.signature);
+        // The signature covers all of these, so a difference under the same
+        // one means the saved item itself was altered.
+        let saved_item_differs = prepared.plan.changes != held.response.changes
+            || prepared.plan.proposer != held.response.proposer
+            || prepared.plan.page_merge != held.response.page_merge
+            || prepared.plan.blocked_tools != held.response.blocked_tools
+            || prepared.plan.unmanaged_tools != held.response.unmanaged_tools
+            || now_skipped != shown_skipped;
+        if saved_item_differs && signed_the_same {
+            return Err(InvalidPlan.into());
+        }
         // A plan shown before steps existed listed such a tool as skipped;
         // nobody reviewed it, so that reason is not given for it.
         let reviewed = |tool: &&String| {
@@ -4166,26 +4191,14 @@ impl Setup {
         let from_before_an_update = held.pages.is_none()
             && held.restore.is_none()
             && !held.signature.starts_with(SIGNED_BY);
-        if !same_signature(&prepared.signature, &held.signature) && !from_before_an_update {
+        if !signed_the_same && !from_before_an_update {
             return Err(PlanOutOfDate(
                 "The rules or tool files changed after the preview. Propose the change again.",
             )
             .into());
         }
-        let from_older_rules =
-            from_before_an_update && !same_signature(&prepared.signature, &held.signature);
-        let saved_item_differs = prepared.plan.changes != held.response.changes
-            || prepared.plan.proposer != held.response.proposer
-            || prepared.plan.page_merge != held.response.page_merge;
-        if saved_item_differs && !from_older_rules {
-            return Err(InvalidPlan.into());
-        }
-        // The signature leaves out what a removed tool file does to these.
-        if saved_item_differs
-            || prepared.plan.blocked_tools != held.response.blocked_tools
-            || prepared.plan.unmanaged_tools != held.response.unmanaged_tools
-            || prepared.plan.also_does != held.response.also_does
-        {
+        // The signature leaves out the steps for a removed tool file.
+        if saved_item_differs || prepared.plan.also_does != held.response.also_does {
             return Err(PlanOutOfDate(
                 "The rules or tool files changed after the preview. Propose the change again.",
             )

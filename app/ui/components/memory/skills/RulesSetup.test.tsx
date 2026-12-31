@@ -2571,7 +2571,7 @@ describe("Rules page review fixes from the real-setup walk", () => {
 });
 
 it("UX-SKILL-36: same stale suggestions stay in one row and show why", async () => {
-  const reason = "Your rules or AI tools changed after this was suggested, so nothing was changed. This change is still waiting. Say no to it on the Rules page, or have it suggested again.";
+  const reason = "Your rules or AI tools changed after this was suggested, so nothing was changed. This change is still waiting. Say no to it on the Rules page, and it can be suggested again.";
   await i18n.changeLanguage("en");
   mock.mockImplementation(async (command) => { if (command === "rules_setup_apply_personal_plan") throw reason; return undefined; });
   const item = (id: string, proposer: string) => ({ id, kind: "personal_plan" as const, answers: [], plan: {

@@ -1324,7 +1324,7 @@ pub mod refusal {
         SavedSkillTool::MuseCode,
     ];
 
-    pub const WAITING_PLAN_OUT_OF_DATE: &str = "Your rules or AI tools changed after this was suggested, so nothing was changed. This change is still waiting. Say no to it on the Rules page, or have it suggested again.";
+    pub const WAITING_PLAN_OUT_OF_DATE: &str = "Your rules or AI tools changed after this was suggested, so nothing was changed. This change is still waiting. Say no to it on the Rules page, and it can be suggested again.";
 
     pub const SETUP_WRITE_PENDING: &str =
         "A setup write is pending. Finish or undo it before changing rules.";
