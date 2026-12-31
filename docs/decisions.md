@@ -10,6 +10,28 @@ reversed, add a new entry and mark the old one "Replaced by"; do not delete it.
 Leave out private notes, names of people outside the project and anything not
 already public.
 
+## 2026-12-31: Four rules of simple design, and a check before a rule
+
+- **Chosen:** four rules for every change, in `AGENTS.md` under "Writing changes":
+  build only what is needed today; pick the simplest thing that works; do not
+  generalize before the third case; use something proven before writing our own,
+  and prefer deleting to adding. And for instructions to agents: a machine for
+  what must never go wrong, a short rule with its reason for what needs judgment
+  ([how we check](how-we-check.md#a-check-or-a-rule)).
+- **Why:** the maintainer wants "only the sufficiently and necessary custom code"
+  on our side, so the project stays safe and easy to maintain.
+- **Sources:** "You aren't gonna need it" is from Extreme Programming, and it
+  "does not apply to effort to make the software easier to modify"
+  ([Fowler, Yagni](https://www.martinfowler.com/bliki/Yagni.html)). The order of
+  the second rule is Kent Beck's rules of simple design
+  ([Fowler, Beck Design Rules](https://www.martinfowler.com/bliki/BeckDesignRules.html)).
+  The third is the rule of three, which Fowler's *Refactoring* (1999) credits to
+  Don Roberts; it speaks of repeated code. The fourth follows Dan McKinley's
+  [Choose Boring Technology](https://mcfunley.com/choose-boring-technology) (2015)
+  for "proven"; "prefer deleting to adding" is the maintainer's own.
+- **Turned down:** a longer list. A dependency is also a cost, so "proven" does
+  not mean "always add a library".
+
 ## 2026-12-29: A small online service, not Wenlan in the cloud
 
 Planned, not built. For reading it ends "the computer must be online" in "Web access goes
