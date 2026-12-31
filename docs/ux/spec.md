@@ -6967,7 +6967,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   have that update um, quickly enough, so it stays accessible […] First is sync
   everywhere. Um, Secondly, it's private by design.」, 2026-12-31 21:33Z).
 - **Settled 2026-12-31, later the same day, and it replaces "never changes it"
-  above for people who have this on:** while the computer is off the online service
+  above for people who have this on, which connecting a web AI tool does
+  (UX-ANYWHERE-6):** while the computer is off the online service
   both reads and saves, since a read-only key cannot make a save show up at once
   (to "Wenlan holds a key that can only read": 「you saw me saying write should be
   there?」, 2026-12-31 22:19Z). The person picks between two ways: AI tools work
@@ -7017,8 +7018,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   to reach another computer.
   Test to write:
   `ux_anywhere_4_a_copy_that_may_be_behind_says_so`.
-- **UX-ANYWHERE-5** `planned` For a person who has switched on reading and saving
-  while computers are off, a save made from a web AI tool
+- **UX-ANYWHERE-5** `planned` For a person whose web AI tools work while
+  computers are off (UX-ANYWHERE-6), a save made from a web AI tool
   while every computer is off can be read by the person's AI tools at once,
   without a computer coming on. A waiting place nobody can read until a computer is on is not acceptable.
   Proposed by the agents, not yet confirmed by Qi-Xuan: the save goes into the
@@ -7041,16 +7042,17 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   devices can read it, Wenlan cannot, and AI tools on the web cannot read it.
   Wenlan says that limit where the person picks, and going back to the first way
   makes the library reachable again. Anything Wenlan stores of a library is
-  encrypted where it sits.
-  Proposed by the agents, not yet confirmed by Qi-Xuan: the first way is what a
-  person gets when they turn on reach for web AI tools, reach stays something the
-  person turns on, the privacy given up is said plainly there, in the first way
+  encrypted where it sits. The first way starts as soon as the person connects a
+  web AI tool, with no second switch to find: the screen where they connect says
+  that Wenlan can then open their pages, and one switch turns it off.
+  Proposed by the agents, not yet confirmed by Qi-Xuan: in the first way
   the library in the person's GitHub stays text they can open and read, and the
   end-to-end encrypted way is not part of 0.25. Neither way is built.
   Tests to write:
-  `ux_anywhere_6_with_reach_on_a_web_tool_reads_and_saves_with_every_computer_off`,
+  `ux_anywhere_6_connecting_a_web_tool_is_enough_to_reach_with_every_computer_off`,
+  `ux_anywhere_6_the_switch_off_ends_reach_at_once`,
   `ux_anywhere_6_the_encrypted_setting_says_its_limit_and_turning_it_off_restores_reach`.
-  原文：「Accessible and privacy, E2EE is an option, then if they don't like it and want AI to work, then they can default on to allow it regardless of computer on/off」（2026-12-31 22:18Z）；「It's more like the setting where people really want to, make it end-to-end encrypted. Then we'll tell them that's the limitation. If they turn it back on, then we can make them accessible while, losing some privacy.」（2026-12-31 21:40Z）；「I think that's, I don't know, good enough, private, and I don't think it's always safe to the place that we have. As long as we can have encrypted even in our cloud, and it should be fine.」（2026-12-31 21:37Z）
+  原文：「Accessible and privacy, E2EE is an option, then if they don't like it and want AI to work, then they can default on to allow it regardless of computer on/off」（2026-12-31 22:18Z）；「It's more like the setting where people really want to, make it end-to-end encrypted. Then we'll tell them that's the limitation. If they turn it back on, then we can make them accessible while, losing some privacy.」（2026-12-31 21:40Z）；選擇卡「Yes, right away」（2026-12-31 23:27Z, to "Should ChatGPT work with the computer off as soon as you connect it?"）；「I think that's, I don't know, good enough, private, and I don't think it's always safe to the place that we have. As long as we can have encrypted even in our cloud, and it should be fine.」（2026-12-31 21:37Z）
 - **UX-ANYWHERE-7** `shipped` A person who opens their library in their own GitHub
   finds a `Pages` folder with one Markdown file per page, in a folder per Space,
   named by the page's title and holding its newest text, and a `README.md` that

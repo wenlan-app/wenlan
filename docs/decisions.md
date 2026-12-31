@@ -89,7 +89,7 @@ through our own relay" (2026-09-23).
   for people who want it, with its limit said. Where a save waits, what the tool
   answers and how a computer takes it in are not settled yet. The other open points
   are in the spec.
-- **Decided 2026-12-31, later the same day:** for people who turn on reach for web AI
+- **Decided 2026-12-31, later the same day:** for people who connect a web AI
   tools, the service reads and saves while the computer is off. This replaces "never
   change it" above for those people. The person picks between that and end-to-end
   encryption, under which web AI tools cannot read. For now the service works in
