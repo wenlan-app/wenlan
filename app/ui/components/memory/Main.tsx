@@ -74,7 +74,7 @@ import { SectionListPage, type DirectoryTab } from "./pages/SectionListPage";
 import { RuleTabView, SkillTabView } from "./skills/TileTabView";
 import { sideTileListMemory, TileListMemoryContext, type TileListMemory } from "./skills/tileListMemory";
 import { useHomeRetired } from "./pages/homeRetired";
-import { forgetParkedSides, NO_KEPT_SIDES, pruneStalePages, readCurrentView, readOpenTabs, readParkedSides, rememberCurrentView, rememberOpenTabs, rememberParkedSides, type KeptSide, type KeptSides, type KeptTab } from "../../lib/currentView";
+import { forgetParkedSides, NO_KEPT_SIDES, pruneStalePages, readBack, readCurrentView, readOpenTabs, readParkedSides, rememberBack, rememberCurrentView, rememberOpenTabs, rememberParkedSides, type KeptSide, type KeptSides, type KeptTab } from "../../lib/currentView";
 import { ActivityAsks, useActivityNeedsYou } from "./activity/ActivityAsks";
 import { LinkedVaultKept } from "./sources/LinkedVaultKept";
 import { folderSection, pageSection, spaceLayout, type PageSection } from "./pages/pageSections";
@@ -173,7 +173,7 @@ function scrollDestinationKey(view: View): string {
     case "page-draft":
       return noteReadingKey(view);
     case "settings":
-      return `settings:${view.section ?? "general"}`;
+      return `settings:${view.section ?? "general"}${memoryGroupKey(view)}`;
     case "space":
       return `space:${view.spaceId ?? view.spaceName}`;
     case "thing":
@@ -182,6 +182,9 @@ function scrollDestinationKey(view: View): string {
       return view.kind;
   }
 }
+
+/** The project and topic open in Memories; none while its list shows. */
+const memoryGroupKey = (view: View) => view.kind === "settings" && view.byProject?.project ? JSON.stringify([view.byProject.project, view.byProject.topic ?? null]) : "";
 
 // Compare destinations rather than object identity. A fresh unsaved draft is
 // always a new intent; persisted drafts retain their session through history.
@@ -204,7 +207,8 @@ function sameDestination(current: View, next: View): boolean {
     case "entity": return next.kind === "entity" && current.entityId === next.entityId;
     case "thing": return next.kind === "thing" && current.thingId === next.thingId;
     case "settings": return next.kind === "settings"
-      && (current.section ?? "general") === (next.section ?? "general");
+      && (current.section ?? "general") === (next.section ?? "general")
+      && memoryGroupKey(current) === memoryGroupKey(next);
     case "space": return next.kind === "space" && (current.spaceId && next.spaceId
       ? current.spaceId === next.spaceId : current.spaceName === next.spaceName);
     case "spaces": return next.kind === "spaces" && !!current.create === !!next.create;
@@ -442,11 +446,11 @@ export default function Main({
     const currentTab = isTabView(current) ? noteTabsRef.current.find(tab => matchesNote(tab, current)) : undefined;
     rememberCurrentView(current, undefined, savedDraftId(currentTab));
     rememberOpenTabs(noteTabsRef.current.map(withDraftId));
+    rememberBack(viewHistoryRef.current);
     keepParkedSides();
   };
   const keepTabStateRef = useRef(keepTabState);
   keepTabStateRef.current = keepTabState;
-  useEffect(() => { keepTabStateRef.current(); }, [view, noteTabs]);
   const [wikiCreationFolderPath, setWikiCreationFolderPath] = useState<string | null>(null);
   const [wikiInventoryMode, setWikiInventoryMode] = useState<WikiInventoryMode>("folders");
   const [wikiDirectoryOpenRequest, setWikiDirectoryOpenRequest] = useState(0);
@@ -472,8 +476,10 @@ export default function Main({
     }
   }, [primaryDraftTabKey]);
   const exampleWiki = useExampleWikiActive();
-  const [viewHistory, setViewHistory] = useState<View[]>([]);
-  const viewHistoryRef = useRef<View[]>([]);
+  // A refresh keeps where Back goes too.
+  const [viewHistory, setViewHistory] = useState<View[]>(() => restoredView ? readBack() : []);
+  const viewHistoryRef = useRef(viewHistory);
+  useEffect(() => { keepTabStateRef.current(); }, [view, noteTabs, viewHistory]);
   const [viewForward, setViewForward] = useState<View[]>([]);
   const viewForwardRef = useRef<View[]>([]);
   const updateHistory = (past: View[], forward: View[]) => {
@@ -1201,9 +1207,13 @@ export default function Main({
   const [sortMode, setSortMode] = useState<SortMode>("recent");
   const [memoryCollectionFilter, setMemoryCollectionFilter] = useState("");
   const [memorySourceFilter, setMemorySourceFilter] = useState("all");
-  const [memoriesByProject, setMemoriesByProject] = useState(false);
-  const [openMemoryProject, setOpenMemoryProject] = useState<MemoryProject | null>(null);
-  const [openMemoryTopic, setOpenMemoryTopic] = useState<MemoryTopic | null>(null);
+  // The view says which project and topic are open, so Back and a refresh keep
+  // them; the choice between all and by project also outlives leaving Memories.
+  const [memoriesByProjectChosen, setMemoriesByProject] = useState(false);
+  const memoryGroup = view.kind === "settings" ? view.byProject : undefined;
+  const memoriesByProject = memoriesByProjectChosen || !!memoryGroup;
+  const openMemoryProject = memoryGroup?.project;
+  const openMemoryTopic = memoryGroup?.topic;
   const [stabilityFilter, setStabilityFilter] = useState<string | null>(null);
   const [sidebarPreferences, setSidebarPreferences] = useState<SidebarPreferences>(readSidebarPreferences);
   useEffect(() => writeSidebarPreferences(sidebarPreferences), [sidebarPreferences]);
@@ -1345,7 +1355,7 @@ export default function Main({
   const { data: shellPages, isSuccess: shellPagesLoaded, isPending: shellPagesPending, refetch: listShellPages } = useQuery({ queryKey: SHELL_PAGES_QUERY_KEY, queryFn: listAllActivePages, staleTime: 30_000 });
   // Once, on the first good page list: a page deleted since the refresh leaves no tab behind.
   const restoredPageIds = useRef<Set<string> | null>(null);
-  restoredPageIds.current ??= new Set([...noteTabs, ...(restoredView ? [{ view }] : []), ...[...startParked.values()].flatMap(side => [side, ...side.tabs])]
+  restoredPageIds.current ??= new Set([...noteTabs, ...(restoredView ? [view, ...viewHistory].map(shown => ({ view: shown })) : []), ...[...startParked.values()].flatMap(side => [side, ...side.tabs])]
     .flatMap(item => item.view.kind === "page" ? [item.view.pageId] : []));
   const prunedRestored = useRef(false);
   useEffect(() => {
@@ -1355,6 +1365,8 @@ export default function Main({
     const pruned = pruneStalePages(noteTabsRef.current, viewRef.current, restoredPageIds.current!, live);
     if (pruned.tabs.length !== noteTabsRef.current.length) updateNoteTabs(pruned.tabs);
     if (pruned.view !== viewRef.current) setView(pruned.view);
+    const past = viewHistoryRef.current.filter(entry => pruneStalePages([], entry, restoredPageIds.current!, live).view === entry);
+    if (past.length !== viewHistoryRef.current.length) updateHistory(past, viewForwardRef.current);
     // The sides set aside before the refresh lose them too.
     for (const [key, parked] of parkedSides.current) {
       const left = pruneStalePages(parked.tabs, parked.view, restoredPageIds.current!, live);
@@ -1826,13 +1838,23 @@ export default function Main({
   const topicTiles = !!memoryProject?.topics?.length && !memoryTopic && !memorySearch;
   const openGroup = memoryTopic ?? memoryProject;
   const shownSources = memorySources.data && openGroup ? sourcesIn(memorySources.data, openGroup) : memorySources.data;
-  const showMemoryProjects = (byProject: boolean, project: MemoryProject | null = null, topic: MemoryTopic | null = null) => {
+  // Going up a level is Back when that is where the person came from.
+  const showMemoryProjects = (byProject: boolean, project?: MemoryProject, topic?: MemoryTopic) => {
     setMemoriesByProject(byProject);
-    setOpenMemoryProject(project);
-    setOpenMemoryTopic(topic);
-    // What was typed narrowed the other list.
-    setMemoryCollectionFilter("");
+    const next: View = { kind: "settings", section: "memories", ...(byProject ? { byProject: { ...(project ? { project } : {}), ...(topic ? { topic } : {}) } } : {}) };
+    const last = viewHistoryRef.current[viewHistoryRef.current.length - 1];
+    if (sameDestination(viewRef.current, next)) replaceView(next);
+    else if (last && sameDestination(last, next)) navigateBack();
+    else navigateTo(next);
   };
+  // What was typed narrowed the other list.
+  const memoryListKey = isMemories ? `${memoriesByProject}${memoryGroupKey(view)}` : null;
+  const typedForRef = useRef(memoryListKey);
+  useEffect(() => {
+    if (memoryListKey === null) return;
+    if (typedForRef.current !== null && typedForRef.current !== memoryListKey) setMemoryCollectionFilter("");
+    typedForRef.current = memoryListKey;
+  }, [memoryListKey]);
   // The chosen filter, asked of the daemon so it covers every memory; its
   // count is the one its chip shows. Unknown (a tool taken back) reads as All.
   const onlyTool = shownSources?.tools.find((tool) => memorySourceFilter === `only:${tool.tool}`);
@@ -2389,12 +2411,12 @@ export default function Main({
                   {!exampleWiki && <MemorySources status={memoryImport.data} sources={memorySources.data} loading={memorySources.isLoading} />}
                   <MemoryStream
                     memories={filtering ? notedMemories.data ?? [] : memories}
-                    loading={filtering && !notedMemories.data}
+                    loading={(filtering && !notedMemories.data) || (!!openMemoryProject && memorySources.isPending)}
                     toolsByMemory={toolsByMemory}
                     viewSwitch={byProjectOffered ? <MemoryViewSwitch byProject={memoriesByProject} onChange={(byProject) => byProject !== memoriesByProject && showMemoryProjects(byProject)} /> : null}
                     filterLabel={projectTiles ? t("sourceAccess.aiMemoryProjectsFilter") : undefined}
                     filterControls={byProjectOffered && shownSources ? <>
-                      {memoryProject && <MemoryProjectHeading project={memoryProject} topic={memoryTopic} topicsWait={memorySources.data?.topics_wait} codexRefused={memorySources.data?.codex_refused} heldFolders={memorySources.data?.held_folders} onBack={() => showMemoryProjects(true, memoryTopic ? memoryProject.project : null)} onOpenSettings={() => navigateTo({ kind: "settings", section: "intelligence" })} />}
+                      {memoryProject && <MemoryProjectHeading project={memoryProject} topic={memoryTopic} topicsWait={memorySources.data?.topics_wait} codexRefused={memorySources.data?.codex_refused} heldFolders={memorySources.data?.held_folders} onBack={() => showMemoryProjects(true, memoryTopic ? memoryProject.project : undefined)} onOpenSettings={() => navigateTo({ kind: "settings", section: "intelligence" })} />}
                       {sourceTiles && <MemorySourceFilters sources={shownSources} filter={effectiveMemorySourceFilter} onChange={setMemorySourceFilter} />}
                     </> : null}
                     body={projectTiles && memorySources.data ? <MemoryProjectTiles sources={memorySources.data} filter={effectiveMemorySourceFilter} search={memorySearch} onClearSearch={() => setMemoryCollectionFilter("")} onOpen={(project) => showMemoryProjects(true, project)} />
