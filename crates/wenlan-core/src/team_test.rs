@@ -236,6 +236,7 @@ fn member_snapshot_must_match_the_current_page_stay() {
         },
         ts: "2026-11-20T00:00:00Z".into(),
         archived: false,
+        imported: false,
         locked: false,
         proposal: false,
         decides: None,

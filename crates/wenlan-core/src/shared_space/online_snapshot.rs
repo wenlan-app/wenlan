@@ -15,6 +15,7 @@ use crate::db::MemoryDB;
 
 const DIRECTORY: &str = "wenlan-online";
 const TEMP_PREFIX: &str = "wenlan-online.new-";
+const OLD_PREFIX: &str = "wenlan-online.old-";
 const PART_LIMIT: usize = 1_000_000;
 
 /// The exact versions accepted by this pass, not a second eligibility rule.
@@ -97,55 +98,64 @@ pub(super) async fn after_pass(
     selected: PassSet,
 ) -> Result<(), String> {
     let root = PathBuf::from(&settings.folder);
-    let engine = library::engine_folder(&root);
-    let file = read_space_file(&engine)
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "library computer information is missing".to_string())?;
-    if !library::is_main(&file, settings) {
-        return Ok(());
-    }
-    let enabled = online_reading_at(settings_path).map_err(|e| e.to_string())?;
-    if !enabled {
-        if settings.read_only {
-            return Err("could not remove wenlan-online from a copy that cannot be written".into());
+    let path = settings_path.to_owned();
+    let config = settings.clone();
+    let read_root = root.clone();
+    let folders = tokio::task::spawn_blocking(move || -> Result<_, String> {
+        let enabled = online_reading_at(&path).map_err(|e| e.to_string())?;
+        if !enabled {
+            return remove_disabled(&read_root, config.read_only).map(|()| None);
         }
-        return (|| {
-            ensure_writable(&root)?;
-            clean_leftovers(&root)?;
-            remove_path(&root.join(DIRECTORY))
-        })()
-        .map_err(|e| {
-            if e.kind() == io::ErrorKind::PermissionDenied {
-                format!("could not remove wenlan-online from a copy that cannot be written: {e}")
-            } else {
-                format!("could not remove wenlan-online: {e}")
-            }
-        });
-    }
-    if settings.read_only {
-        return Err(
-            "the library copy is read-only; make it writable to update the online snapshot".into(),
-        );
-    }
-    clean_leftovers(&root).map_err(|e| format!("cannot clean online snapshot leftovers: {e}"))?;
-    let pages = version::read_folder(&engine);
-    let memories = memories::read_folder(&engine);
-    if pages.skipped > 0 || memories.skipped > 0 {
-        return Err(
-            "the library copy contains unreadable versions; snapshot left unchanged".into(),
-        );
-    }
+        let engine = library::engine_folder(&read_root);
+        let file = read_space_file(&engine)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "library computer information is missing".to_string())?;
+        if file.main_device.is_empty() || file.main_device != config.device_id {
+            return Ok(None);
+        }
+        if config.read_only {
+            return Err(
+                "the library copy is read-only; make it writable to update the online snapshot"
+                    .into(),
+            );
+        }
+        Ok(Some((
+            version::read_folder(&engine),
+            memories::read_folder(&engine),
+        )))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let Some((pages, memories)) = folders else {
+        return Ok(());
+    };
     let mut entries = Vec::new();
     let mut held_back = selected.held_back;
     let mut left_out = 0;
     for (id, (sha, number)) in &selected.pages {
-        let page = pages
+        let local = match db.get_page(id).await {
+            Ok(local) => local,
+            Err(_) => {
+                left_out += 1;
+                continue;
+            }
+        };
+        if local.as_ref().is_some_and(|p| p.status == "archived") {
+            continue;
+        }
+        let Some(page) = pages
             .pages
             .get(id)
             .and_then(|versions| versions.iter().find(|v| &v.sha == sha))
-            .ok_or_else(|| format!("page {id} is missing from the library copy"))?;
-        let local = db.get_page(id).await.map_err(|e| e.to_string())?;
-        if crate::document_enrichment::is_source_page_id(id)
+        else {
+            left_out += 1;
+            continue;
+        };
+        if page.meta.archived {
+            continue;
+        }
+        if page.meta.imported
+            || crate::document_enrichment::is_source_page_id(id)
             || local
                 .as_ref()
                 .is_some_and(|p| matches!(p.creation_kind.as_str(), "source" | "imported"))
@@ -159,23 +169,44 @@ pub(super) async fn after_pass(
             held_back += 1;
             continue;
         }
-        let space_id = space_id(db, page.space()).await?;
+        let space_id = match space_id(db, page.space()).await {
+            Ok(space) => space,
+            Err(_) => {
+                left_out += 1;
+                continue;
+            }
+        };
         entries.push(entry_for(id, space_id, CopyItem::Page(page, *number)));
     }
     for (id, sha) in &selected.memories {
-        let memory = memories
+        let Some(memory) = memories
             .memories
             .get(id)
             .and_then(|versions| versions.iter().find(|v| &v.sha == sha))
-            .ok_or_else(|| format!("memory {id} is missing from the library copy"))?;
+        else {
+            left_out += 1;
+            continue;
+        };
         if memory.meta.deleted {
             continue;
         }
-        let space_id = space_id(db, memory.file.space.as_deref()).await?;
+        let space_id = match space_id(db, memory.file.space.as_deref()).await {
+            Ok(space) => space,
+            Err(_) => {
+                left_out += 1;
+                continue;
+            }
+        };
         entries.push(entry_for(id, space_id, CopyItem::Memory(memory)));
     }
-    write_snapshot(&root, &entries, held_back, left_out)
-        .map_err(|e| format!("cannot write online snapshot: {e}"))
+    tokio::task::spawn_blocking(move || {
+        ensure_writable(&root)?;
+        clean_leftovers(&root)?;
+        write_snapshot(&root, &entries, held_back, left_out)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("cannot write online snapshot: {e}"))
 }
 
 async fn space_id(db: &MemoryDB, name: Option<&str>) -> Result<Option<String>, String> {
@@ -187,6 +218,46 @@ async fn space_id(db: &MemoryDB, name: Option<&str>) -> Result<Option<String>, S
             .map(Some)
             .ok_or_else(|| format!("Space {name} is missing; snapshot left unchanged")),
     }
+}
+
+fn remove_disabled(root: &Path, read_only: bool) -> Result<(), String> {
+    let result = (|| -> io::Result<()> {
+        let mut paths = Vec::new();
+        let entries = match fs::read_dir(root) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name == DIRECTORY || name.starts_with(TEMP_PREFIX) || name.starts_with(OLD_PREFIX) {
+                paths.push(entry.path());
+            }
+        }
+        if paths.is_empty() {
+            return Ok(());
+        }
+        if read_only {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "library copy is read-only",
+            ));
+        }
+        ensure_writable(root)?;
+        for path in paths {
+            remove_path(&path)?;
+        }
+        Ok(())
+    })();
+    result.map_err(|e| {
+        if e.kind() == io::ErrorKind::PermissionDenied {
+            format!("could not remove wenlan-online from a copy that cannot be written: {e}")
+        } else {
+            format!("could not remove wenlan-online: {e}")
+        }
+    })
 }
 
 fn remove_path(path: &Path) -> io::Result<()> {
@@ -201,7 +272,9 @@ fn remove_path(path: &Path) -> io::Result<()> {
 fn clean_leftovers(root: &Path) -> io::Result<()> {
     for entry in fs::read_dir(root)? {
         let entry = entry?;
-        if entry.file_name().to_string_lossy().starts_with(TEMP_PREFIX) {
+        if entry.file_name().to_string_lossy().starts_with(TEMP_PREFIX)
+            || entry.file_name().to_string_lossy().starts_with(OLD_PREFIX)
+        {
             remove_path(&entry.path())?;
         }
     }
@@ -243,32 +316,33 @@ fn ensure_writable(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn write_snapshot(root: &Path, entries: &[Entry], held_back: u64, left_out: u64) -> io::Result<()> {
+fn write_snapshot(
+    root: &Path,
+    entries: &[Entry],
+    held_back: u64,
+    mut left_out: u64,
+) -> io::Result<()> {
     ensure_writable(root)?;
     let temp = root.join(format!("{TEMP_PREFIX}{}", uuid::Uuid::new_v4()));
     fs::create_dir(&temp)?;
     let result = (|| {
         let mut scopes: BTreeMap<String, Vec<String>> = BTreeMap::new();
         scopes.insert("library".into(), Vec::new());
-        for entry in entries {
-            scopes.get_mut("library").unwrap().push(entry.id.clone());
-            if let Some(space) = &entry.space_id {
-                scopes
-                    .entry(space.clone())
-                    .or_default()
-                    .push(entry.id.clone());
-            }
-        }
         let mut parts = Vec::new();
         let mut batch: Vec<&Entry> = Vec::new();
         let mut size = 2;
         for entry in entries {
             let entry_size = serde_json::to_vec(entry).map_err(io::Error::other)?.len() + 1;
             if entry_size + 2 > PART_LIMIT {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "one entry exceeds the snapshot part size limit",
-                ));
+                left_out += 1;
+                continue;
+            }
+            scopes.get_mut("library").unwrap().push(entry.id.clone());
+            if let Some(space) = &entry.space_id {
+                scopes
+                    .entry(space.clone())
+                    .or_default()
+                    .push(entry.id.clone());
             }
             if !batch.is_empty() && size + entry_size > PART_LIMIT {
                 write_part(&temp, &batch, &mut parts)?;
@@ -351,27 +425,38 @@ fn publish(temp: &Path, dest: &Path) -> io::Result<()> {
         if rc == 0 {
             Ok(())
         } else {
-            Err(io::Error::last_os_error())
+            let error = io::Error::last_os_error();
+            if matches!(
+                error.raw_os_error(),
+                Some(libc::ENOSYS) | Some(libc::EINVAL) | Some(libc::EOPNOTSUPP)
+            ) {
+                publish_with_backup(temp, dest)
+            } else {
+                Err(error)
+            }
         }
     }
-    #[cfg(windows)]
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
     {
-        // A crash between removal and rename leaves no snapshot; readers treat it as absent.
-        remove_path(dest)?;
-        fs::rename(temp, dest)
+        publish_with_backup(temp, dest)
     }
-    #[cfg(not(any(
-        target_os = "linux",
-        target_os = "android",
-        target_os = "macos",
-        windows
-    )))]
-    {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "atomic snapshot replacement is unavailable",
-        ))
+}
+
+fn publish_with_backup(temp: &Path, dest: &Path) -> io::Result<()> {
+    let root = dest
+        .parent()
+        .ok_or_else(|| io::Error::other("snapshot has no parent"))?;
+    let old = root.join(format!("{OLD_PREFIX}{}", uuid::Uuid::new_v4()));
+    fs::rename(dest, &old)?;
+    if let Err(error) = fs::rename(temp, dest) {
+        return match fs::rename(&old, dest) {
+            Ok(()) => Err(error),
+            Err(restore) => Err(io::Error::other(format!(
+                "{error}; could not restore snapshot: {restore}"
+            ))),
+        };
     }
+    remove_path(&old)
 }
 
 #[cfg(test)]

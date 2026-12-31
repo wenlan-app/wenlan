@@ -120,10 +120,6 @@ async fn online_snapshot_holds_only_what_sync_sends() {
 fn online_snapshot_is_whole_or_absent() {
     let root = tempfile::tempdir().unwrap();
     write_snapshot(root.path(), &[sample("one", None, "first")], 0, 0).unwrap();
-    let before = manifest(root.path());
-    let too_large = "x".repeat(PART_LIMIT + 1);
-    assert!(write_snapshot(root.path(), &[sample("large", None, &too_large)], 0, 0).is_err());
-    assert_eq!(manifest(root.path()), before);
     write_snapshot(root.path(), &[sample("two", None, "second")], 0, 0).unwrap();
     assert_eq!(entries(root.path())[0]["id"], "two");
     assert!(fs::read_dir(root.path()).unwrap().all(|e| !e
@@ -328,4 +324,265 @@ async fn online_snapshot_leaves_out_document_pages_in_the_sync_set() {
     assert!(all.iter().any(|entry| entry["id"] == kept));
     assert!(!all.iter().any(|entry| entry["id"] == imported.id));
     assert_eq!(manifest(root.path())["left_out"], 1);
+}
+
+#[tokio::test]
+async fn online_snapshot_leaves_out_a_deleted_page() {
+    let root = tempfile::tempdir().unwrap();
+    let a = Member::new("Main").await;
+    shared_space::set_online_reading_for_test(&a.settings(), true).unwrap();
+    let id = a
+        .write("Deleted", "Once visible", "Private".to_string().into())
+        .await;
+    a.lib_sync(root.path(), None).await.unwrap();
+    assert!(entries(root.path()).iter().any(|entry| entry["id"] == id));
+    a.db.delete_page(&id).await.unwrap();
+    a.lib_sync(root.path(), None).await.unwrap();
+    assert!(!entries(root.path()).iter().any(|entry| entry["id"] == id));
+    let snapshot = manifest(root.path());
+    assert_eq!(snapshot["left_out"], 0);
+    assert!(snapshot["scopes"]
+        .as_object()
+        .unwrap()
+        .values()
+        .all(|scope| !scope
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|value| value.as_str() == Some(id.as_str()))));
+}
+
+#[tokio::test]
+async fn online_snapshot_leaves_out_an_imported_page_from_another_computer() {
+    let root = tempfile::tempdir().unwrap();
+    let (main, other) = shared_space::sync_tests::library_pair(root.path()).await;
+    let imported = crate::post_write::create_page(
+        &other.db,
+        wenlan_types::requests::CreateConceptRequest {
+            title: "Imported".into(),
+            content: "Imported elsewhere".into(),
+            summary: None,
+            entity_id: None,
+            space: "Private".to_string().into(),
+            source_memory_ids: Vec::new(),
+            creation_kind: Some("imported".into()),
+            workspace: None,
+        },
+        "unknown",
+        None,
+    )
+    .await
+    .unwrap();
+    other
+        .lib_sync(root.path(), Some(&main.library_member_id()))
+        .await
+        .unwrap();
+    shared_space::set_online_reading_for_test(&main.settings(), true).unwrap();
+    main.lib_sync(root.path(), None).await.unwrap();
+    assert_eq!(
+        main.db
+            .get_page(&imported.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .creation_kind,
+        "authored"
+    );
+    assert!(!entries(root.path())
+        .iter()
+        .any(|entry| entry["id"] == imported.id));
+    assert_eq!(manifest(root.path())["left_out"], 1);
+    main.edit(&imported.id, "Edited here").await;
+    main.lib_sync(root.path(), None).await.unwrap();
+    assert!(!entries(root.path())
+        .iter()
+        .any(|entry| entry["id"] == imported.id));
+    assert_eq!(manifest(root.path())["left_out"], 1);
+}
+
+#[tokio::test]
+async fn online_snapshot_off_removes_it_on_a_computer_that_is_not_main() {
+    let root = tempfile::tempdir().unwrap();
+    let (main, other) = shared_space::sync_tests::library_pair(root.path()).await;
+    shared_space::set_online_reading_for_test(&main.settings(), true).unwrap();
+    main.lib_sync(root.path(), None).await.unwrap();
+    assert!(root.path().join(DIRECTORY).exists());
+    shared_space::set_online_reading_for_test(&other.settings(), false).unwrap();
+    let mut settings = shared_space::share_settings_at(&other.settings(), &Scope::Library)
+        .unwrap()
+        .unwrap();
+    after_pass(&other.db, &other.settings(), &settings, PassSet::default())
+        .await
+        .unwrap();
+    assert!(!root.path().join(DIRECTORY).exists());
+    settings.read_only = true;
+    after_pass(&other.db, &other.settings(), &settings, PassSet::default())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn online_snapshot_one_bad_item_is_left_out_not_fatal() {
+    let root = tempfile::tempdir().unwrap();
+    let a = Member::new("Main").await;
+    shared_space::set_online_reading_for_test(&a.settings(), true).unwrap();
+    let good = a
+        .write("Good", "Present", "Private".to_string().into())
+        .await;
+    let bad = a
+        .write("Bad", "Unreadable", "Private".to_string().into())
+        .await;
+    a.save_memory(
+        "missing_space",
+        "Memory in a removed Space",
+        Some("Wedding"),
+    )
+    .await;
+    a.lib_sync(root.path(), None).await.unwrap();
+    let settings = shared_space::share_settings_at(&a.settings(), &Scope::Library)
+        .unwrap()
+        .unwrap();
+    let engine = library::engine_folder(root.path());
+    let pages = version::read_folder(&engine);
+    let memories = memories::read_folder(&engine);
+    let mut selected = PassSet::default();
+    for id in [&good, &bad] {
+        let page = a.db.get_page(id).await.unwrap().unwrap();
+        let v = pages.pages.get(id).unwrap().last().unwrap();
+        selected
+            .pages
+            .insert(id.to_string(), (v.sha.clone(), page.version));
+    }
+    let memory = &memories.memories["missing_space"][0];
+    selected
+        .memories
+        .insert("missing_space".into(), memory.sha.clone());
+    let bad_sha = &selected.pages[&bad].0;
+    let bad_path = engine
+        .join(version::MEMBERS_DIR)
+        .join(&settings.member_id)
+        .join(version::PAGES_DIR)
+        .join(&bad)
+        .join(version::version_file_name(bad_sha));
+    fs::write(bad_path, "unreadable version").unwrap();
+    a.db.delete_space("Wedding", "keep").await.unwrap();
+    after_pass(&a.db, &a.settings(), &settings, selected)
+        .await
+        .unwrap();
+    assert_eq!(manifest(root.path())["left_out"], 2);
+    assert_eq!(entries(root.path()).len(), 1);
+    assert_eq!(entries(root.path())[0]["id"], good);
+
+    let huge = "x".repeat(PART_LIMIT + 1);
+    write_snapshot(
+        root.path(),
+        &[
+            sample("good", None, "ok"),
+            sample("huge", Some("space"), &huge),
+        ],
+        0,
+        2,
+    )
+    .unwrap();
+    assert_eq!(manifest(root.path())["left_out"], 3);
+    assert_eq!(entries(root.path()).len(), 1);
+    assert!(manifest(root.path())["scopes"].get("space").is_none());
+}
+
+#[tokio::test]
+async fn online_snapshot_needs_a_named_main_computer() {
+    let root = tempfile::tempdir().unwrap();
+    let a = Member::new("Main").await;
+    a.lib_sync(root.path(), None).await.unwrap();
+    shared_space::set_online_reading_for_test(&a.settings(), true).unwrap();
+    let settings = shared_space::share_settings_at(&a.settings(), &Scope::Library)
+        .unwrap()
+        .unwrap();
+    let engine = library::engine_folder(root.path());
+    let mut file = read_space_file(&engine).unwrap().unwrap();
+    file.main_device.clear();
+    fs::write(
+        engine.join(shared_space::SPACE_FILE),
+        serde_json::to_vec(&file).unwrap(),
+    )
+    .unwrap();
+    after_pass(&a.db, &a.settings(), &settings, PassSet::default())
+        .await
+        .unwrap();
+    assert!(!root.path().join(DIRECTORY).exists());
+}
+
+#[test]
+fn online_snapshot_backup_publish_restores_on_failure_and_cleans_leftovers() {
+    let root = tempfile::tempdir().unwrap();
+    write_snapshot(root.path(), &[sample("old", None, "old")], 0, 0).unwrap();
+    let dest = root.path().join(DIRECTORY);
+    assert!(publish_with_backup(&root.path().join("missing"), &dest).is_err());
+    assert_eq!(entries(root.path())[0]["id"], "old");
+    let new = root.path().join("prepared");
+    fs::create_dir(&new).unwrap();
+    fs::write(new.join("content"), "new").unwrap();
+    publish_with_backup(&new, &dest).unwrap();
+    assert_eq!(fs::read(dest.join("content")).unwrap(), b"new");
+    fs::create_dir(root.path().join("wenlan-online.old-interrupted")).unwrap();
+    fs::create_dir(root.path().join("wenlan-online.new-interrupted")).unwrap();
+    clean_leftovers(root.path()).unwrap();
+    assert!(!root.path().join("wenlan-online.old-interrupted").exists());
+    assert!(!root.path().join("wenlan-online.new-interrupted").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread")]
+async fn online_snapshot_folder_read_does_not_block_the_async_runtime() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let root = tempfile::tempdir().unwrap();
+    let a = Member::new("Main").await;
+    a.lib_sync(root.path(), None).await.unwrap();
+    shared_space::set_online_reading_for_test(&a.settings(), true).unwrap();
+    let settings = shared_space::share_settings_at(&a.settings(), &Scope::Library)
+        .unwrap()
+        .unwrap();
+    let folder = library::engine_folder(root.path())
+        .join(version::MEMBERS_DIR)
+        .join(&settings.member_id)
+        .join(version::PAGES_DIR)
+        .join("slow-page");
+    fs::create_dir_all(&folder).unwrap();
+    let pipe = folder.join(version::version_file_name(&"a".repeat(64)));
+    let name = CString::new(pipe.as_os_str().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    let (tx, rx) = mpsc::channel();
+    let writer = std::thread::spawn(move || {
+        let runtime_progressed = rx.recv_timeout(Duration::from_secs(2)).is_ok();
+        for _ in 0..200 {
+            if let Ok(mut file) = fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&pipe)
+            {
+                file.write_all(b"invalid").unwrap();
+                return runtime_progressed;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    });
+    let path = a.settings();
+    let (result, ()) = tokio::join!(
+        after_pass(&a.db, &path, &settings, PassSet::default()),
+        async {
+            tokio::task::yield_now().await;
+            tx.send(()).unwrap();
+        }
+    );
+    assert!(
+        writer.join().unwrap(),
+        "folder read blocked the async runtime"
+    );
+    result.unwrap();
 }

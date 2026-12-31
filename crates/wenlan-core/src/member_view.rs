@@ -687,6 +687,7 @@ impl MemberSnapshot {
                 },
                 ts: meta.ts.clone(),
                 archived: meta.archived,
+                imported: meta.imported,
                 locked: meta.locked,
                 proposal: meta.proposal,
                 decides: meta

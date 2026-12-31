@@ -581,6 +581,7 @@ impl Pass<'_> {
             author,
             ts: now_ts(),
             archived: false,
+            imported: false,
             locked: true,
             proposal: true,
             decides: None,
@@ -748,6 +749,7 @@ impl Pass<'_> {
             },
             ts: now_ts(),
             archived: false,
+            imported: false,
             locked: false,
             proposal: false,
             decides: Some(Decides {

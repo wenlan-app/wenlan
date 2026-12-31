@@ -331,6 +331,7 @@ fn metadata(
         },
         ts: ts.to_string(),
         archived: false,
+        imported: false,
         locked: true,
         proposal: false,
         decides: None,

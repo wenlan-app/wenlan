@@ -24,6 +24,7 @@
 //!        versions written at the same time>
 //!   device: <the library: the computer that wrote it>
 //!   archived: true   (only on a version that archives the page)
+//!   imported: true   (only on a page originating as imported or source material)
 //! ---
 //! ```
 //!
@@ -133,6 +134,8 @@ pub struct VersionMeta {
     pub ts: String,
     /// The version archives the page.
     pub archived: bool,
+    /// This page originated as imported or source material.
+    pub imported: bool,
     /// The page is locked for review: an AI tool's change to it waits for a
     /// member to take it. Old versions without the key read as unlocked.
     pub locked: bool,
@@ -358,6 +361,9 @@ pub fn render(page: &PageFile, meta: &VersionMeta) -> String {
     if let Some(stay) = &meta.stay {
         shared.insert(key("stay"), text(stay));
     }
+    if meta.imported {
+        shared.insert(key("imported"), serde_yaml::Value::Bool(true));
+    }
     if meta.archived {
         shared.insert(key("archived"), serde_yaml::Value::Bool(true));
     }
@@ -450,6 +456,11 @@ pub fn parse(name: &str, bytes: &[u8]) -> Result<PageVersion, WenlanError> {
             None => false,
             Some(serde_yaml::Value::Bool(archived)) => *archived,
             Some(_) => return Err(invalid(format!("{name}: archived is not true or false"))),
+        },
+        imported: match shared.get("imported") {
+            None => false,
+            Some(serde_yaml::Value::Bool(imported)) => *imported,
+            Some(_) => return Err(invalid(format!("{name}: imported is not true or false"))),
         },
         locked: match shared.get("locked") {
             None => false,

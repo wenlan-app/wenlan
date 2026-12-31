@@ -116,6 +116,7 @@ async fn round5_catalog_generates_member_authorization_cases() {
                         },
                         ts: "2099-01-01T00:00:00Z".into(),
                         archived: false,
+                        imported: false,
                         locked: false,
                         proposal: false,
                         decides: None,

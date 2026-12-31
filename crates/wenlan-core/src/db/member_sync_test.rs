@@ -31,6 +31,7 @@ fn snapshot(
             },
             ts: "2026-09-01T00:00:00Z".into(),
             archived: false,
+            imported: false,
             locked: false,
             proposal: false,
             decides: None,

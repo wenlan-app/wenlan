@@ -3113,8 +3113,6 @@ async fn pass(
         if ctx.library {
             if let Some(now) = &now {
                 if let Some(version) = now.version {
-                    // A page received from another computer can have lost its
-                    // origin. Sync already sent it, so it may enter the copy.
                     snapshot_set
                         .pages
                         .insert(id.to_string(), (now.sha.clone(), version));
@@ -4729,6 +4727,13 @@ impl Pass<'_> {
         file.created = Some(page.created_at.clone());
         file.modified = Some(page.last_modified.clone());
         (file.citations, file.basis) = self.shared_sources(&citations, &basis);
+        let imported = matches!(page.creation_kind.as_str(), "source" | "imported")
+            || parent.or(base).is_some_and(|p| p.meta.imported)
+            || parent_sha
+                .is_some_and(|sha| versions.iter().any(|v| v.sha == sha && v.meta.imported))
+            || merged
+                .iter()
+                .any(|sha| versions.iter().any(|v| &v.sha == sha && v.meta.imported));
         let meta = VersionMeta {
             parent: parent
                 .map(|parent| parent.sha.clone())
@@ -4746,6 +4751,7 @@ impl Pass<'_> {
             },
             ts: ts.to_string(),
             archived: page.status == "archived",
+            imported,
             locked,
             proposal: false,
             decides: None,
@@ -4964,6 +4970,7 @@ impl Pass<'_> {
                 now_ts()
             },
             archived: true,
+            imported: winner.meta.imported,
             locked: winner.meta.locked,
             proposal: false,
             decides: None,
