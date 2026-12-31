@@ -3067,6 +3067,12 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   leave it out. The normal list still shows a replaced decision.
   Proposed by the agents, not yet confirmed by Qi-Xuan. Test
   `ux_mem_15_a_note_a_newer_one_replaced_does_not_wait_for_a_yes`.
+- **UX-MEM-16** `shipped` A decision, fact, lesson or gotcha loses only a little
+  of its place in search as it gets older: one 100 days old that answers the
+  question usually comes before a new one that only touches on it. Age still
+  counts, so an old one can fall behind a newer one that fits almost as well. Proposed
+  by the agents, not yet confirmed by Qi-Xuan. Test
+  `ux_mem_16_an_old_decision_that_answers_comes_before_a_new_one_that_does_not`.
 
 ## Sharing pages with a team
 
@@ -7315,7 +7321,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   only under Reported by a tool. A change also has the receipt's Open line where
   the item has an address, and its Undo line (UX-CLI-19) only on the exact change
   that code undoes; when two changes cannot be told apart, the Undo line stands
-  on a line of its own. A change to a rule or skill shows while Wenlan keeps its
+  on a line of its own. A page published to a team the person is on stands under
+  Changed with who published it and where, and a team whose server can't be
+  reached is said; an AI tool is told that these show only in the person's own
+  terminal. A change to a rule or skill shows while Wenlan keeps its
   undo, and a longer span says so. The same item read again by the same tool within a minute is
   one line, and nothing is counted. It shows today; `--days N` (1 to 90, today
   included) and `--kind page|rule|skill|memory` change that. A terminal limited
@@ -7336,6 +7345,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_cli_20_the_same_read_again_is_one_line`,
   `ux_cli_20_the_list_says_where_it_stops`,
   `ux_cli_20_kind_shows_only_that_kind`,
+  `ux_cli_20_a_page_published_to_a_team_is_listed_by_who_published_it`,
+  `ux_cli_20_what_a_team_published_is_only_for_the_persons_own_terminal`,
   `ux_cli_20_an_empty_result_says_what_shows_here`.
   原文：「Sounds good, let's go build, you as the lead」（2026-12-16，經協調者轉述）。
   Qi-Xuan, 2026-12-24 ("OK" to "Show changes first in Activity, with what your tools read behind a filter").
@@ -7349,6 +7360,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   in no backup and stay as they are: rules sync that was turned off stays off,
   and so does a tool that was turned off, or whose notes Wenlan was told not to
   read; memories from those notes that the backup holds come back with it.
+  A skill copy gone from a tool since the backup goes back there too.
   Those settings go back only in an undo, or
   when the library that was there can't be read; the receipt says so. A backup that can't be used changes nothing
   and says why, and a restore that stopped part way keeps the library closed
@@ -7359,6 +7371,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_cli_22_a_damaged_library_comes_back_whole_and_the_restore_can_be_undone`,
   `going_back_keeps_which_tools_are_on_and_can_be_undone`,
   `going_back_keeps_what_the_person_stopped_wenlan_from_reading`,
+  `ux_cli_22_skills_gone_since_the_backup_go_back_to_the_tools`,
+  `team_skills_test_an_installed_skill_gone_since_the_backup_goes_back`,
   `a_restore_that_stopped_part_way_is_finished_by_running_it_again`,
   `a_backup_that_cannot_be_restored_changes_nothing`,
   `a_week_is_kept_and_a_shrunken_library_pushes_nothing_out`,

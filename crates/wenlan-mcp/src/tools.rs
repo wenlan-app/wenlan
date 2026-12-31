@@ -4005,6 +4005,8 @@ macro_rules! try_call {
 #[derive(Serialize)]
 struct RecallHit<'a> {
     source_id: &'a str,
+    /// Left out for a memory whose `content` opens with it, as one saved without
+    /// a title does.
     #[serde(skip_serializing_if = "is_empty_str")]
     title: &'a str,
     /// An excerpt, not the whole text: `read_page` reads a page in full.
@@ -4012,7 +4014,6 @@ struct RecallHit<'a> {
     /// True when `content` was cut short.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     shortened: bool,
-    score: f32,
     /// The day of the last change, as YYYY-MM-DD.
     #[serde(skip_serializing_if = "Option::is_none")]
     updated: Option<String>,
@@ -4033,14 +4034,17 @@ struct RecallHit<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     saved_from: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    confidence: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     confirmed: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     entity_name: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     supersedes: Option<&'a str>,
-    version: i64,
+    /// Left out for a memory or page that never changed and was not merged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<i64>,
+    /// Shown only when low, as a warning.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    confidence: Option<f32>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pending_revision: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4061,16 +4065,44 @@ fn is_empty_str(value: &&str) -> bool {
     value.is_empty()
 }
 
+/// Below this a memory's confidence is worth a warning.
+const LOW_CONFIDENCE: f32 = 0.5;
+
+/// `title`, or nothing when `content` opens with it. A title cut from the text
+/// ends in dots and may stop inside a word; any other has to match whole words.
+fn title_beyond<'a>(title: &'a str, content: &str) -> &'a str {
+    let start = title.trim_end_matches(['.', '\u{2026}']).trim_end();
+    let cut = title.ends_with("...") || title.ends_with('\u{2026}');
+    let repeated = content.strip_prefix(start).is_some_and(|rest| {
+        // "We can" is not how "We can't" starts.
+        let rest = rest.trim_start_matches(['\'', '\u{2019}']);
+        cut || !rest.starts_with(|next: char| next.is_alphanumeric())
+    });
+    if repeated && !start.is_empty() {
+        ""
+    } else {
+        title
+    }
+}
+
+fn json_lines<T: Serialize>(items: &[T]) -> Result<String, McpError> {
+    crate::query_output::json_lines(items)
+        .map_err(|e| McpError::internal_error(e.to_string(), None))
+}
+
 impl<'a> RecallHit<'a> {
     /// `hit` as shown for `query`, whose words pick the excerpt.
     fn of(hit: &'a wenlan_types::SearchResult, query: &str) -> Self {
         let (content, shortened) = crate::query_output::hit_excerpt(hit, query);
         Self {
             source_id: &hit.source_id,
-            title: &hit.title,
+            title: if hit.source == "page" {
+                &hit.title
+            } else {
+                title_beyond(&hit.title, &content)
+            },
             content,
             shortened,
-            score: hit.score,
             updated: crate::query_output::updated_day(hit.last_modified),
             waiting_for_update: hit.waiting_for_update,
             open_question: hit.open_question,
@@ -4078,7 +4110,6 @@ impl<'a> RecallHit<'a> {
             space: hit.space.as_deref(),
             source_agent: hit.source_agent.as_deref(),
             saved_from: None,
-            confidence: hit.confidence,
             // A newly saved fact or decision waits for nobody's yes; "false" made
             // answers tell the person to go and check it (UX-CHAT-36).
             confirmed: hit.confirmed.filter(|confirmed| {
@@ -4088,7 +4119,9 @@ impl<'a> RecallHit<'a> {
             }),
             entity_name: hit.entity_name.as_deref(),
             supersedes: hit.supersedes.as_deref(),
-            version: hit.version,
+            version: (hit.version > 1 || hit.merged_from.as_ref().is_some_and(|m| !m.is_empty()))
+                .then_some(hit.version),
+            confidence: hit.confidence.filter(|c| *c < LOW_CONFIDENCE),
             pending_revision: hit.pending_revision,
             merged_from: hit.merged_from.as_deref(),
             last_delta_summary: hit.last_delta_summary.as_deref(),
@@ -5311,8 +5344,7 @@ impl WenlanMcpServer {
         }
         let (shown, hit_budget_left) =
             fit_to_budget(&all_hits, crate::query_output::REPLY_BUDGET_TOKENS / 2)?;
-        let json = serde_json::to_string_pretty(&shown)
-            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let json = json_lines(shown)?;
 
         let found_pages = resp
             .supplemental_pages
@@ -5354,8 +5386,7 @@ impl WenlanMcpServer {
         if let Some(pages) = resp.supplemental_pages.as_ref().filter(|p| !p.is_empty()) {
             let page_hits = recall_hits(pages, &req.query);
             let (shown_pages, _) = fit_to_budget(&page_hits, hit_budget_left)?;
-            let pages_json = serde_json::to_string_pretty(&shown_pages)
-                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+            let pages_json = json_lines(shown_pages)?;
             output.push_str(&format!(
                 "\n\nCompiled pages:\n`confirmed: false` marks an AI-written page the user has \
                  not confirmed or edited. `content` is the part of the page that matched best, cut \
@@ -5375,8 +5406,7 @@ impl WenlanMcpServer {
             }
         }
         if let Some(linked) = resp.linked_pages.as_ref().filter(|p| !p.is_empty()) {
-            let linked_json = serde_json::to_string_pretty(linked)
-                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+            let linked_json = json_lines(linked)?;
             output.push_str(&format!(
                 "\n\nLinked pages (the compiled pages above link to these; `point` is each \
                  page's first paragraph, read_page reads the rest):\n{}",
@@ -5401,8 +5431,7 @@ impl WenlanMcpServer {
                 hit.saved_from = query_output::saved_from(result, &caller);
             }
             let (shown, _) = fit_to_budget(&hits, crate::query_output::REPLY_BUDGET_TOKENS / 4)?;
-            let json = serde_json::to_string_pretty(&shown)
-                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+            let json = json_lines(shown)?;
             output.push_str(&format!(
                 "\n\nAlso saved in no Space, so possibly about something else ({} shown):\n{json}",
                 shown.len()
@@ -5632,8 +5661,7 @@ impl WenlanMcpServer {
                         let hits = recall_hits(&related.results, &related.query);
                         let (shown, _) =
                             fit_to_budget(&hits, crate::query_output::REPLY_BUDGET_TOKENS / 4)?;
-                        let mut json = serde_json::to_string_pretty(&shown)
-                            .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+                        let mut json = json_lines(shown)?;
                         if shown.len() < hits.len() {
                             json.push_str(&format!(
                                 "\n({} more related results not shown; use recall to search.)",
@@ -15525,16 +15553,58 @@ mod tests {
         keys.sort_unstable();
         assert_eq!(
             keys,
-            [
-                "content",
-                "memory_type",
-                "score",
-                "source_id",
-                "space",
-                "updated",
-                "version"
-            ]
+            ["content", "memory_type", "source_id", "space", "updated"]
         );
+    }
+
+    /// The recall skill's "v1 (merged N memories)" line needs the version.
+    #[test]
+    fn a_recall_hit_keeps_a_merged_memorys_version_and_a_low_confidence() {
+        let shown = |confidence, merged_from| {
+            let hit = wenlan_types::SearchResult {
+                source: "memory".into(),
+                version: 1,
+                confidence: Some(confidence),
+                merged_from,
+                ..Default::default()
+            };
+            json_lines(&[RecallHit::of(&hit, "")]).unwrap()
+        };
+        let merged = shown(0.3, Some(vec!["mem_a".to_string()]));
+        assert!(merged.contains(r#""version":1"#) && merged.contains(r#""confidence":0.3"#));
+        let plain = shown(0.7, Some(vec![]));
+        assert!(!plain.contains("version") && !plain.contains("confidence"));
+    }
+
+    #[test]
+    fn a_recall_hit_says_nothing_twice() {
+        let shown = |source: &str, title: &str, content: &str, version| {
+            let hit = wenlan_types::SearchResult {
+                source: source.into(),
+                source_id: "id_1".into(),
+                title: title.into(),
+                content: content.into(),
+                version,
+                ..Default::default()
+            };
+            json_lines(&[RecallHit::of(&hit, "")]).unwrap()
+        };
+        let text = "The pump runs at night.";
+        assert_eq!(
+            shown("memory", "The pump runs...", text, 1),
+            "[\n{\"source_id\":\"id_1\",\"content\":\"The pump runs at night.\"}\n]"
+        );
+        assert!(shown("memory", "Pump hours", text, 2)
+            .contains(r#""title":"Pump hours","content":"The pump runs at night.","version":2"#));
+        // "Release 1." is not how "Release 10" starts, and dots alone are a title.
+        let release = "Release 10 is out.";
+        assert!(shown("memory", "Release 1.", release, 1).contains(r#""title":"Release 1.""#));
+        assert!(!shown("memory", "Release 1...", release, 1).contains("title"));
+        assert!(shown("memory", "We can", "We can't ship.", 1).contains(r#""title":"We can""#));
+        assert!(shown("memory", "...", release, 1).contains(r#""title":"...""#));
+        // A page is cited by its title, so it always has one.
+        assert!(shown("page", "The pump", text, 1).contains(r#""title":"The pump""#));
+        assert_eq!(json_lines::<RecallHit>(&[]).unwrap(), "[]");
     }
 
     #[test]
@@ -17047,7 +17117,7 @@ mod tests {
         let note = wenlan_types::memory::OPEN_QUESTION_NOTE;
         let text = recall(true).await;
         assert!(
-            text.contains("\"open_question\": true") && text.contains(note),
+            text.contains("\"open_question\":true") && text.contains(note),
             "{text}"
         );
         assert!(!recall(false).await.contains("open_question"));
@@ -18991,9 +19061,9 @@ mod tests {
             "{} estimated tokens",
             crate::query_output::estimate_tokens(&text)
         );
-        assert!(text.contains("\"source_id\": \"mem_0\"") && text.contains("Title of mem_0"));
-        assert!(text.contains("\"source_id\": \"page_0\""));
-        assert!(text.contains("\"shortened\": true"));
+        assert!(text.contains("\"source_id\":\"mem_0\"") && text.contains("Title of mem_0"));
+        assert!(text.contains("\"source_id\":\"page_0\""));
+        assert!(text.contains("\"shortened\":true"));
         assert!(text.contains("read_page"), "{text}");
         assert!(
             text.contains("read_memory with a memory's source_id"),
