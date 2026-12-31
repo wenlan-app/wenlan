@@ -66,7 +66,7 @@ import SpaceDetail from "./SpaceDetail";
 import { ThingDetail } from "./things/ThingDetail";
 import { SpacesOverview } from "./spaces";
 import { SCOPE_PRIVATE, ScopeBlockedNotice, ScopeProvider, scopeBlocked, useShownScope } from "./team/scope";
-import { shownJoinedTeamPages, shownTeamsDown, teamName, useJoinedTeamLibrary } from "./team/joinedLibrary";
+import { shownJoinedTeamPages, shownTeamsDown, teamName, useJoinedTeamLibrary, useRecentTeamPages } from "./team/joinedLibrary";
 import { ScopeSwitcher } from "./team/ScopeSwitcher";
 import { TeamJoinedPage } from "./team/TeamJoinedPage";
 import { PagesOverview } from "./pages/PagesOverview";
@@ -103,7 +103,7 @@ import PairingApprovalDialog from "./PairingApprovalDialog";
 import RemoteAccessNotifier from "./RemoteAccessNotifier";
 import { searchResultTarget } from "../../lib/searchResultTarget";
 import { renamePinnedPage } from "./navigation/pinnedPages";
-import { forgetRecentPage, readRecentPageHistory, recordRecentPageVisit, renameRecentPage } from "../../lib/recentPages";
+import { forgetRecentPage, isRecentTeamPageId, readRecentPageHistory, recentTeamPageId, recordRecentPageVisit, renameRecentPage } from "../../lib/recentPages";
 import { deleteRecentSpace, readRecentSpaceHistory, recordRecentSpaceVisit, renameRecentSpace } from "../../lib/recentSpaces";
 import { createSpaceDetailCopy, createSpacesOverviewLabels } from "./navigation/copy";
 import { activeNavigationForView, navigationForSection, withoutOpenChange, type View } from "./navigation/viewState";
@@ -1304,7 +1304,7 @@ export default function Main({
     .filter(page => isKnowledgePage(page) && scope.inScope(page.space) && matchesAllWords(page.title, debouncedQuery))
     .slice(0, 3);
   const pageResultsOnSide = conceptResults.filter((page) => scope.inScope(page.space)).slice(0, pagesBySide ? 5 : undefined);
-  const joinedSearch = useJoinedTeamLibrary({ enabled: newSidebarOn && !!teamSide && debouncedQuery.trim().length > 0 });
+  const joinedSearch = useJoinedTeamLibrary({ enabled: newSidebarOn && !!teamSide && mobileSearchOpen });
   const joinedResults = !newSidebarOn ? [] : shownJoinedTeamPages(joinedSearch.data, teamSide)
     .filter(({ page }) => matchesAllWords(page.title, debouncedQuery));
   // A link the team server no longer accepts is not the server being away:
@@ -1316,8 +1316,10 @@ export default function Main({
   // The new sidebar keeps the side's newest six. Off, it takes the newest six,
   // then keeps the side's when this computer is on a team, as before.
   const pageIdsOnSide = new Set((newSidebarOn ? pagesOnSide.filter((page) => scope.inScope(page.space)) : pagesOnSide).map((page) => page.id));
+  const recentTeamPages = useRecentTeamPages(joinedSearch.data, newSidebarOn ? teamSide : null);
   const isRecentOnSide = (item: RecentSearchItem) => item.kind === "space" ? scope.inScope(item.title) : pageIdsOnSide.has(item.id);
-  const recentOnSide = newSidebarOn ? recentSearchItems.filter(isRecentOnSide).slice(0, 6)
+  const recentOnSide = newSidebarOn ? [...recentSearchItems.filter(isRecentOnSide), ...recentTeamPages.map((page) => ({ ...page, kind: "team-page" as const }))]
+    .sort((left, right) => right.visitedAt - left.visitedAt).slice(0, 6)
     // A team server's browser may be shared: only pages this member reads.
     : scope.teams.length > 0 || isTeamMemberMode() ? recentSearchItems.slice(0, 6).filter(isRecentOnSide)
       : recentSearchItems.slice(0, 6);
@@ -1390,7 +1392,7 @@ export default function Main({
     openedWhereLeftOffRef.current = true;
     // Before a big library has listed, the last start's answer sends us here
     // with no pages yet: take the history as written, not as filtered by none.
-    const last = first ? readRecentPageHistory(pages.length > 0 ? { pages } : undefined).entries[0] : undefined;
+    const last = first ? readRecentPageHistory(pages.length > 0 ? { pages } : undefined).entries.find(entry => !isRecentTeamPageId(entry.id)) : undefined;
     // Docs, not an archived list a moment ago's Back would have kept.
     setWikiInventoryMode("folders");
     replaceView(last ? { kind: "page", pageId: last.id } : { kind: "pages" });
@@ -1670,7 +1672,8 @@ export default function Main({
   }, [newSidebarOn, scope.blocked, side, movingNote]);
   useEffect(() => {
     if (!mobileSearchOpen) return;
-    const pages = readRecentPageHistory().entries.map((entry) => ({
+    // A team's pages come from its own list (see recentTeamPages).
+    const pages = readRecentPageHistory().entries.filter((entry) => !isRecentTeamPageId(entry.id)).map((entry) => ({
       kind: "page" as const,
       id: entry.id,
       title: entry.title,
@@ -2312,8 +2315,9 @@ export default function Main({
             onOpenRule={openRuleTile}
             onOpenPinnedPage={teamSide && !newSidebarOn ? undefined : (pageId) => navigateTo({ kind: "page", pageId })}
             onOpenSpace={(spaceId, spaceName) => navigateTo({ kind: "space", spaceId, spaceName })}
+            onOpenTeamPage={(teamId, pageId) => navigateTo({ kind: "team-page", teamId, pageId })}
             activePageId={view.kind === "page" ? view.pageId : null}
-            activeRecentTile={view.kind === "skill-tile" ? { kind: "skill", id: view.name } : view.kind === "rule-tile" ? { kind: "rule", id: view.key } : null}
+            activeRecentTile={view.kind === "skill-tile" ? { kind: "skill", id: view.name } : view.kind === "rule-tile" ? { kind: "rule", id: view.key } : view.kind === "team-page" ? { kind: "team-page", id: recentTeamPageId(view.teamId, view.pageId) } : null}
             // The graph and topics read the whole library, so a team's side
             // leaves them out.
             onNavigateEntities={teamSide ? undefined : () => navigateTo({ kind: "entities" })}
@@ -2871,8 +2875,9 @@ export default function Main({
           items={recentOnSide}
           onSelect={(item) => {
             dismissSearch();
-            navigateTo(item.kind === "page"
-              ? { kind: "page", pageId: item.id }
+            const team = item.kind === "team-page" ? recentTeamPages.find((page) => page.id === item.id) : undefined;
+            navigateTo(team ? { kind: "team-page", teamId: team.teamId, pageId: team.pageId }
+              : item.kind === "page" ? { kind: "page", pageId: item.id }
               : { kind: "space", spaceId: item.id, spaceName: item.title });
           }}
         />}
