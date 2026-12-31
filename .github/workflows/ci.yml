@@ -520,6 +520,7 @@ jobs:
               - 'scripts/findings.py'
               - 'scripts/findings.test.py'
               - '.github/pull_request_template.md'
+              - '.github/part-owners.txt'
               - 'scripts/person_agent_check.py'
               - 'scripts/person_agent_check.test.py'
               - 'scripts/pr_open_overlaps.py'
@@ -3648,12 +3649,18 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: |
           gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq '.body // ""' > "$RUNNER_TEMP/pr-body.md"
+          # A fix also says where else its cause was looked for; older PRs keep their descriptions.
+          fix=()
+          if [ "$PR" -ge 2330 ]; then
+            title="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq .title)"
+            case "${title,,}" in fix:* | fix!* | fix\(*) fix=(--fix) ;; esac
+          fi
           # PRs opened before this check (#2007) keep their descriptions.
           older=""
           if [ "$PR" -ge 2007 ]; then
             older="$(python3 scripts/pr_open_overlaps.py --pr "$PR" --numbers)"
           fi
-          python3 scripts/pr_body_check.py "$RUNNER_TEMP/pr-body.md" --must-name "$older"
+          python3 scripts/pr_body_check.py "$RUNNER_TEMP/pr-body.md" --must-name "$older" "${fix[@]}"
       # Cloud project threads do not run .claude/settings.json hooks, so the
       # local release-please guard never fires for them; this is its CI half.
       - name: PR leaves release-please files alone

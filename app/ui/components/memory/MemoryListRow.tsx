@@ -153,9 +153,10 @@ export default function MemoryListRow({
           </button>
           {/* Archive-superseded: kept visible but muted, so say why. Opacity
               alone is overloaded here, so the row needs words too. */}
-          {(tools.length > 0 || isConversationText || memory.domain || memory.pinned || memory.is_archived || memory.on_hold) && (
+          {(tools.length > 0 || memory.source_agent || isConversationText || memory.domain || memory.pinned || memory.is_archived || memory.on_hold) && (
             <div className="memory-list-row-context">
               {tools.map(({ tool, name }) => <span className="memory-tool-chip" key={tool}><ToolMark tool={tool} /> {name}</span>)}
+              {tools.length === 0 && memory.source_agent && <span>{resolveAgentDisplayName(memory.source_agent)}</span>}
               {tools.length >= 2 && <span>{t("sourceAccess.aiMemoryKeptOnce")}</span>}
               {memory.on_hold && (
                 <span className="memory-list-row-archived" title={t("memoryDetail.onHold", { reason: holdReasonText(t, memory.on_hold) })}>{t("memoryList.onHold")}</span>

@@ -105,6 +105,10 @@ pub struct Folder {
     pub may_delete: MayDelete,
 }
 
+/// Whether the person still wants it. Asked right before anything is sent:
+/// getting there can take minutes, and nothing leaves after a stop.
+pub type Wanted<'a> = &'a (dyn Fn() -> bool + Send + Sync);
+
 /// What one pass did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pass {
@@ -168,9 +172,9 @@ impl From<GithubError> for End {
 
 /// Make the folder and its repository the same. One pass at a time for a
 /// folder; it can take minutes on a slow line.
-pub async fn sync_folder(folder: &Folder, sign_in: &Arc<GithubSignIn>) -> Pass {
+pub async fn sync_folder(folder: &Folder, sign_in: &Arc<GithubSignIn>, wanted: Wanted<'_>) -> Pass {
     let url = format!("https://github.com/{}.git", folder.repository);
-    ended(sync_once(folder, sign_in, url).await)
+    ended(sync_once(folder, sign_in, url, wanted).await)
 }
 
 fn ended(result: Result<Done, End>) -> Pass {
@@ -187,7 +191,12 @@ fn ended(result: Result<Done, End>) -> Pass {
     }
 }
 
-async fn sync_once(folder: &Folder, sign_in: &Arc<GithubSignIn>, url: String) -> Result<Done, End> {
+async fn sync_once(
+    folder: &Folder,
+    sign_in: &Arc<GithubSignIn>,
+    url: String,
+    wanted: Wanted<'_>,
+) -> Result<Done, End> {
     let given = folder.clone();
     let here = blocking(move || Here::look(&given)).await?;
     let lease = sign_in.lease().await?;
@@ -204,6 +213,9 @@ async fn sync_once(folder: &Folder, sign_in: &Arc<GithubSignIn>, url: String) ->
     .await?;
     if plan.must_send() {
         must_be_private(sign_in, &lease, &folder.repository).await?;
+        if !wanted() {
+            return Err(End::Later("it was stopped".into()));
+        }
     }
     let done = blocking(move || here.carry_out(&github, plan)).await;
     drop(lease);

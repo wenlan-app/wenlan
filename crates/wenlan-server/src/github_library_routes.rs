@@ -10,8 +10,9 @@
 //! text or a token.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use axum::extract::State;
 use axum::http::HeaderMap;
@@ -27,6 +28,7 @@ use wenlan_types::github_folder::{
     ConnectLibraryRequest, FolderSyncProblem, FolderSyncState, FolderSyncStatus, LibraryOnGithub,
     MayDelete, SyncLibraryRequest,
 };
+use wenlan_types::github_sign_in::GithubSignInState;
 use wenlan_types::shared_space::SharedSyncRequest;
 
 use crate::error::ServerError;
@@ -56,6 +58,9 @@ static STOPS: AtomicU64 = AtomicU64::new(0);
 /// on GitHub. It can end long after the box that started it was closed, and
 /// Settings says it then. Nothing after a [`stop`].
 static FIRST_TIME: Mutex<Option<FirstTime>> = Mutex::new(None);
+/// The person stopped this or chose another repository. Do not bring the old
+/// one back by itself until they sign in again.
+static NOT_BY_ITSELF: AtomicBool = AtomicBool::new(false);
 
 struct FirstTime {
     repository: String,
@@ -64,6 +69,27 @@ struct FirstTime {
     /// `None` while it is under way: sharing is not on yet, and can still be
     /// stopped.
     ended_with: Option<FolderSyncProblem>,
+    /// When [`come_back`] tries it again by itself: only the one that was kept
+    /// here before, when GitHub did not answer.
+    again: Option<Again>,
+}
+
+/// The tries grow apart: a large library that fails each time is not fetched
+/// anew every minute.
+#[derive(Debug, Clone, Copy)]
+struct Again {
+    tries: u32,
+    at: Instant,
+}
+
+impl Again {
+    fn after(tries: u32) -> Self {
+        let wait = Duration::from_secs(60) * 2u32.saturating_pow(tries.min(3));
+        Self {
+            tries: tries + 1,
+            at: Instant::now() + wait,
+        }
+    }
 }
 
 fn first_time() -> MutexGuard<'static, Option<FirstTime>> {
@@ -75,6 +101,20 @@ fn starting() -> bool {
     first_time()
         .as_ref()
         .is_some_and(|first| first.ended_with.is_none())
+}
+
+/// Whether it is under way, or is tried again by itself.
+fn on_its_way() -> bool {
+    // A cloud folder ends a planned retry. A try that is running still counts,
+    // so its Stop works as before.
+    if library_folder().is_some() {
+        if let Some(first) = first_time().as_mut() {
+            first.again = None;
+        }
+    }
+    first_time()
+        .as_ref()
+        .is_some_and(|first| first.ended_with.is_none() || first.again.is_some())
 }
 
 /// What is worth saying later. While the person connects it themselves, the
@@ -111,28 +151,61 @@ enum By {
 }
 
 /// One first time, while it runs.
-struct Starting(u64);
+struct Starting {
+    number: u64,
+    /// How often this one was tried before.
+    tries: u32,
+}
 
 impl Starting {
     fn now(repository: &str) -> Self {
         static NUMBER: AtomicU64 = AtomicU64::new(0);
         let number = NUMBER.fetch_add(1, Ordering::SeqCst);
-        *first_time() = Some(FirstTime {
+        let mut first = first_time();
+        let before = first
+            .take()
+            .filter(|before| before.repository.eq_ignore_ascii_case(repository));
+        let again = before.as_ref().and_then(|before| before.again);
+        *first = Some(FirstTime {
             repository: repository.to_owned(),
             number,
             ended_with: None,
+            again: None,
         });
-        Self(number)
+        let tries = again.map_or(0, |again| again.tries);
+        Self { number, tries }
     }
 
     /// Unless it was stopped, or another one began since.
     fn ended(&self, problem: Option<FolderSyncProblem>) {
         let mut first = first_time();
-        if let Some(mine) = first.take_if(|first| first.number == self.0) {
+        if let Some(mine) = first.take_if(|first| first.number == self.number) {
             *first = problem.map(|problem| FirstTime {
                 ended_with: Some(problem),
                 ..mine
             });
+        }
+    }
+
+    /// After [`Self::ended`]: [`come_back`] tries it once more later, if it
+    /// is the one that was kept here before. If the read fails, the person
+    /// connects by hand then.
+    fn try_again(&self, login: &str) {
+        if NOT_BY_ITSELF.load(Ordering::SeqCst) {
+            return;
+        }
+        let before = library_before_at(&settings_path());
+        let mut first = first_time();
+        let mine = first.as_mut().filter(|first| first.number == self.number);
+        if let Some(mine) = mine.filter(|mine| match &before {
+            Err(_) => false,
+            Ok(None) => false,
+            Ok(Some(before)) => {
+                before.login.eq_ignore_ascii_case(login)
+                    && before.repository.eq_ignore_ascii_case(&mine.repository)
+            }
+        }) {
+            mine.again = Some(Again::after(self.tries));
         }
     }
 }
@@ -140,7 +213,7 @@ impl Starting {
 impl Drop for Starting {
     /// Also when it broke off.
     fn drop(&mut self) {
-        first_time().take_if(|first| first.number == self.0 && first.ended_with.is_none());
+        first_time().take_if(|first| first.number == self.number && first.ended_with.is_none());
     }
 }
 
@@ -193,7 +266,7 @@ pub(crate) fn not_a_way_in(folder: &str) -> Result<(), ServerError> {
 
 /// Whether the library is kept on GitHub, or is on its way there.
 pub(crate) fn on_or_starting() -> bool {
-    starting() || connected().is_some()
+    on_its_way() || connected().is_some()
 }
 
 /// Stop keeping the library on GitHub: the person stopped it, or this
@@ -201,6 +274,7 @@ pub(crate) fn on_or_starting() -> bool {
 /// they are. It does not come back by itself, unless the person signed out
 /// here ([`SigningOut`]).
 pub(crate) fn stop() -> Result<(), ServerError> {
+    NOT_BY_ITSELF.store(true, Ordering::SeqCst);
     STOPS.fetch_add(1, Ordering::SeqCst);
     *first_time() = None;
     leave()?;
@@ -263,14 +337,39 @@ fn repository_before(login: &str) -> Option<String> {
 /// The person signed in just now: keep the library where it was kept when
 /// they signed out here. The answer does not wait for it, but says it starts.
 pub(crate) async fn signed_in(state: &SharedState) {
+    NOT_BY_ITSELF.store(false, Ordering::SeqCst);
+    bring_back(state).await;
+}
+
+async fn bring_back(state: &SharedState) {
+    let since = STOPS.load(Ordering::SeqCst);
+    if NOT_BY_ITSELF.load(Ordering::SeqCst) {
+        return;
+    }
     let sign_in = state.read().await.github_sign_in.clone();
     let login = sign_in.and_then(|sign_in| sign_in.status().login);
     let before = login.and_then(|login| repository_before(&login));
     let Some(repository) = before else {
         return;
     };
-    if library_folder().is_none() && !on_or_starting() {
-        start(state, repository, By::SigningIn);
+    if library_folder().is_none() && !starting() {
+        start(state, repository, By::SigningIn, since);
+    }
+}
+
+/// Once a minute: what [`signed_in`] started and GitHub did not answer, or
+/// what a restart cut off, is tried again until the library is back. One that
+/// ended with something for the person to settle waits for them.
+pub(crate) async fn come_back(state: &SharedState) {
+    let waits = first_time()
+        .as_ref()
+        .is_some_and(|first| first.again.is_none_or(|again| Instant::now() < again.at));
+    let signed_in_here = match state.read().await.github_sign_in.clone() {
+        Some(sign_in) => sign_in.status().state == GithubSignInState::SignedIn,
+        None => false,
+    };
+    if !waits && signed_in_here && !NOT_BY_ITSELF.load(Ordering::SeqCst) {
+        bring_back(state).await;
     }
 }
 
@@ -302,6 +401,7 @@ async fn answer(
                 .or(before)
                 .unwrap_or_else(|| format!("{login}/{}", library::REPOSITORY))
         });
+        let waits = asked.is_none() && on_its_way();
         let (tried, problem) = match asked {
             Some((repository, problem)) => (repository, Some(problem)),
             None => first_time()
@@ -318,7 +418,7 @@ async fn answer(
                     (Some(repository), problem)
                 }),
         };
-        let starting = tried.is_some() && problem.is_none();
+        let starting = tried.is_some() && waits;
         let suggested = usual.map(|usual| tried.unwrap_or(usual));
         Json(LibraryOnGithub {
             create: create_at(suggested.as_deref(), login.as_deref()),
@@ -362,11 +462,35 @@ pub async fn connect(
         if !same {
             return Err(ServerError::ValidationError(LIBRARY_SYNCS_ELSEWHERE.into()));
         }
+    } else {
+        not_beside_another(&repository)?;
     }
-    let problem = start(&state, repository.clone(), By::ThePerson)
+    let another = match library_before_at(&settings_path()) {
+        Err(_) => true,
+        Ok(None) => false,
+        Ok(Some(before)) => !before.repository.eq_ignore_ascii_case(&repository),
+    };
+    NOT_BY_ITSELF.store(another, Ordering::SeqCst);
+    let since = STOPS.load(Ordering::SeqCst);
+    let problem = start(&state, repository.clone(), By::ThePerson, since)
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))??;
     answer(&state, problem.map(|problem| (Some(repository), problem))).await
+}
+
+/// One that is on its way, or waits for GitHub, is stopped first. Then a
+/// repository that cannot be used leaves everything as it was.
+fn not_beside_another(repository: &str) -> Result<(), ServerError> {
+    let there = first_time()
+        .as_ref()
+        .filter(|first| first.ended_with.is_none() || first.again.is_some())
+        .map(|first| first.repository.clone())
+        .filter(|there| !there.eq_ignore_ascii_case(repository));
+    there.map_or(Ok(()), |there| {
+        Err(ServerError::ValidationError(format!(
+            "Your library is on its way to github.com/{there}. Stop that first."
+        )))
+    })
 }
 
 /// A first time, on its own, so that a page closed meanwhile does not end it
@@ -375,8 +499,8 @@ fn start(
     state: &SharedState,
     repository: String,
     by: By,
+    since: u64,
 ) -> JoinHandle<Result<Option<FolderSyncProblem>, ServerError>> {
-    let since = STOPS.load(Ordering::SeqCst);
     let starting = Starting::now(&repository);
     let state = state.clone();
     tokio::spawn(async move {
@@ -387,6 +511,12 @@ fn start(
             crate::account_routes::library_is(&state, &repository).await;
         }
         starting.ended(worth_saying(&ended, by));
+        if matches!(ended, Err(ServerError::Upstream(_))) {
+            let sign_in = state.read().await.github_sign_in.clone();
+            if let Some(login) = sign_in.and_then(|sign_in| sign_in.status().login) {
+                starting.try_again(&login);
+            }
+        }
         ended
     })
 }
@@ -403,9 +533,49 @@ async fn first(
     let Some(sign_in) = state.read().await.github_sign_in.clone() else {
         return Ok(Some(FolderSyncProblem::SignInAgain));
     };
+    let Some(login) = sign_in.status().login else {
+        return Ok(Some(FolderSyncProblem::SignInAgain));
+    };
     let _turn = turn().await;
+    let current = state.read().await.github_sign_in.clone();
+    // A linked folder can hold the turn for long, and nothing may leave this
+    // computer after a stop.
+    let wanted = || STOPS.load(Ordering::SeqCst) == since;
+    if !wanted() {
+        return Ok(None);
+    }
+    let current_login = current.as_ref().and_then(|sign_in| {
+        let status = sign_in.status();
+        (status.state == GithubSignInState::SignedIn)
+            .then_some(status.login)
+            .flatten()
+    });
+    if !current_login.is_some_and(|current| login.eq_ignore_ascii_case(&current)) {
+        return Ok(None);
+    }
+    if by == By::SigningIn {
+        let before = current
+            .as_ref()
+            .and_then(|sign_in| sign_in.status().login)
+            .and_then(|login| repository_before(&login));
+        if !before.is_some_and(|before| before.eq_ignore_ascii_case(repository)) {
+            return Ok(None);
+        }
+    }
+    let Some(sign_in) = current else {
+        return Ok(None);
+    };
     let root = wenlan_core::config::data_root();
-    let sync = |which| library::sync(&root, repository, MayDelete::default(), which, &sign_in);
+    let sync = |which| {
+        library::sync(
+            &root,
+            repository,
+            MayDelete::default(),
+            which,
+            &sign_in,
+            &wanted,
+        )
+    };
     let mut pass = sync(Which::Here).await;
     if starts_anew(&pass, by) {
         pass = sync(Which::New).await;

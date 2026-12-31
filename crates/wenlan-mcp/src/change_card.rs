@@ -654,6 +654,7 @@ impl WenlanMcpServer {
         let all = steps.len();
         let mut left = Vec::new();
         let mut taken_back = Vec::new();
+        let mut warnings = String::new();
         // Taking back a later change to a page gives it a new version, which
         // an earlier change of the same card then starts from.
         let mut moved = std::collections::HashMap::<String, (i64, i64)>::new();
@@ -680,7 +681,7 @@ impl WenlanMcpServer {
                 Some(now) => step.at_version(now),
                 None => step,
             };
-            let went = self.undo_step(&step).await;
+            let went = self.undo_step(&step, &mut warnings).await;
             tried.push((asked, went.map(|_| ())));
             match went {
                 Ok(now) => {
@@ -713,7 +714,7 @@ impl WenlanMcpServer {
                 )] => format!("Undone. {tool} keeps its own edit."),
                 _ => "Undone.".to_owned(),
             };
-            return CallToolResult::success(vec![ContentBlock::text(said)]);
+            return CallToolResult::success(vec![ContentBlock::text(format!("{said}{warnings}"))]);
         }
         let (title, why) = &left[0];
         let title = wenlan_types::receipt::short_first_line(title, 40);
@@ -724,11 +725,15 @@ impl WenlanMcpServer {
         if left.len() < all {
             said = format!("Undid {} of {all}. {said}", all - left.len());
         }
-        CallToolResult::error(vec![ContentBlock::text(said)])
+        CallToolResult::error(vec![ContentBlock::text(format!("{said}{warnings}"))])
     }
 
     /// The page's version afterwards, where there is one.
-    async fn undo_step(&self, step: &UndoStep) -> Result<Option<i64>, &'static str> {
+    async fn undo_step(
+        &self,
+        step: &UndoStep,
+        warnings: &mut String,
+    ) -> Result<Option<i64>, &'static str> {
         use wenlan_types::requests::{
             DeleteKnowledgeFolderRequest, MovePageRequest, RenameKnowledgeFolderRequest,
             RenamePageRequest, RestorePageRequest, RestorePageVersionRequest, SetPageSpaceRequest,
@@ -796,7 +801,12 @@ impl WenlanMcpServer {
                     },
                 )
                 .await
-                .map(|reply: RestorePageResponse| Some(Some(reply.version))),
+                .map(|reply: RestorePageResponse| {
+                    if let Some(error) = &reply.projection_error {
+                        warnings.push_str(&crate::tools::file_warning(error));
+                    }
+                    Some(Some(reply.version))
+                }),
             UndoStep::ForgottenMemory { id, version } => client
                 .post_empty(&format!(
                     "/api/memory/restore/{}?forgotten_version={version}",
@@ -810,7 +820,12 @@ impl WenlanMcpServer {
                     url_encode_simple(id)
                 ))
                 .await
-                .map(|reply: PageRemovalResponse| Some(reply.version)),
+                .map(|reply: PageRemovalResponse| {
+                    if let Some(error) = &reply.projection_error {
+                        warnings.push_str(&crate::tools::file_warning(error));
+                    }
+                    Some(reply.version)
+                }),
             UndoStep::MovedPage {
                 id,
                 storage_path,
