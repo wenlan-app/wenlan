@@ -24,6 +24,46 @@ function setup() {
 afterEach(() => vi.useRealTimers());
 
 describe("MemoryAutosave", () => {
+  it("sends B guarded by A on close during readback", async () => {
+    const { autosave, read, write } = setup();
+    const readback = deferred<MemoryAutosaveRecord | null>();
+    read.mockResolvedValueOnce(record()).mockReturnValueOnce(readback.promise);
+    autosave.setSource("A");
+    const saving = autosave.flush();
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    autosave.setSource("B");
+    const closing = autosave.flush(true);
+    expect(write.mock.calls).toEqual([
+      ["memory-a", "A", "Original source"], ["memory-a", "B", "A"],
+    ]);
+    expect(await Promise.all([saving, closing])).toEqual([true, true]);
+    readback.resolve(record("A"));
+    await Promise.resolve();
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(autosave.snapshot).toMatchObject({ phase: "idle", dirty: false, baseline: { content: "B" } });
+    autosave.dispose();
+  });
+
+  it("sends the retry on close during its second read", async () => {
+    const { autosave, read, write } = setup();
+    write.mockRejectedValueOnce(new Error("offline"));
+    autosave.setSource("A");
+    expect(await autosave.flush()).toBe(false);
+    const preflight = deferred<MemoryAutosaveRecord | null>();
+    read.mockResolvedValueOnce(record()).mockReturnValueOnce(preflight.promise);
+    const retrying = autosave.retry();
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+    const closing = autosave.flush(true);
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(write).toHaveBeenLastCalledWith("memory-a", "A", "Original source");
+    expect(await Promise.all([retrying, closing])).toEqual([true, true]);
+    preflight.resolve(record());
+    await Promise.resolve();
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(autosave.snapshot).toMatchObject({ phase: "idle", dirty: false });
+    autosave.dispose();
+  });
+
   it("debounces a changed source for 600ms and preserves its exact text", async () => {
     vi.useFakeTimers();
     const { autosave, write } = setup();
