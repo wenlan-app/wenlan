@@ -507,11 +507,22 @@ fn remove(chosen: &Path) -> io::Result<()> {
         return Ok(());
     }
     remove_pointer_temp(&root)?;
-    if old.as_ref().is_some_and(|p| {
+    // Already switched off beside someone else's file: other generations
+    // still go (one may hold pages from a write that was cut off), and the
+    // empty one stays as it is, so the folder does not change every pass.
+    if let Some(p) = old.as_ref().filter(|p| {
         manifest(&root, &p.generation)
             .is_ok_and(|(m, bytes)| digest(&bytes) == p.manifest_sha256 && m.parts.is_empty())
     }) {
-        return Ok(());
+        clean_generations(&root, Some(&p.generation))?;
+        let mut others = false;
+        for entry in fs::read_dir(&root)? {
+            let name = entry?.file_name();
+            others |= name != "current.json" && name.to_str() != Some(p.generation.as_str());
+        }
+        if others {
+            return Ok(());
+        }
     }
     clean_generations(&root, None)?;
     // If foreign files remain, publish an empty generation and pointer to keep
@@ -1090,9 +1101,22 @@ mod tests {
         assert_eq!(fs::read(root.join("current.json")).unwrap(), pointer_bytes);
         assert!(!root.join("current.json.tmp").exists());
         assert_eq!(fs::read(root.join("stray")).unwrap(), b"keep");
+        // Catches pages left behind by a write that was cut off before
+        // the setting went off.
+        let cut_off = root.join("gen-0123456789abcdef");
+        fs::create_dir(&cut_off).unwrap();
+        fs::write(cut_off.join("part-00001.json"), b"[]").unwrap();
+        remove(tmp.path()).unwrap();
+        assert!(!cut_off.exists());
+        assert_eq!(fs::read(root.join("current.json")).unwrap(), pointer_bytes);
         publish(tmp.path(), entries()).unwrap();
         assert!(root.join(current(tmp.path()).generation).exists());
         assert_eq!(fs::read(root.join("stray")).unwrap(), b"keep");
+        // Catches an empty snapshot kept for good once the other file is gone.
+        fs::remove_file(root.join("stray")).unwrap();
+        remove(tmp.path()).unwrap();
+        remove(tmp.path()).unwrap();
+        assert!(!root.exists());
     }
 
     #[test]
