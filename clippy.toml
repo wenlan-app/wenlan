@@ -1,3 +1,9 @@
 disallowed-methods = [
     { path = "fastembed::TextEmbedding::try_new", reason = "all FastEmbed text initialization must hold the shared cross-process cache lock", replacement = "crate::db::init_text_embedding" },
 ]
+await-holding-invalid-types = [
+    { path = "tokio::sync::RwLockReadGuard", reason = "snapshot the state and drop the guard before .await" },
+    { path = "tokio::sync::RwLockWriteGuard", reason = "snapshot the state and drop the guard before .await" },
+    { path = "tokio::sync::OwnedRwLockReadGuard", reason = "snapshot the state and drop the guard before .await" },
+    { path = "tokio::sync::OwnedRwLockWriteGuard", reason = "snapshot the state and drop the guard before .await" },
+]
