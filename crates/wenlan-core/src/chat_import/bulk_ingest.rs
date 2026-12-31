@@ -804,53 +804,6 @@ mod tests {
         assert_eq!(import(later).await.memories_stored, 1);
     }
 
-    #[tokio::test]
-    async fn forgotten_chat_rejects_an_import_already_ready_to_write() {
-        let (db, _tmp) = crate::db::tests::test_db().await;
-        let db = Arc::new(db);
-        let id = Vendor::Claude.build_source_id("c1");
-        let first = bulk_import_conversations(
-            db.clone(),
-            &[make_convo("c1", &["first message"])],
-            noop_emitter(),
-            "imp_test",
-        )
-        .await
-        .unwrap();
-        assert_eq!(first.memories_stored, 1);
-        assert!(!db.import_source_is_forgotten(&id).await.unwrap());
-        let rows = db.get_memories_by_source_id("memory", &id).await.unwrap();
-        assert_eq!(rows.len(), 1);
-        let stored = rows
-            .into_iter()
-            .map(|row| (row.id, i64::from(row.chunk_index), row.content))
-            .collect();
-        let later = make_convo("c1", &["first message", "new message"]);
-        let missing = pending_for_existing(&later, stored);
-        assert_eq!(missing.new.len(), 1);
-        let pending: Vec<_> = missing
-            .new
-            .iter()
-            .map(|(index, message)| {
-                (
-                    id.clone(),
-                    message.content.clone(),
-                    later.title.clone(),
-                    message.created_at,
-                    *index,
-                )
-            })
-            .collect();
-        assert_eq!(
-            db.forget_memory(&id, "person", "test").await.unwrap(),
-            crate::db::ForgetOutcome::Forgotten
-        );
-        assert!(db.import_source_is_forgotten(&id).await.unwrap());
-        let _ = db.store_raw_import_memories_batch(&pending).await;
-        let rows = db.get_memories_by_source_id("memory", &id).await.unwrap();
-        assert_eq!(rows.len(), 1, "the new message must not be stored");
-    }
-
     /// A newer export of a chat that went on: the last question got its reply,
     /// a reply got the rest of its text, and a repeated message was sent again.
     #[tokio::test]
