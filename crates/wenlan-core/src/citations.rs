@@ -1051,13 +1051,13 @@ fn bounded_support(
     }
     let mut short_support = 0.0_f64;
     if !memories.is_empty() || window_long_sources {
-        if crate::faithfulness::content_tokens(claim).is_empty() {
+        if !memories.is_empty() && crate::faithfulness::content_tokens(claim).is_empty() {
             return 0.0;
         }
         // A long neighbour must not invalidate the independently sufficient
         // source-to-claim coverage of an ordinary short note.
         for source in sources {
-            if source.source_kind == "memory"
+            if (window_long_sources || source.source_kind == "memory")
                 && !chunks.contains_key(&source.locator)
                 && (!window_long_sources || source.text.chars().nth(SOURCE_TEXT_CAP).is_none())
                 && !crate::faithfulness::content_tokens(&source.text).is_empty()
@@ -3572,31 +3572,30 @@ mod tests {
 
     #[test]
     fn ux_mem_13_a_long_source_beside_a_short_one_keeps_the_short_ones_support() {
-        let source = |index, locator: &str, text: String| NumberedSource {
+        let source = |index, kind: &str, text: String| NumberedSource {
             index,
-            source_kind: "memory".to_string(),
-            locator: locator.to_string(),
+            source_kind: kind.to_string(),
+            locator: format!("ux13_beside_{index}"),
             text,
         };
-        let sources = [
-            source(1, "ux13_short", "The launch moved to May.".to_string()),
-            source(
-                2,
-                "ux13_long",
-                "Unrelated harbor lantern notes. ".repeat(60),
-            ),
-        ];
-        assert!(sources[1].text.chars().count() > SOURCE_TEXT_CAP);
         let sentence = "The launch moved to May, giving marketing, support and partners \
                         additional preparation weeks";
-        for markers in ["[1]", "[1][2]"] {
-            let (_, cites, _) =
-                process_claim_citation_output(&format!("{sentence} {markers}."), &sources);
-            assert_eq!(
-                cites[0].status, "verified",
-                "{markers}: {:?}",
-                cites[0].score
-            );
+        // A short memory, and a short passage of a file in a watched folder.
+        for kind in ["memory", "external_file"] {
+            let sources = [
+                source(1, kind, "The launch moved to May.".to_string()),
+                source(2, "memory", "Unrelated harbor lantern notes. ".repeat(60)),
+            ];
+            assert!(sources[1].text.chars().count() > SOURCE_TEXT_CAP);
+            for markers in ["[1]", "[1][2]"] {
+                let (_, cites, _) =
+                    process_claim_citation_output(&format!("{sentence} {markers}."), &sources);
+                assert_eq!(
+                    cites[0].status, "verified",
+                    "{kind} {markers}: {:?}",
+                    cites[0].score
+                );
+            }
         }
     }
 
