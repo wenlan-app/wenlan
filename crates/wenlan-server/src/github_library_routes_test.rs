@@ -377,6 +377,10 @@ async fn ux_sign_9_one_that_waits_can_be_stopped_and_another_repository_waits_fo
     }
     let alex = daemon_of(scratch.path(), "alex").await;
     sign_in(&alex).await;
+    remember(Some(LibraryBefore {
+        login: "alex".into(),
+        repository: "alex/notes".into(),
+    }));
     let begin = || {
         start(
             &alex,
@@ -428,6 +432,45 @@ async fn ux_sign_9_one_that_waits_can_be_stopped_and_another_repository_waits_fo
     come_back(&alex).await;
     assert!(!on_its_way() && first_time().is_none(), "stopped");
     assert_eq!(sign_in(&alex).await["problem"]["why"], "not_allowed");
+}
+
+#[tokio::test]
+async fn ux_sign_9_waiting_for_a_folder_does_not_connect_another_persons_library() {
+    let scratch = tempfile::tempdir().unwrap();
+    if !crate::person_key::person_key_test::in_isolated_child(
+        "github_library_routes::github_library_routes_test::ux_sign_9_waiting_for_a_folder_does_not_connect_another_persons_library",
+        &[("WENLAN_NO_AUTOSTART", "1")],
+        scratch.path(),
+    ) {
+        return;
+    }
+    let alex_root = scratch.path().join("alex");
+    let sam_root = scratch.path().join("sam");
+    std::fs::create_dir_all(&alex_root).unwrap();
+    std::fs::create_dir_all(&sam_root).unwrap();
+    let alex = daemon_of(&alex_root, "alex").await;
+    let sam = daemon_of(&sam_root, "sam").await;
+    sign_in(&alex).await;
+    sign_in(&sam).await;
+    remember(Some(LibraryBefore {
+        login: "alex".into(),
+        repository: "alex/notes".into(),
+    }));
+
+    let folders = turn().await;
+    let waits = start(
+        &alex,
+        "alex/notes".into(),
+        By::SigningIn,
+        STOPS.load(Ordering::SeqCst),
+    );
+    tokio::task::yield_now().await;
+    let sam_sign_in = sam.read().await.github_sign_in.clone();
+    alex.write().await.github_sign_in = sam_sign_in;
+    drop(folders);
+    assert!(waits.await.unwrap().unwrap().is_none());
+    assert!(first_time().is_none(), "nothing said or planned again");
+    assert!(library_folder().is_none());
 }
 
 #[test]
