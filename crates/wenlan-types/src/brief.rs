@@ -271,6 +271,40 @@ pub struct BriefUpdateReceipt {
     pub warnings: Vec<String>,
 }
 
+impl BriefUpdateReceipt {
+    /// Adds omitted as already present can carry details that were not saved.
+    pub fn unsaved_add_details<'a>(&self, request: &'a BriefUpdateRequest) -> Vec<&'a str> {
+        request
+            .mutations
+            .iter()
+            .enumerate()
+            .filter_map(|(index, mutation)| {
+                let BriefMutation::Add {
+                    text,
+                    details: Some(details),
+                    ..
+                } = mutation
+                else {
+                    return None;
+                };
+                if details.trim().is_empty()
+                    || self.applied.iter().any(|a| a.mutation_index == Some(index))
+                {
+                    return None;
+                }
+                let warning = format!(
+                    "Already on this Brief, so it was not added again: {}",
+                    text.trim()
+                );
+                self.warnings
+                    .iter()
+                    .any(|w| w == &warning)
+                    .then_some(text.trim())
+            })
+            .collect()
+    }
+}
+
 /// The write contract exposed as `handoff` over HTTP, CLI, and MCP.
 /// `update_brief` remains a compatibility HTTP surface with this same shape.
 pub type HandoffRequest = BriefUpdateRequest;

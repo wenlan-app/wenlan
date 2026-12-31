@@ -730,8 +730,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 - **UX-HAND-6** `shipped` A failed save is never reported as saved. When the Brief
   changed since it was read, the terminal says what of a handoff or Brief update was not
   saved and what to do, and ends as a failure, also when only a part was refused. One
-  refused while it waited in the queue is kept, also when it is sent again. If the
-  daemon is unreachable, the terminal says the handoff is in the project
+  refused while it waited in the queue is kept, also when it is sent again. An add
+  left out as already present with non-empty details is reported as unsaved, and a
+  waiting request that contains it is kept. If the daemon is unreachable, the terminal
+  says the handoff is in the project
   folder and names the file. SessionStart imports pending files from that
   project root only after resolving the same project Space, preserving
   operation ids. Each file is atomically claimed before posting; a replacement

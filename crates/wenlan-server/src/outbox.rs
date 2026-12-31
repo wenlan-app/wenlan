@@ -82,11 +82,17 @@ pub async fn drain_once(state: SharedState) -> OutboxDrainReport {
         let kind = envelope.payload.kind().to_string();
         match replay(&client, port, &envelope).await {
             Ok(ReplayOutcome::Applied { receipt }) => {
-                if let Some(receipt) = receipt.filter(|receipt| !receipt.conflicts.is_empty()) {
-                    let error = format!(
-                        "brief receipt contains {} conflict(s)",
-                        receipt.conflicts.len()
-                    );
+                if let Some(receipt) = receipt.filter(|receipt| {
+                    !receipt.conflicts.is_empty() || matches!(&envelope.payload, OutboxPayload::BriefUpdate(request) if !receipt.unsaved_add_details(request).is_empty())
+                }) {
+                    let details = match &envelope.payload {
+                        OutboxPayload::BriefUpdate(request) => receipt.unsaved_add_details(request),
+                        _ => Vec::new(),
+                    };
+                    let mut error = format!("brief receipt contains {} conflict(s)", receipt.conflicts.len());
+                    if !details.is_empty() {
+                        error.push_str(&format!("; details were not saved for already-present lines: {}", details.join(", ")));
+                    }
                     let receipt_value = serde_json::to_value(&receipt).unwrap_or_else(
                         |_| serde_json::json!({"error": "failed to serialize receipt"}),
                     );
@@ -260,10 +266,14 @@ async fn replay(
     if status.is_success() {
         let is_brief = matches!(&envelope.payload, OutboxPayload::BriefUpdate(_));
         // Sent before and refused then: the first answer was lost, not the refusal.
-        let refused_before = || {
-            is_brief
-                && serde_json::from_str::<BriefUpdateReceipt>(&body)
-                    .is_ok_and(|receipt| !receipt.conflicts.is_empty())
+        let refused_before = || match &envelope.payload {
+            OutboxPayload::BriefUpdate(request) => {
+                serde_json::from_str::<BriefUpdateReceipt>(&body).is_ok_and(|receipt| {
+                    !receipt.conflicts.is_empty()
+                        || !receipt.unsaved_add_details(request).is_empty()
+                })
+            }
+            _ => false,
         };
         if duplicate && !refused_before() {
             return Ok(ReplayOutcome::Duplicate);

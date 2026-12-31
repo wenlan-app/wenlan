@@ -123,10 +123,14 @@ pub async fn run(
             if !quiet {
                 match format {
                     ResolvedFormat::Json => print_json(&receipt)?,
-                    ResolvedFormat::Table => print!("{}", format_update_receipt(&receipt)),
+                    ResolvedFormat::Table => {
+                        if receipt.unsaved_add_details(&request).is_empty() {
+                            print!("{}", format_update_receipt(&receipt));
+                        }
+                    }
                 }
             }
-            refuse_unsaved("Brief update", &receipt)?;
+            refuse_unsaved("Brief update", &request, &receipt)?;
         }
         None => {
             let response = client
@@ -397,8 +401,13 @@ fn format_items(output: &mut String, heading: &str, items: &[BriefItem], plain: 
 
 /// UX-HAND-6: a write with refused changes ends as a failure that says so, and
 /// what a script reads as success is a write that saved everything.
-pub(super) fn refuse_unsaved(what: &str, receipt: &BriefUpdateReceipt) -> Result<()> {
-    let refused = receipt.conflicts.len();
+pub(super) fn refuse_unsaved(
+    what: &str,
+    request: &BriefUpdateRequest,
+    receipt: &BriefUpdateReceipt,
+) -> Result<()> {
+    let details = receipt.unsaved_add_details(request);
+    let refused = receipt.conflicts.len() + details.len();
     if refused == 0 {
         return Ok(());
     }
@@ -407,6 +416,12 @@ pub(super) fn refuse_unsaved(what: &str, receipt: &BriefUpdateReceipt) -> Result
         applied => format!("The {what} was saved only in part ({applied} saved, {refused} not)"),
     };
     let mut lines = String::new();
+    for text in details {
+        lines.push_str(&format!(
+            "\n  - {text}: details were not saved because the line was already on this Brief"
+        ));
+        lines.push_str("\n    Read `wenlan --format json brief` for that Space to find its id, then use `wenlan tool call brief --json '{\"item\":\"ID\"}'` for that Space and put your change into the details it shows now.");
+    }
     for conflict in &receipt.conflicts {
         let change = conflict
             .mutation_index
@@ -418,10 +433,20 @@ pub(super) fn refuse_unsaved(what: &str, receipt: &BriefUpdateReceipt) -> Result
             (_, None) => "changed after it was read".to_string(),
         };
         lines.push_str(&format!("\n  - {change}{on}: {why}"));
+        if conflict.reason == BriefConflictReason::ItemNotFound {
+            lines.push_str(
+                "\n    Read `wenlan --format json brief` for that Space to find the current lines.",
+            );
+        } else if let Some(id) = &conflict.item_id {
+            let argument = serde_json::json!({"item": id})
+                .to_string()
+                .replace('\'', "'\\''");
+            lines.push_str(&format!("\n    Read `wenlan --space '{}' tool call brief --json '{}'` and put your change into the details it shows now.", receipt.space.replace('\'', "'\\''"), argument));
+        }
     }
     bail!(
-        "{saved} on the Brief for Space '{space}'. Not saved:{lines}\nRead every line and version \
-         with `wenlan --format json brief` for that Space, then send only what was not saved, \
+        "{saved} on the Brief for Space '{space}'. Not saved:{lines}\nFor a refused summary, read \
+         `wenlan --format json brief` for that Space. Then send only what was not saved, \
          with a new operation_id.",
         space = receipt.space
     )

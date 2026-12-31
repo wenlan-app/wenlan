@@ -38,13 +38,16 @@ pub async fn run(
         let (kept, told): (Vec<_>, Vec<_>) = notes
             .into_iter()
             .partition(|note| note.starts_with("Kept "));
+        for note in &kept {
+            println!("{note}");
+        }
         if !quiet {
             for note in told {
                 println!("{note}");
             }
         }
         if !kept.is_empty() {
-            bail!("{}", kept.join("\n"));
+            bail!("Some handoffs were kept.");
         }
         return Ok(());
     }
@@ -75,7 +78,9 @@ pub async fn run(
                 match format {
                     ResolvedFormat::Json => print_json(&receipt)?,
                     ResolvedFormat::Table => {
-                        if receipt.conflicts.is_empty() {
+                        if receipt.conflicts.is_empty()
+                            && receipt.unsaved_add_details(&handoff.request).is_empty()
+                        {
                             println!(
                                 "Handoff saved for Space '{}' at Brief version {} ({} applied).",
                                 receipt.space,
@@ -89,7 +94,7 @@ pub async fn run(
                     }
                 }
             }
-            super::brief::refuse_unsaved("handoff", &receipt)?;
+            super::brief::refuse_unsaved("handoff", &handoff.request, &receipt)?;
         }
         Err(error) if client.is_local() && outbox::is_daemon_unreachable(&error) => {
             let path = write_project_file(&handoff, &std::env::current_dir()?)?;
@@ -243,8 +248,12 @@ where
             ));
             continue;
         }
+        let request = file.request.clone();
         match apply(file).await {
-            Ok(receipt) if receipt.conflicts.is_empty() => {
+            Ok(receipt)
+                if receipt.conflicts.is_empty()
+                    && receipt.unsaved_add_details(&request).is_empty() =>
+            {
                 if let Err(reason) = validate_imported_dir(&imported) {
                     notes.push(restore_claimed(&claimed, &path, &reason));
                     continue;
@@ -269,7 +278,20 @@ where
                     Err(reason) => notes.push(restore_claimed(&claimed, &path, &reason)),
                 }
             }
-            Ok(_) => notes.push(restore_claimed(&claimed, &path, "handoff conflicted")),
+            Ok(receipt) => {
+                let details = receipt.unsaved_add_details(&request);
+                let mut reasons = Vec::new();
+                if !receipt.conflicts.is_empty() {
+                    reasons.push("handoff conflicted".to_string());
+                }
+                reasons.extend(details.iter().map(|text| {
+                    format!(
+                        "{text}: details were not saved because the line was already on this Brief"
+                    )
+                }));
+                let reason = reasons.join("; ");
+                notes.push(restore_claimed(&claimed, &path, &reason));
+            }
             Err(error) => notes.push(restore_claimed(&claimed, &path, &one_line(&error))),
         }
     }

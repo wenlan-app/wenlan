@@ -231,6 +231,12 @@ fn ux_hand_6_a_refused_change_is_never_reported_as_saved() {
                         "change 2, item-2: changed after it was read, now version 4",
                     ))
                     .stderr(predicate::str::contains("item-3: is not on this Brief"))
+                    .stderr(predicate::str::contains(
+                        "wenlan --space 'work' tool call brief --json '{\"item\":\"item-2\"}'",
+                    ))
+                    .stderr(predicate::str::contains(
+                        "put your change into the details it shows now",
+                    ))
                     .stdout(predicate::str::contains("Handoff saved").not())
                     .stdout(predicate::str::contains("Updated Brief").not())
                     .stdout(
@@ -270,7 +276,7 @@ fn ux_hand_6_a_waiting_handoff_that_was_not_taken_ends_as_a_failure() {
     }))
     .assert()
     .failure()
-    .stderr(predicate::str::contains("handoff conflicted"));
+    .stdout(predicate::str::contains("handoff conflicted"));
     assert!(pending.is_file());
     import(serde_json::json!({
         "space": "work", "brief_version": 7, "applied": [], "conflicts": [],
@@ -279,6 +285,99 @@ fn ux_hand_6_a_waiting_handoff_that_was_not_taken_ends_as_a_failure() {
     .assert()
     .success();
     assert!(!pending.exists());
+}
+
+#[test]
+fn ux_hand_6_existing_line_with_details_is_not_saved() {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::create_dir(temp.path().join(".git")).unwrap();
+    let request = serde_json::json!({"space":"work", "caller_id":"cli", "operation_id":"op-details",
+        "mutations":[{"kind":"add", "text":"One", "details":"new details", "state":"active"},
+            {"kind":"edit", "item_id":"item-2", "expected_version":1, "text":"Two"}]});
+    let handoff = serde_json::json!({"schema":"wenlan.handoff.v1", "request": request});
+    let update = temp.path().join("update.json");
+    let file = temp.path().join("handoff.json");
+    let pending = temp.path().join(".wenlan-handoff-op-details.json");
+    std::fs::write(&update, request.to_string()).unwrap();
+    std::fs::write(&file, handoff.to_string()).unwrap();
+    std::fs::write(&pending, handoff.to_string()).unwrap();
+    let receipt = serde_json::json!({"space":"work", "brief_version":1, "applied":[{"mutation_index":1, "kind":"edit", "item_id":"item-2", "version":2}], "conflicts":[],
+        "warnings":["Already on this Brief, so it was not added again: One"]}).to_string();
+    for command in [
+        vec!["handoff", "--file", file.to_str().unwrap()],
+        vec!["brief", "update", "--file", update.to_str().unwrap()],
+        vec!["handoff", "import-pending"],
+    ] {
+        let import_receipt = serde_json::json!({"space":"work", "brief_version":1, "applied":[],
+            "conflicts":[{"mutation_index":1, "item_id":"item-2", "reason":"version_mismatch"}],
+            "warnings":["Already on this Brief, so it was not added again: One"]})
+        .to_string();
+        let is_import = command.last() == Some(&"import-pending");
+        let (host, _) = spawn_stub(vec![response(if is_import {
+            &import_receipt
+        } else {
+            &receipt
+        })]);
+        let output = cli()
+            .current_dir(temp.path())
+            .env("WENLAN_HOST", host)
+            .args(["--space", "work"])
+            .args(command)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let combined = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            combined.contains("One: details were not saved"),
+            "{combined}"
+        );
+        if is_import {
+            assert!(combined.contains("handoff conflicted"), "{combined}");
+        }
+        assert!(!combined.contains("Handoff saved"));
+    }
+    assert!(pending.exists());
+}
+
+#[test]
+fn ux_hand_6_import_kept_notes_precede_long_success_output() {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::create_dir(temp.path().join(".git")).unwrap();
+    let request = serde_json::json!({"space":"work", "caller_id":"cli", "operation_id":"op-order", "mutations":[]});
+    let file = serde_json::json!({"schema":"wenlan.handoff.v1", "request": request}).to_string();
+    std::fs::write(temp.path().join(".wenlan-handoff-a.json"), "broken").unwrap();
+    for i in 0..20 {
+        std::fs::write(
+            temp.path().join(format!(".wenlan-handoff-{i:02}.json")),
+            &file,
+        )
+        .unwrap();
+    }
+    let receipt = serde_json::json!({"space":"work", "brief_version":1, "applied":[], "conflicts":[], "warnings":[]}).to_string();
+    let (host, _) = spawn_stub(vec![response(&receipt); 20]);
+    let output = cli()
+        .current_dir(temp.path())
+        .env("WENLAN_HOST", host)
+        .args(["--space", "work", "handoff", "import-pending"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let joined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(joined.starts_with("Kept "), "{joined}");
+    assert!(joined
+        .chars()
+        .take(1000)
+        .collect::<String>()
+        .contains(".wenlan-handoff-a.json"));
+    assert!(joined.len() > 1000);
 }
 
 #[test]
