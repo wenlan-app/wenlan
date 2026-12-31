@@ -4143,8 +4143,9 @@ export function knowledgeFolderRename(path: string, name: string): Promise<{ pat
   return invoke("knowledge_folder_rename", { path, name });
 }
 /** Deletes a folder. One that holds pages stays, and `ask_about` names them;
- * `shownPages` is the person's yes to exactly those. */
-export function knowledgeFolderDelete(path: string, shownPages?: string[]): Promise<{ path: string; archived_pages: number; ask_about?: string[] }> {
+ * `drafts` of those are still being written and would stay, outside the folder.
+ * `shownPages` is the person's yes to exactly the ones named. */
+export function knowledgeFolderDelete(path: string, shownPages?: string[]): Promise<{ path: string; archived_pages: number; ask_about?: string[]; drafts?: number }> {
   return invoke("knowledge_folder_delete", { path, shownPages });
 }
 export function pageMove(id: string, expectedStoragePath: string, folderPath: string, operationId: string): Promise<{ storage_path: string }> {
@@ -6820,6 +6821,7 @@ export interface ImportChatExportResponse {
   conversations_updated?: number;
   conversations_unreadable?: number;
   conversations_skipped_existing: number;
+  conversations_left_out?: number;
   memories_stored: number;
 }
 

@@ -7,7 +7,8 @@ import { i18n } from "../../i18n";
 import ActivityFeed from "./ActivityFeed";
 import { ActivityAsks } from "./activity/ActivityAsks";
 import { activityVisitStart, markPageShown, moveActivityVisit, pageLastShown, READS_SEEN } from "../../lib/lastLooked";
-import type { AgentActivityItem, AgentConnection } from "../../lib/tauri";
+import type { AgentActivityItem, AgentConnection, JoinedTeamLibraries } from "../../lib/tauri";
+import { ScopeProvider } from "./team/scope";
 
 const activityMock = vi.hoisted(() => vi.fn());
 const agentsMock = vi.hoisted(() => vi.fn());
@@ -22,6 +23,7 @@ const versionsMock = vi.hoisted(() => vi.fn().mockResolvedValue([]));
 const versionTextMock = vi.hoisted(() => vi.fn());
 // One page's history, for the rows that carry no version.
 const revisionsMock = vi.hoisted(() => vi.fn());
+const joinedLibraryMock = vi.hoisted(() => vi.fn().mockResolvedValue({ teams: [] }));
 
 vi.mock("../../lib/tauri", () => ({
   agentDisplayName: () => null,
@@ -40,6 +42,7 @@ vi.mock("../../lib/tauri", () => ({
   listRecentVersionChanges: versionsMock,
   getPageVersion: versionTextMock,
   getPageRevisions: revisionsMock,
+  teamJoinedLibrary: joinedLibraryMock,
   listSetAsideMaterial: vi.fn().mockResolvedValue({ groups: [] }),
   releaseSetAsideMaterial: vi.fn().mockResolvedValue({ released: 0 }),
 }));
@@ -297,6 +300,76 @@ describe("ActivityFeed i18n", () => {
     // Newest first, and no name from outside this team's list.
     expect([...document.querySelectorAll(".mem-activity-person > h2")].map((heading) => heading.textContent))
       .toEqual(["Amy", i18n.t("activity.byPersonYou"), i18n.t("activity.byPersonTeammate"), i18n.t("activity.byPersonOther")]);
+  });
+
+  /** A team's side, with that team's library as its server answered. */
+  const teamSide = (library: JoinedTeamLibraries["teams"][number]["library"], owner: boolean, props: Partial<React.ComponentProps<typeof ActivityFeed>> = {}) => {
+    joinedLibraryMock.mockResolvedValue({ teams: [{ team: { id: "team-1", name: "Harbour crew" }, library }] });
+    const team = { key: owner ? "hosted" : "team:team-1", team: { id: "team-1", name: "Harbour crew" }, hosted: owner, owner, host: owner ? null : "http://team", shares: [] };
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ScopeProvider value={{ teams: [team], team, setScope: () => {}, teamSpaces: new Set(), inScope: () => false, teamWritable: [] }}>
+          <ActivityFeed onNavigateMemory={vi.fn()} spaces={[]} teamShares={[]} {...props} />
+        </ScopeProvider>
+      </QueryClientProvider>,
+    );
+  };
+  const sent = (id: string, title: string, minutes: number, by: { id: string; name: string; owner: boolean } | null) =>
+    ({ id, title, space: null, published_by: by, published_at: new Date(Date.now() - minutes * 60_000).toISOString() });
+  const ana = { id: "ana", name: "Ana", owner: true };
+  const ben = { id: "ben", name: "Ben", owner: false };
+  const library = () => ({ state: "ready" as const, team_pages: [sent("p2", "Ferry times", 9, ben)],
+    spaces: [{ space: { id: "s1", name: "Trips", restricted: false }, pages: [sent("p1", "Harbour trip", 5, ana)] }] });
+
+  it.each([[true, "you"], [false, "Ana"]])("UX-ACT-5 lists the pages published to the team, by who published them (its owner: %s)", async (owner, first) => {
+    await i18n.changeLanguage("en");
+    activityMock.mockResolvedValue([]);
+    const onOpenTeamPage = vi.fn();
+    teamSide(library(), owner, { onOpenTeamPage });
+
+    const card = (await screen.findByRole("heading", { level: 2, name: owner ? i18n.t("activity.byPersonYou") : "Ana" })).closest("section")!;
+    expect(within(card).getByText("Published a page in Trips")).toBeInTheDocument();
+    expect(within(card).getByText(`by ${first}`)).toBeInTheDocument();
+    const theirs = screen.getByRole("heading", { level: 2, name: "Ben" }).closest("section")!;
+    expect(within(theirs).getByText("Published a page to the whole team")).toBeInTheDocument();
+    expect(within(theirs).getByText("by Ben")).toBeInTheDocument();
+    expect(screen.queryByText(i18n.t("activity.empty.noActivity"))).toBeNull();
+    // It opens the team's copy, not a page of this library.
+    await userEvent.click(within(card).getByRole("button", { name: /Harbour trip/ }));
+    expect(onOpenTeamPage).toHaveBeenCalledWith("team-1", "p1");
+  });
+
+  it("UX-ACT-5 a member's own published page is theirs, in the card and in its line", async () => {
+    await i18n.changeLanguage("en");
+    activityMock.mockResolvedValue([]);
+    teamSide(library(), false, { teamShares: [{ kind: "space", target: "Work", folder: "", member_id: "ben", members: [] }] as unknown as React.ComponentProps<typeof ActivityFeed>["teamShares"] });
+    const you = (await screen.findByRole("heading", { level: 2, name: i18n.t("activity.byPersonYou") })).closest("section")!;
+    expect(within(you).getByText("Ferry times")).toBeInTheDocument();
+    expect(within(you).getByText("by you")).toBeInTheDocument();
+    expect(screen.queryByText("by Ben")).toBeNull();
+  });
+
+  it("UX-ACT-5 puts published pages among the team's other events, newest first", async () => {
+    await i18n.changeLanguage("en");
+    const now = Math.floor(Date.now() / 1000);
+    activityMock.mockResolvedValue([
+      activity({ id: 2, timestamp: now - 60, agent_name: "claude-code", action: "store", memory_titles: ["Newest save"] }),
+      activity({ id: 1, timestamp: now - 3000, agent_name: "claude-code", action: "store", memory_titles: ["Oldest save"] }),
+    ]);
+    teamSide(library(), true);
+    const card = (await screen.findByText("Harbour trip")).closest("section.mem-activity-person")!;
+    expect(card.textContent).toMatch(/Newest save.*Harbour trip.*Oldest save/);
+  });
+
+  it("UX-ACT-5 says the team's server is out of reach, never that there is no activity", async () => {
+    await i18n.changeLanguage("en");
+    activityMock.mockResolvedValue([]);
+    teamSide({ state: "unreachable", reason: "refused" }, false);
+    expect(await screen.findByText("Can't reach the team server right now.")).toBeInTheDocument();
+    expect(screen.queryByText(i18n.t("activity.empty.noActivity"))).toBeNull();
+    joinedLibraryMock.mockResolvedValue({ teams: [{ team: { id: "team-1", name: "Harbour crew" }, library: library() }] });
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Harbour trip")).toBeInTheDocument();
   });
 
   it("keeps the private side as one list, with no person cards", async () => {

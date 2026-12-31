@@ -25,6 +25,11 @@ For an AI tool or skill also: "Agent: what it gets in one call, and what it reco
 <!-- How you know it works, as a person would use it: the journey or screen you ran and what it showed
 (`scripts/product-check.sh --fresh` covers rules, skills, sync and keys). "None" is a fine answer; say why. -->
 
+## Independent review
+<!-- Before you enqueue. The merge queue turns the PR away without it, or when it names an older commit than the one landing:
+  - Reviewed by: Astra through Codex, at <commit>: nothing open
+A review with findings gets its own line; the last look goes below it. -->
+
 ## Real use
 <!-- Filled in AFTER the merge; leave it empty until then. docs/how-we-check.md, "After the merge". Work is not done
 while `python3 scripts/real_use.py <this PR>` says it isn't. One line for each place the change reaches:
@@ -40,7 +45,8 @@ Checked by. Nothing to try: "- Nobody sees this: <why>". -->
 <!-- PRs merged since you branched that touched the same files:
 git log --oneline $(git merge-base origin/main HEAD)..origin/main -- $(git diff --name-only origin/main...HEAD)
 For each one, say in a line whether its intent still holds after your change. "None" is fine.
-Open PRs touching the same files: `python3 scripts/pr_open_overlaps.py`; CI requires each older one named as #number. -->
+Open PRs touching the same files: `python3 scripts/pr_open_overlaps.py`; CI requires each older one named as #number
+(docs/ux/spec.md counts when both change the same rule). -->
 
 ## Checklist
 - [ ] Tests pass (`cargo test --workspace`)

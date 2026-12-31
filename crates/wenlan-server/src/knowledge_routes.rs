@@ -880,8 +880,9 @@ pub async fn handle_rename_knowledge_folder(
 /// POST /api/knowledge/folders/delete
 ///
 /// Delete one folder and the folders in it. Pages in it go to Archived pages,
-/// and only when the caller says so; a file that is not a page keeps the
-/// folder. Everything is checked before the first page is archived.
+/// and those still being written to the top level, only when the caller says
+/// so; a file that is not a page keeps the folder. Everything is checked
+/// before the first page is archived.
 pub async fn handle_delete_knowledge_folder(
     axum::extract::State(state): axum::extract::State<SharedState>,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
@@ -966,11 +967,13 @@ pub async fn handle_delete_knowledge_folder(
             format!("A page in “{folder}” can't be archived, so the folder stays. Move that page out first, then delete it."),
         )
     };
-    let count = contents.pages.len();
+    let drafts = db.draft_ids_in_folder(&folder).await?;
+    let pages = contents.pages.len();
+    let count = pages + drafts.len();
+    let in_it = || contents.pages.iter().chain(&drafts);
     // The same number of pages is not enough: one may have left as another came.
     if (req.yes.is_some() || req.shown_pages.is_some())
-        && req.shown_pages.iter().flatten().collect::<BTreeSet<_>>()
-            != contents.pages.iter().collect()
+        && req.shown_pages.iter().flatten().collect::<BTreeSet<_>>() != in_it().collect()
     {
         return Err(folder_error(
             StatusCode::CONFLICT,
@@ -981,7 +984,7 @@ pub async fn handle_delete_knowledge_folder(
         ));
     }
     let mut persons = 0;
-    for id in &contents.pages {
+    for id in in_it() {
         match crate::page_routes::folder_page_kept(&db, &headers, id).await? {
             Some(crate::page_routes::FolderPageKept::Stays) => return Err(stays()),
             Some(crate::page_routes::FolderPageKept::Persons) if req.yes.is_none() => persons += 1,
@@ -1001,7 +1004,8 @@ pub async fn handle_delete_knowledge_folder(
                 path: folder,
                 archived_pages: 0,
                 archived: Vec::new(),
-                ask_about: contents.pages,
+                ask_about: in_it().cloned().collect(),
+                drafts: drafts.len(),
             },
         ));
     }
@@ -1013,12 +1017,24 @@ pub async fn handle_delete_knowledge_folder(
         ));
     }
     if count > 0 && !req.archive_pages {
+        let mut said = Vec::new();
+        if pages > 0 {
+            said.push(format!("“{folder}” holds pages ({pages}). Deleting it moves them to Archived pages, where each can be restored."));
+        }
+        if !drafts.is_empty() {
+            let drafts = drafts.len();
+            said.push(format!("“{folder}” holds pages still being written ({drafts}). Deleting it keeps them, outside the folder."));
+        }
+        said.push(
+            "Ask the person, then send this again with archive_pages set to true.".to_string(),
+        );
         return Err(ServerError::Structured {
             status: StatusCode::CONFLICT,
             body: serde_json::json!({
-                "error": format!("“{folder}” holds pages ({count}). Deleting it moves them to Archived pages, where each can be restored. Ask the person, then send this again with archive_pages set to true."),
+                "error": said.join(" "),
                 "code": "folder_has_pages",
-                "pages": count,
+                "pages": pages,
+                "drafts": drafts.len(),
             }),
         });
     }
@@ -1088,6 +1104,7 @@ pub async fn handle_delete_knowledge_folder(
             archived_pages,
             archived,
             ask_about: Vec::new(),
+            drafts: drafts.len(),
         },
     ))
 }

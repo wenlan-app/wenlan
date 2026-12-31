@@ -238,6 +238,158 @@ async fn a_forgotten_memory_leaves_the_memory_list_and_restore_lists_it_again() 
     assert!(listed(&db, None).await);
 }
 
+#[tokio::test]
+async fn forgotten_note_part_moves_and_restores_with_its_current_words() {
+    let (db, _dir) = test_db().await;
+    let doc = |id: &str, content: &str| RawDocument {
+        source: "memory".into(),
+        source_id: id.into(),
+        title: "Note".into(),
+        content: content.into(),
+        ..Default::default()
+    };
+    let original = "The ferry leaves the small harbour every morning. The captain takes passengers across the bay, then returns before sunset.";
+    let revised = "The ferry leaves the small harbour every morning. The captain takes passengers across the bay, then returns before dusk.";
+    let unrelated = "The garden has several apple trees and flowers. Each spring the gardener plants fresh seeds near the old stone wall.";
+    db.upsert_note_parts(vec![doc("vault::note::0", original)], "vault::note::", true)
+        .await
+        .unwrap();
+    db.forget_memory("vault::note::0", "person", "test")
+        .await
+        .unwrap();
+    db.upsert_note_parts(
+        vec![
+            doc("vault::note::0", unrelated),
+            doc("vault::note::1", revised),
+        ],
+        "vault::note::",
+        true,
+    )
+    .await
+    .unwrap();
+    assert!(!db
+        .import_source_is_forgotten("vault::note::0")
+        .await
+        .unwrap());
+    assert!(db
+        .import_source_is_forgotten("vault::note::1")
+        .await
+        .unwrap());
+    db.restore_forgotten_memory("vault::note::1", "person")
+        .await
+        .unwrap();
+    let rows = db
+        .get_memories_by_source_id("memory", "vault::note::1")
+        .await
+        .unwrap();
+    assert!(rows.iter().any(|row| row.content.contains("before dusk")));
+}
+
+#[tokio::test]
+async fn of_two_near_identical_note_parts_only_the_forgotten_one_stays_hidden() {
+    let list = "Check the ropes, the lamps and the ladders, then write the date in the book. ";
+    let part = |dock: &str, end: &str| RawDocument {
+        source: "memory".into(),
+        source_id: format!("vault::note::{}", if dock == "A" { 0 } else { 1 }),
+        title: "Note".into(),
+        content: format!("Dock {dock}. {}{end}", list.repeat(8)),
+        ..Default::default()
+    };
+    // Before and after: the live part takes the forgotten one's ending, then
+    // the forgotten part itself is edited.
+    for (a, b, new_a, new_b) in [
+        (
+            "Repairs pending.",
+            "Open for ferries.",
+            "Repairs pending.",
+            "Repairs pending.",
+        ),
+        (
+            "Due on June 1.",
+            "Due on June 2.",
+            "Due on June 3.",
+            "Due on June 2.",
+        ),
+    ] {
+        let (db, _dir) = test_db().await;
+        db.upsert_note_parts(vec![part("A", a), part("B", b)], "vault::note::", true)
+            .await
+            .unwrap();
+        db.forget_memory("vault::note::0", "person", "test")
+            .await
+            .unwrap();
+        db.upsert_note_parts(
+            vec![part("A", new_a), part("B", new_b)],
+            "vault::note::",
+            true,
+        )
+        .await
+        .unwrap();
+        assert!(db
+            .import_source_is_forgotten("vault::note::0")
+            .await
+            .unwrap());
+        assert!(!db
+            .import_source_is_forgotten("vault::note::1")
+            .await
+            .unwrap());
+    }
+}
+
+#[tokio::test]
+async fn ux_add_7_a_live_note_part_is_never_taken_for_a_forgotten_neighbour() {
+    let (db, _dir) = test_db().await;
+    let note = |texts: [&str; 3]| -> Vec<RawDocument> {
+        let parts = texts.iter().enumerate();
+        parts
+            .map(|(n, text)| RawDocument {
+                source: "memory".into(),
+                source_id: format!("vault::note::{n}"),
+                title: "Note".into(),
+                content: text.to_string(),
+                ..Default::default()
+            })
+            .collect()
+    };
+    let same = "Dock 22. Check the ropes and lamps before each shift.";
+    let before = note([
+        "Dock 11. Check the ropes and lamps before each shift.",
+        same,
+        "Dock 23. Check the ropes and lamps before each morning shift.",
+    ]);
+    let after = note([
+        "Dock 11. Check the ropes and lamps before each night shift.",
+        same,
+        "Dock 23. Check the ropes and lamps before each shift.",
+    ]);
+    db.upsert_note_parts(before, "vault::note::", true)
+        .await
+        .unwrap();
+    db.forget_memory("vault::note::0", "person", "test")
+        .await
+        .unwrap();
+    db.upsert_note_parts(after, "vault::note::", true)
+        .await
+        .unwrap();
+    for (n, forgotten) in [(0, true), (1, false), (2, false)] {
+        let id = format!("vault::note::{n}");
+        assert_eq!(
+            db.import_source_is_forgotten(&id).await.unwrap(),
+            forgotten,
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn a_reworded_chinese_part_is_the_same_part() {
+    let old = "我們明天早上要去港口搭渡輪，下午回到家裡準備晚餐。";
+    let edited = "我們明天早上要去港口搭渡輪，晚上回到家裡準備晚餐。";
+    let unrelated = "今天公司討論新的預算計畫，工程團隊開始設計產品。";
+    assert!(same_text_share(old, edited) >= SAME_PART_SHARE);
+    assert!(same_text_share(old, unrelated) < SAME_PART_SHARE);
+}
+
 /// A save without a type, which background AI still has to classify.
 async fn unclassified_memory(db: &MemoryDB) {
     db.upsert_documents(vec![memory_doc()]).await.unwrap();

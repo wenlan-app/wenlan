@@ -45,7 +45,9 @@ pub(crate) const RECENT_PAGES: usize = 100;
 mod lint;
 pub(crate) mod recovery;
 pub use lint::origin_host_from_env;
-pub use recovery::{connect_failure_line, is_another_program, is_connect_failure, plain_line};
+pub use recovery::{
+    connect_failure_line, for_a_person, is_another_program, is_connect_failure, plain_line,
+};
 
 pub(crate) const DEFAULT_HOST: &str = "http://127.0.0.1:7878";
 
@@ -1374,6 +1376,22 @@ impl WenlanClient {
         self.put_json(&path, &req).await
     }
 
+    /// [`Self::set_page_review_required`] that clears the lock, as the person:
+    /// the daemon takes it from nobody else. A terminal limited to one Space
+    /// stays limited to it.
+    pub async fn unlock_page_as_person(
+        &self,
+        page_id: &str,
+    ) -> Result<wenlan_types::responses::PageReviewRequiredResponse> {
+        self.local_as_person_in(
+            self.headers.get("x-wenlan-space"),
+            reqwest::Method::PUT,
+            &format!("/api/pages/{page_id}/review-required"),
+            Some(&wenlan_types::requests::SetPageReviewRequiredRequest { required: false }),
+        )
+        .await
+    }
+
     /// GET /api/memory/pending-revisions — staged revisions awaiting human accept/dismiss.
     pub async fn list_pending_revisions(&self, limit: usize) -> Result<Vec<PendingRevisionItem>> {
         self.get_json(
@@ -2476,9 +2494,21 @@ impl WenlanClient {
         path: &str,
         body: Option<&B>,
     ) -> Result<R> {
+        self.local_as_person_in(None, method, path, body).await
+    }
+
+    /// [`Self::local_as_person`], held to one Space.
+    async fn local_as_person_in<B: Serialize, R: DeserializeOwned>(
+        &self,
+        space: Option<&HeaderValue>,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&B>,
+    ) -> Result<R> {
         anyhow::ensure!(
-            self.is_local() && !self.names_an_agent() && self.session().is_none(),
-            "Only you can change this on this computer."
+            self.is_local() && self.is_the_persons_command(),
+            "Only you can change this, from your own terminal on this computer.{}",
+            opened_by_an_ai_tool()
         );
         let key = self.person_key().await.context(
             "Wenlan could not read the person key. Run this from your own account with the local daemon running.",
@@ -2497,6 +2527,9 @@ impl WenlanClient {
                 wenlan_types::requests::PERSON_CALLER_VALUE,
             )
             .header(wenlan_types::requests::PERSON_KEY_HEADER, key);
+        if let Some(space) = space {
+            request = request.header("x-wenlan-space", space);
+        }
         if let Some(body) = body {
             request = request.json(body);
         }
