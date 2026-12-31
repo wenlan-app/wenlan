@@ -62,6 +62,8 @@ def review_problem(body, head):
     who, sha, said = last.groups()
     if not head.startswith(sha.lower()):
         return f"The last review was of {sha[:9]}, and {head[:9]} is about to land: have the newer commits looked at. " + how
+    if re.fullmatch(r"[\W_]*(todo|tbd|none|nobody|unknown|n/?a)?[\W_]*", who, re.I) or ", at " in who:
+        return "The last review does not say who did it. " + how
     if said not in ("nothing open", "nothing open."):
         return "The last review does not end in nothing open. " + how
     return None

@@ -30,7 +30,7 @@ class Findings(unittest.TestCase):
         self.assertEqual(said(), "")
 
     def test_one_nobody_owns_is_named(self):
-        for owner in ("", None, " TBD", "nobody", "via coordinator 14 Dec", "unowned", "The coordinator will pass it on", "the coordinator is passing it on"):
+        for owner in ("", None, " TBD", "___", "nobody", "via coordinator 14 Dec", "unowned", "The coordinator will pass it on", "the coordinator is passing it on"):
             self.assertIn("no thread owns it", said(owner=owner), owner)
         self.assertEqual(said(owner="Coordinator") + said(owner="Release coordinator"), "")
 
@@ -67,13 +67,14 @@ class Findings(unittest.TestCase):
             ({"held_by": "TODO"}, "no test or check is named"),
             ({"held_by": "none: no check has been written"}, "serious, closed with no test"),
             ({"held_by": "none: ", "weight": "small"}, "no test or check is named"),
+            ({"held_by": "none: TBD", "weight": "small"}, "no test or check is named"),
         ]:
             with self.subTest(change=change):
                 self.assertIn(says, said(**{**done, **change}))
         url = "https://github.com/wenlan-app/wenlan/pull/2311"
         self.assertEqual(said(**{**done, "fix": url, "tried": f"Linux at {url} preserved edits"}), "")
         self.assertEqual(findings.text({"held_by": "never sends a fixture"}, "held_by"), "never sends a fixture")
-        for result in ("Linux #2311 0 duplicates", "Linux #2311 重複頁面為零", "web #2311 1 row", "Tested Wenlan v.1.2.3", "Never saw duplicate pages on web 0.24.8", "網頁版0.24.8沒有重複頁", "網頁版#2311沒有重複頁"):
+        for result in ("Linux #2311 0 duplicates", "Linux #2311 重複頁面為零", "web #2311 1 row", "Tested Wenlan v.1.2.3", "Tested PR 2311", "Never saw duplicate pages on web 0.24.8", "網頁版0.24.8沒有重複頁", "網頁版#2311沒有重複頁"):
             self.assertEqual(said(**{**done, "tried": result}), "")
         self.assertEqual(said(**{**done, "weight": "small", "tried": "", "held_by": "none: typo only"}), "")
         self.assertEqual(said(**{**done, "fix": "outside the repository: /etc/hosts was corrected"}), "")
@@ -134,6 +135,8 @@ class Findings(unittest.TestCase):
         self.assertTrue(findings.in_repo("test_a_name_in_the_repository_is_found"))
         self.assertFalse(findings.in_repo("a_real_test"), "its own samples prove nothing")
         self.assertTrue(findings.in_repo("health-refused-is-a-negative"), "PowerShell")
+        self.assertTrue(findings.in_repo("PrBodyCheck.test_the_commit_that_lands_was_reviewed"))
+        self.assertFalse(findings.in_repo("PrBodyCheck.test_no_such" + "_thing"))
         self.assertFalse(findings.in_repo("no_such" + "_test_anywhere"))
 
 

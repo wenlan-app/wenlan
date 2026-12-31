@@ -30,13 +30,13 @@ DAYS = {("open", "serious"): 3, ("open", "small"): 14, ("fixed", "serious"): 7, 
 # Passing it on through the coordinator is how findings lost their owner in December.
 NOBODY = re.compile(r"^(via|unowned)\b|coordinator (will|is|has|to|should)\b", re.I)
 WAIT = 31  # days a finding may wait before someone looks again; a guess too
-PR = r"(?:#|/pull/)[1-9]\d*(?!\d)"
+PR = r"(?:#|/pull/|\bPR )[1-9]\d*(?!\d)"
 BUILD = re.compile(r"(?<!\d)(?<!\d\.)v?\d+\.\d+\.\d+(?!\.?\d)|" + PR)
 FIX = re.compile(PR + r"|^outside the repository: *\S")
 
 
 # What people write in a field they mean to fill in later.
-LATER = re.compile(r"\W*(todo|tbd|none|nobody|unknown|n/?a)?\W*", re.I)
+LATER = re.compile(r"[\W_]*(todo|tbd|none|nobody|unknown|n/?a)?[\W_]*", re.I)
 
 
 def text(row, key):
@@ -91,6 +91,8 @@ def stuck(row, today, holds):
             out.append("closed needs closed_on")
         if not FIX.search(text(row, "fix")):
             out.append("closed without a fix (the PR, or outside the repository: what changed)")
+        if held.lower().startswith("none:") and LATER.fullmatch(held[5:]):
+            held = ""
         if held.lower().startswith("none:"):
             if weight == "serious":
                 out.append("serious, closed with no test or check that would catch it coming back")
@@ -110,6 +112,12 @@ def stuck(row, today, holds):
 
 
 def in_repo(name):
+    """The name as written, or the last part of a path to it, such as Class.test_x or tests::x_y."""
+    last = re.split(r"::|\.", name)[-1]
+    return named(name) or (not re.search(r"\s", name) and "_" in last and named(last))
+
+
+def named(name):
     """A test name, a test title or a nightly check id, anywhere in the tracked files but the prose."""
     found = subprocess.run(["git", "-C", str(ROOT), "grep", "-qF", "-e", name, "--", ":!*.md", ":!scripts/findings*"])
     if found.returncode > 1:
