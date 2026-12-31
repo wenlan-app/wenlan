@@ -94,72 +94,34 @@ fn add_memory(library: &mut Library, id: &str, space: &str, replaces: Option<&st
 }
 
 #[test]
-fn space_limits_every_reply_and_every_source() {
-    let mut lib = library();
-    add_memory(&mut lib, "mem_work", "work", None);
-    add_memory(&mut lib, "mem_private", "private", None);
-    add_page(&mut lib, &page("page_private", "private", "private"));
-    let mut file = page("page_a", "work", "Pears [1] and apples [2].");
-    file.citations = vec![
-        Citation {
-            marker: 1,
-            label: "Private".into(),
-            locator: Locator::Wenlan {
-                id: "mem_private".into(),
-                version: 1,
-            },
-        },
-        Citation {
-            marker: 2,
-            label: "Plan".into(),
-            locator: Locator::Other("wenlan:mem_work".into()),
-        },
-    ];
-    file.basis.push(Basis {
-        label: "Private".into(),
-        locator: Locator::Wenlan {
-            id: "page_private".into(),
-            version: 1,
-        },
-    });
-    add_page(&mut lib, &file);
-    lib.finish().unwrap();
-    let recall = ask(&lib, "reader", "recall", QUERY);
-    assert_eq!(recall["results"][0]["source_id"], "mem_work");
-    assert_eq!(recall["supplemental_pages"][0]["source_id"], "page_a");
-    let sources = ask(&lib, "reader", "get_page_sources", BY_ID);
-    assert_eq!(sources["sources"][0]["source_id"], "mem_work");
-    let read = ask(&lib, "writer", "read_page", BY_ID);
-    assert_eq!(read["page"]["source_memory_ids"], json!(["mem_work"]));
-    assert_eq!(read["page"]["citations"][0]["occurrence"], 2);
-    assert_eq!(read["page"]["basis_count"], 0);
-    let list = ask(&lib, "writer", "list_pages", "{}");
-    assert_eq!(list["count"], 1);
-    assert_eq!(list["pages"][0]["source_count"], 1);
-    for reply in [recall, sources, read, list] {
-        assert!(!reply.to_string().to_lowercase().contains("private"));
-    }
-    for tool in ["read_page", "get_page_sources"] {
-        let hidden = ask(&lib, "writer", tool, r#"{"page_id":"page_private"}"#);
-        assert_eq!(
-            hidden,
-            ask(&lib, "writer", tool, r#"{"page_id":"missing"}"#)
-        );
-        assert!(hidden["error"].is_string());
-    }
-    let requested = ask(
-        &lib,
-        "reader",
-        "recall",
-        r#"{"query":"orchard","space":"private"}"#,
+fn a_name_matching_the_granted_id_never_grants_a_different_space() {
+    let mut lib = Library::new();
+    lib.add(
+        ACCESS_FILE,
+        br#"{"link":"link","connections":[
+        {"id":"reader","space":"12345678-1234-1234-1234-123456789abc","kind":"read"},
+        {"id":"writer","space":"12345678-1234-1234-1234-123456789abc","kind":"write"},
+        {"id":"all","space":"*","kind":"write"}]}"#,
+    )
+    .unwrap();
+    add_memory(
+        &mut lib,
+        "mem_impostor",
+        "12345678-1234-1234-1234-123456789abc",
+        None,
     );
-    assert_eq!(requested["results"], json!([]));
-    assert_eq!(requested["supplemental_pages"], json!([]));
-    assert_eq!(ask(&lib, "all", "list_pages", "{}")["count"], 2);
-    let partial = ask(&lib, "reader", "recall", r#"{"query":"pear"}"#);
-    assert_eq!(partial["supplemental_pages"], json!([]));
-    let whole = ask(&lib, "reader", "recall", r#"{"query":"PEARS"}"#);
-    assert_eq!(whole["supplemental_pages"][0]["source_id"], "page_a");
+    add_page(
+        &mut lib,
+        &page("page_a", "12345678-1234-1234-1234-123456789abc", "Orchard"),
+    );
+    lib.finish().unwrap();
+    assert_eq!(ask(&lib, "reader", "recall", QUERY)["results"], json!([]));
+    assert_eq!(ask(&lib, "writer", "list_pages", "{}")["count"], 0);
+    assert!(ask(&lib, "writer", "read_page", BY_ID)["error"].is_string());
+    assert_eq!(
+        ask(&lib, "all", "recall", QUERY)["results"][0]["source_id"],
+        "mem_impostor"
+    );
 }
 
 #[test]
@@ -192,7 +154,7 @@ fn search_only_connections_cannot_read_or_list_pages() {
     lib.finish().unwrap();
     assert!(ask(&lib, "reader", "read_page", BY_ID)["error"].is_string());
     assert!(ask(&lib, "reader", "list_pages", "{}")["error"].is_string());
-    let read = ask(&lib, "writer", "read_page", BY_ID);
+    let read = ask(&lib, "all", "read_page", BY_ID);
     assert_eq!(read["page"]["content"], "Pears");
 }
 
@@ -295,7 +257,7 @@ fn damaged_newest_version_never_exposes_old_text() {
         .unwrap();
     add_memory(&mut lib, "mem_work", "work", None);
     lib.finish().unwrap();
-    let recall = ask(&lib, "reader", "recall", QUERY);
+    let recall = ask(&lib, "all", "recall", QUERY);
     assert_eq!(recall["results"][0]["source_id"], "mem_work");
     assert_eq!(recall["supplemental_pages"], json!([]));
     assert_eq!(
@@ -342,4 +304,179 @@ fn saving_and_unsupported_tools_get_the_offline_sentence() {
             json!({"error": "Your computer is off. Nothing was saved. Try again when it is on."})
         );
     }
+}
+
+fn add_memory_file(lib: &mut Library, file: &MemoryFile) {
+    let text = version::render_memory(
+        file,
+        &MemMeta {
+            parent: None,
+            merged: vec![],
+            author: author(),
+            ts: TS.into(),
+            deleted: false,
+        },
+    );
+    lib.add(&path("memories", &file.id, &text), text.as_bytes())
+        .unwrap();
+}
+
+#[test]
+fn mixed_or_unknown_recap_sources_are_never_returned() {
+    let mut lib = library();
+    add_memory(&mut lib, "mem_work", "work", None);
+    add_memory(&mut lib, "mem_private", "private", None);
+    let mut recap = MemoryFile::new("mem_recap", "Orchard private recap");
+    recap.space = Some("work".into());
+    recap.recap = true;
+    recap.fields =
+        Some(serde_json::from_value(json!({"source_ids": ["mem_work", "mem_private"]})).unwrap());
+    add_memory_file(&mut lib, &recap);
+    let mut file = page("page_a", "work", "Orchard [1]");
+    file.citations.push(Citation {
+        marker: 1,
+        label: "Recap".into(),
+        locator: Locator::Other("wenlan:mem_recap".into()),
+    });
+    add_page(&mut lib, &file);
+    lib.finish().unwrap();
+    assert!(!ask(&lib, "all", "recall", QUERY)
+        .to_string()
+        .contains("private recap"));
+    assert_eq!(
+        ask(&lib, "all", "get_page_sources", BY_ID)["sources"],
+        json!([])
+    );
+    assert!(ask(&lib, "all", "read_page", BY_ID)["page"]
+        .get("citations")
+        .is_none());
+}
+
+#[test]
+fn a_successor_does_not_heal_an_unreadable_ancestor() {
+    let mut lib = library();
+    let first = render(&page("page_a", "work", "Orchard old"), None, false);
+    let broken = render(
+        &page("page_a", "work", "Orchard middle"),
+        Some(version::sha256_hex(first.as_bytes())),
+        false,
+    );
+    let successor = render(
+        &page("page_a", "private", "Orchard new"),
+        Some(version::sha256_hex(broken.as_bytes())),
+        false,
+    );
+    lib.add(&path("pages", "page_a", &first), first.as_bytes())
+        .unwrap();
+    lib.add(&path("pages", "page_a", &broken), b"damaged")
+        .unwrap();
+    lib.add(&path("pages", "page_a", &successor), successor.as_bytes())
+        .unwrap();
+    lib.finish().unwrap();
+    let reply = ask(&lib, "all", "recall", QUERY);
+    assert_eq!(reply["supplemental_pages"], json!([]));
+    assert!(reply["note"]
+        .as_str()
+        .unwrap()
+        .contains("could not be read"));
+}
+
+#[test]
+fn cloud_placeholder_refuses_the_entire_copy() {
+    let mut lib = library();
+    add_page(&mut lib, &page("page_a", "work", "Orchard old"));
+    let placeholder = format!("members/member/pages/page_a/.{}.wlv.icloud", "0".repeat(64));
+    let reason = "Your online copy is not complete yet. Try again later.";
+    assert_eq!(lib.add(&placeholder, b""), Err(reason));
+    assert_eq!(lib.finish(), Err(reason));
+    assert_eq!(ask(&lib, "all", "recall", QUERY), json!({"error": reason}));
+}
+
+#[test]
+fn history_text_is_hidden_even_if_the_winner_is_damaged() {
+    let mut lib = library();
+    add_memory(&mut lib, "mem_earlier_123", "work", None);
+    let name = version::version_file_name(&"0".repeat(64));
+    lib.add(
+        &format!("members/member/memories/mem_current/{name}"),
+        b"damaged",
+    )
+    .unwrap();
+    lib.finish().unwrap();
+    assert_eq!(ask(&lib, "all", "recall", QUERY)["results"], json!([]));
+}
+
+#[test]
+fn an_invisible_inline_target_loses_its_address() {
+    let mut lib = library();
+    add_memory(&mut lib, "mem_private", "private", None);
+    let body = "Orchard [words](wenlan://memory/mem_private) [unknown](wenlan://memory/mem_ghost)";
+    add_page(&mut lib, &page("page_a", "work", body));
+    lib.finish().unwrap();
+    let super::State::Ready(copy) = &lib.state else {
+        panic!("copy not ready")
+    };
+    let scoped = copy
+        .access
+        .connections
+        .iter()
+        .find(|c| c.id == "writer")
+        .unwrap();
+    let redacted = copy.redact_links(scoped, body);
+    assert!(redacted.contains("words"));
+    assert!(!redacted.contains("mem_private"));
+    assert!(!redacted.contains("wenlan://"));
+    for reply in [
+        ask(&lib, "all", "read_page", BY_ID),
+        ask(&lib, "all", "recall", QUERY),
+    ] {
+        assert!(reply.to_string().contains("unknown"));
+        assert!(!reply.to_string().contains("mem_ghost"));
+    }
+}
+
+#[test]
+fn repeated_long_basis_titles_cannot_exhaust_an_answer() {
+    let mut lib = library();
+    let mut target = page("page_basis", "work", "Orchard");
+    target.title = "x".repeat(1_000_000);
+    add_page(&mut lib, &target);
+    let mut file = page("page_a", "work", "Orchard");
+    file.basis = (0..5000)
+        .map(|_| Basis {
+            label: "Basis".into(),
+            locator: Locator::Other("wenlan:page_basis".into()),
+        })
+        .collect();
+    add_page(&mut lib, &file);
+    lib.finish().unwrap();
+    let super::State::Ready(copy) = &lib.state else {
+        panic!("copy not ready")
+    };
+    assert_eq!(copy.pages["page_basis"].at.page.title.chars().count(), 500);
+    assert_eq!(
+        ask(&lib, "all", "read_page", BY_ID)["error"],
+        super::ANSWER_TOO_LARGE
+    );
+}
+
+#[test]
+fn global_page_sources_are_still_resolved_in_the_pages_own_space() {
+    let mut lib = library();
+    add_memory(&mut lib, "mem_private", "private", None);
+    let mut file = page("page_a", "work", "Orchard [1]");
+    file.citations.push(Citation {
+        marker: 1,
+        label: "Private".into(),
+        locator: Locator::Other("wenlan:mem_private".into()),
+    });
+    add_page(&mut lib, &file);
+    lib.finish().unwrap();
+    assert_eq!(
+        ask(&lib, "all", "get_page_sources", BY_ID)["sources"],
+        json!([])
+    );
+    let read = ask(&lib, "all", "read_page", BY_ID);
+    assert_eq!(read["sources"], json!([]));
+    assert!(read["page"].get("citations").is_none());
 }

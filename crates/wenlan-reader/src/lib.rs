@@ -24,6 +24,9 @@ const TOO_LARGE: &str = "This library is too large for online access.";
 const DENIED: &str = "This connection cannot read this online copy.";
 const OFFLINE: &str = "Your computer is off. Nothing was saved. Try again when it is on.";
 const INCOMPLETE: &str = "The library did not arrive whole. Try again.";
+const PLACEHOLDER: &str = "Your online copy is not complete yet. Try again later.";
+const ANSWER_TOO_LARGE: &str = "This answer is too large for online access. Try a smaller request.";
+const MAX_ANSWER: usize = 250_000;
 const ACCESS_FILE: &str = "wenlan-online.json";
 
 #[derive(Deserialize)]
@@ -65,8 +68,11 @@ impl Access {
 }
 
 impl Connection {
-    fn sees(&self, space: Option<&str>) -> bool {
-        self.space == "*" || space == Some(self.space.as_str())
+    fn sees(&self, _space: Option<&str>) -> bool {
+        // Synced items have a Space name, not the granting computer's Space
+        // ID. Names can be reused, and IDs differ between computers. Until the
+        // copy carries a reliable binding, only a whole-library grant is safe.
+        self.space == "*"
     }
 }
 
@@ -94,14 +100,6 @@ impl<V: Versioned> Versions<V> {
     }
 
     fn newest(mut self, damaged: &mut bool) -> Option<(V, Vec<V>)> {
-        // A good copy of a file or a successor naming it settles a damaged
-        // version. Otherwise it might be the head. Never fall back to old text.
-        for v in &self.whole {
-            self.broken.remove(v.sha());
-            for parent in v.parents() {
-                self.broken.remove(parent);
-            }
-        }
         if !self.broken.is_empty() {
             *damaged = true;
             return None;
@@ -115,6 +113,7 @@ impl<V: Versioned> Versions<V> {
 #[derive(Default)]
 struct Loading {
     bytes: usize,
+    answer_bytes: usize,
     access: Option<Access>,
     pages: BTreeMap<String, Versions<PageVersion>>,
     memories: BTreeMap<String, Versions<MemVersion>>,
@@ -122,6 +121,13 @@ struct Loading {
 
 impl Loading {
     fn add(&mut self, path: &str, bytes: &[u8]) -> Result<(), &'static str> {
+        if path
+            .rsplit('/')
+            .next()
+            .is_some_and(|name| name.ends_with(".icloud"))
+        {
+            return Err(PLACEHOLDER);
+        }
         if bytes.len() > MAX_FILE || bytes.len() > MAX_BYTES - self.bytes {
             return Err(TOO_LARGE);
         }
@@ -148,19 +154,35 @@ impl Loading {
         ) else {
             return Ok(());
         };
+        self.answer_bytes = self
+            .answer_bytes
+            .saturating_add(bytes.len())
+            .saturating_add(id.len());
         match kind {
             version::PAGES_DIR => {
-                let page = version::parse(name, bytes).ok().filter(|v| {
-                    v.page.id.as_deref() == Some(id)
-                        && v.meta.author.member == member
-                        && version::file_kind(&v.meta) == kind
-                });
+                let page = version::parse(name, bytes)
+                    .ok()
+                    .filter(|v| {
+                        v.page.id.as_deref() == Some(id)
+                            && v.meta.author.member == member
+                            && version::file_kind(&v.meta) == kind
+                    })
+                    .map(|mut v| {
+                        truncate_title(&mut v.page.title);
+                        v
+                    });
                 self.pages.entry(id.into()).or_default().add(sha, page);
             }
             version::MEMORIES_DIR => {
                 let memory = memory_version::parse(name, bytes)
                     .ok()
-                    .filter(|v| v.file.id == id && v.meta.author.member == member);
+                    .filter(|v| v.file.id == id && v.meta.author.member == member)
+                    .map(|mut v| {
+                        if let Some(title) = &mut v.file.title {
+                            truncate_title(title);
+                        }
+                        v
+                    });
                 self.memories.entry(id.into()).or_default().add(sha, memory);
             }
             _ => return Ok(()),
@@ -197,13 +219,17 @@ impl Loading {
             .values()
             .filter_map(|m| m.file.supersedes.clone())
             .collect();
-        memories
-            .retain(|id, m| !replaced.contains(id) && !m.file.other.contains_key("held_reason"));
+        memories.retain(|id, m| {
+            !id.starts_with("mem_earlier_")
+                && !replaced.contains(id)
+                && !m.file.other.contains_key("held_reason")
+        });
         Ok(Copy {
             access,
             pages,
             memories,
             damaged,
+            answer_bytes: self.answer_bytes,
         })
     }
 }
@@ -236,6 +262,7 @@ struct Copy {
     pages: BTreeMap<String, Page>,
     memories: BTreeMap<String, MemVersion>,
     damaged: bool,
+    answer_bytes: usize,
 }
 
 enum State {
@@ -320,6 +347,9 @@ impl Library {
         else {
             return json!({"error": DENIED});
         };
+        if arguments_json.len() > 4096 || sent_at_text.len() > 1000 || !copy.fits_answer() {
+            return json!({"error": ANSWER_TOO_LARGE});
+        }
         let result = match tool {
             "recall" => copy.recall(grant, arguments_json, sent_at_text),
             "get_page_sources" => copy.page_sources(grant, arguments_json),
@@ -328,7 +358,12 @@ impl Library {
             "read_page" | "list_pages" => Err(DENIED),
             _ => Err(OFFLINE),
         };
-        result.unwrap_or_else(|reason| json!({"error": reason}))
+        let result = result.unwrap_or_else(|reason| json!({"error": reason}));
+        if serde_json::to_vec(&result).map_or(true, |bytes| bytes.len() > MAX_ANSWER) {
+            json!({"error": ANSWER_TOO_LARGE})
+        } else {
+            result
+        }
     }
 }
 
@@ -353,4 +388,121 @@ fn memory_title(memory: &MemVersion) -> &str {
             .nth(80)
             .map_or(text, |(end, _)| &text[..end])
     })
+}
+
+fn truncate_title(title: &mut String) {
+    if let Some((end, _)) = title.char_indices().nth(500) {
+        title.truncate(end);
+    }
+}
+
+impl Copy {
+    // Bound allocations before constructing any JSON. Six bytes per input
+    // byte covers JSON escaping; the fixed allowances cover keys and IDs.
+    fn fits_answer(&self) -> bool {
+        let mut size = 12_000usize.saturating_add(self.answer_bytes.saturating_mul(18));
+        let longest_id = self
+            .memories
+            .keys()
+            .chain(self.pages.keys())
+            .map(String::len)
+            .max()
+            .unwrap_or(0);
+        for m in self.memories.values() {
+            size = size
+                .saturating_add(m.file.text.len().saturating_mul(6))
+                .saturating_add(
+                    m.file
+                        .source_text
+                        .as_ref()
+                        .map_or(0, |s| s.len().saturating_mul(6)),
+                )
+                .saturating_add(memory_title(m).len().saturating_mul(6))
+                .saturating_add(m.file.id.len().saturating_mul(6))
+                .saturating_add(1024);
+        }
+        for p in self.pages.values() {
+            let f = &p.at.page;
+            size = size
+                .saturating_add(f.body.len().saturating_mul(6))
+                .saturating_add(f.title.len().saturating_mul(6))
+                .saturating_add(
+                    f.citations
+                        .len()
+                        .saturating_mul(2048usize.saturating_add(longest_id.saturating_mul(6))),
+                )
+                .saturating_add(
+                    f.basis
+                        .len()
+                        .saturating_mul(16_000usize.saturating_add(longest_id.saturating_mul(6))),
+                )
+                .saturating_add(2048);
+        }
+        size <= MAX_ANSWER
+    }
+
+    fn memory_visible(&self, grant: &Connection, memory: &MemVersion) -> bool {
+        let mut todo = vec![memory];
+        let mut seen = BTreeSet::new();
+        while let Some(m) = todo.pop() {
+            if !grant.sees(m.file.space.as_deref()) || !seen.insert(m.file.id.as_str()) {
+                return false;
+            }
+            if m.file.recap {
+                let Some(ids) = m
+                    .file
+                    .fields
+                    .as_ref()
+                    .and_then(|f| f.get("source_ids"))
+                    .and_then(|v| v.as_sequence())
+                    .filter(|ids| !ids.is_empty())
+                else {
+                    return false;
+                };
+                for id in ids {
+                    let Some(source) = id.as_str().and_then(|id| self.memories.get(id)) else {
+                        return false;
+                    };
+                    if source.file.space != m.file.space {
+                        return false;
+                    }
+                    todo.push(source);
+                }
+            }
+        }
+        true
+    }
+
+    fn redact_links(&self, grant: &Connection, text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(at) = rest.find("wenlan://") {
+            let (before, address) = rest.split_at(at);
+            let end = address
+                .find(|c: char| c.is_whitespace() || matches!(c, ')' | '>' | '"' | '\''))
+                .unwrap_or(address.len());
+            let url = &address[..end];
+            let target = url
+                .strip_prefix("wenlan://memory/")
+                .and_then(|id| self.memories.get(id).map(|m| self.memory_visible(grant, m)))
+                .or_else(|| {
+                    url.strip_prefix("wenlan://page/")
+                        .and_then(|id| self.pages.get(id).map(|p| grant.sees(p.at.space())))
+                })
+                .unwrap_or(false);
+            if target {
+                out.push_str(before);
+                out.push_str(url);
+            } else if before.ends_with("](") && address[end..].starts_with(')') {
+                out.push_str(&before[..before.len() - 1]);
+                rest = &address[end + 1..];
+                continue;
+            } else {
+                out.push_str(before);
+            }
+            rest = &address[end..];
+        }
+        out.push_str(rest);
+        out
+    }
 }

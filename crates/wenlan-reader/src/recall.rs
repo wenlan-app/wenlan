@@ -57,6 +57,8 @@ struct Hit<'a> {
     updated: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     open_question: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    saved_from: Option<&'static str>,
 }
 
 impl Copy {
@@ -69,17 +71,25 @@ impl Copy {
         let mut pages = Vec::new();
         for (id, m) in &self.memories {
             let file = &m.file;
-            if visible(file.space.as_deref()) && args.includes(file.kind.as_deref()) {
+            if visible(file.space.as_deref())
+                && self.memory_visible(grant, m)
+                && args.includes(file.kind.as_deref())
+            {
                 let question = file.other.get("is_open_question").and_then(|v| v.as_bool());
                 if let Some(hit) = search(
                     &words,
                     id,
                     memory_title(m),
-                    &file.text,
+                    &self.redact_links(grant, &file.text),
                     &m.meta.ts,
                     question == Some(true),
                     false,
                 ) {
+                    let mut hit = hit;
+                    hit.1.saved_from = wenlan_types::saved_from::saved_from_another_tool(
+                        file.agent.as_deref(),
+                        "web-ai",
+                    );
                     results.push(hit);
                 }
             }
@@ -91,7 +101,7 @@ impl Copy {
                     &words,
                     id,
                     &file.title,
-                    &file.body,
+                    &self.redact_links(grant, &file.body),
                     page.modified(),
                     false,
                     true,
@@ -104,11 +114,20 @@ impl Copy {
         if self.damaged {
             note.push_str(" One item could not be read.");
         }
-        Ok(json!({
-            "results": best(results, limit),
+        let results = best(results, limit);
+        let saved_from_note = results
+            .iter()
+            .any(|hit| hit.saved_from.is_some())
+            .then_some(wenlan_types::saved_from::SAVED_FROM_NOTE);
+        let mut reply = json!({
+            "results": results,
             "supplemental_pages": best(pages, 3),
             "note": note,
-        }))
+        });
+        if let Some(note) = saved_from_note {
+            reply["saved_from_note"] = note.into();
+        }
+        Ok(reply)
     }
 }
 
@@ -191,6 +210,7 @@ fn search<'a>(
         pending_revision: false,
         updated: version::ts_key(ts).map(|at| at.date_naive().to_string()),
         open_question,
+        saved_from: None,
     };
     Some((matched.len(), hit))
 }

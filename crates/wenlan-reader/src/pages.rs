@@ -3,12 +3,11 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use wenlan_format::format::page::Locator;
 use wenlan_format::memory_version::MemVersion;
 use wenlan_format::version::{self, AuthorKind};
-use wenlan_types::page_basis::BasisRef;
 
 use crate::{arguments, matches_space, memory_title, Connection, Copy, Page, Reply, BAD_ARGUMENTS};
 
@@ -24,6 +23,16 @@ struct ListArgs {
     status: Option<String>,
     limit: Option<usize>,
     offset: Option<usize>,
+}
+
+#[derive(Serialize)]
+struct BasisRef<'a> {
+    page_id: &'a str,
+    title: &'a str,
+    state: &'static str,
+    from_version: i64,
+    to_version: Option<i64>,
+    minor_only: bool,
 }
 
 impl Page {
@@ -65,32 +74,35 @@ impl Copy {
             .iter()
             .filter_map(|citation| {
                 let memory = self.memories.get(target(&citation.locator)?)?;
-                grant
-                    .sees(memory.file.space.as_deref())
-                    .then_some((citation.marker, memory))
+                (memory.file.space.as_deref() == page.at.space()
+                    && self.memory_visible(grant, memory))
+                .then_some((citation.marker, memory))
             })
             .collect()
     }
 
-    fn basis(&self, grant: &Connection, page: &Page) -> Vec<BasisRef> {
+    fn basis<'a>(&'a self, grant: &Connection, page: &'a Page) -> Vec<BasisRef<'a>> {
         page.at
             .page
             .basis
             .iter()
             .filter_map(|line| {
-                let Locator::Wenlan { id, version } = &line.locator else {
-                    return None;
+                let (id, version) = match &line.locator {
+                    Locator::Wenlan { id, version } => (id.as_str(), *version),
+                    // The synced form deliberately drops the local version.
+                    // It cannot establish a basis state or confirmed version.
+                    Locator::Other(_) => return None,
                 };
                 let other = self.pages.get(id).filter(|p| grant.sees(p.at.space()))?;
                 Some(BasisRef {
-                    page_id: id.clone(),
-                    title: other.at.page.title.clone(),
-                    state: if other.revision == *version {
-                        "ok".into()
+                    page_id: id,
+                    title: &other.at.page.title,
+                    state: if other.revision == version {
+                        "ok"
                     } else {
-                        "pending".into()
+                        "pending"
                     },
-                    from_version: *version,
+                    from_version: version,
                     to_version: Some(other.revision),
                     minor_only: false,
                 })
@@ -106,7 +118,7 @@ impl Copy {
                     "source_id": m.file.id,
                     "memory": {
                         "title": memory_title(m),
-                        "content": m.file.text,
+                        "content": self.redact_links(grant, &m.file.text),
                         "is_archived": false,
                         "pending_revision": false,
                     }
@@ -125,7 +137,7 @@ impl Copy {
         let mut sources = Vec::new();
         for m in unique(by_marker.into_values()) {
             ids.push(&m.file.id);
-            sources.push(read_source(m));
+            sources.push(read_source(self, grant, m));
         }
         let basis = self.basis(grant, page);
 
@@ -134,7 +146,7 @@ impl Copy {
         let mut details = json!({
             "id": file.id,
             "title": file.title,
-            "content": file.body,
+            "content": self.redact_links(grant, &file.body),
             "source_memory_ids": ids,
             "version": page.revision,
             "status": "active",
@@ -152,8 +164,9 @@ impl Copy {
         if let Some(space) = page.at.space() {
             details["space"] = space.into();
         }
-        if !file.tags.is_empty() {
-            details["tags"] = json!(file.tags);
+        let tags = page_tags(&file.tags, &file.body);
+        if !tags.is_empty() {
+            details["tags"] = json!(tags);
         }
         if !citations.is_empty() {
             details["citations"] = Value::Array(citations);
@@ -225,6 +238,58 @@ impl Copy {
     }
 }
 
+fn page_tags(front: &[String], body: &str) -> Vec<String> {
+    let mut tags = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut add = |tag: &str| {
+        let tag = tag.trim().trim_start_matches('#').trim_end_matches('/');
+        if !tag.is_empty()
+            && tag
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '/'))
+            && !tag.chars().all(|c| c.is_ascii_digit())
+            && seen.insert(tag.to_lowercase())
+        {
+            tags.push(tag.to_owned());
+        }
+    };
+    for tag in front {
+        add(tag);
+    }
+    let mut fence = false;
+    for line in body.lines() {
+        if line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~") {
+            fence = !fence;
+            continue;
+        }
+        if fence {
+            continue;
+        }
+        let mut inline = false;
+        for (at, c) in line.char_indices() {
+            if c == '`' {
+                inline = !inline;
+                continue;
+            }
+            if c != '#'
+                || inline
+                || !line[..at]
+                    .chars()
+                    .next_back()
+                    .is_none_or(char::is_whitespace)
+            {
+                continue;
+            }
+            let rest = &line[at + 1..];
+            let end = rest
+                .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '-' | '/')))
+                .unwrap_or(rest.len());
+            add(&rest[..end]);
+        }
+    }
+    tags
+}
+
 fn unique<'a>(
     sources: impl Iterator<Item = &'a MemVersion>,
 ) -> impl Iterator<Item = &'a MemVersion> {
@@ -261,12 +326,12 @@ fn citations(body: &str, sources: &BTreeMap<u32, &MemVersion>) -> Vec<Value> {
     results
 }
 
-fn read_source(m: &MemVersion) -> Value {
+fn read_source(copy: &Copy, grant: &Connection, m: &MemVersion) -> Value {
     let file = &m.file;
     let mut memory = json!({
         "source_id": file.id,
         "title": memory_title(m),
-        "content": file.text,
+        "content": copy.redact_links(grant, &file.text),
         "confirmed": file.confirmed,
         "pinned": file.pinned,
         "last_modified": version::ts_key(&m.meta.ts).map_or(0, |ts| ts.timestamp()),
@@ -282,7 +347,16 @@ fn read_source(m: &MemVersion) -> Value {
         ("session_id", &file.session),
     ] {
         if let Some(value) = value {
-            memory[key] = value.as_str().into();
+            memory[key] = if key == "source_text" {
+                copy.redact_links(grant, value).into()
+            } else {
+                value.as_str().into()
+            };
+        }
+    }
+    if let Some(fields) = &file.fields {
+        if let Ok(fields) = serde_json::to_string(fields) {
+            memory["structured_fields"] = fields.into();
         }
     }
     json!({

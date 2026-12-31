@@ -17914,7 +17914,7 @@ mod tests {
         use serde_json::{json, Value};
         use wenlan_core::shared_space::version::{self, Author, AuthorKind, MemMeta, VersionMeta};
         use wenlan_core::store::format::memory::MemoryFile;
-        use wenlan_core::store::format::page::{Citation, Locator, PageFile};
+        use wenlan_core::store::format::page::{Basis, Citation, Locator, PageFile};
         use wenlan_types::responses::PageReadResponse;
 
         let ts = "2026-10-01T00:00:00Z";
@@ -17927,7 +17927,7 @@ mod tests {
         library
             .add(
                 "wenlan-online.json",
-                br#"{"link":"link","connections":[{"id":"writer","space":"work","kind":"write"}]}"#,
+                br#"{"link":"link","connections":[{"id":"writer","space":"*","kind":"write"}]}"#,
             )
             .unwrap();
         let mut add = |kind: &str, id: &str, text: String| {
@@ -17943,6 +17943,9 @@ mod tests {
         memory.title = Some("Evidence".into());
         memory.space = Some("work".into());
         memory.confirmed = true;
+        memory.agent = Some("claude-code".into());
+        memory.source_text = Some("raw".into());
+        memory.fields = Some(serde_json::from_value(json!({})).unwrap());
         add(
             "memories",
             &memory.id,
@@ -17957,7 +17960,35 @@ mod tests {
                 },
             ),
         );
-        let mut page = PageFile::new("Conversation notes", "body [1]");
+        let mut basis_page = PageFile::new("Basis", "background");
+        basis_page.id = Some("page_basis".into());
+        basis_page.other.insert("space".into(), "work".into());
+        add(
+            "pages",
+            "page_basis",
+            version::render(
+                &basis_page,
+                &VersionMeta {
+                    parent: None,
+                    merged: vec![],
+                    author: author.clone(),
+                    ts: ts.into(),
+                    body_digest: version::body_digest(&basis_page.body),
+                    archived: false,
+                    locked: false,
+                    proposal: false,
+                    decides: None,
+                    device: None,
+                    stay: None,
+                },
+            ),
+        );
+        let mut page = PageFile::new("Conversation notes", "body [1] #orchard");
+        // Sync intentionally drops this computer's confirmed basis version.
+        page.basis.push(Basis {
+            label: "Basis".into(),
+            locator: Locator::Other("wenlan:page_basis".into()),
+        });
         page.id = Some("page1".into());
         page.other.insert("space".into(), "work".into());
         page.citations.push(Citation {
@@ -17994,17 +18025,18 @@ mod tests {
 
         // Use the computer's own projections and compare the entire JSON,
         // including which optional keys are omitted.
-        let mut sources = page_sources_fixture();
-        sources.truncate(1);
-        sources[0].source.linked_at = 0;
-        let saved = sources[0].memory.as_mut().unwrap();
-        saved.space = Some("work".into());
         let modified = chrono::DateTime::parse_from_rfc3339(ts)
             .unwrap()
             .timestamp();
-        saved.last_modified = modified;
-        saved.source_text = None;
-        saved.structured_fields = None;
+        let sources: Vec<wenlan_types::PageSourceWithMemory> = serde_json::from_value(json!([{
+            "source": {"page_id":"page1", "memory_source_id":"mem_available", "linked_at":0},
+            "memory": {"source_id":"mem_available", "title":"Evidence", "content":"Supporting fact",
+                "confirmed":true, "pinned":false, "last_modified":modified, "space":"work",
+                "source_agent":"claude-code", "source_text":"raw", "structured_fields":"{}",
+                "chunk_count":1, "enrichment_status":"ok", "supersede_mode":"replace",
+                "access_count":1, "is_archived":false, "pending_revision":false}
+        }]))
+        .unwrap();
         let source_reply = answer("get_page_sources", by_id);
         let parsed: QueryPageSourcesOutput = serde_json::from_value(source_reply.clone()).unwrap();
         assert_eq!(
@@ -18024,30 +18056,71 @@ mod tests {
             last_modified: modified,
             ..Default::default()
         };
+        let mut memory_hit = hit("mem_available", "memory", "Evidence", "Supporting fact");
+        memory_hit.source_agent = Some("claude-code".into());
         let search = SearchMemoryResponse {
-            results: vec![hit(
-                "mem_available",
-                "memory",
-                "Evidence",
-                "Supporting fact",
-            )],
-            supplemental_pages: Some(vec![hit("page1", "page", "Conversation notes", "body [1]")]),
+            results: vec![memory_hit],
+            supplemental_pages: Some(vec![hit(
+                "page1",
+                "page",
+                "Conversation notes",
+                "body [1] #orchard",
+            )]),
             took_ms: 0.0,
             linked_pages: None,
             words_only: true,
         };
-        let mut expected = query_output::project_recall(&search, "notes fact", "web-ai");
-        // The computer displays its local day. The copy has only UTC.
-        let day = Some("2026-10-01".to_string());
-        expected.results[0].updated = day.clone();
-        expected.supplemental_pages[0].updated = day;
-        expected.note =
-            Some("From your online copy, sent yesterday. Matched by words only.".into());
-        assert_eq!(parsed, expected);
+        let expected = query_output::project_recall(&search, "notes fact", "web-ai");
+        // The copy has UTC, not the computer's local day, and its note says
+        // when the copy was sent. Compare every other field without rewriting it.
+        assert_eq!(parsed.results[0].updated.as_deref(), Some("2026-10-01"));
+        assert_eq!(
+            parsed.supplemental_pages[0].updated.as_deref(),
+            Some("2026-10-01")
+        );
+        assert_eq!(
+            parsed.note.as_deref(),
+            Some("From your online copy, sent yesterday. Matched by words only.")
+        );
+        fn compare(actual: &Value, expected: &Value, path: &str, allowed: &[&str]) {
+            if allowed.contains(&path) {
+                return;
+            }
+            match (actual, expected) {
+                (Value::Object(a), Value::Object(b)) => {
+                    for key in a.keys().chain(b.keys()) {
+                        let field = format!("{path}/{key}");
+                        if allowed.contains(&field.as_str()) {
+                            continue;
+                        }
+                        assert!(a.contains_key(key) && b.contains_key(key), "{field}");
+                        compare(&a[key], &b[key], &field, allowed);
+                    }
+                }
+                (Value::Array(a), Value::Array(b)) => {
+                    assert_eq!(a.len(), b.len(), "{path}");
+                    for (i, (a, b)) in a.iter().zip(b).enumerate() {
+                        compare(a, b, &format!("{path}/{i}"), allowed);
+                    }
+                }
+                _ => assert_eq!(actual, expected, "{path}"),
+            }
+        }
+        compare(
+            &json!(parsed),
+            &json!(expected),
+            "",
+            &[
+                "/results/0/updated",
+                "/supplemental_pages/0/updated",
+                "/note",
+            ],
+        );
 
         let mut wire = page_wire_json("page1", 1, true);
         wire["space"] = json!("work");
-        wire["content"] = json!("body [1]");
+        wire["content"] = json!("body [1] #orchard");
+        wire["tags"] = json!(["orchard"]);
         wire["source_memory_ids"] = json!(["mem_available"]);
         wire["review_status"] = json!("unconfirmed");
         wire["citations"] = json!([{
@@ -18055,11 +18128,26 @@ mod tests {
             "locator": "mem_available", "status": "unevaluated", "score": 0.0,
             "scope": "sentence", "cited_version": 1
         }]);
-        let read: PageReadResponse = serde_json::from_value(json!({"page": wire})).unwrap();
+        let basis = json!({"page_id":"page_basis", "title":"Basis", "state":"ok",
+            "from_version":1, "to_version":1, "minor_only":false});
+        let read: PageReadResponse =
+            serde_json::from_value(json!({"page": wire, "basis":[basis]})).unwrap();
         let visible = visible_page_sources_for_standard(&sources, true);
         let mut expected = page_read_base(&read, &visible, &TransportMode::Http).unwrap();
         query_output::trim_page_read(&mut expected);
-        assert_eq!(answer("read_page", by_id), expected);
+        expected["basis"] = json!(read.basis);
+        // The synced unversioned locator cannot supply the computer-local
+        // confirmed version. The reader currently omits basis and its count.
+        let online_read = answer("read_page", by_id);
+        assert!(online_read.get("basis").is_none());
+        assert_eq!(online_read["page"]["basis_count"], 0);
+        assert_eq!(expected["page"]["basis_count"], 1);
+        compare(
+            &online_read,
+            &expected,
+            "",
+            &["/basis", "/page/basis_count"],
+        );
 
         let inventory = PageInventoryResponse {
             pages: vec![read.page],
