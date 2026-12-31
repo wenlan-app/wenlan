@@ -615,13 +615,29 @@ fn clean_sentence(body: &str) -> String {
 /// A Brief line as a person reads it: references taken out with the small
 /// lead-in that pointed at them, paths shortened to their last part.
 pub fn clean(text: &str) -> String {
+    clean_sentences(text, usize::MAX)
+}
+
+/// Where the work stands, until the night writes it in plain words
+/// (UX-SPACE-1): the first two sentences of the AI's summary, cleaned.
+pub fn plain_summary(text: &str) -> String {
+    clean_sentences(text, 2)
+}
+
+/// The first `count` sentences of `text`, cleaned.
+fn clean_sentences(text: &str, count: usize) -> String {
     let text = UUID.replace_all(text, "").into_owned();
     let mut out = String::new();
+    let mut kept = 0;
     for (body, term, after) in sentences(&text) {
+        if kept == count {
+            break;
+        }
         let cleaned = clean_sentence(&body);
         if cleaned.trim().is_empty() {
             continue;
         }
+        kept += 1;
         out.push_str(&cleaned);
         out.push_str(&term);
         if after.is_empty() && !term.is_empty() && !matches!(term.as_str(), "。" | "！" | "？") {
@@ -697,6 +713,25 @@ mod tests {
 
     /// Shared with app/ui/components/memory/space-detail/briefText.test.ts: both
     /// sides must give the same text for every line.
+    /// UX-SPACE-1: where the work stands is a sentence or two.
+    #[test]
+    fn ux_space_1_a_summary_keeps_its_first_two_sentences() {
+        for (summary, shown) in [
+            (
+                "Trust fixes merged (#1236). Signing, e.g. on Windows, waits. Next is the docs.",
+                "Trust fixes merged. Signing, e.g. on Windows, waits.",
+            ),
+            (
+                "修正都合併了。Windows 簽章還沒好！接下來寫文件。",
+                "修正都合併了。Windows 簽章還沒好！",
+            ),
+            ("One sentence only.", "One sentence only."),
+            ("", ""),
+        ] {
+            assert_eq!(plain_summary(summary), shown);
+        }
+    }
+
     #[test]
     fn shared_fixture_lines_read_the_same_as_the_web_copy() {
         let cases: Vec<(String, String)> = serde_json::from_str(include_str!(

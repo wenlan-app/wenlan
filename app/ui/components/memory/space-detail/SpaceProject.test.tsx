@@ -60,6 +60,18 @@ describe("A Space's page", () => {
     expect(within(brief).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Finish the review in docs."]);
   });
 
+  it("UX-SPACE-1 says when an AI tool last handed off, also without a summary", async () => {
+    vi.mocked(getSpaceBrief).mockResolvedValue({
+      summary: null,
+      handed_off_at: Math.floor(Date.now() / 1000) - 7200,
+      active: [{ id: "a", line: "Finish the review", raw: true, filled_by_wenlan: false }],
+    });
+    workspace();
+    const brief = await screen.findByRole("region", { name: "Where this stands" });
+    expect(within(brief).getByText(/^Last handoff /)).toBeInTheDocument();
+    expect(within(brief).getAllByRole("listitem")).toHaveLength(1);
+  });
+
   it("UX-SPACE-1 a Space with no Brief is its pages alone", async () => {
     vi.mocked(listPages).mockResolvedValue([page("Reading list")]);
     workspace();
