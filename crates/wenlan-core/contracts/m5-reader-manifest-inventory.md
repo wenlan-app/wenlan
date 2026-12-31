@@ -1481,7 +1481,7 @@ carrying the authority of agreement.
 | `core/db/truth_exposure.rs::require_space_pages` | `pub` | no | **yes** | `server/repo_wiki_routes.rs::handle_publish`, `server/repo_wiki_routes.rs::handle_run_now`, `server/spaces_routes.rs::handle_delete_space`, `server/spaces_routes.rs::handle_move_space`, `server/spaces_routes.rs::handle_update_space` | — |
 | `core/db/truth_exposure.rs::stopped_activity_titles` | `pub(crate)` | no | no | — | — |
 | `core/db/truth_exposure.rs::stopped_page_count` | `pub` | no | **yes** | `server/activity_tag_routes.rs::handle_list_activities`, `server/memory_routes.rs::handle_search_memory_inner`, `server/memory_routes.rs::pages_citing_top_memories`, `server/page_look_routes.rs::handle_get_page_look_data`, `server/page_look_routes.rs::home_look_data`, `server/page_routes.rs::handle_export_pages`, `server/page_routes.rs::handle_search_pages`, `server/page_routes.rs::hosted_page_candidates`, `server/routes.rs::handle_recent_page_changes`, `server/routes.rs::handle_recent_pages`, `server/untold_routes.rs::handle_untold` | — |
-| `core/db/truth_exposure.rs::stopped_pages` | `pub` | no | **yes** | `server/page_look_routes.rs::handle_get_page_look_data`, `server/page_look_routes.rs::home_look_data`, `server/page_map_routes.rs::build_map_response`, `server/sentence_check.rs::handle_waiting`, `server/skill_grow/saved_rules.rs::save_rule_in`, `server/spaces_routes.rs::handle_shared_list`, `server/truth_guard.rs::keep_open`, `server/truth_guard.rs::require_pages` | — |
+| `core/db/truth_exposure.rs::stopped_pages` | `pub` | no | **yes** | `server/page_look_routes.rs::handle_get_page_look_data`, `server/page_look_routes.rs::home_look_data`, `server/page_map_routes.rs::build_map_response`, `server/sentence_check.rs::handle_waiting`, `server/spaces_routes.rs::handle_shared_list`, `server/truth_guard.rs::keep_open`, `server/truth_guard.rs::require_pages` | — |
 | `core/lint/deep.rs::observation_duplicates` | `private` | no | no | — | — |
 | `core/lint/deep.rs::page_body_result` | `private` | no | no | — | — |
 | `core/lint/deep.rs::page_duplicates` | `private` | no | no | — | — |
@@ -1736,7 +1736,6 @@ carrying the authority of agreement.
 | `server/session_routes.rs::handle_get_session` | `pub` | no | no | — | `core/db/sessions.rs::get_session_detail` |
 | `server/skill_grow.rs::accept_space` | `private` | no | no | `server/skill_grow.rs::accept_unseen_space`, `server/skill_grow.rs::handle_accept_space_rules` | `core/db.rs::list_pages_by_space` |
 | `server/skill_grow.rs::pages_for_space` | `private` | no | no | `server/skill_grow.rs::refresh_unlocked` | `core/db.rs::list_pages_by_space` |
-| `server/skill_grow/saved_rules.rs::save_rule_in` | `pub(super)` | no | no | `server/skill_grow/saved_rules.rs::handle_save_rule` | `core/db/truth_exposure.rs::stopped_pages` |
 | `server/spaces_routes.rs::handle_delete_space` | `pub` | no | no | — | `core/db.rs::list_pages_by_space`, `core/db/truth_exposure.rs::require_space_pages` |
 | `server/spaces_routes.rs::handle_move_space` | `pub` | no | no | — | `core/db/truth_exposure.rs::require_space_pages` |
 | `server/spaces_routes.rs::handle_shared_list` | `pub` | no | no | — | `core/db/truth_exposure.rs::stopped_pages` |
@@ -2007,7 +2006,6 @@ carrying the authority of agreement.
 | `server/skill_grow.rs::accept_unseen_space` | `private` | no | no | `server/skill_grow.rs::process_space`, `server/skill_grow.rs::settle_waiting_spaces` | `server/skill_grow.rs::accept_space` |
 | `server/skill_grow.rs::handle_accept_space_rules` | `pub` | no | no | — | `server/skill_grow.rs::accept_space` |
 | `server/skill_grow.rs::refresh_unlocked` | `private` | no | no | `server/skill_grow.rs::refresh_with` | `server/skill_grow.rs::pages_for_space` |
-| `server/skill_grow/saved_rules.rs::handle_save_rule` | `pub` | no | no | — | `server/skill_grow/saved_rules.rs::save_rule_in` |
 | `server/source_annotation_routes.rs::handle_update_source_annotation` | `pub` | no | no | — | `server/truth_guard.rs::require_pages` |
 | `server/source_lifecycle_routes.rs::read` | `private` | yes | no | — | `core/db/citation_provenance.rs::source_lifecycle` |
 | `server/spaces_routes.rs::handle_shared_folder` | `pub` | no | no | — | `server/truth_guard.rs::require_pages` |
@@ -2282,6 +2280,7 @@ carrying the authority of agreement.
 | `server/skill_grow/page_rules.rs::revisions_match` | `pub(crate)` | no | no | `server/rulesync_routes/personal_rules.rs::apply_waiting` | `core/db.rs::get_page` |
 | `server/skill_grow/saved_rules.rs::make_page` | `private` | no | no | `server/skill_grow/saved_rules.rs::save_rule_in` | `core/db.rs::get_page` |
 | `server/skill_grow/saved_rules.rs::page_of` | `pub(super)` | no | no | `server/skill_grow.rs::load_saved`, `server/skill_grow/saved_rules.rs::page_ids`, `server/skill_grow/saved_rules.rs::remove_rule_in`, `server/skill_grow/saved_rules.rs::save_rule_in` | `core/db.rs::get_page` |
+| `server/skill_grow/saved_rules.rs::save_rule_in` | `pub(super)` | no | no | `server/skill_grow/saved_rules.rs::handle_save_rule` | `core/db.rs::get_page` |
 | `server/skill_grow/saved_rules.rs::write_rule_change` | `private` | no | no | `server/skill_grow/saved_rules.rs::remove_rule_in`, `server/skill_grow/saved_rules.rs::save_rule_in` | `core/db.rs::get_page` |
 | `server/source_lifecycle_routes.rs::write` | `private` | yes | no | — | `core/db/citation_provenance.rs::set_source_lifecycle` |
 | `server/source_routes.rs::sync_directory_source` | `pub(crate)` | no | no | `server/scheduler.rs::sync_directory_sources_in_scope`, `server/source_routes.rs::sync_and_prepare_folder` | `core/db.rs::rebind_source_id_with_source_page` |
