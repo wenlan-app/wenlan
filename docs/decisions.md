@@ -95,7 +95,7 @@ through our own relay" (2026-09-23).
   encryption, under which web AI tools cannot read. Whether the service works in the
   person's own storage alone or Wenlan also keeps an encrypted copy is not settled.
   Not built.
-- **Source:** [UX spec](ux/spec.md#your-library-from-anywhere), UX-ANYWHERE-1 to 7.
+- **Source:** [UX spec](ux/spec.md#your-library-from-anywhere), UX-ANYWHERE-1 to 8.
 
 ## 2026-12-28: About you is one file, not a page of the library
 
