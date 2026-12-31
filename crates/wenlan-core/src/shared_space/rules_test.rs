@@ -664,12 +664,20 @@ fn ux_sign_12_the_last_rule_taken_out_stays_out_when_the_other_computer_added_on
 
 #[test]
 fn ux_sign_12_a_rule_added_beside_the_last_one_keeps_its_heading() {
-    let base = "# Work\n- Old\n";
-    for (added, stays) in [
-        ("# Work\n- Old\n- New\n", vec!["# Work", "- New"]),
-        ("# Work\n- New\n- Old\n", vec!["# Work", "- New"]),
-        ("# Work\n- Old\n# Home\n- New\n", vec!["# Home", "- New"]),
+    let bullet = "# Work\n- Old\n";
+    let number = "# Work\n1) Old\n";
+    let numbers = "# Work\n## Mail\n1) Old\n2) New\n";
+    for (base, added, stays) in [
+        (number, numbers, vec!["# Work", "## Mail", "2) New"]),
+        (bullet, "# Work\n- Old\n- New\n", vec!["# Work", "- New"]),
+        (bullet, "# Work\n- New\n- Old\n", vec!["# Work", "- New"]),
         (
+            bullet,
+            "# Work\n- Old\n# Home\n- New\n",
+            vec!["# Home", "- New"],
+        ),
+        (
+            bullet,
             "# Job\n- Old\n\n## Mail\n- New\n",
             vec!["# Job", "## Mail", "- New"],
         ),

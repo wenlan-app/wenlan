@@ -371,10 +371,11 @@ fn blocks(text: &str) -> Vec<&str> {
             }
             continue;
         }
+        let after_number = bare.trim_start_matches(|c: char| c.is_ascii_digit());
         let item = ["- ", "* ", "+ "].iter().any(|mark| bare.starts_with(mark))
-            || bare
-                .trim_start_matches(|c: char| c.is_ascii_digit())
-                .starts_with(". ");
+            || [". ", ") "]
+                .iter()
+                .any(|mark| after_number.starts_with(mark));
         if words.is_empty() || item || is_heading(bare) {
             if let Some(from) = start.take() {
                 found.push(&text[from..here]);
