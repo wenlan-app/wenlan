@@ -1349,6 +1349,18 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `UX-WHO-3: without a source the AI can read, Let AI fix it opens Fix now on the sentence and promises nothing`,
   `UX-WHO-3: when no fix comes, says so and lets the person ask again`.
   原文：每一句都能按「不對」：你自己改，或讓 AI 改，AI 改的仍然是提議。
+- **UX-WHO-18** `shipped` Fix now: you select the words that are wrong in a
+  page, say what should change, and your own AI tool on this computer
+  rewrites only those words at once, with Undo. Selecting is how you say
+  which words, because Wenlan can't know which sentence you think is wrong.
+  It is for fixing only, nothing opens until you select and press Fix now,
+  and a refusal says why and changes nothing. Wording proposed by the
+  agents, not yet confirmed by Qi-Xuan. Their words: the tap "Fix it now"
+  (2026-12-23, on a sketch of one selected sentence) and "Sure"
+  (2026-12-31, to keeping it on a selection as a fix only). Tests
+  `UX-WHO-18: keyboard only: select, open the box, fix`,
+  `UX-WHO-18: a refused fix says why and changes nothing`,
+  `UX-WHO-18: after a short fix, Fix now waits for a new selection, which sends exactly its words`.
 - **UX-WHO-4** `shipped` Info → This sentence shows the source-check reason for
   the sentence under the cursor and lets the person ask AI to recheck only that
   sentence. Ordinary page prose has no inline Source check interruption.
