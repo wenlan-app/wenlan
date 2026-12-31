@@ -1448,6 +1448,8 @@ async fn handle_store_memory_inner(
             .collect();
         if let Err(error) = origin_db.keep_memory_said(&source_id, &kept).await {
             tracing::warn!("[said] failed to keep conversation lines for {source_id}: {error}");
+            warnings
+                .push("The memory was saved, but the conversation lines could not be kept.".into());
         }
     }
     let persisted_space_source = if persisted_space.is_some() {
@@ -4782,6 +4784,42 @@ mod novelty_store_tests {
             retrieval_cue: None,
             said: None,
         }
+    }
+
+    #[tokio::test]
+    async fn saved_memory_warns_when_conversation_lines_cannot_be_kept() {
+        let (state, db, tmp) = state_with_seed("An unrelated existing fact").await;
+        let database = libsql::Builder::new_local(tmp.path().join("origin_memory.db"))
+            .build()
+            .await
+            .unwrap();
+        let connection = database.connect().unwrap();
+        connection.execute(
+            "CREATE TRIGGER fail_said BEFORE UPDATE OF said_excerpt ON memories BEGIN SELECT RAISE(FAIL, 'cannot keep lines'); END",
+            (),
+        ).await.unwrap();
+        let mut request = store_request("The project uses blue notebooks", None);
+        request.said = Some(vec![wenlan_types::conversations::ConversationLine {
+            speaker: wenlan_types::conversations::ConversationSpeaker::You,
+            text: "The project uses blue notebooks".into(),
+            at: None,
+        }]);
+        let response = handle_store_memory(
+            State(state),
+            HeaderMap::new(),
+            crate::space_header::SpaceHeader(None),
+            Json(request),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert!(db
+            .get_memory_detail(&response.source_id)
+            .await
+            .unwrap()
+            .is_some());
+        assert!(response.warnings.iter().any(|warning| warning
+            == "The memory was saved, but the conversation lines could not be kept."));
     }
 
     /// Only the same whole text, standing in the Space the memory goes to, is
