@@ -6961,14 +6961,14 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **UX-CLI-1** `shipped` Same things, two doors. Whatever an AI tool can do in
   Wenlan, a person can do from the terminal under the matching name
   (`write_page` is `wenlan pages write`), and `wenlan tool call` reaches any
-  tool by its own name. The terminal adds only installing, setting up, team,
+  tool by its own name. What is decided to stay in the terminal alone is installing, setting up, team,
   taking a change back (`wenlan undo`), going back to a backup, and what only
   the person may do with skills (UX-SKILL-12, UX-SKILL-13). Undo and backups
   are kept from AI tools on purpose (#1762, #1956; Qi-Xuan's card of
-  2026-12-24). As built on 2026-12-31 the terminal also has commands no AI
+  2026-12-24). As built on 2026-12-31 the terminal also has other commands no AI
   tool has, among them export, `wenlan activity`, `wenlan outbox`, adding,
   removing and ordering Spaces, locking and unlocking a page, merging,
-  archiving, restoring and renaming topics, the folders and files Wenlan
+  archiving and restoring topics and giving them another name, the folders and files Wenlan
   reads, and the repository pull request. Whether each of these stays in the
   terminal alone is not decided: listed by the agents, not yet confirmed by
   Qi-Xuan.
