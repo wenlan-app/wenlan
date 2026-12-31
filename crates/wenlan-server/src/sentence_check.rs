@@ -18,6 +18,7 @@ use wenlan_core::contradiction_fix::{
 use wenlan_core::db::MemoryDB;
 use wenlan_core::llm_provider::LlmProvider;
 use wenlan_types::ai_memory_import::{AiMemoryQuestion, AiMemorySessionState};
+use wenlan_types::responses::StillSaid;
 use wenlan_types::steep::{
     CheckedPage, SentenceCheck, SentenceCheckRequest, SENTENCE_CHECK_OTHER_READER,
 };
@@ -34,11 +35,15 @@ struct Checked {
     pages: Vec<CheckedPage>,
     /// A conversation has heard of all of them.
     told: bool,
+    /// The decisions the pass found to replace another (its id, the other's,
+    /// their Space), until a conversation hears what may still say the other.
+    replaced: Vec<(String, String, String)>,
 }
 
 static CHECKED: Mutex<Checked> = Mutex::new(Checked {
     pages: Vec::new(),
     told: true,
+    replaced: Vec::new(),
 });
 
 /// The pages one conversation checks for decisions it just saved (UX-HAND-17).
@@ -90,11 +95,8 @@ impl Checked {
     }
 
     fn untold_count(&self) -> usize {
-        if self.told {
-            0
-        } else {
-            self.pages.len()
-        }
+        let pages = if self.told { 0 } else { self.pages.len() };
+        pages + self.replaced.len()
     }
 
     /// What no conversation heard of yet.
@@ -135,6 +137,7 @@ fn nothing(state: AiMemorySessionState) -> SentenceCheck {
         question: None,
         checked: Vec::new(),
         waits: Vec::new(),
+        still_said: Vec::new(),
     }
 }
 
@@ -150,6 +153,22 @@ async fn left(db: &MemoryDB, state: AiMemorySessionState) -> Result<SentenceChec
             state
         })
     })
+}
+
+/// What may still give an answer the pass found to be replaced, told once. Read
+/// as it is told: it may have been corrected since. Best effort: the decision
+/// is linked already.
+async fn still_said(db: &MemoryDB) -> Vec<StillSaid> {
+    let replaced = std::mem::take(&mut checked().replaced);
+    let mut found = Vec::new();
+    for (saved, old, space) in replaced {
+        match db.still_said(&saved, &old, &space).await {
+            Ok(said) if said.memories.is_empty() && said.brief_lines.is_empty() => {}
+            Ok(said) => found.push(said),
+            Err(error) => tracing::warn!("[sentence-check] what still says it: {error}"),
+        }
+    }
+    found
 }
 
 async fn open_db(state: &SharedState) -> Result<(Arc<MemoryDB>, Option<PathBuf>), ServerError> {
@@ -225,9 +244,12 @@ pub async fn handle_next(
         // changed is told before anything new is asked.
         let now = left(&db, AiMemorySessionState::Unfinished).await?;
         let untold = checked().untold();
-        if now.state == AiMemorySessionState::Done || !untold.is_empty() {
+        let still_said = still_said(&db).await;
+        let news = !untold.is_empty() || !still_said.is_empty();
+        if now.state == AiMemorySessionState::Done || news {
             return Ok(axum::Json(SentenceCheck {
                 checked: untold,
+                still_said,
                 ..now
             }));
         }
@@ -268,6 +290,10 @@ pub async fn handle_next(
         Next::Over => left(&db, AiMemorySessionState::Unfinished).await?,
     };
     reply.checked = checked().tell();
+    // Once it is off nothing more is asked of the conversation.
+    if reply.state != AiMemorySessionState::Off {
+        reply.still_said = still_said(&db).await;
+    }
     Ok(axum::Json(reply))
 }
 
@@ -418,7 +444,7 @@ async fn check_all(db: &MemoryDB, model: &dyn LlmProvider, page_root: Option<Pat
     while model.is_available() {
         let next = check_next_in_chat(db, model, page_root.as_deref());
         match telling(|page| checked().add(page), next).await {
-            Ok(Some(_)) => {}
+            Ok(Some(report)) => checked().replaced.extend(report.replaced),
             Ok(None) => return,
             Err(error) => {
                 tracing::warn!("[sentence-check] a conversation's pass stopped: {error}");

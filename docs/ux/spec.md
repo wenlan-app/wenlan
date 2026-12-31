@@ -1250,7 +1250,12 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_ask_1_a_page_others_read_never_changes_what_the_person_wrote` and
   `ux_ask_1_a_locked_page_still_asks_for_what_the_person_typed`. A restore is never refused because sources no longer back
   the old text; those citations are marked as weak. The Lock still holds: a
-  locked page still waits as a card.
+  locked page still waits as a card. Anyone may lock a page; only you unlock it,
+  with its Lock switch in Wenlan or `wenlan pages unlock` in your own terminal,
+  never an AI tool or a command one runs. The same holds for how far an AI tool
+  is trusted (`wenlan agents edit`) and for what Wenlan reads from your AI
+  tools (UX-MEM-9). Tests `ux_who_2_only_the_person_unlocks_a_page` and
+  `ux_who_2_only_the_persons_terminal_unlocks_a_page`.
   You can delete a page you wrote from its menu in Wenlan or by typing
   `wenlan pages delete` in your own terminal and answering yes; it goes to
   Archived pages and can be undone. A pipe or `--yes` cannot, nor can
@@ -1379,18 +1384,35 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 - **UX-WHO-15** `shipped` An AI tool that saves a decision without naming the
   one it replaces is shown the three closest standing decisions it may read, and
   one that saves a plain fact is shown the fact or decision that is much like it.
+  A memory from another Space names that Space.
   The reply says that a change you settled on counts even while the work for it goes on, so
   the tool links it without asking you.
   When it says the new one takes the place of one of them, the copy already
   saved is linked to it and nothing is stored twice; the earlier one is marked
-  as replaced, and its pages catch up as in UX-HAND-7. Wenlan never decides
-  this from similar words by itself. When the one it replaces was itself another
-  AI tool's correction, the reply says what that one said, so the tool tells you
-  (proposed by the agents, not yet confirmed by Qi-Xuan; test
-  `the_second_correction_of_one_fact_hears_of_the_first`). Tests
+  as replaced, and its pages catch up as in UX-HAND-7. When the one it replaces was
+  itself another AI tool's correction, the reply says what that one said, so the tool
+  tells you (proposed by the agents, not yet confirmed by Qi-Xuan; test
+  `the_second_correction_of_one_fact_hears_of_the_first`).
+  If the tool names none and at least half the main words of the new decision or of
+  an earlier one are in the other, the page check asks once whether the new one
+  replaces it. Main words are words and numbers of four characters or more,
+  without common ones such as "this", or pairs of Chinese, Japanese or Korean
+  characters. There have to be two.
+  It links at most one, only when the answer quotes what changed in both
+  decisions, and never one you confirmed. Similar words alone never link them.
+  Once a decision replaces another, the saving tool, or the conversation that
+  answered the check, is shown once what may still give the old answer in the
+  same Space. It sees up to three standing decisions or facts, excluding any
+  saved later, confirmed by you or that replaced another one, and up to three lines of the Brief. It
+  corrects the Brief and names any further copies of the old answer to forget
+  them. Each can be restored. Tests
   `ux_who_15_a_saved_decision_is_shown_the_ones_it_may_replace`,
-  `ux_who_15_a_changed_fact_is_shown_the_one_it_is_like` and
-  `ux_who_15_a_save_reply_names_what_it_may_replace_once`.
+  `ux_who_15_a_changed_fact_is_shown_the_one_it_is_like`,
+  `ux_who_15_a_save_reply_names_what_it_may_replace_once`,
+  `ux_who_15_a_changed_decision_is_shown_what_still_says_the_old_one`,
+  `ux_who_15_capture_names_the_brief_lines_that_may_keep_the_old_answer`,
+  `ux_who_15_a_decision_nobody_named_is_asked_about_once` and
+  `ux_who_15_a_check_names_what_else_still_gives_the_old_answer`.
 - **UX-WHO-6** `shipped` Opening a sentence shows the lines of the
   conversation it came from: who said each one and when, at most three, each
   opening the whole conversation at that line. When no line says the same
@@ -2489,7 +2511,15 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   page to open, or once the last tab is closed, the main area holds only a
   short line and New page. Where the sidebar is hidden or waits behind its button, and in
   the example, that screen lists the folders as cards and then the pages in no folder instead. The Skills tab under Plugins and the
-  Rules page still list their pages. An
+  Rules page still list their pages. On a team's side, Rules lists that
+  team's rules and Skills its skills, for the owner and for a teammate, and none
+  of the person's own; "No rules yet" shows only once the team was read. Two
+  questions about the person's whole library wait on the private side: the new
+  rules found in their pages across all Spaces, and whether to arrange folders
+  by Space.
+  A Space's own screen still asks about that Space's new rules. Test
+  `UX-FIND-4: every screen with a team chosen shows that team's things and none
+  of the person's own` opens every screen that has a team's side. An
   empty section's list says so in a few words. A person's own folders live
   under Docs. Nothing moves on disk: Rules is the pages in a folder named
   Rules (規則, 规则) and the "How I work" pages, Skills is the pages in a folder
@@ -2510,8 +2540,11 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   A folder is renamed in its own row from its menu; its pages, drafts and files follow, and a name that cannot
   be used stays there with the reason. A folder that belongs to a Space, a team, a linked vault, Rules or Skills
   offers neither rename nor delete there. Deleting an empty folder needs no question; one that holds pages asks
-  once, with their number, and they move to Archived pages. That yes covers only the pages that were in it then: with
-  any other page in it, the folder stays and says so, here and in `wenlan pages delete-folder` (test
+  once, with their number, and they move to Archived pages. A page still being written counts too: the question
+  says it stays, and it moves out of the folder (test
+  `ux_find_4 asks before deleting a folder with a page still being written, and says it stays`).
+  That yes covers only the pages that were in it then: with any other page in it, the folder stays and says so,
+  here and in `wenlan pages delete-folder` (test
   `ux_find_4 a yes to deleting a folder covers only the pages asked about`). A folder holding any other file stays, and says so.
   An AI tool and `wenlan pages rename-folder` and `delete-folder` do the same and get the same reasons.
   Dragging a page onto a folder moves it there, with Undo; dropped among the pages in no folder, it leaves its
@@ -2669,7 +2702,9 @@ Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問
 - **UX-ACT-4** `shipped` Steeping and suggestions stay folded at the bottom,
   and open only when you open them or a link leads there.
 - **UX-ACT-5** `shipped` On a team's side, Activity shows only what
-  happened in that team's Spaces, changes and reads, grouped by person. A
+  happened in that team, grouped by person: changes and reads in its
+  Spaces, and each page published to it, opening the team's copy. A team whose
+  server can't be reached says so, never that nothing happened. A
   teammate's AI tool reads "a teammate's AI tool", never its stored name.
 - **UX-ACT-6** `shipped` The first time you open a team in a window, it opens
   on Activity.
@@ -5234,7 +5269,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   "<server> keeps its key in <tool>, so it isn't shared. Put the key in an
   environment variable and refer to it as ${NAME}; then it's shared to the
   tools that can read an environment reference." Use "A server" when the
-  name is unsafe to display. On the web Rules page those lines sit under one
+  name is unsafe to display. Wenlan's own entry never gets this line, also
+  with a value of the person's in it. On the web Rules page those lines sit under one
   short line, "2 servers with a key stay in their own tool", which opens to
   show them.
 
@@ -6881,6 +6917,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   which file it is, and when search works by exact words only because its model
   is missing. Tests `connect_errors_are_one_plain_line_across_cli_commands`,
   `ux_cli_4_the_terminal_gets_no_words_meant_for_an_ai_tool`,
+  `ux_cli_4_the_terminal_hears_why_another_computer_did_not_answer`,
+  `ux_cli_4_any_answer_from_another_program_is_called_that`,
+  `ux_cli_4_a_person_reads_a_refusal_without_its_code`,
   `ux_cli_4_connect_failure_line_for_each_chain_send_builds`,
   `ux_cli_4_a_bare_or_only_named_transport_error_gets_the_generic_line`,
   `ux_cli_4_an_error_that_is_not_a_connect_failure_keeps_its_chain`,
@@ -6942,7 +6981,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   sit under `wenlan help all`. The first `wenlan repo publish` asks
   once whether to open a pull request every day, and Enter means yes;
   with nobody to ask, the daily run stays off and the command that turns it
-  on is named. Wenlan never ties a repository that is not yours without a yes;
+  on is named. That daily run saves the wiki pages it writes without asking,
+  whichever AI tool does it, unless the person set that tool to ask. Wenlan never ties a repository that is not yours without a yes;
   a repository GitHub lets you push to (your team's) counts as yours.
   Tests `ux_cli_5_the_first_save_in_your_repository_makes_its_space`,
   `ux_cli_5_a_removed_project_space_is_not_made_again`,
@@ -6961,6 +7001,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_cli_5_a_full_recall_still_finds_what_you_prefer`,
   `ux_cli_5_a_repository_github_lets_you_push_to_is_yours`,
   `ux_cli_5_a_mapped_folder_makes_no_space`,
+  `ux_cli_5_a_daily_codex_run_may_save_its_wiki_pages`,
   `ux_cli_5_undo_through_the_daemon_gives_the_saves_back`,
   `ux_cli_5_a_removed_project_space_leaves_its_page_files`,
   `ux_cli_5_recall_fills_up_with_what_is_in_no_space` and
@@ -7360,6 +7401,15 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Proposed by an agent (2026-12-29), not yet settled by the maintainer. Tests
   `bulk_import_flushes_only_at_conversation_boundaries` and
   `UX-ADD-6 says how many chats are in while an import runs`.
+- **UX-ADD-7** `shipped` What a person forgot stays forgotten when its file or
+  chat comes in again, until they restore it. A folder note that is edited or
+  read again keeps its forgotten part out of search and lists, also when that
+  part moved or was partly reworded; restoring it brings back the text the note has
+  now. New text in the same note comes in as usual. A newer export adds nothing
+  to a forgotten chat, and the import's result says how many chats were left
+  out and that restoring them and importing again brings them in. A note file
+  that is renamed or moved counts as a new note, so its text comes in again.
+  Proposed by the agents, not yet confirmed by Qi-Xuan.
 
 ## Signing in to sync
 

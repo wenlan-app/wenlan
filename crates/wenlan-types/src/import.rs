@@ -18,6 +18,9 @@ pub struct ImportChatExportResponse {
     #[serde(default)]
     pub conversations_updated: usize,
     pub conversations_skipped_existing: usize,
+    /// Chats left out because the person forgot them.
+    #[serde(default)]
+    pub conversations_left_out: usize,
     /// Chats left out because they were not in a shape Wenlan can read.
     #[serde(default)]
     pub conversations_unreadable: usize,

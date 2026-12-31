@@ -227,6 +227,7 @@ async fn t1_remember_roundtrip() {
         space_source: None,
         write_outcome: None,
         earlier_decisions: Vec::new(),
+        earlier_brief_lines: Vec::new(),
     };
     Mock::given(method("POST"))
         .and(path("/api/memory/store"))
@@ -385,6 +386,7 @@ async fn t2_remember_surfaces_warnings_when_present() {
         space_source: None,
         write_outcome: None,
         earlier_decisions: Vec::new(),
+        earlier_brief_lines: Vec::new(),
     };
     Mock::given(method("POST"))
         .and(path("/api/memory/store"))
@@ -450,6 +452,7 @@ async fn t3_structured_fields_schema_is_object() {
         space_source: None,
         write_outcome: None,
         earlier_decisions: Vec::new(),
+        earlier_brief_lines: Vec::new(),
     };
     Mock::given(method("POST"))
         .and(path("/api/memory/store"))
@@ -592,6 +595,7 @@ async fn t5_memory_type_hint_preserved_without_forcing_domain() {
         space_source: None,
         write_outcome: None,
         earlier_decisions: Vec::new(),
+        earlier_brief_lines: Vec::new(),
     };
     Mock::given(method("POST"))
         .and(path("/api/memory/store"))
@@ -811,6 +815,7 @@ async fn t10_remember_request_does_not_contain_user_id() {
         space_source: None,
         write_outcome: None,
         earlier_decisions: Vec::new(),
+        earlier_brief_lines: Vec::new(),
     };
     Mock::given(method("POST"))
         .and(path("/api/memory/store"))
@@ -871,6 +876,7 @@ async fn t11_extraction_method_none_not_in_text() {
         space_source: None,
         write_outcome: None,
         earlier_decisions: Vec::new(),
+        earlier_brief_lines: Vec::new(),
     };
     Mock::given(method("POST"))
         .and(path("/api/memory/store"))
@@ -973,6 +979,7 @@ async fn explicit_identity_wins_over_handshake_for_header_and_source() {
         space_source: None,
         write_outcome: None,
         earlier_decisions: Vec::new(),
+        earlier_brief_lines: Vec::new(),
     };
     Mock::given(method("POST"))
         .and(path("/api/memory/store"))
@@ -1040,6 +1047,7 @@ async fn origin_client_omits_x_agent_name_when_unset() {
         space_source: None,
         write_outcome: None,
         earlier_decisions: Vec::new(),
+        earlier_brief_lines: Vec::new(),
     };
     Mock::given(method("POST"))
         .and(path("/api/memory/store"))
@@ -1085,6 +1093,7 @@ async fn handshake_identity_replaces_implicit_default_for_header_and_source() {
         space_source: None,
         write_outcome: None,
         earlier_decisions: Vec::new(),
+        earlier_brief_lines: Vec::new(),
     };
     Mock::given(method("POST"))
         .and(path("/api/memory/store"))
@@ -1215,7 +1224,7 @@ async fn list_pending_imports_envelope_guard() {
         result.is_error.unwrap_or(false),
         "wrong response shape must surface as a tool error; got: {text}"
     );
-    assert!(text.contains("Failed to parse"), "got: {text}");
+    assert!(text.contains("could not be read"), "got: {text}");
 }
 
 // ===== list_rejections =====
@@ -1278,7 +1287,7 @@ async fn list_rejections_envelope_guard() {
         result.is_error.unwrap_or(false),
         "envelope-wrapped response must surface as tool error; got: {text}"
     );
-    assert!(text.contains("Failed to parse"), "got: {text}");
+    assert!(text.contains("could not be read"), "got: {text}");
 }
 
 #[tokio::test]
@@ -1387,7 +1396,7 @@ async fn list_pending_revisions_envelope_guard() {
         "wrong key 'target' instead of 'target_source_id' must surface as tool error; got: {text}"
     );
     assert!(
-        text.contains("Failed to parse"),
+        text.contains("could not be read"),
         "error message must mention parse failure; got: {text}"
     );
 }

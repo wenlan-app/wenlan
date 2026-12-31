@@ -9,6 +9,7 @@ import { relativeTime } from "../../../lib/relativeTime";
 import { CommandText } from "../../../web/CommandText";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useScope } from "../team/scope";
+import { sameTeamServer, type TeamGroup } from "../team/TeamPage";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
 import { toolList } from "./rulesSetupText";
 import { showRulesAppliedAgain } from "./RulesAppliedLine";
@@ -174,15 +175,17 @@ function isBareLabel(group: RuleGroup): boolean {
 }
 
 /** Read-only view of the rules every tool gets and each tool's own lines.
- *  Changing a rule stays a plan the person applies in To review. */
-export function useRulesOverview(enabled = true) {
+ *  Changing a rule stays a plan the person applies in To review.
+ *  `onHostedSide`: a team rule's tab on the side of the team this computer
+ *  hosts reads them too, to tell whether the rule is the owner's. */
+export function useRulesOverview(enabled = true, onHostedSide = false) {
   const shown = useRulesStoreShown();
   return useQuery<PersonalRulesOverview>({
     queryKey: RULES_OVERVIEW_QUERY_KEY,
     queryFn: getPersonalRulesOverview,
     staleTime: 30_000,
     ...BUSY_RETRY,
-    enabled: enabled && shown,
+    enabled: enabled && (shown || onHostedSide),
   });
 }
 
@@ -199,6 +202,38 @@ export function useRulesStoreShown(): boolean {
   const example = useExampleWikiActive();
   const { team } = useScope();
   return !__WENLAN_REVIEW__ && !example && !team;
+}
+
+/** The team whose side the window shows: its Rules page lists that team's
+ *  rules, which need no tool setup here. Null on Private. */
+export function useTeamRulesSide(): TeamGroup | null {
+  const example = useExampleWikiActive();
+  const { team } = useScope();
+  return !__WENLAN_REVIEW__ && !example ? team : null;
+}
+
+/** The team Rules a window shows: with the store, those of every team here; on
+ *  a team's side, that team's alone, from this computer when it hosts the
+ *  team, else from what the team's server sent. */
+export function useShownTeamRules(showStore: boolean, side: TeamGroup | null) {
+  const host = useHostTeamRulesState(showStore || side !== null);
+  const read = useReceivedTeamRules(showStore || side !== null);
+  const team = side && !side.hosted ? undefined : host.team;
+  const offers = !side ? host.offers
+    // An offer on a team hosted elsewhere names its team; one on the team hosted here does not.
+    : host.offers?.filter((offer) => side.hosted ? !offer.team : !!offer.team && offer.team.trim() === side.team?.name?.trim());
+  const received = side && read.received
+    ? { ...read.received, teams: read.received.teams.filter((item) => !!side.host && sameTeamServer(item.url, side.host)) } : read.received;
+  const holds = teamHasRules(team) || receivedHasRules(received) || (offers?.length ?? 0) > 0;
+  const failed = !holds && (side?.hosted ? host.failed || host.unread : read.failed);
+  const answered = (side?.hosted ? host.settled : read.settled) && host.offersSettled;
+  return {
+    team, offers, received, holds, failed,
+    loading: !holds && !failed && !answered,
+    // Known to have none: an offers list that could not be read may still hold one.
+    none: !holds && !failed && answered && !host.offersFailed,
+    retry: side?.hosted ? host.retry : read.retry,
+  };
 }
 
 /** A shared rule tile is known by its heading, so it keeps its key when
@@ -232,17 +267,10 @@ export function teamSharedPlaces(shared: TeamRulesShared | undefined, group: Pic
   return places;
 }
 
-/** The team's Rules this computer hosts, read only while the store shows:
- *  a joined team's view, or a page without the store, shows none, even
- *  from an earlier read. */
-export function useHostTeamRules(showStore: boolean): TeamRulesShared | undefined {
-  return useHostTeamRulesState(showStore).team;
-}
-
 /** The team's Rules this computer hosts, and whether that is known yet:
  *  `settled` once the team's status (and, when hosting, its Rules) has
  *  answered; `failed` when the Rules could not be read. */
-function useHostTeamRulesState(showStore: boolean): { team: TeamRulesShared | undefined; hosting: boolean; settled: boolean; failed: boolean; noTeam: boolean;
+function useHostTeamRulesState(showStore: boolean): { team: TeamRulesShared | undefined; hosting: boolean; settled: boolean; failed: boolean; noTeam: boolean; retry: () => void;
   offers: TeamRulesHostProposal[] | undefined; offersSettled: boolean; offersFailed: boolean; unread: boolean; offersUnread: boolean } {
   const host = useTeamStatus({ enabled: showStore });
   // Only the computer that hosts the team keeps its Rules pages; a team
@@ -266,6 +294,7 @@ function useHostTeamRulesState(showStore: boolean): { team: TeamRulesShared | un
     hosting: showStore && hosting,
     settled: !showStore || (statusSettled && (!hosting || shared.data !== undefined || shared.isError)),
     failed: showStore && hosting && shared.isError && shared.data === undefined,
+    retry: () => void (host.isError ? host.refetch() : shared.refetch()),
     // The status has answered (now or earlier) and no team is hosted here.
     noTeam: statusSettled && !hosting,
     // The team's status, or who decides its offers, could not be read: nothing missing here is known to be gone.
@@ -926,9 +955,10 @@ export function useTeamRuleShare(showStore: boolean) {
   live.current = showStore && team !== undefined;
   const gone = !showStore || (host.settled && !host.hosting);
   // The notice is hidden while the team's Rules do not show; it is forgotten
-  // only when that lasts (a team's side, the example wiki, or no team hosted
+  // only when that lasts (a joined team's side, the example wiki, or no team hosted
   // here), not while a list that is opening has not read its setup yet.
-  const shownHere = useRulesStoreShown();
+  const ownSide = useRulesStoreShown();
+  const shownHere = !!useTeamRulesSide()?.hosted || ownSide;
   const forget = !shownHere || host.noTeam;
   useEffect(() => { if (forget) setNotice(null); }, [forget]); // eslint-disable-line react-hooks/exhaustive-deps
   const post = (next: ShareNotice) => { if (live.current) setNotice(next); };
@@ -1105,9 +1135,9 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
 }) {
   const { t, i18n } = useTranslation();
   const overview = useRulesOverview(showStore);
-  const teamShare = useTeamRuleShare(showStore);
-  const team = teamShare.team;
-  const { received } = useReceivedTeamRules(showStore);
+  const side = useTeamRulesSide();
+  const teamShare = useTeamRuleShare(showStore || side !== null);
+  const { team, offers, received } = useShownTeamRules(showStore, side);
   const list = useTileListState("rules");
   const { filter, place, query } = list;
   // A search or a filter changes what the page shows: the notice about an earlier step goes.
@@ -1125,7 +1155,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
     if (out > 0 && out === total) entry.notSent = true;
   }
   // Each open offer from a teammate sits among the team's tiles (UX-RULE-SHARE-4).
-  if (teamShare.offers?.length) entries.push(...offerRuleEntries(team, teamShare.offers, t, i18n.resolvedLanguage));
+  if (offers?.length) entries.push(...offerRuleEntries(team, offers, t, i18n.resolvedLanguage));
   const tools = new Map<string, string>();
   for (const id of toolIds) tools.set(targetDisplayName(id), id);
   const store = storeRuleKeys(data);
@@ -1172,7 +1202,8 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
       ? <RulesReadState health={health} retry={() => void overview.refetch()} className="section-list-state" failed={t("rulesSetup.store.loadFailed")} /> : null;
   // With only the team's tiles (none of the person's own) the chips would all
   // read 0 and filter nothing the team tiles show under: they are left out.
-  const ownTiles = entries.some((entry) => !isTeamTile(entry));
+  // A team's side leaves them out too: they would count only some of its tiles.
+  const ownTiles = !side && entries.some((entry) => !isTeamTile(entry));
   // While received tiles show, plain lines above them say what holds them
   // back: tool sync off, or a team server that could not be reached.
   const shownTeams = new Set(visible.flatMap((entry) => entry.received ? [entry.received.team.url] : []));

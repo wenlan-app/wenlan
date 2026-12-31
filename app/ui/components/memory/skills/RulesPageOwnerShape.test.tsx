@@ -25,6 +25,7 @@ import { BUSY_RETRY, readHealth } from "./useRulesSetup";
 import { createOwnerRulesFixture, HOSTED_TEAM_STATUS, hostedTeamRules, OWNER_PLAN, OWNER_SKILLS, ownerOffers, ownerOwnChange, teammateReceivedRules } from "../../../../../tooling/preview/rulesOwnerFixture";
 import type { TeamRuleReplace, TeamRulesHostProposal } from "../../../lib/tauri";
 import type { TFunction } from "i18next";
+import { ScopeProvider } from "../team/scope";
 
 /** Rules the visible tiles hold: each tile's own count, pages included (UX-SKILL-55). */
 function tileRuleSum(store: HTMLElement): number {
@@ -2140,6 +2141,102 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     rerender(<QueryClientProvider client={client}><RulesStoreList showStore {...props} /></QueryClientProvider>);
     await screen.findByRole("button", { name: OWN_DELEGATION });
     expect(screen.queryByText(/^Stopped sharing/)).toBeNull();
+  });
+});
+
+describe("UX-FIND-4: a team's own side lists that team's rules", () => {
+  type Tab = { key: string; title: string };
+  const HOSTED = { key: "hosted", hosted: true, host: null, name: "Fixture team" };
+  const TEAM_TEXT = "## Delegation\n\n- Give each worker one task.\n";
+  const teamStatus = { team: { id: "t", name: "Fixture team" }, members: [], spaces: [], listening: "127.0.0.1:7879" };
+  /** The Rules page, and a rule opened as its tab, on `team`'s side. No tool setup is read there. */
+  const mountSide = (team: { key: string; hosted: boolean; host: string | null; name: string }, answer: (command: string) => unknown) => {
+    const owner = createOwnerRulesFixture();
+    mock.mockImplementation(async (command, args) => {
+      const answered = answer(command);
+      return answered !== undefined ? answered : owner(command, args as Record<string, unknown> | undefined, false);
+    });
+    const group = { key: team.key, team: { id: team.key, name: team.name }, hosted: team.hosted, owner: team.hosted, host: team.host, shares: [] };
+    const scope = { teams: [group], team: group, setScope: vi.fn(), teamSpaces: new Set<string>(), inScope: () => false, teamWritable: [], teamPending: false };
+    function Side() {
+      const [open, setOpen] = useState<Tab | null>(null);
+      const handlers = { onBrowseFolder: vi.fn(), onCreatePage: vi.fn(), onOpenDraft: vi.fn(), onOpenPage: vi.fn(), onOpenPageId: vi.fn() };
+      return open ? <RuleTabView tileKey={open.key} title={open.title} onBackToList={() => setOpen(null)} />
+        : <SectionListPage section="rules" {...handlers} onOpenRule={(key, title) => setOpen({ key, title })} />;
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><ScopeProvider value={scope}><Side /></ScopeProvider></QueryClientProvider>);
+  };
+  const titles = (section: HTMLElement) => [...section.querySelectorAll(".skills-tile-title")].map((title) => title.textContent);
+  const hosting = (scopes: object[]) => (command: string) =>
+    command === "team_status" ? teamStatus : command === "team_rules_shared" ? { team: "Fixture team", scopes } : undefined;
+
+  it("UX-FIND-4: the hosted team's side lists the rules shared with it, none of the owner's others, and opens them", async () => {
+    mountSide(HOSTED, hosting([{ space: "everyone", markdown: TEAM_TEXT, head: "h1" }]));
+    const section = await rulesTileSection();
+    expect(titles(section)).toEqual(["Delegation"]);
+    expect(within(section).queryByRole("button", { name: /^All/ })).toBeNull();
+    expect(screen.queryByText("No rules yet")).toBeNull();
+    await userEvent.click(within(section).getByRole("button", { name: /^Delegation/ }));
+    expect(await screen.findByText("Give each worker one task.")).toBeInTheDocument();
+    // Taken back from here too, as from Private.
+    expect(await screen.findByRole("button", { name: /^(Stop sharing|Remove from team)$/ })).toBeInTheDocument();
+  });
+
+  it("UX-FIND-4: a joined team's side lists the rules its server sent, matched by address, and opens them", async () => {
+    const received = teammateReceivedRules();
+    const [team] = received.teams;
+    const other = { ...team, team: "Other", url: "https://other.example.test", scopes: [{ place: { kind: "everywhere" as const }, markdown: "## Elsewhere\n\n- Not this team's.\n" }] };
+    mountSide({ key: "team:a", hosted: false, host: `${team.url}/`, name: "Acme" }, (command) =>
+      command === "team_rules_received" ? { ...received, teams: [other, team] } : hosting([{ space: "everyone", markdown: TEAM_TEXT, head: "h1" }])(command));
+    const section = await rulesTileSection();
+    const reviews = await within(section).findByRole("button", { name: /^Reviews/ });
+    expect([...section.querySelectorAll(".skills-list-tile")].every((tile) => tile.hasAttribute("data-received"))).toBe(true);
+    expect(titles(section)).not.toContain("Elsewhere");
+    await userEvent.click(reviews);
+    expect((await screen.findByRole("heading", { level: 1, name: "Reviews" })).closest(".tile-tab")).not.toBeNull();
+    expect(screen.queryByText("This rule is no longer here.")).toBeNull();
+  });
+
+  it("UX-FIND-4: a team with no rules says how one gets there", async () => {
+    mountSide(HOSTED, hosting([{ space: "everyone", markdown: "", head: null }]));
+    expect(await screen.findByText("No rules yet")).toBeInTheDocument();
+    expect(screen.getByText(/^To share one of your rules with the team/)).toBeInTheDocument();
+  });
+
+  it("UX-FIND-4: a team whose rules can't be read says so, with Try again, never No rules yet", async () => {
+    let fail = true;
+    mountSide(HOSTED, (command) => {
+      if (command === "team_rules_shared" && fail) throw new Error("read failed");
+      return hosting([{ space: "everyone", markdown: TEAM_TEXT, head: "h1" }])(command);
+    });
+    const alert = (await screen.findByText("Couldn’t read this team’s rules.")).closest<HTMLElement>("[role=alert]")!;
+    expect(screen.queryByText("No rules yet")).toBeNull();
+    fail = false;
+    await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    expect(titles(await rulesTileSection())).toEqual(["Delegation"]);
+  });
+
+  it("UX-FIND-4: a team side whose offered changes can't be listed doesn't claim there are none", async () => {
+    mountSide(HOSTED, (command) => {
+      if (command === "team_rules_proposals") throw new Error("read failed");
+      return hosting([{ space: "everyone", markdown: "", head: null }])(command);
+    });
+    expect(await screen.findByText(/wenlan team rules proposals/)).toBeInTheDocument();
+    expect(screen.queryByText("No rules yet")).toBeNull();
+  });
+
+  it("UX-FIND-4: a team side says its rules are loading until they are read", async () => {
+    mountSide(HOSTED, (command) => command === "team_rules_shared" ? new Promise(() => {}) : hosting([])(command));
+    expect(await screen.findByText("Loading rules…")).toBeInTheDocument();
+    expect(screen.queryByText("No rules yet")).toBeNull();
+  });
+
+  it("UX-FIND-4: a joined team's server not reached, with nothing stored from it, says so", async () => {
+    mountSide({ key: "team:a", hosted: false, host: "https://acme.example.test", name: "Acme" }, (command) =>
+      command === "team_rules_received" ? { teams: [{ team: "Acme", url: "https://acme.example.test", reachable: false, scopes: [] }] } : undefined);
+    expect(await screen.findByText(/no rules from it are stored here yet/)).toBeInTheDocument();
+    expect(screen.queryByText("No rules yet")).toBeNull();
   });
 });
 

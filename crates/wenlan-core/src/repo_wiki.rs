@@ -3240,12 +3240,90 @@ pub(crate) const CODEX_KEPT_IN: [&str; 5] = [
     "plugins._default.enabled=false",
 ];
 
+/// The person's Codex settings, or nothing when they cannot be read.
+fn codex_config() -> String {
+    std::env::var_os("CODEX_HOME")
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|home| home.join(".codex")))
+        .and_then(|home| std::fs::read_to_string(home.join("config.toml")).ok())
+        .unwrap_or_default()
+}
+
+/// The repository's own Codex settings, which `-c` would win over. `None` when
+/// the file is there and cannot be read: what it says is then unknown.
+fn codex_project_config(repo_root: &Path) -> Option<String> {
+    match std::fs::read_to_string(repo_root.join(".codex/config.toml")) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(String::new()),
+        Err(_) => None,
+    }
+}
+
+/// The marketplaces Wenlan's own plugin comes from.
+const OUR_MARKETPLACES: [&str; 3] = ["7xuanlu", "7xuanlu-wenlan", "wenlan-local"];
+
+/// The tool that saves a page, by its name in Codex's settings.
+const SAVE_TOOL: &str = "write_page";
+
+/// Whether these Codex settings say how `plugin` may use `write_page`.
+fn sets_write_page(config: &toml::Table, plugin: &str) -> bool {
+    config
+        .get("plugins")
+        .and_then(|plugins| plugins.get(plugin)?.get("mcp_servers")?.get("wenlan"))
+        .is_some_and(|server| {
+            server.get("default_tools_approval_mode").is_some()
+                || server
+                    .get("tools")
+                    .and_then(|tools| tools.get(SAVE_TOOL))
+                    .is_some_and(|tool| tool.get("approval_mode").is_some())
+        })
+}
+
+/// The arguments that let one run save pages with `write_page`. Codex asks
+/// before each call to it, and with nobody there it cancels the call instead.
+/// Only for Wenlan's own plugin, and only where neither the person's settings
+/// nor the repository's say how it may use this tool.
+fn codex_may_write_pages(config_toml: &str, project_toml: &str) -> Vec<String> {
+    let (Ok(config), Ok(project)) = (
+        config_toml.parse::<toml::Table>(),
+        project_toml.parse::<toml::Table>(),
+    ) else {
+        return Vec::new();
+    };
+    OUR_MARKETPLACES
+        .iter()
+        .map(|market| format!("wenlan@{market}"))
+        .filter(|plugin| {
+            let on = config
+                .get("plugins")
+                .and_then(|plugins| plugins.get(plugin)?.get("enabled")?.as_bool());
+            on == Some(true)
+                && !sets_write_page(&config, plugin)
+                && !sets_write_page(&project, plugin)
+        })
+        .flat_map(|plugin| {
+            [
+                "-c".to_owned(),
+                format!(
+                    "plugins.{plugin}.mcp_servers.wenlan.tools.{SAVE_TOOL}.approval_mode=\"approve\""
+                ),
+            ]
+        })
+        .collect()
+}
+
 /// Program arguments for one daily step (`verb` is `steep` or `wiki`) of
 /// `agent` on `space`. The run is non-interactive and writes only through
 /// Wenlan: Claude Code gets only the read-only tools above, Codex runs in its
 /// read-only sandbox with [`CODEX_KEPT_IN`], Copilot may only read and call Wenlan, Cursor runs
 /// without `--force` (it proposes file changes but makes none).
-pub fn daily_agent_args(agent: RepoWikiAgent, space: &str, verb: &str) -> Vec<String> {
+pub fn daily_agent_args(
+    agent: RepoWikiAgent,
+    space: &str,
+    verb: &str,
+    repo_root: &Path,
+) -> Vec<String> {
     let prompt = format!("Use the wenlan skill to run Wenlan: /wenlan {verb} space:{space}");
     match agent {
         RepoWikiAgent::Claude => {
@@ -3261,6 +3339,12 @@ pub fn daily_agent_args(agent: RepoWikiAgent, space: &str, verb: &str) -> Vec<St
             let mut args = vec!["exec".to_owned(), "--skip-git-repo-check".to_owned()];
             args.extend(["--sandbox".to_owned(), "read-only".to_owned()]);
             args.extend(CODEX_KEPT_IN.map(str::to_owned));
+            // Steep saves through a tool Codex doesn't ask about.
+            if verb == "wiki" {
+                if let Some(project) = codex_project_config(repo_root) {
+                    args.extend(codex_may_write_pages(&codex_config(), &project));
+                }
+            }
             args.push(format!("$wenlan {verb} space:{space}"));
             args
         }

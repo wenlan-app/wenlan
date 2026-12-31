@@ -16,6 +16,8 @@
 //!   rewrite.
 //! - [`settle_next_unfinished_page`]: a page whose whole rewrite the citation
 //!   check refused, or that an earlier check could not finish.
+//! - `link_next_unnamed_decision`: a decision that may replace an earlier one
+//!   without anybody having said so.
 //! - [`fix_pages_for_next_decision`]: the pages closest to a decision that
 //!   was just settled, whether or not they cite it.
 //!
@@ -307,6 +309,8 @@ pub struct FixReport {
     /// the model was not shown, such as one too long for it, or one with the
     /// old value it said nothing about.
     pub too_long: usize,
+    /// A decision found to replace another, the other's id and their Space.
+    pub replaced: Option<(String, String, String)>,
     /// Where to go on, when the model went away part way.
     so_far: Option<SoFar>,
 }
@@ -343,7 +347,7 @@ pub async fn waiting(db: &MemoryDB) -> Result<Waiting, WenlanError> {
     }
     pages.extend(unfinished_pages(db).await?);
     Ok(Waiting {
-        decisions: decisions + facts,
+        decisions: decisions + facts + db.unnamed_decisions().await?.len(),
         pages: pages.len(),
     })
 }
@@ -378,8 +382,8 @@ pub async fn check_next_in_chat(
 }
 
 /// Check the next thing that waits: a page a conversation put first, then a
-/// settled decision against the pages
-/// closest to it, then a page whose sources were replaced, then one that is
+/// decision that may replace an earlier one, then a settled decision against
+/// the pages closest to it, then a page whose sources were replaced, then one that is
 /// not finished. `None` when nothing is left.
 pub async fn check_next(
     db: &MemoryDB,
@@ -389,13 +393,162 @@ pub async fn check_next(
     if let Some(report) = Box::pin(settle_first_pages(db, model, knowledge_path)).await? {
         return Ok(Some(report));
     }
-    if let Some(report) = Box::pin(fix_pages_for_next_decision(db, model, knowledge_path)).await? {
-        return Ok(Some(report));
+    // Only a conversation hears what else may still give the old answer.
+    if TELL.try_with(|_| ()).is_ok() {
+        if let Some(report) = Box::pin(link_next_unnamed_decision(db, model)).await? {
+            return Ok(Some(report));
+        }
     }
+    // Finding the closest pages needs the search model. Without it the pages
+    // that cite a replaced decision are still brought up to date.
+    let closest = match Box::pin(fix_pages_for_next_decision(db, model, knowledge_path)).await {
+        Ok(Some(report)) => return Ok(Some(report)),
+        Ok(None) => Ok(None),
+        Err(error @ WenlanError::Embedding(_)) => Err(error),
+        Err(error) => return Err(error),
+    };
     if let Some(report) = Box::pin(settle_next_replaced_page(db, model, knowledge_path)).await? {
         return Ok(Some(report));
     }
-    Box::pin(settle_next_unfinished_page(db, model, knowledge_path)).await
+    match Box::pin(settle_next_unfinished_page(db, model, knowledge_path)).await? {
+        Some(report) => Ok(Some(report)),
+        None => closest,
+    }
+}
+
+/// A decision an AI tool saved beside earlier ones that it reads like, without
+/// saying that it replaces one: ask whether it does, and link it when the
+/// answer quotes what changed. Asked once for each decision.
+async fn link_next_unnamed_decision(
+    db: &MemoryDB,
+    model: &dyn LlmProvider,
+) -> Result<Option<FixReport>, WenlanError> {
+    // Without the search model nobody knows which earlier ones are close.
+    if !model.corrects_sentences() || !db.embedder_ready() {
+        return Ok(None);
+    }
+    let Some(id) = db.unnamed_decisions().await?.into_iter().next() else {
+        return Ok(None);
+    };
+    // The pass over settled ones starts before this one, or would miss it.
+    decision_cursor(db).await?;
+    let facts = space_facts().await?;
+    let mut earlier = Vec::new();
+    let mut text = String::new();
+    let mut its_space = String::new();
+    let mut report = FixReport::default();
+    if let Some(saved) = db.get_memory_detail(&id).await? {
+        if let (None, Some(scope)) = (&saved.supersedes, own_place(&facts, saved.space.clone())) {
+            its_space = saved.space.unwrap_or_default();
+            let near = db
+                .earlier_decisions(&id, &saved.content, None, &scope, CLOSEST_DECISIONS, None)
+                .await?;
+            for e in MemoryDB::reads_like(&saved.content, near) {
+                if db.may_replace_unasked(&id, &e.source_id).await? {
+                    earlier.push(e);
+                }
+            }
+            text = saved.content;
+        }
+    }
+    // A question nobody answered stays for the next conversation.
+    let replaced = if earlier.is_empty() {
+        None
+    } else {
+        ask_replaced(&text, &earlier, model).await?
+    };
+    db.checked_unnamed_decision(&id).await?;
+    // One at most: a second would be forgotten whole, with nobody asked.
+    if let Some(replaced) = replaced {
+        let old = &earlier[replaced].source_id;
+        if db
+            .link_saved(&id, old, Some((&text, &earlier[replaced].content)))
+            .await?
+        {
+            report.replaced = Some((id.clone(), old.clone(), its_space));
+            let ids = [id.clone(), old.clone()];
+            let what = "updated with new reasoning";
+            if let Err(error) = db
+                .log_agent_activity(NIGHT_AGENT, "refine", &ids, None, what)
+                .await
+            {
+                log::warn!("[contradiction-fix] activity not logged: {error}");
+            }
+        }
+    }
+    Ok(Some(report))
+}
+
+/// Which of `earlier` the decision takes the place of, by index: the closest,
+/// when there are several.
+async fn ask_replaced(
+    decision: &str,
+    earlier: &[wenlan_types::responses::EarlierDecision],
+    model: &dyn LlmProvider,
+) -> Result<Option<usize>, WenlanError> {
+    let mut question = String::from(
+        "A new decision was saved. Which of the earlier decisions below does it take the \
+         place of: it settles the same question with another answer, so nobody should \
+         follow the earlier one any more? Do not list one it adds to, repeats or only \
+         shares a subject with. When unsure, list nothing.\n\nFor each, give the number, \
+         `was`: the words of the earlier decision that no longer hold, copied exactly, and \
+         `now`: the words of the new decision that say otherwise, copied exactly.\n\n\
+         Answer with JSON only: {\"replaced\": [{\"decision\": 0, \"was\": \"...\", \
+         \"now\": \"...\"}]}. Answer {\"replaced\": []} when it replaces none.\n\n",
+    );
+    question.push_str(&format!("New decision: {decision}\n\nEarlier decisions:\n"));
+    for (i, earlier) in earlier.iter().enumerate() {
+        question.push_str(&format!("D{i}: {}\n", earlier.content));
+    }
+    let answer = model
+        .generate(LlmRequest {
+            system_prompt: Some(
+                "You check whether a new decision replaces earlier ones. Answer with JSON only."
+                    .into(),
+            ),
+            user_prompt: question,
+            max_tokens: 1_000,
+            temperature: 0.0,
+            label: Some("things_read_page".into()),
+            timeout_secs: Some(300),
+        })
+        .await
+        .map_err(|error| WenlanError::Llm(error.to_string()))?;
+    Ok(parse_replaced(&answer, decision, earlier))
+}
+
+/// Take only the closest decision shown whose change the answer quotes.
+fn parse_replaced(
+    answer: &str,
+    decision: &str,
+    earlier: &[wenlan_types::responses::EarlierDecision],
+) -> Option<usize> {
+    #[derive(serde::Deserialize)]
+    struct Item {
+        decision: serde_json::Value,
+        #[serde(default)]
+        was: String,
+        #[serde(default)]
+        now: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Answer {
+        replaced: Vec<Item>,
+    }
+    let parsed: Answer = serde_json::from_str(crate::engine::extract_json(answer)?).ok()?;
+    parsed
+        .replaced
+        .into_iter()
+        .filter_map(|item| {
+            let at = numbered(&item.decision)?;
+            let old = earlier.get(at)?;
+            (has_words(&old.content, &item.was)
+                && has_words(decision, &item.now)
+                && !has_words(decision, &item.was)
+                && !has_words(&old.content, &item.now))
+            .then_some(at)
+        })
+        .min()
 }
 
 /// Bring a page up to date sentence by sentence instead of rewriting it
@@ -477,7 +630,28 @@ async fn stays_as_it_is(
 
 /// `all_changes` settles the page whatever way its sources changed; `asked`
 /// is the person's own press ([`crate::page_waits`]).
-async fn settle(
+#[inline(never)]
+fn settle<'a>(
+    db: &'a MemoryDB,
+    page_id: &'a str,
+    also: &'a [SettledPoint],
+    model: &'a dyn LlmProvider,
+    knowledge_path: Option<&'a std::path::Path>,
+    all_changes: bool,
+    asked: bool,
+) -> futures::future::BoxFuture<'a, Result<Option<FixReport>, WenlanError>> {
+    Box::pin(settle_now(
+        db,
+        page_id,
+        also,
+        model,
+        knowledge_path,
+        all_changes,
+        asked,
+    ))
+}
+
+async fn settle_now(
     db: &MemoryDB,
     page_id: &str,
     also: &[SettledPoint],
@@ -1734,6 +1908,11 @@ async fn fix_closest_pages(
     let Some(memory) = db.get_memory_detail(decision).await? else {
         return Ok(report);
     };
+    // Keyword-only results cannot finish the closest-page pass. Leave its
+    // cursor here while the caller checks pages that cite the old decision.
+    if !db.embedder_ready() {
+        return Err(WenlanError::Embedding("embedding_model_unavailable".into()));
+    }
     let pages = closest_pages(db, &space_facts().await?, &memory).await?;
     let points = [point(db, memory).await?];
     for page in pages {
@@ -1779,6 +1958,7 @@ pub async fn put_first(db: &MemoryDB, decision: &str) -> Result<Vec<String>, Wen
     for id in db.pages_from_replaced(decision).await? {
         pages.extend(db.get_page(&id).await?);
     }
+    let full_search = db.embedder_ready();
     if let Some(place) = own_place(&facts, memory.space.clone()) {
         let close = db
             .search_pages_scoped(&memory.content, PAGES_IN_ALL, None, &place)
@@ -1800,7 +1980,10 @@ pub async fn put_first(db: &MemoryDB, decision: &str) -> Result<Vec<String>, Wen
         wait_for(db, &page.id, decision, true).await?;
         first.push(page.id);
     }
-    db.checked_ahead(&settled).await?;
+    // A keyword-only search leaves the closest pages for the ordinary pass.
+    if full_search {
+        db.checked_ahead(&settled).await?;
+    }
     Ok(first)
 }
 
@@ -2002,7 +2185,31 @@ pub async fn fix_page(
 
 /// [`fix_page`], going on from where an earlier check of this page stopped. It
 /// writes nothing once an AI tool claimed the page more than `claims` times.
-async fn check_page(
+///
+/// Boxed here and not by its callers: a debug build keeps room for the whole
+/// future on the stack of whoever makes it, all through the check.
+#[inline(never)]
+fn check_page<'a>(
+    db: &'a MemoryDB,
+    page: &'a Page,
+    points: &'a [SettledPoint],
+    so_far: Option<SoFar>,
+    model: &'a dyn LlmProvider,
+    knowledge_path: Option<&'a std::path::Path>,
+    claims: u64,
+) -> futures::future::BoxFuture<'a, Result<FixReport, WenlanError>> {
+    Box::pin(check_page_now(
+        db,
+        page,
+        points,
+        so_far,
+        model,
+        knowledge_path,
+        claims,
+    ))
+}
+
+async fn check_page_now(
     db: &MemoryDB,
     page: &Page,
     points: &[SettledPoint],
@@ -2794,7 +3001,28 @@ enum InPlace {
 /// any other refresh. With `said`, what the person typed, it is recorded as
 /// asked by them, which is what may change a sentence of theirs (UX-WHO-2). The
 /// new point's memory joins the note's sources.
-async fn change_in_place(
+#[inline(never)]
+fn change_in_place<'a>(
+    db: &'a MemoryDB,
+    page: &'a Page,
+    expected_version: i64,
+    texts: &'a [(String, String)],
+    memory_id: &'a str,
+    said: Option<&'a str>,
+    knowledge_path: Option<&'a std::path::Path>,
+) -> futures::future::BoxFuture<'a, Result<InPlace, String>> {
+    Box::pin(change_in_place_now(
+        db,
+        page,
+        expected_version,
+        texts,
+        memory_id,
+        said,
+        knowledge_path,
+    ))
+}
+
+async fn change_in_place_now(
     db: &MemoryDB,
     page: &Page,
     expected_version: i64,
@@ -2820,10 +3048,18 @@ async fn change_in_place(
     if !sources.iter().any(|id| id == memory_id) {
         sources.push(memory_id.to_string());
     }
+    let replaced: Vec<String> = db
+        .walk_supersede_chain(memory_id)
+        .await
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|entry| entry.source_id)
+        .filter(|id| id != memory_id)
+        .collect();
     let mut citations = None;
     for (hash, text) in texts {
         let (content, cites) = crate::sentences::body_with_replaced_sentence(
-            &current, hash, text, &sources, memory_id,
+            &current, hash, text, &sources, memory_id, &replaced,
         )
         .map_err(|e| e.to_string())?;
         current.content = content;
@@ -3210,6 +3446,18 @@ fn with_changes(sentence: &str, changes: &[Change], code: bool) -> Option<String
     same.then_some(out)
 }
 
+/// Accept 3, "3", "S3", "P1" and "D2" alike; the prompts name them so.
+fn numbered(value: &serde_json::Value) -> Option<usize> {
+    match value {
+        serde_json::Value::Number(n) => n.as_u64().map(|n| n as usize),
+        serde_json::Value::String(s) => {
+            let number = s.trim().trim_start_matches(['S', 'P', 'D']);
+            number.parse().ok()
+        }
+        _ => None,
+    }
+}
+
 /// The contradictions the answer names that hold up. One with nothing to put
 /// in place of the wrong words is kept as such, unless another gives that. Kept
 /// out: one that does not quote what it corrects from the sentence
@@ -3242,19 +3490,11 @@ fn parse<'a>(
     }
     let json = crate::engine::extract_json(answer)?;
     let parsed = serde_json::from_str::<Items>(json).ok()?;
-    // Accept 3, "3", "S3" and "P1" alike; the prompt names them so.
-    let number = |value: &serde_json::Value| -> Option<usize> {
-        match value {
-            serde_json::Value::Number(n) => n.as_u64().map(|n| n as usize),
-            serde_json::Value::String(s) => s.trim().trim_start_matches(['S', 'P']).parse().ok(),
-            _ => None,
-        }
-    };
     let mut out = Answer::default();
     for item in parsed.contradicted {
-        let point = *points.get(number(&item.point)?)?;
+        let point = *points.get(numbered(&item.point)?)?;
         // The number is the sentence's own `idx`, as the prompt printed it.
-        let wanted = number(&item.sentence)?;
+        let wanted = numbered(&item.sentence)?;
         let sentence = *shown.iter().find(|s| s.idx as usize == wanted)?;
         if item.right {
             out.named.insert((sentence.idx, point_key(point)));
