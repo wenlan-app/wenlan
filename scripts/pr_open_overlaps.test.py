@@ -73,7 +73,7 @@ class OpenOverlaps(unittest.TestCase):
             self.assertEqual(check.owner(place, parts), lane, place)
 
     def test_every_line_of_the_owner_list_names_a_lane(self):
-        # A part that was renamed or a new kind of rule only loses its owner here: it must not
+        # A part that was renamed or a new kind of requirement only loses its owner here: it must not
         # turn an unrelated PR red, so the weekly review looks for those.
         parts = check.owned_parts()
         self.assertTrue(parts)
