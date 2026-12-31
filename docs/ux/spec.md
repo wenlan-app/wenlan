@@ -826,9 +826,6 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `wenlan steep in-chat off` turns it off. The page check of UX-HAND-9 and the reading of
   notes of UX-MEM-14 wait after a short request too; the pages stay marked until then.
   Only a decision changed in this very chat does not wait (UX-HAND-17).
-  Proposed by the agents, not yet confirmed by Qi-Xuan: so that someone who never has
-  a quiet moment still gets their pages, once something has waited a week,
-  longer work on any subject writes one page.
   Not built yet: the quiet moment itself, when nobody has typed for a while after
   an answer. Tests (what the AI tool is told) `plugin/hooks/test-session-pages.sh`,
   `plugin/hooks/test-brief-context.sh` and
