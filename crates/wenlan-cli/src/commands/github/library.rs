@@ -25,10 +25,10 @@ pub(super) async fn keep(client: &WenlanClient, repository: Option<String>) -> R
         }
         return look(client).await;
     }
-    if let Some(under_way) = now.suggested.as_deref().filter(|_| now.starting) {
-        let other = repository
-            .as_ref()
-            .filter(|asked| !asked.eq_ignore_ascii_case(under_way));
+    // One that waits for GitHub is tried now, or another in its place.
+    let under_way = now.starting && now.problem.is_none();
+    if let Some(under_way) = now.suggested.as_deref().filter(|_| under_way) {
+        let other = repository.filter(|asked| !asked.eq_ignore_ascii_case(under_way));
         if other.is_some() {
             bail!(
                 "your library is on its way to github.com/{}. Stop that first: `wenlan github \
@@ -36,11 +36,8 @@ pub(super) async fn keep(client: &WenlanClient, repository: Option<String>) -> R
                 one_line(under_way)
             );
         }
-        // One that waits for GitHub is tried now.
-        if now.problem.is_none() {
-            println!("{}", on_its_way(under_way));
-            return Ok(());
-        }
+        println!("{}", on_its_way(under_way));
+        return Ok(());
     }
     let repository = repository
         .or_else(|| now.suggested.clone())

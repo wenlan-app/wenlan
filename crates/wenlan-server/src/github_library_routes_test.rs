@@ -365,9 +365,15 @@ async fn ux_sign_9_stopping_or_picking_another_repository_ends_one_that_waits_fo
 
     let folders = turn().await;
     let waits = come_back();
+    let remembered = || library_before_at(&settings_path()).unwrap().is_some();
+    remember(Some(LibraryBefore {
+        login: "alex".into(),
+        repository: "alex/notes".into(),
+    }));
     not_the_other_one("Alex/Notes");
-    assert!(starting(), "the same one goes on");
+    assert!(starting() && remembered(), "the same one goes on");
     not_the_other_one("alex/other");
+    assert!(!remembered(), "nor does it come back after a restart");
     let theirs = start(&alex, "alex/other".into(), By::ThePerson);
     drop(folders);
     assert!(!looked(waits.await.unwrap()), "they picked another");

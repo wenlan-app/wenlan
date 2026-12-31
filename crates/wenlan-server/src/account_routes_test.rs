@@ -200,6 +200,17 @@ async fn ux_sign_10_signing_in_to_github_signs_in_to_wenlan_and_removal_ends_bot
         sign_in(&state, &account, &mut last).await;
     }
 
+    // Signing in again after a removal, with the service away until it was no
+    // longer tried by itself: they can still ask for it.
+    service.over("removed");
+    assert!(look(&state, &account, &mut last, now).await.is_err());
+    as_person(&state, ("POST", "/api/github/sign-in/start")).await;
+    as_person(&state, ("POST", "/api/github/sign-in/check")).await;
+    account.no_longer_anew();
+    assert_eq!(both(&state).await, ["sign_in_again", "signed_in"]);
+    let (_, answer) = as_person(&state, sign_in_again).await;
+    assert_eq!(answer["state"], "signed_in");
+
     // Signing in again before the removal was heard: the person's word counts.
     service.over("removed");
     sign_in(&state, &account, &mut last).await;

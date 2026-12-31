@@ -445,8 +445,12 @@ pub async fn connect(
 }
 
 /// What the person picks now takes the place of a first time under way with
-/// another repository.
+/// another repository, and of the one signing in again would bring back.
 fn not_the_other_one(repository: &str) {
+    let before = library_before_at(&settings_path()).ok().flatten();
+    if before.is_some_and(|before| !before.repository.eq_ignore_ascii_case(repository)) {
+        remember(None);
+    }
     let other = first_time()
         .take_if(|first| !first.repository.eq_ignore_ascii_case(repository))
         .is_some();
@@ -495,11 +499,21 @@ async fn first(
     let _turn = turn().await;
     // A linked folder can hold the turn for long, and nothing may leave this
     // computer after a stop.
-    if STOPS.load(Ordering::SeqCst) != since {
+    let wanted = || STOPS.load(Ordering::SeqCst) == since;
+    if !wanted() {
         return Ok(None);
     }
     let root = wenlan_core::config::data_root();
-    let sync = |which| library::sync(&root, repository, MayDelete::default(), which, &sign_in);
+    let sync = |which| {
+        library::sync(
+            &root,
+            repository,
+            MayDelete::default(),
+            which,
+            &sign_in,
+            &wanted,
+        )
+    };
     let mut pass = sync(Which::Here).await;
     if starts_anew(&pass, by) {
         pass = sync(Which::New).await;

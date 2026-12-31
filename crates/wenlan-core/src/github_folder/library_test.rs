@@ -135,7 +135,7 @@ impl Computer<'_> {
     async fn pass_over(&self, which: Which) -> Pass {
         let none = MayDelete::default();
         let (sign_in, url) = (&self.world.sign_in, self.world.url());
-        ended(sync_from(&self.data, REPO, none, which, sign_in, url).await)
+        ended(sync_from(&self.data, REPO, none, which, sign_in, url, &|| true).await)
     }
 
     async fn library(&self) {

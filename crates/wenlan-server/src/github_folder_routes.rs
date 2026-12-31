@@ -198,23 +198,25 @@ fn waits(folder: &Folder) -> bool {
 /// Every folder kept the same as a repository: the linked ones, and the
 /// library's.
 async fn connected() -> Vec<Folder> {
-    tokio::task::spawn_blocking(|| {
-        let links = wenlan_core::config::load_config().linked_vaults;
-        let folder = |path, holds, repository| Folder {
-            path,
-            holds,
-            repository,
-            may_delete: MayDelete::default(),
-        };
-        let notes = links
-            .into_iter()
-            .filter_map(|link| Some(folder(link.path, Holds::Notes, link.github?)));
-        let library = crate::github_library_routes::connected()
-            .map(|(path, repository)| folder(path, Holds::Library, repository));
-        notes.chain(library).collect()
-    })
-    .await
-    .unwrap_or_default()
+    tokio::task::spawn_blocking(all_connected)
+        .await
+        .unwrap_or_default()
+}
+
+fn all_connected() -> Vec<Folder> {
+    let links = wenlan_core::config::load_config().linked_vaults;
+    let folder = |path, holds, repository| Folder {
+        path,
+        holds,
+        repository,
+        may_delete: MayDelete::default(),
+    };
+    let notes = links
+        .into_iter()
+        .filter_map(|link| Some(folder(link.path, Holds::Notes, link.github?)));
+    let library = crate::github_library_routes::connected()
+        .map(|(path, repository)| folder(path, Holds::Library, repository));
+    notes.chain(library).collect()
 }
 
 /// One pass over a folder, and what it found.
@@ -241,15 +243,29 @@ pub(crate) async fn look_in_turn(
     let holds_the_library = folder.holds == Holds::Notes
         && crate::github_library_routes::connected()
             .is_some_and(|(_, library)| library.eq_ignore_ascii_case(&folder.repository));
+    // Or while it was on its way.
+    let wanted = || {
+        all_connected()
+            .iter()
+            .any(|now| now.path == folder.path && now.repository == folder.repository)
+    };
     let sign_in = shared.read().await.github_sign_in.clone();
     let pass = match sign_in {
         // Also before GitHub shows that it does, and whatever the branch.
         _ if holds_the_library => Pass::Stopped(FolderSyncProblem::HoldsLibrary),
         Some(sign_in) if folder.holds == Holds::Library => {
             let root = wenlan_core::config::data_root();
-            library::sync(&root, &folder.repository, may_delete, which, &sign_in).await
+            library::sync(
+                &root,
+                &folder.repository,
+                may_delete,
+                which,
+                &sign_in,
+                &wanted,
+            )
+            .await
         }
-        Some(sign_in) => github_folder::sync_folder(&folder, &sign_in).await,
+        Some(sign_in) => github_folder::sync_folder(&folder, &sign_in, &wanted).await,
         None => Pass::Stopped(FolderSyncProblem::SignInAgain),
     };
     let name = path.file_name().unwrap_or_default().to_string_lossy();
