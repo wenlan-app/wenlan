@@ -1090,17 +1090,6 @@ pub(crate) fn prepare_skill_review(
     }
     let scope = scope.unwrap_or(proposal.scope);
     proposal.scope = scope;
-    let previously_reviewed = store
-        .state
-        .kept
-        .get(&proposal.name)
-        .map(|skill| Ok(skill.shared_reviewed.clone()))
-        // Brought in from the tools with one text and not saved yet: those
-        // that were given it. A tool with a text of its own is asked.
-        .unwrap_or_else(|| match setup.adopted_skill_source(&proposal.name)? {
-            Some(_) => setup.tools_given_skill(&proposal.name),
-            None => Ok(BTreeSet::new()),
-        })?;
     let cleared_overrides = if scope == SavedSkillScope::Shared {
         store
             .state
@@ -1165,6 +1154,13 @@ pub(crate) fn prepare_skill_review(
     store
         .state
         .mark_reviewed(&name, scope, delivery.tools.clone());
+    // The person's yes for a tool that was left out makes it like any other.
+    if let (SavedSkillScope::Tool { tool }, Some(skill)) = (scope, store.state.kept.get_mut(&name))
+    {
+        if delivery.tools.contains(&tool) {
+            skill.missed_tools.remove(&tool);
+        }
+    }
     if scope == SavedSkillScope::Shared {
         let skill = store
             .state
@@ -1175,12 +1171,8 @@ pub(crate) fn prepare_skill_review(
             skill.missed_tools.remove(tool);
         }
         for tool in setup.skill_tools_gone()? {
-            // One never given the shared text, or keeping its own, is asked
-            // when it returns.
-            if previously_reviewed.contains(&tool) && !cleared_overrides.contains(&tool) {
-                skill.shared_reviewed.insert(tool);
-                skill.missed_tools.insert(tool);
-            }
+            // Nothing is written to it by itself until the person's yes for it.
+            skill.missed_tools.insert(tool);
             if !delivery.report.message.ends_with('.') {
                 delivery.report.message.push('.');
             }
@@ -1645,7 +1637,6 @@ pub(crate) struct ApprovedSkills {
 pub(crate) struct SavedSkillDeliveries {
     pub folders: BTreeMap<PathBuf, ManagedSkill>,
     pub names: BTreeMap<SavedSkillTool, BTreeSet<String>>,
-    pub catch_up: BTreeMap<SavedSkillTool, ApprovedSkills>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1656,7 +1647,8 @@ struct Variants<Content = Vec<u8>> {
     tool_modes: BTreeMap<SavedSkillTool, SkillModes>,
     // Recipients whose delivery of the current variant was reviewed.
     shared_reviewed: BTreeSet<SavedSkillTool>,
-    /// Tools whose absent folders missed a shared delivery.
+    /// Tools whose folder was gone at a shared delivery: left out of every
+    /// write the person did not say yes to, until their yes for that tool.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     missed_tools: BTreeSet<SavedSkillTool>,
     reviewed_tools: BTreeSet<SavedSkillTool>,
@@ -1993,7 +1985,6 @@ impl SkillState<Vec<u8>> {
         }
         match scope {
             SavedSkillScope::Shared => {
-                variants.missed_tools.clear();
                 variants.shared = Some(files);
                 variants.shared_modes = modes;
                 variants.tools.clear();
@@ -2046,36 +2037,6 @@ impl SkillState<Vec<u8>> {
         deliveries: &mut BTreeMap<PathBuf, String>,
         unqueued: &mut BTreeSet<PathBuf>,
     ) -> Result<()> {
-        // A tool that is back gets the text it missed by itself only as a
-        // plain change. Any other is asked, like a tool never given the skill.
-        let scanner = SkillHome::open(home)?;
-        for (name, variants) in &mut self.kept {
-            let Some(shared) = &variants.shared else {
-                continue;
-            };
-            if self.review_holds.contains_key(name) {
-                continue;
-            }
-            let asked: Vec<SavedSkillTool> = variants
-                .missed_tools
-                .iter()
-                .copied()
-                .filter(|&tool| {
-                    !variants.tools.contains_key(&tool)
-                        && catch_up_is_plain(
-                            &scanner,
-                            tool,
-                            name,
-                            shared,
-                            Some(&variants.shared_modes),
-                        ) == Some(false)
-                })
-                .collect();
-            for tool in asked {
-                variants.missed_tools.remove(&tool);
-                variants.shared_reviewed.remove(&tool);
-            }
-        }
         for (name, variants) in &self.kept {
             if self.review_holds.contains_key(name) {
                 continue;
@@ -2794,9 +2755,6 @@ impl SkillState<Vec<u8>> {
             if let (Candidate::Delivery, SavedSkillScope::Tool { tool }) =
                 (&draft.source, draft.scope)
             {
-                if let Some(skill) = self.kept.get_mut(&name) {
-                    skill.missed_tools.remove(&tool);
-                }
                 if draft.base == self.revision(&name)? {
                     if let Some(skill) = self.kept.get_mut(&name) {
                         skill.record_recipient(tool);
@@ -3484,24 +3442,6 @@ pub(crate) fn check_skill_format(data: &Path) -> Result<()> {
 /// Read under the same setup lock as the renderer and proposal operations.
 pub(crate) fn saved_skill_deliveries(data: &Path) -> Result<SavedSkillDeliveries> {
     let state = SkillStore::open(data)?.state;
-    let mut catch_up: BTreeMap<SavedSkillTool, ApprovedSkills> = BTreeMap::new();
-    for (name, skill) in &state.kept {
-        if state.review_holds.contains_key(name) {
-            continue;
-        }
-        if let Some(files) = &skill.shared {
-            for &tool in &skill.missed_tools {
-                if skill.tools.contains_key(&tool) {
-                    continue;
-                }
-                let source = catch_up.entry(tool).or_default();
-                source.files.insert(name.clone(), files.clone());
-                source
-                    .modes
-                    .insert(name.clone(), skill.shared_modes.clone());
-            }
-        }
-    }
     let names = rulesync_personal::PERSONAL_TARGETS
         .iter()
         .map(|target| {
@@ -3518,67 +3458,7 @@ pub(crate) fn saved_skill_deliveries(data: &Path) -> Result<SavedSkillDeliveries
     Ok(SavedSkillDeliveries {
         folders: state.approved_local,
         names,
-        catch_up,
     })
-}
-
-/// Whether the copy of `name` a returned tool holds may get the shared text
-/// it missed without a question: no file comes or goes away that it can run,
-/// and the text adds nothing that runs, the checks a plain save passes for
-/// the tools that were there. `None` when it holds no copy to give it to.
-pub(crate) fn catch_up_is_plain(
-    home: &SkillHome,
-    tool: SavedSkillTool,
-    name: &str,
-    shared: &SkillFiles,
-    modes: Option<&SkillModes>,
-) -> Option<bool> {
-    let mut plain = None;
-    for root in rulesync_personal::PERSONAL_TARGETS
-        .iter()
-        .filter(|target| target.tool == tool)
-        .flat_map(|target| target.skill_roots())
-    {
-        let Ok(Some(current)) = home.package(&Path::new(root).join(name), tool) else {
-            continue;
-        };
-        let before = current.files();
-        let held = current.modes();
-        let same = current.files.len() == before.len()
-            && before.keys().all(|path| shared.contains_key(path))
-            && shared
-                .keys()
-                .all(|path| before.contains_key(path) || sent::is_document(path))
-            && !crate::rulesync_routes::skill_text_adds_a_command(&before, shared)
-            && crate::rulesync_routes::web_suggestions::plain_skill_files(name, &before, shared)
-                .is_ok()
-            && shared.iter().all(|(path, bytes)| {
-                let was = held.files.get(path);
-                let will = modes.and_then(|modes| modes.files.get(path));
-                (before.get(path) == Some(bytes) && (will.is_none() || will == was))
-                    || !was.into_iter().chain(will).any(|mode| mode.can_run())
-            });
-        if !same {
-            return Some(false);
-        }
-        plain = Some(true);
-    }
-    plain
-}
-
-/// These tools hold the shared text they missed while their folder was gone.
-pub(crate) fn settle_caught_up(data: &Path, tools: &[(&str, SavedSkillTool)]) -> Result<()> {
-    if tools.is_empty() {
-        return Ok(());
-    }
-    let mut store = SkillStore::open(data)?;
-    for (name, tool) in tools {
-        if let Some(skill) = store.state.kept.get_mut(*name) {
-            skill.missed_tools.remove(tool);
-        }
-    }
-    store.save()?;
-    Ok(())
 }
 
 pub(crate) fn retained_new_skill_folders<'a>(

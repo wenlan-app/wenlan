@@ -15,7 +15,6 @@ mod saved_skills;
 pub(crate) use saved_skills::ai_tool as skill_ai_tool;
 #[cfg(test)]
 pub(crate) use saved_skills::all_renderers;
-pub(crate) use saved_skills::catch_up_is_plain;
 pub(crate) use saved_skills::has_waiting_agent_save;
 pub(crate) use saved_skills::remove_saved_source_in;
 pub(crate) use saved_skills::require_personal_scope;
@@ -35,10 +34,9 @@ pub(crate) use saved_skills::{
     new_tool_skills, offer_from_library, pending_skill_reviews, prepare_skill_review,
     propose_web_skill, register, released_skill_folders, remove_saved_source,
     removed_by_hand_folders, removed_by_hand_times, restored_skills, retained_new_skill_folders,
-    saved_skill_deliveries, settle_caught_up, settle_new_tool_skill, share_tool_skills,
-    skill_proposal_ids, take_back_kept_copies, withdraw_ai_skills, ApprovedSkills, ManagedSkill,
-    NewToolSkill, SavedSkillDeliveries, SkillHome, SkillModes, SkillStore, TakenIn, WebSkillBase,
-    WebSkillCheck,
+    saved_skill_deliveries, settle_new_tool_skill, share_tool_skills, skill_proposal_ids,
+    take_back_kept_copies, withdraw_ai_skills, ApprovedSkills, ManagedSkill, NewToolSkill,
+    SavedSkillDeliveries, SkillHome, SkillModes, SkillStore, TakenIn, WebSkillBase, WebSkillCheck,
 };
 #[cfg(test)]
 pub(crate) use saved_skills::{expire_outdated_for_test, forget_outdated_content_for_test};

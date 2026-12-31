@@ -7558,27 +7558,7 @@ impl Setup {
             RegistryInputs::Sync(saved),
             render,
         )?;
-        let packages = plan.packages.clone();
-        self.apply_registry(root, manifest, result, plan)?;
-        // A tool that now holds the text it missed is like any other again.
-        let mut caught_up = Vec::new();
-        for target in PERSONAL_TARGETS {
-            let missed = saved.catch_up.get(&target.tool);
-            for name in missed.into_iter().flat_map(|source| source.files.keys()) {
-                if target.skill_roots().any(|root| {
-                    let folder = Path::new(root).join(name);
-                    let shown = folder.display().to_string();
-                    packages.contains(&folder)
-                        && !result.blocked.iter().any(|line| {
-                            line.strip_prefix(&shown)
-                                .is_some_and(|rest| rest.starts_with(['/', '\\', ':', ' ']))
-                        })
-                }) {
-                    caught_up.push((name.as_str(), target.tool));
-                }
-            }
-        }
-        rulesync_registry::settle_caught_up(&self.data, &caught_up)
+        self.apply_registry(root, manifest, result, plan)
     }
 
     /// The files of the skill of this name the person brought in from their
@@ -7628,23 +7608,6 @@ impl Setup {
                 manifest.master.enrolls_target(target.id)
                     && delivered_to.contains(target.id)
                     && root.read(target.folder(), false).ok() == Some(Snapshot::Absent)
-            })
-            .map(|target| target.tool)
-            .collect())
-    }
-
-    /// The tools whose skills folder Wenlan's records hold a copy of `name` in.
-    pub(crate) fn tools_given_skill(&self, name: &str) -> Result<BTreeSet<SavedSkillTool>> {
-        let Some(manifest) = self.load()? else {
-            return Ok(BTreeSet::new());
-        };
-        Ok(PERSONAL_TARGETS
-            .iter()
-            .filter(|target| {
-                target.skill_roots().any(|root| {
-                    let copy = Path::new(root).join(name).join("SKILL.md");
-                    manifest.active_deliveries().any(|(path, _)| *path == copy)
-                })
             })
             .map(|target| target.tool)
             .collect())
@@ -7890,27 +7853,6 @@ impl Setup {
                 RegistryInputs::Sync(saved) => installed
                     .iter()
                     .filter(|(name, _)| !saved.names[&target.tool].contains(*name))
-                    .chain(
-                        saved
-                            .catch_up
-                            .get(&target.tool)
-                            .into_iter()
-                            .flat_map(|source| {
-                                source.files.iter().map(move |skill| (skill, &source.modes))
-                            })
-                            // Only a plain change to the copy it holds is
-                            // written unasked.
-                            .filter(|((name, files), modes)| {
-                                rulesync_registry::catch_up_is_plain(
-                                    &scanner,
-                                    target.tool,
-                                    name,
-                                    files,
-                                    modes.get(*name),
-                                ) == Some(true)
-                            })
-                            .map(|(skill, _)| skill),
-                    )
                     .collect(),
                 RegistryInputs::Review { .. } => {
                     let Some(local) = local else {
@@ -8094,25 +8036,11 @@ impl Setup {
                         .insert(folder.to_owned());
                     continue;
                 }
-                let catch_up_modes = match inputs {
-                    RegistryInputs::Sync(saved) => saved
-                        .catch_up
-                        .get(&target.tool)
-                        .and_then(|source| source.modes.get(name))
-                        // Its folders keep their own permissions, as its files do.
-                        .map(|modes| SkillModes {
-                            files: modes.files.clone(),
-                            ..Default::default()
-                        }),
-                    RegistryInputs::Review { .. } => None,
-                };
                 let package = RegistryPackage {
                     folder,
                     name,
                     files: &delivery.files,
-                    modes: local
-                        .and_then(|local| local.modes.get(name))
-                        .or(catch_up_modes.as_ref()),
+                    modes: local.and_then(|local| local.modes.get(name)),
                     snapshot: current.as_ref(),
                     as_approved: !reviewing && approved.is_some() && approved == current.as_ref(),
                     explicit_file_modes,

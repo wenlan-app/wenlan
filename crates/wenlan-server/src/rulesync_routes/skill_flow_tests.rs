@@ -209,7 +209,7 @@ fn ux_skill_50_a_copy_that_cannot_be_made_is_told_and_retried() {
 }
 
 #[test]
-fn ux_skill_50_undo_while_tool_folder_is_gone_catches_up() {
+fn ux_skill_50_undo_while_tool_folder_is_gone_asks_when_it_returns() {
     let f = held();
     save(&f, "codex", "Hand one job to a helper.\n");
     assert!(flow(&f));
@@ -218,45 +218,15 @@ fn ux_skill_50_undo_while_tool_folder_is_gone_catches_up() {
     let result = skills::undo_sent_edit(&f.setup, &id, fixture_skill_renderer).unwrap();
     assert!(!result.tools.iter().any(|tool| tool == "Claude Code"));
     move_claude(&f, false);
-    let report = f.sync_with("");
-    assert!(report.blocked.is_empty(), "{report:?}");
+    f.sync_with("");
     assert!(f
         .text(&format!(".claude/skills/{NAME}/SKILL.md"))
-        .contains(FIRST));
+        .contains("Hand one job"));
+    assert!(!pending(&f).is_empty());
 }
 
 #[test]
-fn ux_skill_50_dismissed_delivery_after_catch_up_stays_out() {
-    use wenlan_types::rulesync_skill::{SkillProposalOrigin, SkillReviewAction};
-    let f = held();
-    move_claude(&f, true);
-    save(&f, "codex", "Hand one job to a helper.\n");
-    assert!(flow(&f));
-    move_claude(&f, false);
-    assert!(f.sync_with("").blocked.is_empty());
-    let before = f.text(&format!(".claude/skills/{NAME}/SKILL.md"));
-    let files =
-        wenlan_core::rulesync_skill::uploaded_files(&request("Another change.\n", &[])).unwrap();
-    skills::keep_for_test(&f.setup, NAME, SavedSkillScope::Shared, files).unwrap();
-    f.sync_with("");
-    let card = pending(&f)
-        .into_iter()
-        .find(|card| {
-            matches!(
-                card.origin,
-                SkillProposalOrigin::Delivery {
-                    tool: wenlan_types::rulesync_skill::SavedSkillTool::ClaudeCode
-                }
-            )
-        })
-        .unwrap();
-    review(&f, &card.id, SkillReviewAction::Dismiss);
-    f.sync_with("");
-    assert_eq!(f.text(&format!(".claude/skills/{NAME}/SKILL.md")), before);
-}
-
-#[test]
-fn ux_skill_50_gone_tool_folder_is_left_out_and_catches_up() {
+fn ux_skill_50_gone_tool_folder_is_left_out_and_asked_when_it_returns() {
     let f = held();
     let tool = f.setup.home.join(".claude");
     let away = f.setup.home.join("claude-away");
@@ -277,13 +247,30 @@ fn ux_skill_50_gone_tool_folder_is_left_out_and_catches_up() {
         .unwrap()
         .iter()
         .any(|left| left.tool == "Claude Code"));
+    // Back: nothing is written there until the person's yes for it.
     fs::rename(&away, &tool).unwrap();
-    let report = f.sync_with("");
-    assert!(report.blocked.is_empty(), "{report:?}");
+    f.sync_with("");
+    assert!(f
+        .text(&format!(".claude/skills/{NAME}/SKILL.md"))
+        .contains(FIRST));
+    let card = pending(&f).remove(0);
+    review(
+        &f,
+        &card.id,
+        wenlan_types::rulesync_skill::SkillReviewAction::Accept,
+    );
     assert!(f
         .text(&format!(".claude/skills/{NAME}/SKILL.md"))
         .contains("Hand one job"));
     assert!(pending(&f).is_empty());
+    // After that yes its own edits go on like any other tool's.
+    f.write(
+        &format!(".claude/skills/{NAME}/SKILL.md"),
+        &skill_md("Hand two jobs to a helper.\n"),
+    );
+    f.sync_with("");
+    assert!(flow(&f), "{:?}", pending(&f));
+    assert!(copy(&f).contains("Hand two jobs"));
 
     let empty = held();
     let tool = empty.setup.home.join(".claude");
@@ -295,26 +282,29 @@ fn ux_skill_50_gone_tool_folder_is_left_out_and_catches_up() {
     assert!(!tool.join("skills").exists());
 }
 
+/// A hand edit in another tool is not written to the tool that is back. With
+/// only these two tools it has nowhere else to go, so it stays a question.
 #[test]
-fn ux_skill_50_a_tool_that_caught_up_is_like_any_other_again() {
+fn ux_skill_50_a_hand_edit_is_not_sent_to_a_returned_tool() {
     let f = held();
     move_claude(&f, true);
     save(&f, "codex", "Hand one job to a helper.\n");
     assert!(flow(&f));
     move_claude(&f, false);
-    assert!(f.sync_with("").blocked.is_empty());
     f.write(
-        &format!(".claude/skills/{NAME}/SKILL.md"),
+        &format!(".agents/skills/{NAME}/SKILL.md"),
         &skill_md("Hand two jobs to a helper.\n"),
     );
     f.sync_with("");
-    assert!(flow(&f), "{:?}", pending(&f));
-    assert!(copy(&f).contains("Hand two jobs"));
+    assert!(!flow(&f));
+    assert!(f
+        .text(&format!(".claude/skills/{NAME}/SKILL.md"))
+        .contains(FIRST));
 }
 
 /// The same for a skill brought in from the tools and not saved in Wenlan yet.
 #[test]
-fn ux_skill_50_a_brought_in_skill_catches_up_by_the_next_sync() {
+fn ux_skill_50_a_brought_in_skill_asks_when_its_tool_returns() {
     let f = Fixture::new();
     let original = format!(".claude/skills/{NAME}/SKILL.md");
     for root in [".agents/skills", ".claude/skills"] {
@@ -327,10 +317,9 @@ fn ux_skill_50_a_brought_in_skill_catches_up_by_the_next_sync() {
     save(&f, "codex", "Hand one job to a helper.\n");
     assert!(flow(&f), "{:?}", pending(&f));
     move_claude(&f, false);
-    let report = f.sync_with("");
-    assert!(report.blocked.is_empty(), "{report:?}");
-    assert!(pending(&f).is_empty(), "{:?}", pending(&f));
-    assert!(f.text(&original).contains("Hand one job"));
+    f.sync_with("");
+    assert!(f.text(&original).contains(FIRST));
+    assert!(!pending(&f).is_empty());
 }
 
 /// A brought-in skill whose copies differ: a tool that was gone at the yes
@@ -512,7 +501,7 @@ fn ux_skill_50_failed_delivery_retries_at_next_sync() {
 }
 
 #[test]
-fn ux_skill_50_yes_leaves_out_gone_tool_and_checks_when_it_returns() {
+fn ux_skill_50_yes_leaves_out_gone_tool_and_asks_when_it_returns() {
     use wenlan_types::rulesync_skill::{SaveSkillResult, SkillReviewAction, SkillReviewRequest};
     let f = held();
     save(&f, "codex", "Run ./scripts/check.sh first.\n");
@@ -572,10 +561,10 @@ fn ux_skill_50_yes_leaves_out_gone_tool_and_checks_when_it_returns() {
     )));
 }
 
-/// A tool that is back and has not caught up yet gets no command line by
-/// another tool's save before the next sync.
+/// A tool that is back gets no command line by another tool's save before
+/// the next sync: the save goes to the others.
 #[test]
-fn ux_skill_50_a_save_before_the_next_sync_asks_for_a_returned_tool() {
+fn ux_skill_50_a_save_before_the_next_sync_leaves_out_a_returned_tool() {
     let f = held();
     save(&f, "codex", "Run ./scripts/check.sh first.\n");
     let card = pending(&f).remove(0);
@@ -591,11 +580,11 @@ fn ux_skill_50_a_save_before_the_next_sync_asks_for_a_returned_tool() {
         "codex",
         "Run ./scripts/check.sh first.\nThen hand one job to a helper.\n",
     );
-    assert!(!flow(&f));
+    assert!(flow(&f), "{:?}", pending(&f));
+    assert!(copy(&f).contains("Then hand one job"));
     assert!(f
         .text(&format!(".claude/skills/{NAME}/SKILL.md"))
         .contains(FIRST));
-    assert_eq!(pending(&f)[0].hold, Some(SkillHold::ToolNeverHadIt));
 }
 
 #[test]

@@ -1058,7 +1058,7 @@ fn send(
         prepared,
         tools,
         connected,
-        ..
+        absent,
     } = plan_for_holders(
         setup,
         &mut store,
@@ -1080,8 +1080,9 @@ fn send(
         "the edit would reach no other tool"
     );
     // The tools without the skill are not asked about it either.
+    let reviewed: BTreeSet<_> = connected.difference(&absent).copied().collect();
     if let Some(skill) = store.state.kept.get_mut(&name) {
-        skill.shared_reviewed = connected.clone();
+        skill.shared_reviewed = reviewed.clone();
     }
     // With nothing sent there is nothing to list or undo.
     if !tools.is_empty() {
@@ -1097,7 +1098,7 @@ fn send(
             before,
             before_modes,
             before_by,
-            reviewed: connected,
+            reviewed,
             after,
             after_modes,
             at,
@@ -1547,7 +1548,12 @@ fn plan_for_holders(
         render,
         None,
     )?;
-    let absent: BTreeSet<_> = setup.skill_tools_gone()?.into_iter().collect();
+    // A tool whose folder is gone, or was at a change and waits for the
+    // person's yes, is left out.
+    let mut absent: BTreeSet<_> = setup.skill_tools_gone()?.into_iter().collect();
+    if let Some(skill) = store.state.kept.get(name) {
+        absent.extend(skill.missed_tools.iter().copied());
+    }
     let without: BTreeSet<SavedSkillTool> = connected
         .iter()
         .copied()
@@ -2363,21 +2369,12 @@ pub(super) fn save_hold(
             .iter()
             .filter(|target| enrolled.contains(target.id))
             .all(|target| {
-                gone.contains(&target.tool) || skill.shared_reviewed.contains(&target.tool)
+                gone.contains(&target.tool)
+                    || skill.missed_tools.contains(&target.tool)
+                    || skill.shared_reviewed.contains(&target.tool)
             });
         if !given {
             return Ok(Some(SkillHold::ToolNeverHadIt));
-        }
-        // A tool that is back and has not caught up yet is given this text
-        // unasked only as a plain change to the copy it holds.
-        if skill.missed_tools.iter().any(|tool| !gone.contains(tool)) {
-            let home = SkillHome::open(&setup.home)?;
-            if skill.missed_tools.iter().any(|&tool| {
-                !gone.contains(&tool)
-                    && super::catch_up_is_plain(&home, tool, name, files, None) != Some(true)
-            }) {
-                return Ok(Some(SkillHold::ToolNeverHadIt));
-            }
         }
     }
     let note = state.saved.get(id);
@@ -2435,7 +2432,7 @@ fn added_files(before: &SkillFiles, after: &SkillFiles) -> BTreeSet<PathBuf> {
 }
 
 /// A file people and AI tools only read, by its name.
-pub(super) fn is_document(path: &Path) -> bool {
+fn is_document(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| matches!(extension, "md" | "txt"))
@@ -2543,13 +2540,12 @@ fn check_new_skill_leftovers(
     Ok(())
 }
 
-/// After an Undo, let the next sync give the earlier text to a tool whose
-/// folder is gone, or was when the change went out. Returns those gone now.
+/// After an Undo, a tool whose folder is gone is asked when it returns.
+/// Returns those tools.
 fn mark_undo_missed(
     setup: &Setup,
     state: &mut SkillState,
     name: &str,
-    left_out: &Option<Vec<ToolLeftOut>>,
 ) -> Result<BTreeSet<SavedSkillTool>> {
     let enrolled = setup.enrolled_target_ids()?;
     let root = setup.home_files()?;
@@ -2559,14 +2555,9 @@ fn mark_undo_missed(
             if !enrolled.contains(target.id) || !skill.shared_reviewed.contains(&target.tool) {
                 continue;
             }
-            let gone = root.read(target.folder(), false)? == Snapshot::Absent;
-            if gone {
+            if root.read(target.folder(), false)? == Snapshot::Absent {
                 absent.insert(target.tool);
-            }
-            let left = left_out.iter().flatten().any(|left| {
-                left.why == LeftOutReason::FolderGone && left.tool == target.tool.display_name()
-            });
-            if gone || left {
+                skill.shared_reviewed.remove(&target.tool);
                 skill.missed_tools.insert(target.tool);
             }
         }
@@ -2687,7 +2678,7 @@ fn undo_flowed(
     if let Some(skill) = store.state.kept.get_mut(&flowed.name) {
         skill.shared_reviewed = flowed.reviewed;
     }
-    let absent = mark_undo_missed(setup, &mut store.state, &flowed.name, &flowed.left_out)?;
+    let absent = mark_undo_missed(setup, &mut store.state, &flowed.name)?;
     setup.apply_skill_review(delivery)?;
     store.save()?;
     drop(_lock);
@@ -2892,7 +2883,7 @@ fn undo_answer(
     let absent = if answer.dismissed {
         BTreeSet::new()
     } else {
-        mark_undo_missed(setup, &mut store.state, &flowed.name, &flowed.left_out)?
+        mark_undo_missed(setup, &mut store.state, &flowed.name)?
     };
     store.save()?;
     drop(lock);
@@ -2998,7 +2989,7 @@ pub(crate) fn undo_sent_edit(
     if let Some(skill) = store.state.kept.get_mut(&sent.name) {
         skill.shared_reviewed = sent.reviewed;
     }
-    let absent = mark_undo_missed(setup, &mut store.state, &sent.name, &sent.left_out)?;
+    let absent = mark_undo_missed(setup, &mut store.state, &sent.name)?;
     store
         .state
         .mark_reviewed(&sent.name, own, delivery.tools.clone());
