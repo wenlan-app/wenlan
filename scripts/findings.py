@@ -30,19 +30,19 @@ DAYS = {("open", "serious"): 3, ("open", "small"): 14, ("fixed", "serious"): 7, 
 # Passing it on through the coordinator is how findings lost their owner in December.
 NOBODY = re.compile(r"^(via|unowned)\b|coordinator (will|is|has|to|should)\b", re.I)
 WAIT = 31  # days a finding may wait before someone looks again; a guess too
-PR = r"(?:#|/pull/|\bPR )[1-9]\d*(?!\d)"
+PR = r"(?:#|/pull/|(?<![a-zA-Z])PR )[1-9]\d*(?!\d)"
 BUILD = re.compile(r"(?<!\d)(?<!\d\.)v?\d+\.\d+\.\d+(?!\.?\d)|" + PR)
 FIX = re.compile(PR + r"|^outside the repository: *\S")
 
 
 # What people write in a field they mean to fill in later.
-LATER = re.compile(r"[\W_]*(todo|tbd|none|nobody|unknown|n/?a)?[\W_]*", re.I)
+LATER = re.compile(r"[\W_]*(todo|tbd|none|nobody|unknown|pending|unassigned|n/?a)?[\W_]*", re.I)
 
 
 def text(row, key):
     """What the field says, or nothing when it is still to be filled in."""
     value = (row.get(key) or "").strip()
-    return "" if LATER.fullmatch(value) else value
+    return "" if LATER.fullmatch(re.sub(r"^(none|outside the repository):", "", value)) else value
 
 
 def misshapen(row):
@@ -91,9 +91,7 @@ def stuck(row, today, holds):
             out.append("closed needs closed_on")
         if not FIX.search(text(row, "fix")):
             out.append("closed without a fix (the PR, or outside the repository: what changed)")
-        if held.lower().startswith("none:") and LATER.fullmatch(held[5:]):
-            held = ""
-        if held.lower().startswith("none:"):
+        if held.startswith("none:"):
             if weight == "serious":
                 out.append("serious, closed with no test or check that would catch it coming back")
         elif not held:

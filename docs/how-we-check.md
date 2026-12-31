@@ -64,8 +64,9 @@ project's own files, because it holds what the maintainer found.
   is named. A small one may say why there is none. A serious one may not, and also
   needs a real try, with the version or PR it was tried on. It does not wait for
   the same thing to happen again on the maintainer's computer.
-  The script only sees that the lines are there. Whether they are true is read
-  every week, on a few closed ones.
+  The script only sees that the lines are there. A blank, `todo`, `tbd`, `none`,
+  `nobody`, `unknown`, `pending`, `unassigned` or `n/a` counts as empty, and nothing
+  else does. Whether a line is true is read every week, on a few closed ones.
 - Too old means a serious one open for 3 days or a small one for 14, and a fixed one
   not closed after 7 or 14. One that waits for something is looked at again within
   31 days. These are guesses, to be looked at again on 2027-01-31.

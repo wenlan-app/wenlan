@@ -30,7 +30,7 @@ class Findings(unittest.TestCase):
         self.assertEqual(said(), "")
 
     def test_one_nobody_owns_is_named(self):
-        for owner in ("", None, " TBD", "___", "nobody", "via coordinator 14 Dec", "unowned", "The coordinator will pass it on", "the coordinator is passing it on"):
+        for owner in ("", None, " TBD", "___", "nobody", "unassigned", "via coordinator 14 Dec", "unowned", "The coordinator will pass it on", "the coordinator is passing it on"):
             self.assertIn("no thread owns it", said(owner=owner), owner)
         self.assertEqual(said(owner="Coordinator") + said(owner="Release coordinator"), "")
 
@@ -58,7 +58,7 @@ class Findings(unittest.TestCase):
         done = dict(stage="closed", closed_on="2026-12-30", fix="#7", held_by="a_real_test", tried=tried)
         self.assertEqual(said(**done), "")
         for change, says in [
-            ({"fix": ""}, "without a fix"), ({"fix": "No fix has been made"}, "without a fix"), ({"held_by": " "}, "no test or check is named"), ({"fix": "#0"}, "without a fix"),
+            ({"fix": ""}, "without a fix"), ({"fix": "No fix has been made"}, "without a fix"), ({"held_by": " "}, "no test or check is named"), ({"fix": "#0"}, "without a fix"), ({"fix": "outside the repository: TBD"}, "without a fix"),
             ({"held_by": "gone"}, "nothing called gone exists"), ({"tried": ""}, "no version or PR"),
             ({"tried": "Nobody has tried this yet at all"}, "no version or PR"),
             ({"tried": "Read the log on 20261230"}, "no version or PR"),
@@ -74,7 +74,7 @@ class Findings(unittest.TestCase):
         url = "https://github.com/wenlan-app/wenlan/pull/2311"
         self.assertEqual(said(**{**done, "fix": url, "tried": f"Linux at {url} preserved edits"}), "")
         self.assertEqual(findings.text({"held_by": "never sends a fixture"}, "held_by"), "never sends a fixture")
-        for result in ("Linux #2311 0 duplicates", "Linux #2311 重複頁面為零", "web #2311 1 row", "Tested Wenlan v.1.2.3", "Tested PR 2311", "Never saw duplicate pages on web 0.24.8", "網頁版0.24.8沒有重複頁", "網頁版#2311沒有重複頁"):
+        for result in ("Linux #2311 0 duplicates", "Linux #2311 重複頁面為零", "web #2311 1 row", "Tested Wenlan v.1.2.3", "Tested PR 2311", "已測試PR 2311", "Never saw duplicate pages on web 0.24.8", "網頁版0.24.8沒有重複頁", "網頁版#2311沒有重複頁"):
             self.assertEqual(said(**{**done, "tried": result}), "")
         self.assertEqual(said(**{**done, "weight": "small", "tried": "", "held_by": "none: typo only"}), "")
         self.assertEqual(said(**{**done, "fix": "outside the repository: /etc/hosts was corrected"}), "")
