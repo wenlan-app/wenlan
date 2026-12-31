@@ -105,6 +105,12 @@ fn starting() -> bool {
 
 /// Whether it is under way, or is tried again by itself.
 fn on_its_way() -> bool {
+    if library_folder().is_some() {
+        if let Some(first) = first_time().as_mut() {
+            first.again = None;
+        }
+        return false;
+    }
     first_time()
         .as_ref()
         .is_some_and(|first| first.ended_with.is_none() || first.again.is_some())

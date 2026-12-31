@@ -278,13 +278,21 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
     let key = crate::person_key::test_key().parse().unwrap();
     person.insert(PERSON_KEY_HEADER, key);
     let other = serde_json::from_value(json!({"repository": "alex/other"})).unwrap();
-    let picked = connect(State(alex.clone()), person, Json(other)).await;
+    let picked = connect(State(alex.clone()), person.clone(), Json(other)).await;
     let answer = serde_json::to_value(picked.unwrap().0).unwrap();
     assert!(tried(&answer), "{answer}");
     come_back(&alex).await;
     assert!(!tried(&settled().await), "the old one came back");
     // They pick the old one again themselves, and GitHub is away: it comes back.
-    NOT_BY_ITSELF.store(false, Ordering::SeqCst);
+    connect(
+        State(alex.clone()),
+        person,
+        Json(ConnectLibraryRequest {
+            repository: Some("alex/notes".into()),
+        }),
+    )
+    .await
+    .unwrap();
     let old = Starting::now("alex/notes");
     old.ended(worth_saying(&offline, By::ThePerson));
     old.try_again("alex");
@@ -363,6 +371,78 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
         .await
         .unwrap();
     assert!(!tried(&sign_in(&alex).await));
+}
+
+#[tokio::test]
+async fn a_cloud_folder_cancels_a_planned_retry_before_stopping() {
+    let scratch = tempfile::tempdir().unwrap();
+    if !crate::person_key::person_key_test::in_isolated_child(
+        "github_library_routes::github_library_routes_test::a_cloud_folder_cancels_a_planned_retry_before_stopping",
+        &[("WENLAN_NO_AUTOSTART", "1")],
+        scratch.path(),
+    ) {
+        return;
+    }
+    remember(Some(LibraryBefore {
+        login: "alex".into(),
+        repository: "alex/notes".into(),
+    }));
+    let starting = Starting::now("alex/notes");
+    starting.ended(Some(FolderSyncProblem::KeepsFailing {
+        said: "no answer".into(),
+    }));
+    starting.try_again("alex");
+    assert!(on_its_way());
+
+    syncs_through(&scratch.path().join("Drive"));
+    assert!(!on_its_way());
+    assert!(first_time().as_ref().unwrap().again.is_none());
+    assert!(!on_or_starting());
+    // Without person headers the GitHub branch refuses, but a cloud folder
+    // can be stopped through the normal shared-folder branch.
+    crate::spaces_routes::handle_library_shared_leave(HeaderMap::new())
+        .await
+        .unwrap();
+    assert!(library_folder().is_none());
+    assert!(!on_its_way());
+}
+
+#[tokio::test]
+async fn an_unreachable_github_plans_a_retry_through_start() {
+    let scratch = tempfile::tempdir().unwrap();
+    if !crate::person_key::person_key_test::in_isolated_child(
+        "github_library_routes::github_library_routes_test::an_unreachable_github_plans_a_retry_through_start",
+        &[("WENLAN_NO_AUTOSTART", "1")],
+        scratch.path(),
+    ) {
+        return;
+    }
+    let alex = daemon_of(scratch.path(), "alex").await;
+    sign_in(&alex).await;
+    let urls = wenlan_core::github_sign_in::GithubUrls {
+        device_code: "http://127.0.0.1:0/device".into(),
+        token: "http://127.0.0.1:0/token".into(),
+        pictures: "http://127.0.0.1:0/pictures/".into(),
+        api: "http://127.0.0.1:0".into(),
+    };
+    let offline = wenlan_core::github_sign_in::GithubSignIn::open(scratch.path(), urls).unwrap();
+    assert_eq!(offline.status().login.as_deref(), Some("alex"));
+    alex.write().await.github_sign_in = Some(offline);
+    remember(Some(LibraryBefore {
+        login: "alex".into(),
+        repository: "alex/notes".into(),
+    }));
+    let ended = start(
+        &alex,
+        "alex/notes".into(),
+        By::SigningIn,
+        STOPS.load(Ordering::SeqCst),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(ended, Err(ServerError::Upstream(_))));
+    assert!(on_its_way());
+    assert!(first_time().as_ref().unwrap().again.is_some());
 }
 
 #[tokio::test]
