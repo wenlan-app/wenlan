@@ -635,6 +635,58 @@ async fn ux_chat_19_only_a_picked_yes_approves() {
     }
 }
 
+/// UX-SKILL-14: a rule asked for in the chat that is for every Space is asked
+/// in the box right there, and the reply says how it ended.
+#[tokio::test]
+async fn ux_skill_14_add_rule_asks_in_the_box() {
+    for (action, applies) in [("accept", true), ("decline", false)] {
+        let daemon = daemon_with_proposed_change(u64::from(applies)).await;
+        Mock::given(method("POST"))
+            .and(path("/api/skills/rules"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "status": "waiting", "space_name": "", "page_id": "", "page_title": "",
+                "saved_from": "Claude Code", "message": "This rule waits.",
+                "waiting_plan": CHANGE_ID,
+            })))
+            .mount(&daemon)
+            .await;
+        let (mut client, _, _task) = McpTestClient::connect_with(
+            server(daemon.uri()),
+            client_info(),
+            json!({"elicitation": {}}),
+        )
+        .await;
+        let mut asked = 0;
+        let reply = client
+            .request_answering(
+                "tools/call",
+                json!({"name": "add_rule", "arguments": {
+                    "text": "Use metric units.",
+                    "person_asked": "Also add a rule: use metric units.",
+                }}),
+                |_| {
+                    asked += 1;
+                    Some(answered(action))
+                },
+            )
+            .await;
+        assert_eq!(asked, 1);
+        assert_eq!(card_waits(&reply), !applies);
+        let said = &reply["result"]["structuredContent"];
+        assert_eq!(said["status"], if applies { "saved" } else { "waiting" });
+        let words = if applies {
+            crate::tools::rule_answer_tool::CHANGE_APPLIED
+        } else {
+            crate::tools::rule_answer_tool::CHANGE_LEFT_WAITING
+        };
+        assert_eq!(said["message"], words, "{reply}");
+        assert!(!text_of(&reply).contains("This rule waits."), "{reply}");
+        let undo = &reply["result"]["_meta"]["wenlan/card-undo"]["key"];
+        assert_eq!(undo.is_string(), applies, "{reply}");
+        daemon.verify().await;
+    }
+}
+
 /// A change whose summary the box would cut too is not asked there: it waits,
 /// and the reply says so.
 #[tokio::test]
@@ -1888,15 +1940,21 @@ fn ux_chat_19_a_proposed_change_names_a_skipped_tool() {
     let question = copy::change_question(&plan).unwrap();
     assert_eq!(
         question.whole(),
-        "Add 1 rule for all your AI tools except Codex?\n\nAdd, after “Keep answers short.”:\n“Cite sources.”\n\n\
+        "Add 1 rule for all your AI tools except Codex, in every Space?\n\nAdd, after “Keep answers short.”:\n“Cite sources.”\n\n\
          Codex is not changed by this: it has something to review. Your other tools get the change.\n\n\
          Yes adds it. Decline adds nothing for now."
     );
     // The skipped tool would be cut, so it is not asked in the box.
     assert_eq!(question.for_the_box("", None), None);
 
-    // A second layer must be shown whole or the person gets no question.
+    // Everyone and everywhere, in few enough words to leave the rule its room.
     plan.skipped_tools.clear();
+    let everyone = copy::change_question(&plan).unwrap();
+    assert!(everyone
+        .for_the_box("", None)
+        .is_some_and(|asked| asked.starts_with("Add 1 rule for all your AI tools and Spaces?")));
+
+    // A second layer must be shown whole or the person gets no question.
     plan.changes.push(PersonalRulePlanChange {
         layer: PersonalRuleLayer::Tool {
             tool: "codexcli".into(),

@@ -3,6 +3,8 @@
 .github-folder-control { display:flex;gap:8px;align-items:center;white-space:nowrap; }
 /* The quiet button's words, not its padding, line up with the rows below. */
 .github-folder-control > :last-child { margin-right:-10px; }
+/* On a phone the name wraps, never the button's word. */
+.settings-page .settings-row-control-custom:has(> .github-folder-control) { flex:none;width:auto; }
 .settings-row-content:has(.github-folder-control) { align-items:center; }
 .github-folder-state { display:inline-flex;gap:8px;align-items:center;color:var(--mem-text-secondary);font-size:var(--mem-text-sm); }
 .github-folder-state::before { content:"";width:8px;height:8px;border-radius:50%;background:var(--mem-text-tertiary); }

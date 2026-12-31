@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
-import { CURRENT_VIEW_STORAGE_KEY, forgetCurrentView, readCurrentView, readOpenTabs, readParkedSides, rememberCurrentView, pruneStalePages, rememberOpenTabs, rememberParkedSides } from "./currentView";
+import { CURRENT_VIEW_STORAGE_KEY, forgetCurrentView, readBack, readCurrentView, rememberBack, readOpenTabs, readParkedSides, rememberCurrentView, pruneStalePages, rememberOpenTabs, rememberParkedSides } from "./currentView";
 
 function memoryStore() {
   const data = new Map<string, string>();
@@ -96,6 +96,17 @@ describe("UX-HOME-8: a refresh opens the screen and tabs the browser tab showed"
       store.setItem(CURRENT_VIEW_STORAGE_KEY, raw);
       expect(readCurrentView(store)).toBeNull();
     }
+  });
+
+  it("UX-HOME-8: where Back goes is kept, the newest thirty, without a new page nobody saved", () => {
+    const store = memoryStore();
+    rememberBack([...Array.from({ length: 40 }, (_, at) => ({ kind: "page", pageId: `p${at}` }) as const), { kind: "page-draft", space: null }, { kind: "settings", section: "memories", byProject: { project: { named: "shop" }, topic: "not_filed_yet" } }], store);
+    const back = readBack(store);
+    expect(back[back.length - 1]).toEqual({ kind: "settings", section: "memories", byProject: { project: { named: "shop" }, topic: "not_filed_yet" } });
+    expect(back).toHaveLength(30);
+    expect(back.some((view) => view.kind === "page-draft")).toBe(false);
+    forgetCurrentView(store);
+    expect(readBack(store)).toEqual([]);
   });
 
   it("UX-HOME-8: signing out forgets the screen, so the next person does not open on it", () => {

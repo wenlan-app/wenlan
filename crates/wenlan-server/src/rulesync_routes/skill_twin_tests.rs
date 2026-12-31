@@ -17,8 +17,8 @@ use wenlan_types::rulesync_skill::{
     SkillReviewRequest,
 };
 
-const CLAUDE: &str = ".claude/skills/eli5/SKILL.md";
-const CODEX: &str = ".agents/skills/eli5/SKILL.md";
+pub(super) const CLAUDE: &str = ".claude/skills/eli5/SKILL.md";
+pub(super) const CODEX: &str = ".agents/skills/eli5/SKILL.md";
 
 fn two_tools(claude: &str, codex: &str) -> Fixture {
     let f = Fixture::new();
@@ -240,7 +240,7 @@ fn ux_skill_53_the_newest_copy_is_used_everywhere_with_undo() {
 
 /// The 2026-12-29 setup: Wenlan took eli5 in while the tools held different
 /// texts, and some copies were edited since. `edits` are the later texts.
-fn taken_in(edits: &[(&str, &str)]) -> Fixture {
+pub(super) fn taken_in(edits: &[(&str, &str)]) -> Fixture {
     let f = Fixture::new();
     fs::create_dir_all(f.setup.home.join(".config/opencode")).unwrap();
     f.write(".config/opencode/AGENTS.md", "Be brief.\n");
@@ -270,8 +270,8 @@ fn taken_in(edits: &[(&str, &str)]) -> Fixture {
 }
 
 const ANTIGRAVITY: &str = ".gemini/config/skills/eli5/SKILL.md";
-const OPENCODE: &str = ".config/opencode/skills/eli5/SKILL.md";
-const HOLDERS: [&str; 4] = [CLAUDE, ANTIGRAVITY, CODEX, OPENCODE];
+pub(super) const OPENCODE: &str = ".config/opencode/skills/eli5/SKILL.md";
+pub(super) const HOLDERS: [&str; 4] = [CLAUDE, ANTIGRAVITY, CODEX, OPENCODE];
 
 fn text(body: &str) -> String {
     format!("---\nname: eli5\ndescription: Explain it simply\n---\n{body}\n")
@@ -347,11 +347,11 @@ fn ux_skill_53_the_person_picks_either_wording_and_can_undo() {
     assert_eq!(back, own);
 }
 
-fn asked_in_chat(f: &Fixture) -> Vec<AiToolWaitingSkill> {
+pub(super) fn asked_in_chat(f: &Fixture) -> Vec<AiToolWaitingSkill> {
     ai_tool::skills_that_differ(&f.setup, |_| Ok(()), fixture_skill_renderer).unwrap()
 }
 
-fn answer_in_chat(
+pub(super) fn answer_in_chat(
     f: &Fixture,
     asked: &AiToolWaitingSkill,
     pick: SkillPick,
@@ -366,7 +366,7 @@ fn answer_in_chat(
     ai_tool::answer_wording(&f.setup, &request, pick, |_| Ok(()), fixture_skill_renderer)
 }
 
-const USE_CODEX: SkillPick = SkillPick::Use {
+pub(super) const USE_CODEX: SkillPick = SkillPick::Use {
     tool: SavedSkillTool::Codex,
 };
 

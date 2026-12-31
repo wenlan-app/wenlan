@@ -4907,7 +4907,7 @@ async fn skill_grow_page_merge_excludes_credentials_and_scoped_rules_and_keeps_o
 
 /// The one-time move takes confirmed preferences into shared rules with the
 /// page lines, once each. After it, the person's confirm adds a preference
-/// right away, an AI tool's confirm only proposes it, and forgetting the
+/// right away, an AI tool's confirm is refused, and forgetting the
 /// memory leaves the shared line alone.
 #[tokio::test]
 async fn skill_grow_page_merge_moves_preferences_and_later_confirms_follow_the_person() {
@@ -4980,20 +4980,20 @@ async fn skill_grow_page_merge_moves_preferences_and_later_confirms_follow_the_p
     assert_eq!(once_each(&rules, SMALL_COMMITS), 1);
     assert_eq!(once_each(&rules, RECEIPT), 1);
 
-    // An AI tool's confirm leaves the memory waiting and only proposes it.
+    // An AI tool's confirm leaves the memory waiting and nothing else waits.
     let mut ai = HeaderMap::new();
     ai.insert("x-agent-name", HeaderValue::from_static("codex"));
-    let reply = crate::memory_routes::confirm_memory(
+    let refused = crate::memory_routes::confirm_memory(
         axum::extract::State(scratch.shared.clone()),
         ai,
         axum::extract::Path("pref-4".to_string()),
         None,
     )
-    .await
-    .unwrap()
-    .0;
-    assert!(!reply.confirmed);
-    assert!(reply.rule_plan.is_some());
+    .await;
+    assert!(matches!(
+        refused,
+        Err(ServerError::Structured { status, .. }) if status == axum::http::StatusCode::FORBIDDEN
+    ));
     assert!(!shared().contains(FROM_AI));
     let memory = scratch
         .db
@@ -5033,8 +5033,8 @@ async fn skill_grow_page_merge_moves_preferences_and_later_confirms_follow_the_p
 }
 
 /// A preference saved with no Space is stored in the "unfiled" Space. It is
-/// still the person's: before the move an AI tool's confirm is refused with
-/// where the person confirms it, and after the move it proposes a rule plan.
+/// still the person's: before and after the move an AI tool's confirm is
+/// refused with where the person confirms it.
 #[tokio::test]
 async fn ux_chat_8_an_unfiled_preference_is_the_persons_before_and_after_the_move() {
     let _lock = crate::TEST_DATA_DIR_LOCK
@@ -5059,21 +5059,24 @@ async fn ux_chat_8_an_unfiled_preference_is_the_persons_before_and_after_the_mov
         headers.insert("x-agent-name", HeaderValue::from_static("claude-code"));
         headers
     };
-    let refusal = match crate::memory_routes::confirm_memory(
-        axum::extract::State(scratch.shared.clone()),
-        ai(),
-        axum::extract::Path("pnpm".to_string()),
-        None,
-    )
-    .await
-    {
-        Err(ServerError::Structured { status, body }) => {
-            assert_eq!(status, axum::http::StatusCode::FORBIDDEN);
-            assert_eq!(body["code"], "confirm_needs_person");
-            body["error"].as_str().unwrap().to_string()
+    let refused = || async {
+        match crate::memory_routes::confirm_memory(
+            axum::extract::State(scratch.shared.clone()),
+            ai(),
+            axum::extract::Path("pnpm".to_string()),
+            None,
+        )
+        .await
+        {
+            Err(ServerError::Structured { status, body }) => {
+                assert_eq!(status, axum::http::StatusCode::FORBIDDEN);
+                assert_eq!(body["code"], "confirm_needs_person");
+                body["error"].as_str().unwrap().to_string()
+            }
+            other => panic!("expected a refusal, got {:?}", other.map(|reply| reply.0)),
         }
-        other => panic!("expected a refusal, got {:?}", other.map(|reply| reply.0)),
     };
+    let refusal = refused().await;
     assert!(
         refusal.contains("only the person can confirm this"),
         "{refusal}"
@@ -5119,17 +5122,7 @@ async fn ux_chat_8_an_unfiled_preference_is_the_persons_before_and_after_the_mov
     assert!(crate::rulesync_routes::personal_rules::page_rules_merged().unwrap());
     let shared = std::fs::read_to_string(scratch.data.join("rulesync/personal.json")).unwrap();
     assert!(shared.contains(SMALL_COMMITS), "{shared}");
-    let reply = crate::memory_routes::confirm_memory(
-        axum::extract::State(scratch.shared.clone()),
-        ai(),
-        axum::extract::Path("pnpm".to_string()),
-        None,
-    )
-    .await
-    .unwrap()
-    .0;
-    assert!(!reply.confirmed);
-    assert!(reply.rule_plan.is_some());
+    assert_eq!(refused().await, refusal);
 }
 
 /// A new person with no rules pages and no preferences has nothing to move,
@@ -5946,7 +5939,7 @@ async fn ux_skill_14_immediate_ai_saves_need_exact_person_words() {
         "{words}"
     );
     // "Please save this as a rule: X" must not become the rule itself.
-    assert!(words.contains("such as asking you to save it"), "{words}");
+    assert!(words.contains("words that ask for the save"), "{words}");
     whole.text = "Never deploy on Fridays, ever.".into();
     let saved = save_rule(&scratch, &caller(Some("codex"), Some("Project")), whole)
         .await
@@ -6232,6 +6225,44 @@ async fn ux_skill_14_remove_takes_it_from_tools_and_files() {
     );
     assert!(!scratch.data.join("spaces/Project/AGENTS.md").exists());
     assert!(texts(&read_rules_as_codex(&scratch, Some("Project")).await).is_empty());
+}
+
+/// UX-SKILL-14: with no Space named, an AI tool's save waits as one question
+/// about every Space. Nothing is saved before the person's yes, and a decision
+/// or a tool held to one Space never becomes such a question.
+#[tokio::test]
+async fn ux_skill_14_with_no_space_the_person_is_asked_about_every_space() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(true).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
+    sync_rules_files_locked(&scratch.db, Some(&scratch.pages), &scratch.skill_dirs()).await;
+    assert!(crate::rulesync_routes::personal_rules::page_rules_merged().unwrap());
+    let codex = caller(Some("codex"), None);
+    let ask = || wenlan_types::SaveRuleRequest {
+        text: "Use metric units.".into(),
+        person_asked:
+            "Save a page called Hotel with the booking. Also add a rule: use metric units.".into(),
+        ..Default::default()
+    };
+
+    let mut decision = ask();
+    decision.kind = Some(wenlan_types::SkillLineKind::Decision);
+    let refused = save_rule(&scratch, &codex, decision).await.unwrap_err();
+    assert!(refusal_text(refused).contains(saved_rules::RULE_NEEDS_A_SPACE));
+
+    let asked = save_rule(&scratch, &codex, ask()).await.unwrap();
+    assert_eq!(asked.status, wenlan_types::SavedRuleStatus::Waiting);
+    let plan = asked.waiting_plan.expect("a question for the person");
+    let setup = crate::rulesync_routes::Setup::system().unwrap();
+    let waiting = crate::rulesync_routes::personal_rules::pending_page_plans(&setup).unwrap();
+    let waiting = waiting.iter().find(|held| held.id == plan).unwrap();
+    assert!(waiting.changes[0].after.contains("Use metric units."));
+    assert!(texts(&read_rules_as_codex(&scratch, None).await).is_empty());
+    assert!(scratch.db.saved_rules_pages().await.unwrap().is_empty());
 }
 
 /// UX-SKILL-14: a rule is never general by default. No Space and no
