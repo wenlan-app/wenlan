@@ -3,6 +3,7 @@
 //! in each team's library and log no event in this one.
 use std::collections::HashSet;
 
+use wenlan_types::team::TeamMembershipInfo;
 use wenlan_types::team_library::{
     JoinedTeamLibraries, JoinedTeamLibraryState, TeamPageSummary, LINK_ENDED,
 };
@@ -17,6 +18,7 @@ struct Me {
     hosts: Option<String>,
     /// Their member ids in the teams they joined.
     members: HashSet<String>,
+    memberships: Vec<TeamMembershipInfo>,
 }
 
 /// What was published since `since`, and what could not be read.
@@ -38,6 +40,7 @@ pub(super) async fn published(client: &WenlanClient, since: i64) -> (Vec<Entry>,
         client.team_joined_library(),
     );
     let me = Me {
+        memberships: joined.unwrap_or_default(),
         hosts: status.ok().and_then(|team| team.team).map(|team| team.id),
         members: shared
             .unwrap_or_default()
@@ -45,7 +48,7 @@ pub(super) async fn published(client: &WenlanClient, since: i64) -> (Vec<Entry>,
             .map(|shared| shared.member_id)
             .collect(),
     };
-    let on_a_team = me.hosts.is_some() || joined.is_ok_and(|joined| !joined.is_empty());
+    let on_a_team = me.hosts.is_some() || !me.memberships.is_empty();
     match library {
         Ok(library) => entries(&library, &me, since),
         // An older Wenlan has no such list, and someone on no team misses nothing.
@@ -63,8 +66,21 @@ fn entries(library: &JoinedTeamLibraries, me: &Me, since: i64) -> (Vec<Entry>, V
     for joined in &library.teams {
         let team = joined.team.as_ref();
         let name = team
-            .and_then(|team| team.name.as_deref())
-            .unwrap_or("a team");
+            .and_then(|team| team.name.clone())
+            .or_else(|| {
+                let id = team.map(|team| &team.id);
+                let mut matches = me
+                    .memberships
+                    .iter()
+                    .filter(|member| member.team.as_ref().map(|team| &team.id) == id);
+                let member = matches.next()?;
+                if matches.next().is_some() {
+                    return None;
+                }
+                let url = reqwest::Url::parse(&member.url).ok()?;
+                url.host_str().map(str::to_owned)
+            })
+            .unwrap_or_else(|| "a team".into());
         let hosted = team.is_some_and(|team| Some(&team.id) == me.hosts.as_ref());
         let (spaces, team_pages) = match &joined.library {
             JoinedTeamLibraryState::Ready {
@@ -101,7 +117,7 @@ fn entries(library: &JoinedTeamLibraries, me: &Me, since: i64) -> (Vec<Entry>, V
             let Some(at) = published_at(page).filter(|at| *at >= since) else {
                 continue;
             };
-            let to = space.map_or_else(|| name.into(), |space| format!("{name}, in {space}"));
+            let to = space.map_or_else(|| name.clone(), |space| format!("{name}, in {space}"));
             let by = who(page, me, hosted);
             found.push(Entry::published(&page.id, &page.title, at, by, to));
         }
@@ -158,6 +174,49 @@ mod tests {
         let rows = serde_json::to_value(found).unwrap();
         assert_eq!(rows[0]["published_to"], "Harbour crew");
         assert_eq!(rows.as_array().unwrap().len(), 1, "{rows}");
+    }
+
+    #[test]
+    fn unnamed_teams_use_only_an_unambiguous_server_host() {
+        let tide = page("Tide times", json!(null), "2026-12-30T10:00:00Z");
+        let library: JoinedTeamLibraries = serde_json::from_value(json!({"teams": [
+            {"team": {"id": "crew"}, "library": {
+                "state": "ready", "team_pages": [tide], "spaces": [], "truncated": false
+            }},
+            {"team": {"id": "off"}, "library": {"state": "unreachable", "reason": LINK_ENDED}},
+            {"library": {"state": "unreachable", "reason": LINK_ENDED}},
+            {"team": {"id": "both"}, "library": {"state": "unreachable", "reason": LINK_ENDED}},
+            {"team": {"id": "bad"}, "library": {"state": "unreachable", "reason": LINK_ENDED}},
+            {"team": {"id": "missing"}, "library": {"state": "unreachable", "reason": LINK_ENDED}},
+        ]}))
+        .unwrap();
+        let me = Me {
+            memberships: serde_json::from_value(json!([
+                {"url": "https://night.example/private", "team": {"id": "off"}},
+                {"url": "https://unknown.example/path"},
+                {"url": "https://user:pass@crew.example:8443/private?q=secret", "team": {"id": "crew"}},
+                {"url": "https://one.example", "team": {"id": "both"}},
+                {"url": "https://two.example", "team": {"id": "both"}},
+                {"url": "invalid", "team": {"id": "bad"}},
+            ]))
+            .unwrap(),
+            ..Me::default()
+        };
+        let (found, not_read) = entries(&library, &me, 0);
+        assert_eq!(
+            serde_json::to_value(found).unwrap()[0]["published_to"],
+            "crew.example"
+        );
+        assert_eq!(
+            not_read,
+            [
+                "the pages published to night.example (your link to it has ended)",
+                "the pages published to unknown.example (your link to it has ended)",
+                "the pages published to a team (your link to it has ended)",
+                "the pages published to a team (your link to it has ended)",
+                "the pages published to a team (your link to it has ended)",
+            ]
+        );
     }
 
     #[test]
