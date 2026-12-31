@@ -176,20 +176,6 @@ describe("the sidebar's list of Spaces, folders and pages (UX-FIND-4)", () => {
     await waitFor(() => expect(rows()).toEqual([LIST[2], LIST[1], LIST[0]]));
   });
 
-  it("UX-SIGN-16 shows a move made on another computer while the window stays open", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      render(shell({ sidebar: sidebar() }));
-      await screen.findByRole("button", { name: "Notes" });
-      const moved = [LIST[2], LIST[0], LIST[1]];
-      vi.mocked(getSidebarOrder).mockResolvedValue({ shown: moved, more: [], inside: {} });
-      await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
-      await waitFor(() => expect(rows()).toEqual(moved));
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("drags a row between two others, onto More, and a folder only among those beside it, there too", async () => {
     render(shell({ sidebar: sidebar() }));
     await userEvent.click(await screen.findByRole("button", { name: "Expand Notes" }));

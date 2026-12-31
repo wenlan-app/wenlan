@@ -7,7 +7,6 @@ import {
   updatePageDraft,
   type Page,
 } from "../../../lib/tauri";
-import { isDaemonUnreachableError } from "../../../lib/setupErrors";
 import { followFolder, onFolderMove } from "./folderMoves";
 
 export type PageDraftSnapshot = {
@@ -56,8 +55,6 @@ type UsePageDraftAutosaveOptions = {
 const SAVE_PAUSE_MS = 700;
 /** Nonstop typing never waits longer than this for a save. */
 const MAX_WAIT_MS = 5000;
-/** The pause before a save that Wenlan did not answer is tried again. */
-const SAVE_AGAIN_MS = 10_000;
 
 const INVENTORY_QUERY_KEYS = [
   ["pages"],
@@ -70,20 +67,10 @@ const INVENTORY_QUERY_KEYS = [
   ["sidebar-space-page-counts"],
 ] as const;
 
-function sameText(left: PageDraftSnapshot, right: PageDraftSnapshot): boolean {
-  return left.title === right.title && left.content === right.content;
-}
-
 function sameSnapshot(left: PageDraftSnapshot, right: PageDraftSnapshot): boolean {
-  return sameText(left, right) && left.space === right.space;
-}
-
-/** Nothing answered. A refusal can hold any words, a Space's name say, so
- *  only what the request itself says counts: a browser's TypeError, or the
- *  app's line about the request that never got an answer. */
-function wentUnanswered(error: Error): boolean {
-  return error instanceof TypeError
-    || (/^HTTP [A-Z]+ [^\s:]+: /.test(error.message) && isDaemonUnreachableError(error));
+  return left.title === right.title
+    && left.content === right.content
+    && left.space === right.space;
 }
 
 function isMeaningful(snapshot: PageDraftSnapshot): boolean {
@@ -257,23 +244,6 @@ export function usePageDraftAutosave({
             const savedSnapshot = saved.id === pendingCreate.clientDraftId
               ? snapshotFromPage(saved)
               : pendingCreate.snapshot;
-            // The answer to the first save was lost and another window has
-            // written since: its words are not this window's to replace.
-            if (
-              saved.id === pendingCreate.clientDraftId
-              && saved.version > 1
-              && !sameText(savedSnapshot, pendingCreate.snapshot)
-              && !sameText(savedSnapshot, latestRef.current)
-            ) {
-              conflictRef.current = true;
-              if (mountedRef.current) {
-                setDraftId(saved.id);
-                setVersion(saved.version);
-              }
-              await invalidateInventories(saved.id);
-              updateState("conflict", new Error("The page changed in another window."));
-              return false;
-            }
             if (
               saved.id === pendingCreate.clientDraftId
               && latestRef.current.space === pendingCreate.snapshot.space
@@ -407,14 +377,6 @@ export function usePageDraftAutosave({
     if (conflictRef.current) return false;
     return flush();
   }, [flush]);
-
-  // Wenlan was away, for a restart say: nobody has to press Retry or type on.
-  // What it refused waits for the person.
-  useEffect(() => {
-    if (status !== "error" || !error || !wentUnanswered(error)) return;
-    const timer = setTimeout(() => { if (!goneRef.current) void flush(); }, SAVE_AGAIN_MS);
-    return () => clearTimeout(timer);
-  }, [error, flush, status]);
 
   const adoptRemote = useCallback((remote: RemoteDraft) => {
     if (timerRef.current) {

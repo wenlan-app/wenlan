@@ -386,45 +386,8 @@ describe("usePageDraftAutosave", () => {
     expect(result.current.status).toBe("saved");
   });
 
-  it("UX-SAVE-5 tries a save again by itself when Wenlan was away, a restart long", async () => {
-    vi.mocked(createPageDraft)
-      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
-      .mockRejectedValueOnce(new Error("HTTP POST /api/pages/drafts: error sending request"))
-      .mockResolvedValueOnce(page({ id: "draft-1", title: "Garden plan", content: "Sow peas", version: 1 }));
-    const snapshot = { title: "Garden plan", content: "Sow peas", space: null };
-    const { result } = renderHook(() => usePageDraftAutosave({ initial: EMPTY, snapshot }), { wrapper });
-    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
-    expect(result.current.status).toBe("error");
-    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
-    expect(result.current.status).toBe("error");
-    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
-    expect(result.current.status).toBe("saved");
-    expect(createPageDraft).toHaveBeenCalledTimes(3);
-  });
-
-  it("UX-SAVE-5 leaves what another window wrote when the answer to the first save was lost", async () => {
-    vi.mocked(createPageDraft)
-      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
-      .mockImplementationOnce(async (input) => page({
-        id: input.clientDraftId, title: "Garden plan", content: "Written in the other window", version: 2,
-      }));
-    const snapshot = { title: "Garden plan", content: "Sow peas", space: null };
-    const { result } = renderHook(() => usePageDraftAutosave({ initial: EMPTY, snapshot }), { wrapper });
-    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
-    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
-    expect(result.current.status).toBe("conflict");
-    // The notice's button loads the other text from here.
-    expect(result.current.getIdentity().draftId).toBe(vi.mocked(createPageDraft).mock.calls[0]?.[0].clientDraftId);
-    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
-    expect(updatePageDraft).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    'Space "missing" is not registered',
-    'Space "Network errors" is not registered',
-    'HTTP POST /api/pages/drafts returned 400: {"error":"Space \\"Network errors\\" is not registered"}',
-  ])("stops autosaving after a Space validation rejection until explicitly retried: %s", async (refusal) => {
-    const validation = new Error(refusal);
+  it("stops autosaving after a Space validation rejection until explicitly retried", async () => {
+    const validation = new Error('Space "missing" is not registered');
     vi.mocked(createPageDraft).mockRejectedValue(validation);
     const snapshot = {
       title: "Strictly scoped",

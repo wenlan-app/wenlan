@@ -10,8 +10,6 @@ import { pageFolderPath } from "./pageInventory";
 import { folderlessSpaces, arrangeInside, arrangeRows, followFolderInOrder, moveInside, moveRow, NO_SIDEBAR_ORDER, rankRows, rowHolding, sidebarRows, type RowTarget, type SidebarRow } from "./sidebarRows";
 
 export const SIDEBAR_ORDER_QUERY_KEY = ["sidebar-order"] as const;
-/** How often an open window looks for a move made on another computer. */
-const ORDER_EVERY_MS = 15_000;
 /** Even a short window lists a few rows; the sidebar then scrolls. */
 const FEWEST_ROWS = 3;
 
@@ -63,7 +61,7 @@ export function useSidebarRows({ enabled, side, spaces, folders, pages, loose, r
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const saved = useQuery({ queryKey: SIDEBAR_ORDER_QUERY_KEY, queryFn: readOrder, enabled, retry: 3, staleTime: 5_000, refetchOnWindowFocus: true, refetchInterval: ORDER_EVERY_MS });
+  const saved = useQuery({ queryKey: SIDEBAR_ORDER_QUERY_KEY, queryFn: readOrder, enabled, retry: 3, staleTime: 5_000, refetchOnWindowFocus: true });
   const order = saved.data ?? NO_SIDEBAR_ORDER;
   // While the first read is being retried, the list shows as if never arranged.
   const settled = ready && !(enabled && saved.isPending && saved.failureCount === 0);
