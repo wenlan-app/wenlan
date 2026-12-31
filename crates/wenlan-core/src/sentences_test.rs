@@ -38,6 +38,118 @@ async fn seed_memory(db: &MemoryDB, source_id: &str, content: &str) {
 
 const AI_BODY: &str = "Tokio runs async tasks. Workers steal queued tasks.";
 
+#[tokio::test]
+async fn old_code_citation_records_are_repaired_before_sentence_use() {
+    let (db, _dir) = test_db().await;
+    let body = "A.[1]\n\n```\nx = a[1]\n```\n\nB.[2]\n\nC.";
+    for id in ["source-1", "code-source", "source-2"] {
+        seed_memory(&db, id, id).await;
+    }
+    db.insert_page_with_kind(
+        "old-code",
+        "Old code",
+        None,
+        body,
+        None,
+        None,
+        &[],
+        &chrono::Utc::now().to_rfc3339(),
+        "distilled",
+        "confirmed",
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let records: Vec<PageCitation> = [
+        (1, 1, "source-1"),
+        (2, 1, "code-source"),
+        (3, 2, "source-2"),
+    ]
+    .into_iter()
+    .map(|(occurrence, marker, locator)| {
+        serde_json::from_value(serde_json::json!({
+            "occurrence": occurrence, "marker": marker, "source_kind": "memory",
+            "locator": locator, "score": 1.0, "status": "verified",
+            "cited_version": 1, "cited_digest": "old-digest"
+        }))
+        .unwrap()
+    })
+    .collect();
+    let json = serde_json::to_string(&records).unwrap();
+    let mut mismatched = records.clone();
+    mismatched[2].marker = 7;
+    crate::citations::repair_code_citations(body, &mut mismatched);
+    assert_eq!(mismatched.len(), 3);
+    assert_eq!(mismatched[2].marker, 7);
+    db.set_page_citations("old-code", Some(&json))
+        .await
+        .unwrap();
+    assert_eq!(
+        db.scalar_for_test("SELECT json_array_length(citations) FROM pages WHERE id='old-code'")
+            .await,
+        3
+    );
+    let page = db.get_page("old-code").await.unwrap().unwrap();
+    assert!(crate::citations::citations_line_up(
+        &page.content,
+        &page.citations
+    ));
+    assert_eq!(
+        page.citations
+            .iter()
+            .map(|c| c.locator.as_str())
+            .collect::<Vec<_>>(),
+        ["source-1", "source-2"]
+    );
+    let view = page_sentences(&db, "old-code").await.unwrap();
+    let b = view
+        .sentences
+        .iter()
+        .find(|s| s.text.contains("B."))
+        .unwrap();
+    assert_eq!(b.citations[0].locator, "source-2");
+    let c = view.sentences.iter().find(|s| s.text == "C.").unwrap();
+    let sources = ["source-1".to_string(), "source-2".to_string()];
+    let (_, preserved) =
+        body_with_replaced_sentence(&page, &c.hash, "C revised.", &sources, "source-1", &[])
+            .unwrap();
+    let preserved: Vec<PageCitation> = serde_json::from_str(&preserved.unwrap().0).unwrap();
+    assert_eq!(
+        preserved
+            .iter()
+            .map(|c| c.locator.as_str())
+            .collect::<Vec<_>>(),
+        ["source-1", "source-2"]
+    );
+    let proposal = propose_sentence(
+        &db,
+        "old-code",
+        &SentenceProposeRequest {
+            sentence_hash: c.hash.clone(),
+            text: "C revised.".into(),
+            why: None,
+            reason: Some(WeakReason::Unsupported),
+            expected_version: Some(page.version),
+        },
+        "claude-code",
+    )
+    .await
+    .unwrap();
+    accept_sentence_proposal(&db, "old-code", &proposal.id, None, None)
+        .await
+        .unwrap();
+    let saved = db.get_page("old-code").await.unwrap().unwrap();
+    assert_eq!(
+        saved
+            .citations
+            .iter()
+            .map(|c| c.locator.as_str())
+            .collect::<Vec<_>>(),
+        ["source-1", "source-2"]
+    );
+}
+
 /// A machine-owned page (`create` by `distilled`) cited by one memory.
 async fn ai_page(db: &MemoryDB, id: &str, citations: Option<&str>) -> Page {
     seed_memory(

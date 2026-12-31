@@ -749,6 +749,27 @@ async fn a_plain_number_on_a_page_with_no_sources_is_left_alone() {
 }
 
 #[tokio::test]
+async fn old_code_citation_records_do_not_block_fix() {
+    let (scratch, id) = scratch().await;
+    cite(&scratch, &id).await;
+    let body = format!("# Plan\n\n{FIRST}[1]\n\n```\nx = a[1]\n```\n\n{SECOND}[2]\n");
+    person_edit(&scratch, &id, &body).await;
+    let records = serde_json::json!([
+        {"occurrence": 1, "marker": 1, "source_kind": "memory", "locator": "mem_day", "score": 0.9, "status": "verified"},
+        {"occurrence": 2, "marker": 1, "source_kind": "memory", "locator": "mem_day", "score": 0.9, "status": "verified"},
+        {"occurrence": 3, "marker": 2, "source_kind": "memory", "locator": "mem_lead", "score": 0.9, "status": "verified"},
+    ]);
+    scratch
+        .db
+        .set_page_citations(&id, Some(&records.to_string()))
+        .await
+        .unwrap();
+    let req = fix_of_first(&scratch, &id).await;
+    let model = Fake::answering("The launch is on Tuesday.");
+    run(&scratch, &id, &req, &model).await.unwrap();
+}
+
+#[tokio::test]
 async fn sources_that_do_not_match_the_numbers_are_refused_before_claude_code() {
     let (scratch, id) = scratch().await;
     cite(&scratch, &id).await;

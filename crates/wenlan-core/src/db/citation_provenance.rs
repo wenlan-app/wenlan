@@ -301,7 +301,9 @@ pub(super) fn effective_map(
     affected: &BTreeSet<String>,
     historical: &BTreeSet<String>,
 ) -> Vec<PageCitation> {
-    let affected_occurrences = affected_occurrences(body, citations, affected);
+    let mut citations = citations.to_vec();
+    crate::citations::repair_code_citations(body, &mut citations);
+    let affected_occurrences = affected_occurrences(body, &citations, affected);
     citations
         .iter()
         .cloned()

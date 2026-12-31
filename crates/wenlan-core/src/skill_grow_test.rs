@@ -438,6 +438,11 @@ fn parser_drops_fragments_and_cited_spans_but_keeps_whole_sentences() {
 
 #[test]
 fn citation_markers_are_removed_before_the_model_and_before_grounding() {
+    assert_eq!(citation_free("    Nested claim.[2]"), "    Nested claim.");
+    assert_eq!(
+        sentences_quoted("    Nested claim.[2]", &["Nested claim.[3]"]),
+        vec![0]
+    );
     assert_eq!(
         citation_free("Ship small changes [1]. Review every diff [12].[3]"),
         "Ship small changes. Review every diff."

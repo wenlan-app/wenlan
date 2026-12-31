@@ -186,7 +186,12 @@ pub fn sentences_quoted(quote: &str, sentences: &[&str]) -> Vec<usize> {
 pub fn citation_free(text: &str) -> String {
     let mut out = String::new();
     let mut end = 0;
-    for (start, stop) in crate::citations::marker_spans(text) {
+    let markers = if text.contains('\n') {
+        crate::citations::marker_spans(text)
+    } else {
+        crate::citations::raw_marker_spans(text)
+    };
+    for (start, stop) in markers {
         out.push_str(text[end..start].trim_end_matches(' '));
         end = stop;
     }

@@ -384,7 +384,9 @@ fn citations_of(row: &ExportPageRow) -> Option<Vec<PageCitation>> {
     if raw.is_empty() {
         return Some(Vec::new());
     }
-    serde_json::from_str(raw).ok()
+    let mut citations = serde_json::from_str(raw).ok()?;
+    crate::citations::repair_code_citations(&row.content, &mut citations);
+    Some(citations)
 }
 
 /// One line per marker, in marker order, from the first occurrence of each.

@@ -28,6 +28,8 @@ static RE_COMMA_MARKER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[(\d+(?:\s*,\s*\d+)+)\]").unwrap());
 /// Shared by `strip_out_of_range` and `process_citation_output`.
 static RE_MARKER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[(\d+)\]").unwrap());
+static RE_FENCE_MARK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^ {0,3}(?:`{3,}|~{3,})(\[\d+\])[ \t]*\r?$").unwrap());
 static RE_PARAGRAPH_BREAK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n\s*\n").unwrap());
 static RE_WHITESPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
 
@@ -190,6 +192,17 @@ pub(crate) fn marker_spans(body: &str) -> Vec<(usize, usize)> {
         .filter(|m| !code.iter().any(|(range, _)| range.contains(&m.start())))
         .map(|m| (m.start(), m.end()))
         .collect()
+}
+
+pub(crate) fn raw_marker_spans(text: &str) -> Vec<(usize, usize)> {
+    RE_MARKER
+        .find_iter(text)
+        .map(|m| (m.start(), m.end()))
+        .collect()
+}
+
+pub(crate) fn strip_raw_markers(text: &str) -> String {
+    RE_MARKER.replace_all(text, "").into_owned()
 }
 
 /// Remove numeric citation markers while preserving all unrelated formatting.
@@ -1202,8 +1215,38 @@ fn replace_outside_code(
 /// Normalize raw LLM marker output: `[ 1 ]` -> `[1]`, `[1,3]` -> `[1][3]`.
 /// Code stays as it is.
 pub(crate) fn normalize_markers(body: &str) -> String {
+    // A mark appended to a closing fence makes Markdown treat the fence as
+    // unclosed. Remove it before interpreting the following prose.
+    let mut body = body.to_string();
+    let candidates: Vec<_> = RE_FENCE_MARK
+        .captures_iter(&body)
+        .map(|c| (c.get(0).unwrap().start(), c.get(1).unwrap().range()))
+        .collect();
+    let mut removed = 0;
+    for (line, mark) in candidates {
+        let line = line - removed;
+        let mark = mark.start - removed..mark.end - removed;
+        if !code_ranges(&body)
+            .iter()
+            .any(|(r, block)| *block && r.start < line && r.contains(&mark.start))
+        {
+            continue;
+        }
+        let mut clean = body.clone();
+        clean.replace_range(mark.clone(), "");
+        let line_end = clean[line..]
+            .find('\n')
+            .map_or(clean.len(), |n| line + n + 1);
+        if code_ranges(&clean)
+            .iter()
+            .any(|(r, block)| *block && r.start < line && r.end == line_end)
+        {
+            removed += mark.len();
+            body = clean;
+        }
+    }
     let normalized =
-        replace_outside_code(body, &RE_SPACED_MARKER, |caps| format!("[{}]", &caps[1]));
+        replace_outside_code(&body, &RE_SPACED_MARKER, |caps| format!("[{}]", &caps[1]));
     replace_outside_code(&normalized, &RE_COMMA_MARKER, |caps| {
         caps[1]
             .split(',')
@@ -2774,6 +2817,39 @@ pub fn citations_line_up(body: &str, citations: &[PageCitation]) -> bool {
         })
 }
 
+/// Read old maps written when numbers in code also received records.
+pub(crate) fn repair_code_citations(body: &str, citations: &mut Vec<PageCitation>) {
+    if citations_line_up(body, citations) {
+        return;
+    }
+    let body = normalize_markers(body);
+    let raw = raw_marker_spans(&body);
+    let real = marker_spans(&body);
+    if raw.len() != citations.len() || raw.len() == real.len() {
+        return;
+    }
+    let mut repaired = Vec::new();
+    for (index, &(start, end)) in raw.iter().enumerate() {
+        let mut matching = citations
+            .iter()
+            .filter(|c| c.occurrence as usize == index + 1);
+        let Some(record) = matching.next() else {
+            return;
+        };
+        if matching.next().is_some()
+            || body[start + 1..end - 1].parse::<u32>().ok() != Some(record.marker)
+        {
+            return;
+        }
+        if real.contains(&(start, end)) {
+            let mut record = record.clone();
+            record.occurrence = (repaired.len() + 1) as u32;
+            repaired.push(record);
+        }
+    }
+    *citations = repaired;
+}
+
 fn marker_numbers(body: &str) -> Vec<u32> {
     marker_spans(body)
         .into_iter()
@@ -3639,11 +3715,21 @@ mod tests {
         assert_eq!(clean, kept);
         assert!(citations_line_up(&clean, &cites));
         assert_eq!(cites.len(), 3);
-        // A fence with trailing text remains open, so its contents are code.
+        // A mark on the closing fence is removed before reading the code range.
         let (clean, cites, _) =
             process_citation_output("~~~\ncode\n~~~[9]\n\nPorts are open.[1, 2]", &sources);
-        assert_eq!(clean, "~~~\ncode\n~~~[9]\n\nPorts are open.[1, 2]");
+        assert_eq!(clean, "~~~\ncode\n~~~\n\nPorts are open.[1][2]");
         assert!(citations_line_up(&clean, &cites));
+        assert_eq!(cites.len(), 2);
+        for fence in ["~~~", "```"] {
+            let body = format!("{fence}\ncode\n{fence}[1]\n\nPorts are open.[1]");
+            let (clean, cites, _) = process_citation_output(&body, &sources);
+            assert_eq!(
+                clean,
+                format!("{fence}\ncode\n{fence}\n\nPorts are open.[1]")
+            );
+            assert_eq!(cites.len(), 1);
+        }
     }
 
     #[test]

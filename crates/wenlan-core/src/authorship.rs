@@ -62,7 +62,7 @@ pub struct SentenceUnit {
 
 /// The comparison form of a sentence.
 pub fn normalize_sentence(text: &str) -> String {
-    crate::citations::strip_markers(text)
+    crate::citations::strip_raw_markers(text)
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")

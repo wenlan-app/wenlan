@@ -62299,11 +62299,15 @@ impl MemoryDB {
             Self::parse_changelog_tail(&changelog_str);
         let human_edited_at = Self::parse_changelog_person_edit(&changelog_str);
         let stale_reason = row.get::<Option<String>>(13).unwrap_or(None);
-        let citations: Vec<wenlan_types::pages::PageCitation> = row
+        let mut citations: Vec<wenlan_types::pages::PageCitation> = row
             .get::<Option<String>>(19)
             .unwrap_or(None)
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
+        let content = row
+            .get::<String>(3)
+            .map_err(|e| WenlanError::VectorDb(format!("page content: {e}")))?;
+        crate::citations::repair_code_citations(&content, &mut citations);
         Ok(Page {
             matched_section: None,
             id: row
@@ -62313,9 +62317,7 @@ impl MemoryDB {
                 .get::<String>(1)
                 .map_err(|e| WenlanError::VectorDb(format!("page title: {e}")))?,
             summary: row.get::<Option<String>>(2).unwrap_or(None),
-            content: row
-                .get::<String>(3)
-                .map_err(|e| WenlanError::VectorDb(format!("page content: {e}")))?,
+            content,
             entity_id: row.get::<Option<String>>(4).unwrap_or(None),
             // M1: NULL scopes are normalized to the reserved sentinel id so
             // the scope columns stay NOT NULL (spec §7). Translate it back to None

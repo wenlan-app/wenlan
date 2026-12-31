@@ -2143,7 +2143,19 @@ fn values_left(before: &str, body: &str, said: &[SteepLeftOut]) -> Vec<(String, 
 fn shown(sentences: &[String]) -> String {
     let line = |sentence: &String| {
         // The numbers may be another claim's: a removed source shifts them.
-        format!("\n- {}", automatic::drop_markers(sentence))
+        let mut text = sentence.clone();
+        for (start, end) in crate::citations::raw_marker_spans(sentence)
+            .into_iter()
+            .rev()
+        {
+            let start = if start > 0 && sentence.as_bytes()[start - 1] == b' ' {
+                start - 1
+            } else {
+                start
+            };
+            text.replace_range(start..end, "");
+        }
+        format!("\n- {text}")
     };
     sentences.iter().map(line).collect()
 }

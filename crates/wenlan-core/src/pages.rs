@@ -435,7 +435,7 @@ fn is_cjk_char(c: char) -> bool {
 /// A line as `user_written_lines` compares it: markers out, whitespace
 /// collapsed, `None` for a line with no words.
 fn comparable_line(line: &str) -> Option<String> {
-    let bare = crate::citations::strip_markers(line);
+    let bare = crate::citations::strip_raw_markers(line);
     let collapsed = bare.split_whitespace().collect::<Vec<_>>().join(" ");
     collapsed
         .chars()
@@ -462,6 +462,22 @@ mod tests {
                 created_at: 0,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_rewritten_nested_user_line_is_not_duplicated() {
+        let original = "    - Nested claim.[2]";
+        let rewritten = "    - Nested claim.[3]";
+        let h = history(&[("create", "Opening."), ("manual_edit", original)]);
+        let lines = user_written_lines(&h, original);
+        assert_eq!(
+            keep_user_lines(rewritten, original, &lines),
+            (rewritten.into(), 0)
+        );
+        assert_eq!(
+            crate::authorship::normalize_sentence("\tNested claim.[2]"),
+            "Nested claim."
+        );
     }
 
     #[test]

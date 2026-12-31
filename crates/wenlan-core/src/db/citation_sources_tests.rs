@@ -1034,6 +1034,34 @@ async fn manual_reference_retention_page_write_preserves_three_targets_unevaluat
 }
 
 #[tokio::test]
+async fn a_supported_citation_with_code_is_checked() {
+    use crate::citations::check_write_citations_keeping;
+    let (db, _dir) = fixture().await;
+    let scope = ReadScope::Space("Research".into());
+    let conn = db.conn.lock().await;
+    conn.execute("INSERT INTO memories (id,source,source_id,title,content,chunk_index,last_modified,space,version,chunk_type) VALUES ('retry','memory','retry','retry','Retry levels.',0,10,'Research',1,'text')", ()).await.unwrap();
+    drop(conn);
+    let ids = ["retry".to_string()];
+    let code_write =
+        "Retry levels.[1] See `x = arr[0]`.\n\n```python\nx = arr[0]\nvalues = [1]\n```";
+    let Ok(WriteCitations::Checked {
+        body,
+        citations_json,
+        ..
+    }) = check_write_citations_keeping(&db, code_write, &ids, &scope, None, false)
+        .await
+        .unwrap()
+    else {
+        panic!("supported write with code must be checked");
+    };
+    assert_eq!(body, code_write);
+    let records: Vec<wenlan_types::pages::PageCitation> =
+        serde_json::from_str(&citations_json).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].marker, 1);
+}
+
+#[tokio::test]
 async fn a_fenced_code_block_cannot_hide_an_unsupported_new_citation() {
     use crate::citations::{check_write_citations_keeping, PageAsItStands};
     let (db, _dir) = fixture().await;
@@ -1063,24 +1091,6 @@ async fn a_fenced_code_block_cannot_hide_an_unsupported_new_citation() {
     }
     drop(conn);
     let ids = ["retry", "three", "moved", "coffee"].map(String::from);
-    let code_write =
-        "Retry levels.[1] See `x = arr[0]`.\n\n```python\nx = arr[0]\nvalues = [1]\n```";
-    let Ok(WriteCitations::Checked {
-        body,
-        citations_json,
-        ..
-    }) = check_write_citations_keeping(&db, code_write, &ids[..1], &scope, None, false)
-        .await
-        .unwrap()
-    else {
-        panic!("supported write with code must be checked");
-    };
-    assert_eq!(body, code_write);
-    let records: Vec<wenlan_types::pages::PageCitation> =
-        serde_json::from_str(&citations_json).unwrap();
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].marker, 1);
-
     let old = "Interview notes say people forget their tags [3].";
     let citations = [moved];
     let current = PageAsItStands {
@@ -1114,6 +1124,23 @@ async fn a_fenced_code_block_cannot_hide_an_unsupported_new_citation() {
         matches!(refused, Err(WenlanError::Validation(message)) if message.starts_with("source_read_refused: positions=3 target=space;")),
         "code newly exposed as prose cannot inherit another sentence's citation"
     );
+}
+
+#[tokio::test]
+async fn a_closing_fence_mark_cannot_hide_an_unsupported_citation() {
+    let (db, _dir) = fixture().await;
+    let ids = ["zotero::paper".to_string()];
+    let scope = ReadScope::Space("Research".into());
+    for fence in ["~~~", "```"] {
+        let body = format!("{fence}\ncode\n{fence}[1]\n\nMars has forests.[1]");
+        let result = check_write_citations(&db, &body, &ids, &scope)
+            .await
+            .unwrap();
+        assert!(
+            result.is_err(),
+            "unsupported text after {fence} must be checked"
+        );
+    }
 }
 
 /// UX-WHO-2: a rewrite of a page that was read first is not refused because it
