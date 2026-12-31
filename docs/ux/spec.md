@@ -6783,7 +6783,8 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   only an Owner can add Wenlan to Claude on the web, once for everyone; each
   person then connects their own library from their own computer. Where Wenlan
   shows how to connect Claude, a small "Using Claude at work?" gives the steps and
-  copies a message for the Owner. An AI tool and the terminal give the same steps
+  offers a message for the Owner to copy. Copying it is never needed to go on, so
+  UX-CLOUD-5 holds. An AI tool and the terminal give the same steps
   and the same message when the person asks, or when setup sees that the company
   blocks Wenlan. Nobody else is shown any of it. Wenlan never works around what a
   company set.
@@ -6841,10 +6842,11 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   and the same tried by hand on two real computers and one real web AI tool.
   原文：「it lets the web AI tools and or other local app or the web or the CLI, whatever on another device can also access the shared data on the cloud, even when their own device, the first device, is not woken up. That's the whole point.」（2026-12-29 05:45Z）；「With gh/gdrive, WHY can't we support the mcp access even when local Mac sleep」（2026-12-29 05:27Z）；「maybe the chatgpt.com or claude.ai or muse personal agent can access wenlan even the computer is off.」（2026-12-31 03:08Z）；選擇卡「Yes, make it part of 0.25」（2026-12-31 03:10Z）
 - **UX-ANYWHERE-2** `planned` What makes this work is one small online service:
-  signing in and out, the account and its devices, syncing, and reading and saving
+  signing in and out, the account and its devices, syncing, and reading
   for web AI tools. It is never the full Wenlan running in the cloud. Its host, the
   storage and its other parts can each be swapped. Proposed by the agents, not yet
-  confirmed by Qi-Xuan: the person never has to set anything up again for that.
+  confirmed by Qi-Xuan: saving for web AI tools through it, and that the person
+  never has to set anything up again for that.
   Test to write:
   `ux_anywhere_2_the_same_checks_pass_on_every_storage_and_on_a_second_host`.
   原文：「we just need like a service that can handle the log in, log out, the metadata and sync to the storage backend […] it's like a much smaller footprint than the full app.」（2026-12-29 05:39Z）；「make sure it's like well-designed interface, so we can swap the backend, the storage, and everything's whenever we need it」（2026-12-29 05:35Z）

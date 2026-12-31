@@ -12,11 +12,11 @@ already public.
 
 ## 2026-12-29: A small online service, not Wenlan in the cloud
 
-Planned, not built. It would end "the computer must be online" in "Web access goes
-through our own relay" (2026-09-23), once the question under "Not decided" is answered.
+Planned, not built. For reading it ends "the computer must be online" in "Web access goes
+through our own relay" (2026-09-23). Saving waits for the question under "Not decided".
 
 - **Chosen:** one small online service handles sign-in, the account and its devices,
-  syncing, and reading and saving for AI tools on the web. The library stays in the
+  syncing, and reading for AI tools on the web (saving is not decided, see below). The library stays in the
   person's own GitHub or Google Drive, and the app and the web version run on their
   computer. The host, the storage and the other parts can each be swapped. It
   should start on Cloudflare's free version.
