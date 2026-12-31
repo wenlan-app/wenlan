@@ -3917,6 +3917,8 @@ macro_rules! try_call {
 #[derive(Serialize)]
 struct RecallHit<'a> {
     source_id: &'a str,
+    /// Left out for a memory whose `content` opens with it, as one saved without
+    /// a title does.
     #[serde(skip_serializing_if = "is_empty_str")]
     title: &'a str,
     /// An excerpt, not the whole text: `read_page` reads a page in full.
@@ -3924,7 +3926,6 @@ struct RecallHit<'a> {
     /// True when `content` was cut short.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     shortened: bool,
-    score: f32,
     /// The day of the last change, as YYYY-MM-DD.
     #[serde(skip_serializing_if = "Option::is_none")]
     updated: Option<String>,
@@ -3945,13 +3946,13 @@ struct RecallHit<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     saved_from: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    confidence: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     confirmed: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     entity_name: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     supersedes: Option<&'a str>,
+    /// Left out for a memory or page that never changed.
+    #[serde(skip_serializing_if = "never_changed")]
     version: i64,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pending_revision: bool,
@@ -3973,16 +3974,49 @@ fn is_empty_str(value: &&str) -> bool {
     value.is_empty()
 }
 
+fn never_changed(version: &i64) -> bool {
+    *version <= 1
+}
+
+/// `title`, or nothing when `content` opens with it (a title cut from the text
+/// ends in dots).
+fn title_beyond<'a>(title: &'a str, content: &str) -> &'a str {
+    let start = title.trim_end_matches(['.', '\u{2026}']).trim_end();
+    if content.starts_with(start) {
+        ""
+    } else {
+        title
+    }
+}
+
+/// `items` as a JSON list with one item on each line: indenting every field
+/// costs the AI tool tokens in each later turn of the chat.
+fn json_lines<T: Serialize>(items: &[T]) -> Result<String, McpError> {
+    let lines = items
+        .iter()
+        .map(serde_json::to_string)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+    Ok(if lines.is_empty() {
+        "[]".to_string()
+    } else {
+        format!("[\n{}\n]", lines.join(",\n"))
+    })
+}
+
 impl<'a> RecallHit<'a> {
     /// `hit` as shown for `query`, whose words pick the excerpt.
     fn of(hit: &'a wenlan_types::SearchResult, query: &str) -> Self {
         let (content, shortened) = crate::query_output::hit_excerpt(hit, query);
         Self {
             source_id: &hit.source_id,
-            title: &hit.title,
+            title: if hit.source == "page" {
+                &hit.title
+            } else {
+                title_beyond(&hit.title, &content)
+            },
             content,
             shortened,
-            score: hit.score,
             updated: crate::query_output::updated_day(hit.last_modified),
             waiting_for_update: hit.waiting_for_update,
             open_question: hit.open_question,
@@ -3990,7 +4024,6 @@ impl<'a> RecallHit<'a> {
             space: hit.space.as_deref(),
             source_agent: hit.source_agent.as_deref(),
             saved_from: None,
-            confidence: hit.confidence,
             // A newly saved fact or decision waits for nobody's yes; "false" made
             // answers tell the person to go and check it (UX-CHAT-36).
             confirmed: hit.confirmed.filter(|confirmed| {
@@ -5223,8 +5256,7 @@ impl WenlanMcpServer {
         }
         let (shown, hit_budget_left) =
             fit_to_budget(&all_hits, crate::query_output::REPLY_BUDGET_TOKENS / 2)?;
-        let json = serde_json::to_string_pretty(&shown)
-            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let json = json_lines(&shown)?;
 
         let found_pages = resp
             .supplemental_pages
@@ -5266,8 +5298,7 @@ impl WenlanMcpServer {
         if let Some(pages) = resp.supplemental_pages.as_ref().filter(|p| !p.is_empty()) {
             let page_hits = recall_hits(pages, &req.query);
             let (shown_pages, _) = fit_to_budget(&page_hits, hit_budget_left)?;
-            let pages_json = serde_json::to_string_pretty(&shown_pages)
-                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+            let pages_json = json_lines(&shown_pages)?;
             output.push_str(&format!(
                 "\n\nCompiled pages:\n`confirmed: false` marks an AI-written page the user has \
                  not confirmed or edited. `content` is the part of the page that matched best, cut \
@@ -5287,8 +5318,7 @@ impl WenlanMcpServer {
             }
         }
         if let Some(linked) = resp.linked_pages.as_ref().filter(|p| !p.is_empty()) {
-            let linked_json = serde_json::to_string_pretty(linked)
-                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+            let linked_json = json_lines(linked)?;
             output.push_str(&format!(
                 "\n\nLinked pages (the compiled pages above link to these; `point` is each \
                  page's first paragraph, read_page reads the rest):\n{}",
@@ -5313,8 +5343,7 @@ impl WenlanMcpServer {
                 hit.saved_from = query_output::saved_from(result, &caller);
             }
             let (shown, _) = fit_to_budget(&hits, crate::query_output::REPLY_BUDGET_TOKENS / 4)?;
-            let json = serde_json::to_string_pretty(&shown)
-                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+            let json = json_lines(&shown)?;
             output.push_str(&format!(
                 "\n\nAlso saved in no Space, so possibly about something else ({} shown):\n{json}",
                 shown.len()
@@ -5544,8 +5573,7 @@ impl WenlanMcpServer {
                         let hits = recall_hits(&related.results, &related.query);
                         let (shown, _) =
                             fit_to_budget(&hits, crate::query_output::REPLY_BUDGET_TOKENS / 4)?;
-                        let mut json = serde_json::to_string_pretty(&shown)
-                            .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+                        let mut json = json_lines(shown)?;
                         if shown.len() < hits.len() {
                             json.push_str(&format!(
                                 "\n({} more related results not shown; use recall to search.)",
@@ -15422,16 +15450,33 @@ mod tests {
         keys.sort_unstable();
         assert_eq!(
             keys,
-            [
-                "content",
-                "memory_type",
-                "score",
-                "source_id",
-                "space",
-                "updated",
-                "version"
-            ]
+            ["content", "memory_type", "source_id", "space", "updated"]
         );
+    }
+
+    #[test]
+    fn a_recall_hit_says_nothing_twice() {
+        let shown = |source: &str, title: &str, content: &str, version| {
+            let hit = wenlan_types::SearchResult {
+                source: source.into(),
+                source_id: "id_1".into(),
+                title: title.into(),
+                content: content.into(),
+                version,
+                ..Default::default()
+            };
+            json_lines(&[RecallHit::of(&hit, "")]).unwrap()
+        };
+        let text = "The pump runs at night.";
+        assert_eq!(
+            shown("memory", "The pump runs...", text, 1),
+            "[\n{\"source_id\":\"id_1\",\"content\":\"The pump runs at night.\"}\n]"
+        );
+        assert!(shown("memory", "Pump hours", text, 2)
+            .contains(r#""title":"Pump hours","content":"The pump runs at night.","version":2"#));
+        // A page is cited by its title, so it always has one.
+        assert!(shown("page", "The pump", text, 1).contains(r#""title":"The pump""#));
+        assert_eq!(json_lines::<RecallHit>(&[]).unwrap(), "[]");
     }
 
     #[test]
@@ -16943,7 +16988,7 @@ mod tests {
         let note = wenlan_types::memory::OPEN_QUESTION_NOTE;
         let text = recall(true).await;
         assert!(
-            text.contains("\"open_question\": true") && text.contains(note),
+            text.contains("\"open_question\":true") && text.contains(note),
             "{text}"
         );
         assert!(!recall(false).await.contains("open_question"));
@@ -18851,9 +18896,9 @@ mod tests {
             "{} estimated tokens",
             crate::query_output::estimate_tokens(&text)
         );
-        assert!(text.contains("\"source_id\": \"mem_0\"") && text.contains("Title of mem_0"));
-        assert!(text.contains("\"source_id\": \"page_0\""));
-        assert!(text.contains("\"shortened\": true"));
+        assert!(text.contains("\"source_id\":\"mem_0\"") && text.contains("Title of mem_0"));
+        assert!(text.contains("\"source_id\":\"page_0\""));
+        assert!(text.contains("\"shortened\":true"));
         assert!(text.contains("read_page"), "{text}");
         assert!(
             text.contains("read_memory with a memory's source_id"),
