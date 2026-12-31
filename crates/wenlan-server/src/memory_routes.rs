@@ -1707,10 +1707,12 @@ pub async fn handle_search_memory(
         let s = state.read().await;
         (s.telemetry.clone(), s.db.clone())
     };
-    let agent = extract_agent_name(&headers, req.source_agent.as_deref());
+    // On search, source_agent filters memories by author. Only the header names the caller.
+    let agent = extract_agent_name(&headers, None);
     let result = handle_search_memory_inner(
         State(state),
         headers,
+        &agent,
         crate::space_header::SpaceHeader(header_space),
         view,
         Json(req),
@@ -1746,6 +1748,7 @@ pub async fn handle_search_memory(
 async fn handle_search_memory_inner(
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: HeaderMap,
+    agent: &str,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     view: crate::truth_guard::TruthView,
     Json(req): Json<SearchMemoryRequest>,
@@ -1823,16 +1826,10 @@ async fn handle_search_memory_inner(
     }
 
     {
-        // Resolve attribution from x-agent-name header, falling back to the
-        // deprecated body `source_agent` field. Previously this passed `None`
-        // for the body fallback, so requests that sent only body `source_agent`
-        // (no header) were logged to `agent_activity` as "unknown", producing
-        // the `agent_name="unknown"` rows visible in `/api/retrievals/recent`.
-        let agent = extract_agent_name(&headers, req.source_agent.as_deref());
         let detail = format!("found {} results", results.len());
         if let Err(e) = db
             .log_agent_activity(
-                &agent,
+                agent,
                 "search",
                 &memory_source_ids,
                 Some(&req.query),
@@ -1845,7 +1842,7 @@ async fn handle_search_memory_inner(
         // Mark the caller seen so the Connections list can tell a tool that
         // only reads from one that was never used. Throttled and off the
         // response path; this route never writes trust or memory counts.
-        crate::agent_presence::note_agent_read(db.clone(), agent_presence, &agent);
+        crate::agent_presence::note_agent_read(db.clone(), agent_presence, agent);
         // When the caller names its AI session, list this lookup on the
         // session card. Same contract: off the response path, never fails it.
         crate::session_routes::note_session_read(
@@ -6494,13 +6491,6 @@ mod recent_memory_endpoint_tests {
 }
 
 /// Agent attribution regression tests for `/api/memory/search`.
-///
-/// Locks in that both the `x-agent-name` header path and the deprecated body
-/// `source_agent` fallback correctly write the resolved agent name into
-/// `agent_activity.agent_name`. Previously the search handler passed `None`
-/// for the body fallback, so requests that sent only body `source_agent` (no
-/// header) were logged as `agent_name="unknown"` — producing the "unknown"
-/// rows surfaced by `/api/retrievals/recent` in the home-v2 delta feed.
 #[cfg(test)]
 mod search_agent_attribution_tests {
     use axum::body::Body;
@@ -6558,7 +6548,9 @@ mod search_agent_attribution_tests {
                     .uri("/api/memory/search")
                     .header("x-agent-name", "test-agent")
                     .header("content-type", "application/json")
-                    .body(Body::from(r#"{"query":"hello"}"#))
+                    .body(Body::from(
+                        r#"{"query":"hello","source_agent":"body-agent"}"#,
+                    ))
                     .unwrap(),
             )
             .await
@@ -6583,14 +6575,21 @@ mod search_agent_attribution_tests {
     }
 
     #[tokio::test]
-    async fn search_with_body_source_agent_persists_attribution() {
-        // Regression: before the fix, the search handler resolved attribution
-        // via `extract_agent_name(&headers, None)` — discarding
-        // the body `source_agent` field entirely. Result: requests that sent
-        // body `source_agent` but no `x-agent-name` header were attributed to
-        // "unknown" in `agent_activity`, masking real callers in
-        // `/api/retrievals/recent`.
+    async fn search_source_agent_filters_memories_without_naming_the_caller() {
         let (state, _tmp) = build_state_with_db().await;
+        let db = state.read().await.db.clone().unwrap();
+        let memory = |id: &str, author: &str| wenlan_core::sources::RawDocument {
+            source: "memory".into(),
+            source_id: id.into(),
+            content: format!("Orchard notes from {author}"),
+            source_agent: Some(author.into()),
+            memory_type: Some("fact".into()),
+            confirmed: Some(true),
+            ..Default::default()
+        };
+        db.upsert_documents(vec![memory("m1", "body-agent"), memory("m2", "other")])
+            .await
+            .unwrap();
         let app = crate::router::build_router(state);
 
         let resp = app
@@ -6601,7 +6600,7 @@ mod search_agent_attribution_tests {
                     .uri("/api/memory/search")
                     .header("content-type", "application/json")
                     .body(Body::from(
-                        r#"{"query":"hello","source_agent":"body-agent"}"#,
+                        r#"{"query":"orchard","source_agent":"body-agent"}"#,
                     ))
                     .unwrap(),
             )
@@ -6613,18 +6612,13 @@ mod search_agent_attribution_tests {
             resp.status()
         );
 
-        let activities = fetch_activities(app).await;
-        assert!(
-            activities
-                .iter()
-                .any(|a| a.action == "search" && a.agent_name == "body-agent"),
-            "expected a search activity attributed to body-agent (from body `source_agent`), \
-             got: {:?}",
-            activities
-                .iter()
-                .map(|a| (a.action.clone(), a.agent_name.clone()))
-                .collect::<Vec<_>>()
-        );
+        let search = fetch_activities(app)
+            .await
+            .into_iter()
+            .find(|a| a.action == "search")
+            .expect("search activity");
+        assert_eq!(search.agent_name, "unknown");
+        assert_eq!(search.memory_ids.as_deref(), Some("m1"));
     }
 }
 

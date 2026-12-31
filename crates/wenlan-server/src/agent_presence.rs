@@ -638,22 +638,6 @@ mod route_tests {
     }
 
     #[tokio::test]
-    async fn memory_search_with_a_body_source_agent_marks_it_seen() {
-        let (app, db, _dir) = app_with_db().await;
-
-        let status = post(
-            &app,
-            "/api/memory/search",
-            None,
-            r#"{"query":"hello","source_agent":"body-reader"}"#,
-        )
-        .await;
-
-        assert!(status.is_success(), "search should succeed, got {status}");
-        assert!(wait_for_agent(&db, "body-reader").await.is_some());
-    }
-
-    #[tokio::test]
     async fn api_search_with_an_agent_name_marks_it_seen() {
         let (app, db, _dir) = app_with_db().await;
 
@@ -676,6 +660,15 @@ mod route_tests {
     #[tokio::test]
     async fn a_search_without_a_usable_agent_name_creates_nothing() {
         let (app, db, _dir) = app_with_db().await;
+
+        assert!(post(
+            &app,
+            "/api/memory/search",
+            None,
+            r#"{"query":"hello","source_agent":"body-reader"}"#,
+        )
+        .await
+        .is_success());
 
         for uri in ["/api/memory/search", "/api/search"] {
             assert!(post(&app, uri, None, r#"{"query":"hello"}"#)
