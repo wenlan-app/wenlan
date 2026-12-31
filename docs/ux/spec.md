@@ -7781,6 +7781,14 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   which team this computer is on, Settings says so and keeps trying. It never
   shows that as off or as no team, and offers nothing to start over it.
   原文：（尚無本人原話；2026-12-28 夜間檢查發現，待本人看過）
+- **UX-SIGN-18** `planned` The place where a person signs in says what they get from
+  it, for themselves and for a team, before it asks how. Proposed by the agents, not
+  yet confirmed by Qi-Xuan, the words: for one person "Your pages in every AI app, on
+  any computer, even with this one off", shown only once that works (UX-ANYWHERE-6),
+  and until then what is there today; for a team "Your team's pages, in your own AI
+  apps. Your own pages stay private".
+  Test to write: `ux_sign_18_the_sign_in_screen_says_what_signing_in_gives`.
+  原文：「We should be clear what the sign-in benefits communication to our users」（2026-12-31 23:35Z）；「Sure, people clear what the sign-in help for both personal and team?」（2026-12-31 23:35Z）
 - **UX-SIGN-17** `shipped` Nobody is asked to sign in before Wenlan's account
   service is live. Until then the bottom row is Settings alone, Settings has
   Sync, with the cloud folder, where Account will be, and the terminal and AI
