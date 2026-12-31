@@ -1227,7 +1227,17 @@ pub async fn distill_pages_scoped(
     knowledge_path: Option<&std::path::Path>,
     target: Option<DistillTarget>,
 ) -> Result<DistillResult, WenlanError> {
-    distill_pages_scoped_gated(db, llm, prompts, tuning, knowledge_path, target, true).await
+    distill_pages_scoped_gated(
+        db,
+        llm,
+        prompts,
+        tuning,
+        knowledge_path,
+        target,
+        true,
+        &|| true,
+    )
+    .await
 }
 
 /// Same as `distill_pages_scoped`, with an explicit switch for the LLM
@@ -1237,6 +1247,10 @@ pub async fn distill_pages_scoped(
 /// instead of an LLM review. Every other caller goes through the
 /// `distill_pages_scoped` wrapper above, which always runs the gate
 /// (unchanged behavior).
+///
+/// `go_on` is asked before every group of notes; once it says no, no further
+/// page is started and the ones already written are returned.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn distill_pages_scoped_gated(
     db: &MemoryDB,
     llm: Option<&Arc<dyn LlmProvider>>,
@@ -1245,6 +1259,7 @@ pub(crate) async fn distill_pages_scoped_gated(
     knowledge_path: Option<&std::path::Path>,
     target: Option<DistillTarget>,
     run_coherence_gate: bool,
+    go_on: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<DistillResult, WenlanError> {
     if let Some(DistillTarget::Page(ref page_id)) = target {
         let outcome = deep_distill_single(db, llm, prompts, page_id, knowledge_path).await?;
@@ -1352,6 +1367,9 @@ pub(crate) async fn distill_pages_scoped_gated(
 
     let kw = knowledge_writer.as_ref();
     for chunk in clusters.chunks(cluster_concurrency) {
+        if !go_on() {
+            break;
+        }
         let futs: Vec<_> = chunk
             .iter()
             .map(|cluster| distill_one_cluster_with_tuning(db, llm, prompts, cluster, tuning, kw))
@@ -2845,6 +2863,21 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let llm: Arc<dyn LlmProvider> = provider.clone();
         let prompts = PromptRegistry::default();
 
+        // UX-QUIET-1: told to stop, it starts no page.
+        let stopped = distill_pages_scoped_gated(
+            &db,
+            Some(&llm),
+            &prompts,
+            &crate::tuning::DistillationConfig::default(),
+            None,
+            None,
+            false,
+            &|| false,
+        )
+        .await
+        .unwrap();
+        assert!(stopped.created.is_empty());
+
         let result = distill_pages_scoped_gated(
             &db,
             Some(&llm),
@@ -2853,6 +2886,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             None,
             None,
             false, // on-device-only: coherence gate OFF
+            &|| true,
         )
         .await
         .unwrap();

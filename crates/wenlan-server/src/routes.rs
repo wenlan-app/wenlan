@@ -636,8 +636,16 @@ pub async fn handle_steep(
             s.tuning.distillation.clone(),
         )
     };
-    let knowledge_path = wenlan_core::config::load_config().knowledge_path_or_default();
-    let result = wenlan_core::refinery::run_periodic_steep_with_api(
+    let config = wenlan_core::config::load_config();
+    let knowledge_path = config.knowledge_path_or_default();
+    let uses_on_device = matches!(
+        wenlan_core::refinery::EverydaySource::parse(config.everyday_source.as_deref()),
+        Some(wenlan_core::refinery::EverydaySource::OnDevice)
+    ) || matches!(
+        wenlan_core::refinery::SynthesisSource::parse(config.synthesis_source.as_deref()),
+        Some(wenlan_core::refinery::SynthesisSource::OnDevice)
+    );
+    let result = wenlan_core::refinery::run_requested_steep_with_api(
         &db,
         llm.as_ref(),
         api_llm.as_ref(),
@@ -648,7 +656,9 @@ pub async fn handle_steep(
         &confidence_cfg,
         &distillation_cfg,
         Some(&knowledge_path),
-        wenlan_core::refinery::TriggerKind::Backstop,
+        // UX-QUIET-1: what the person asks for runs at once, but still stops
+        // when the computer is warm or short of memory.
+        &|| crate::scheduler::requested_steep_stop_reason(uses_on_device),
     )
     .await
     .map_err(|e| ServerError::Internal(e.to_string()))?;
