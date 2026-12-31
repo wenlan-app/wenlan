@@ -69,9 +69,9 @@ def stuck(row, today, holds):
     if ahead:
         return [f"{', '.join(ahead)} is in the future"]
     out = []
+    if not text(row, "owner") or (stage in ("open", "fixed") and NOBODY.search(text(row, "owner"))):
+        out.append("no thread owns it")
     if stage in ("open", "fixed"):
-        if not text(row, "owner") or NOBODY.search(text(row, "owner")):
-            out.append("no thread owns it")
         since = day(row, "found" if stage == "open" else "fixed_on")
         if stage == "fixed" and not (FIX.search(text(row, "fix")) and since):
             return out + ["fixed needs fix (the PR, or outside the repository: what changed) and fixed_on"]
@@ -87,8 +87,8 @@ def stuck(row, today, holds):
             out.append(f"open for {late} days with no fix" if stage == "open" else f"fixed {late} days ago and never closed")
     elif stage == "closed":
         held, tried = text(row, "held_by"), text(row, "tried")
-        if not day(row, "closed_on") or not text(row, "owner"):
-            out.append("closed needs closed_on and owner")
+        if not day(row, "closed_on"):
+            out.append("closed needs closed_on")
         if not FIX.search(text(row, "fix")):
             out.append("closed without a fix (the PR, or outside the repository: what changed)")
         if held.lower().startswith("none:"):

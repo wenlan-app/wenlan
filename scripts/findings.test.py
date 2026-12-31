@@ -63,7 +63,7 @@ class Findings(unittest.TestCase):
             ({"tried": "Nobody has tried this yet at all"}, "no version or PR"),
             ({"tried": "Read the log on 20261230"}, "no version or PR"),
             ({"tried": "ran the tests on 127.0.0.1 today"}, "no version or PR"),
-            ({"closed_on": ""}, "needs closed_on"), ({"owner": " "}, "needs closed_on and owner"),
+            ({"closed_on": ""}, "needs closed_on"), ({"owner": " "}, "no thread owns it"),
             ({"held_by": "TODO"}, "no test or check is named"),
             ({"held_by": "none: no check has been written"}, "serious, closed with no test"),
             ({"held_by": "none: ", "weight": "small"}, "no test or check is named"),
@@ -83,6 +83,7 @@ class Findings(unittest.TestCase):
         why = "two equal sentences on one page are rare"
         self.assertEqual(said(stage="accepted", why=why, look_again="2027-01-30"), "")
         self.assertIn("needs why", said(stage="accepted", why=why))
+        self.assertIn("no thread owns it", said(stage="accepted", why=why, look_again="2027-01-30", owner=""))
         self.assertIn("look again", said(stage="accepted", why=why, look_again="2026-12-30"))
 
     def test_a_broken_nightly_line_needs_an_open_finding(self):

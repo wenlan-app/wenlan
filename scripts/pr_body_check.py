@@ -56,7 +56,7 @@ def review_problem(body, head):
     how = ('Independent review needs, as its last line and in plain text, "- Reviewed by: <who, not the builder>, at '
            f'{head[:9]}: nothing open" (docs/how-we-check.md).')
     # One form only, in plain text: every looser one let an unreviewed commit through.
-    last = re.fullmatch(r"- Reviewed by: (\w[^<>&]*), at ([0-9a-f]{7,40}): (.*)", (text.splitlines() or [""])[-1].strip())
+    last = re.fullmatch(r"- Reviewed by: (?!.*&\w+;)([^:<>]*\w[^:<>]*), at ([0-9a-f]{7,40}): (.*)", (text.splitlines() or [""])[-1].strip())
     if not last or len(re.findall(r"^\s*##\s+Independent review\b", body, re.M | re.I)) > 1:
         return how
     who, sha, said = last.groups()
