@@ -6828,6 +6828,32 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   it, and says to connect again from the same tool afterwards. Proposed by the
   agents, not yet confirmed by Qi-Xuan.
   Test: `relay/tests/pairing-page.test.ts` ("UX-CLOUD-6").
+- **UX-CLOUD-10** `planned` A person who has Claude through their company gets
+  Wenlan too, or is told plainly who has to allow what. In a Claude organization
+  only an Owner can add Wenlan to Claude on the web, once for everyone; each
+  person then connects their own library from their own computer. Where Wenlan
+  shows how to connect Claude, a small "Using Claude at work?" gives the steps and
+  offers a message for the Owner to copy. Copying it is never needed to go on, so
+  UX-CLOUD-5 holds. An AI tool and the terminal give the same steps
+  and the same message when the person asks, or when setup sees that the company
+  blocks Wenlan. Nobody else is shown any of it. Wenlan never works around what a
+  company set.
+  Proposed by the agents, not yet confirmed by Qi-Xuan: the words "Using Claude at
+  work?" and the message for the Owner.
+  Test to write:
+  `ux_cloud_10_a_setup_the_company_blocks_names_who_can_allow_it`.
+  原文：「What we need to do is support the organization access to the Claude. Otherwise, we only have individual to use it, which isn't sufficient for the team's use case.」（2026-12-31 01:43Z）；「They're not only running on the desktop but also claude.ai」（2026-12-31 01:55Z）；「Should this document in our uiux for both AI chat and the web?」（2026-12-31 01:59Z）
+- **UX-CLOUD-11** `planned` The screen where a person connects AI apps on the web
+  and phone reads at a glance: a name that says what it is for, no "Experimental"
+  tag, and one card per app that shows whether it is connected. Every app gets the
+  same short numbered steps, "Using Claude at work?" among them: one action a step,
+  the button to press shown as a button, and the copy or open button inside the step
+  that needs it. Claude can be added both ways, as the plugin from Claude's directory
+  or as the connector. Proposed by the agents, not yet confirmed by Qi-Xuan: the name
+  "Web and phone", the cards, and the plugin offered first.
+  Test to write:
+  `ux_cloud_11_every_app_gets_the_same_short_steps`.
+  原文：「Things like step by step, should be more ux readable」（2026-12-31 03:00Z）；「not only under at work, but also add to claude, add to chatgpt...」（2026-12-31 03:00Z）；「Make sure the web access's uiux is more sleek and modern. and also claude's on plugin directory besides the current add to claude flow.」（2026-12-31 03:02Z）；「Maybe better name and remove experimental tag」（2026-12-31 03:04Z）
 
 ## Your library from anywhere
 
@@ -6844,10 +6870,14 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **Not built:** everything a web AI tool does while the computer is asleep,
   signing in with Google, and the online service using Google Drive (today it is
   only a synced folder on the computer).
-- **Open, waiting for Qi-Xuan:** whether the online service may hold lasting
-  access to a person's library, read the pages that pass through it, and write
-  there when a web AI tool saves. The account plan in #2120 says the service never
-  holds a page. Nothing below that needs it is built before their yes.
+- **Settled 2026-12-31:** for a person who switches it on, the online service may
+  read the copy of their library while their computer is off, and never changes it.
+  It is part of 0.25. It is not tied to one place: GitHub comes first, and another
+  place is added without changing the reader or the screens, which say "your online
+  copy" (「Not always github, can be other backend」, 2026-12-31 03:12Z). Everyone else's library stays out of its reach, and it keeps
+  no page.
+- **Open, waiting for Qi-Xuan:** saving from a web AI tool while the computer is
+  off. It comes after reading and is not built before their yes.
 - **Open:** how good search is without the computer, and whether iCloud can be
   used at all while the computer is asleep.
 
@@ -6862,12 +6892,13 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Test to write:
   `ux_anywhere_1_a_change_made_while_a_computer_sleeps_meets_its_own_and_nothing_is_lost`,
   and the same tried by hand on two real computers and one real web AI tool.
-  原文：「it lets the web AI tools and or other local app or the web or the CLI, whatever on another device can also access the shared data on the cloud, even when their own device, the first device, is not woken up. That's the whole point.」（2026-12-29 05:45Z）；「With gh/gdrive, WHY can't we support the mcp access even when local Mac sleep」（2026-12-29 05:27Z）
+  原文：「it lets the web AI tools and or other local app or the web or the CLI, whatever on another device can also access the shared data on the cloud, even when their own device, the first device, is not woken up. That's the whole point.」（2026-12-29 05:45Z）；「With gh/gdrive, WHY can't we support the mcp access even when local Mac sleep」（2026-12-29 05:27Z）；「maybe the chatgpt.com or claude.ai or muse personal agent can access wenlan even the computer is off.」（2026-12-31 03:08Z）；選擇卡「Yes, make it part of 0.25」（2026-12-31 03:10Z）
 - **UX-ANYWHERE-2** `planned` What makes this work is one small online service:
-  signing in and out, the account and its devices, syncing, and reading and saving
+  signing in and out, the account and its devices, syncing, and reading
   for web AI tools. It is never the full Wenlan running in the cloud. Its host, the
   storage and its other parts can each be swapped. Proposed by the agents, not yet
-  confirmed by Qi-Xuan: the person never has to set anything up again for that.
+  confirmed by Qi-Xuan: saving for web AI tools through it, and that the person
+  never has to set anything up again for that.
   Test to write:
   `ux_anywhere_2_the_same_checks_pass_on_every_storage_and_on_a_second_host`.
   原文：「we just need like a service that can handle the log in, log out, the metadata and sync to the storage backend […] it's like a much smaller footprint than the full app.」（2026-12-29 05:39Z）；「make sure it's like well-designed interface, so we can swap the backend, the storage, and everything's whenever we need it」（2026-12-29 05:35Z）
