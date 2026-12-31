@@ -50,9 +50,9 @@ pub(super) async fn keep(client: &WenlanClient, repository: Option<String>) -> R
 /// What the person says yes to.
 fn question(repository: &str) -> String {
     format!(
-        "Keep your whole library in github.com/{}? Your pages and memories go to that private \
-         repository, with what AI tools change in them, and your other computers get them from \
-         there.",
+        "Keep your whole library in github.com/{}? Your pages, memories, rules and skills go to \
+         that private repository, with what AI tools change in them, and your other computers get \
+         them from there.",
         one_line(repository)
     )
 }

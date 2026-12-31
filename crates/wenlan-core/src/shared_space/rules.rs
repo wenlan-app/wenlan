@@ -48,9 +48,6 @@ use crate::rulesync_personal::{
 pub(super) const MAX_BYTES: usize = 512 * 1024;
 /// More parts than this in the folder are not a person's rules.
 const MAX_PARTS: usize = 500;
-/// A person may take out this many lines and have none left.
-const FEW_LINES: usize = 5;
-
 /// One text of the person's rules that travels.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Part {
@@ -463,8 +460,6 @@ fn joined(part: &Part, base: &str, theirs: &str, mine: &str) -> Option<String> {
     if one_is_empty {
         return Some(format!("{theirs}{mine}"));
     }
-    // When it applies is one answer: the one that changed, and the other
-    // computer's when both did.
     let parted = |text| {
         let (header, text) = str::split_once(text, "\n\n").unwrap_or((text, ""));
         let (when, only) = header.split_once('\n').unwrap_or((header, ""));
@@ -473,7 +468,7 @@ fn joined(part: &Part, base: &str, theirs: &str, mine: &str) -> Option<String> {
     let (base_when, base_only, base) = parted(base);
     let (when, only, theirs) = parted(theirs);
     let (my_when, my_only, mine) = parted(mine);
-    let when = if when == base_when { my_when } else { when };
+    let when = joined_when(base_when, when, my_when);
     let only = joined_tools(base_only, only, my_only)?;
     let text = joined_texts(base, theirs, mine);
     if text.trim().is_empty() {
@@ -483,6 +478,26 @@ fn joined(part: &Part, base: &str, theirs: &str, mine: &str) -> Option<String> {
     ReadWhenNeeded::parse_document(&format!("{when}\n{only}\n\n{text}"))
         .ok()
         .map(|rule| rule.document())
+}
+
+/// The `When:` line. When both sides changed it, the rule applies in what each
+/// of them says now, in the same words on every computer.
+fn joined_when(base: &str, one: &str, other: &str) -> String {
+    if one == base || one == other {
+        return other.to_owned();
+    }
+    if other == base {
+        return one.to_owned();
+    }
+    let times = |line: &str| -> BTreeSet<String> {
+        let line = line.strip_prefix("When:").unwrap_or(line);
+        let times = line.split("; ").map(|time| time.trim().to_owned());
+        times.filter(|time| !time.is_empty()).collect()
+    };
+    let (base, one, other) = (times(base), times(one), times(other));
+    let both = &(&one & &other) | &(&(&one | &other) - &base);
+    let both: Vec<String> = both.into_iter().collect();
+    format!("When: {}", both.join("; "))
 }
 
 /// The `Only:` line for the AI tools a rule is for, where an empty line is
@@ -652,6 +667,8 @@ struct Step {
     in_step: Option<Option<String>>,
     /// The text the rules here should have.
     take: Option<String>,
+    /// Each side keeps its own until the person makes them the same.
+    differs: bool,
 }
 
 /// The newest versions, and their text put together the same way on every
@@ -701,7 +718,7 @@ fn step(part: &Part, mine: &str, versions: &[RuleVersion], held: Option<&RHeld>)
         None if mine.is_empty() => tip.clone(),
         base => match joined(part, base.as_deref().unwrap_or(""), &tip, mine) {
             Some(text) => text,
-            None => return Step::default(),
+            None => return apart(mine, &[], None),
         },
     };
     let mut step = Step::default();
@@ -738,8 +755,12 @@ fn apart(mine: &str, leaves: &[&RuleVersion], held: Option<&RHeld>) -> Step {
             }),
             in_step: Some(None),
             take: None,
+            differs: true,
         },
-        _ => Step::default(),
+        _ => Step {
+            differs: true,
+            ..Step::default()
+        },
     }
 }
 
@@ -749,7 +770,7 @@ fn apart(mine: &str, leaves: &[&RuleVersion], held: Option<&RHeld>) -> Step {
 ///
 /// `mine` is `None` when Wenlan keeps no rules here yet, or its record of
 /// them is lost: then the library's are taken, and nothing counts as removed.
-/// When more than [`FEW_LINES`] rules are all gone at once, nothing moves
+/// When more than one rule is gone at once and none is left, nothing moves
 /// either way until there is a rule here again. The parts in `kept` are left
 /// as they are on both sides.
 pub async fn exchange(
@@ -788,19 +809,25 @@ pub async fn exchange(
     take.map(Some)
 }
 
-/// Whether nothing is left here of more than [`FEW_LINES`] rules.
+/// Whether nothing is left here of more than one rule. The person takes out
+/// the last one alone; all of them at once can be a loss.
 fn emptied(mine: &Texts, held: &AllHeld) -> bool {
     let left = mine
         .iter()
         .any(|(part, text)| *part != Part::Undone && !text.trim().is_empty());
     let undone = Part::Undone.id();
-    let had = held
+    let had: usize = held
         .iter()
-        .filter(|(id, _)| **id != undone)
-        .flat_map(|(_, held)| held.text.lines())
-        .filter(|line| !line.trim().is_empty())
-        .count();
-    !left && had > FEW_LINES
+        .filter(|(id, held)| **id != undone && !held.text.trim().is_empty())
+        .map(|(id, held)| {
+            if id.starts_with("when-") {
+                return 1;
+            }
+            let blocks = placed(&held.text, false).into_iter();
+            blocks.filter(|(_, block)| !is_heading(block)).count()
+        })
+        .sum();
+    !left && had > 1
 }
 
 fn pass(
@@ -819,6 +846,11 @@ fn pass(
     let mine = mine.unwrap_or(&none);
     if emptied(mine, held) {
         log::warn!("[shared_space] every rule here is gone at once; none is removed elsewhere");
+        stay.push(NotSynced {
+            kind: NotSyncedKind::Rules,
+            name: String::new(),
+            why: NotSyncedWhy::AllGone,
+        });
         return Ok(Texts::new());
     }
     let parts: BTreeSet<&Part> = mine.keys().chain(read.parts.keys()).collect();
@@ -831,6 +863,13 @@ fn pass(
         let text = mine.get(part).map(String::as_str).unwrap_or_default();
         let id = part.id();
         let next = step(part, text, versions, held.get(&id));
+        if next.differs {
+            stay.push(NotSynced {
+                kind: NotSyncedKind::Rules,
+                name: id.clone(),
+                why: NotSyncedWhy::Differs,
+            });
+        }
         let result = next
             .write
             .as_ref()

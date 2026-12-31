@@ -123,6 +123,8 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
   taking them along.
 - When two computers changed the same line of a skill, the text not in use is
   kept in the library, but Wenlan does not ask which one stays yet.
+- Rules, skills and the order of the sidebar come along only with a library kept
+  on GitHub, not with one in a Google Drive or iCloud folder.
 - Rules and skills come along only where Wenlan writes your AI tools' rules (`wenlan rules
   on`). A tool that keeps its own version of its rules is left out.
 - Rules from another computer wait while a tool's rule file here has an edit you
@@ -130,9 +132,7 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
   on its computer.
 - Two computers that each had a rule of one name, kept to different AI tools,
   each keep their own until you make them the same, and that rule does not reach
-  a new computer. Wenlan does not say so yet.
-- When two computers changed when the same rule applies, the change that reached
-  the library first stays.
+  a new computer. Settings and `wenlan github` say so.
 - Rules from pages come from the library's main computer once it has written
   rules there. If its rules are then turned off, the others still wait for it;
   before it has written any, each adds them by itself.

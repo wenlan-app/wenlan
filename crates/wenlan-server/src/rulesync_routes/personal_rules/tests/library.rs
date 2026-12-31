@@ -2,11 +2,10 @@
 //! The person's rules from their other computers reach the tools here.
 
 use super::super::super::tests::{fixture_rule_renderer, Fixture, CLAUDE, CODEX};
-use super::super::library::{rules_here, sidebar_order_tick, travels, RulesHere};
+use super::super::library::{rules_here, sidebar_order_tick, RulesHere};
 use super::{adopted_fixture, origin_lines};
 use std::collections::BTreeSet;
 use wenlan_core::shared_space::rules::{Part, Texts};
-use wenlan_types::account::AccountState;
 use wenlan_types::personal_rules::PersonalRuleLayer;
 
 const SHARED: Part = Part::Layer(PersonalRuleLayer::Shared);
@@ -33,14 +32,6 @@ fn take_after(f: &Fixture, seen: &RulesHere, parts: &[(Part, &str)]) -> anyhow::
         &crate::skill_grow::tfl(&[]),
         &fixture_rule_renderer,
     )
-}
-
-#[test]
-fn ux_sign_17_rules_and_skills_stay_here_until_people_can_sign_in() {
-    assert!(!travels(None, false));
-    assert!(!travels(Some(AccountState::Off), false));
-    assert!(travels(Some(AccountState::Off), true));
-    assert!(travels(Some(AccountState::SignedOut), false));
 }
 
 #[test]
@@ -149,18 +140,17 @@ fn a_tool_with_its_own_version_is_left_out_of_what_travels() {
 }
 
 #[tokio::test]
-async fn ux_sign_17_the_sidebar_order_stays_here_until_people_can_sign_in() {
-    use wenlan_core::shared_space::{settings_path, sync_space, Scope, SyncTarget};
+async fn ux_sign_17_a_cloud_folder_never_takes_the_sidebar_order_or_rules() {
+    use wenlan_core::shared_space::{leave_at, settings_path, sync_space, Scope, SyncTarget};
     let scratch = tempfile::tempdir().unwrap();
     if !crate::person_key::person_key_test::in_isolated_child(
-        "rulesync_routes::personal_rules::tests::library::ux_sign_17_the_sidebar_order_stays_here_until_people_can_sign_in",
+        "rulesync_routes::personal_rules::tests::library::ux_sign_17_a_cloud_folder_never_takes_the_sidebar_order_or_rules",
         &[("WENLAN_NO_AUTOSTART", "1")],
         scratch.path(),
     ) {
         return;
     }
     let root = scratch.path();
-    let state = crate::state::SharedState::default();
     let db = wenlan_core::db::MemoryDB::new(
         &root.join("db"),
         std::sync::Arc::new(wenlan_core::events::NoopEmitter),
@@ -168,27 +158,33 @@ async fn ux_sign_17_the_sidebar_order_stays_here_until_people_can_sign_in() {
     .await
     .unwrap();
     let work = db.create_space("Work", None, false).await.unwrap();
-    // A library kept in a cloud folder.
-    let drive = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(settings_path().parent().unwrap()).unwrap();
-    let target = SyncTarget {
-        scope: &Scope::Library,
-        folder: drive.path(),
-        member_name: "Alex",
-        settings_path: &settings_path(),
-        knowledge_path: None,
-        member_id: None,
-        host: None,
-        rules_edit_proposals: &[],
+    let keep_in = |folder: std::path::PathBuf| {
+        let db = &db;
+        async move {
+            std::fs::create_dir_all(&folder).unwrap();
+            let target = SyncTarget {
+                scope: &Scope::Library,
+                folder: &folder,
+                member_name: "Alex",
+                settings_path: &settings_path(),
+                knowledge_path: None,
+                member_id: None,
+                host: None,
+                rules_edit_proposals: &[],
+            };
+            sync_space(db, target).await.unwrap();
+        }
     };
-    sync_space(&db, target).await.unwrap();
+    let drive = tempfile::tempdir().unwrap();
+    keep_in(drive.path().to_path_buf()).await;
     let order = wenlan_types::sidebar_order::SidebarOrder {
         shown: Some(vec![format!("space:{}", work.id)]),
         ..Default::default()
     };
     wenlan_core::sidebar_order::save(&db, &order).await.unwrap();
-    let sent = || {
-        let mut folders = vec![drive.path().to_path_buf()];
+    let sent = |folder: &std::path::Path| {
+        let mut folders = vec![folder.to_path_buf()];
         let mut orders = 0;
         while let Some(folder) = folders.pop() {
             for entry in std::fs::read_dir(&folder).unwrap().flatten() {
@@ -201,17 +197,14 @@ async fn ux_sign_17_the_sidebar_order_stays_here_until_people_can_sign_in() {
         orders
     };
 
-    let account = |url: Option<&str>| {
-        match url {
-            Some(url) => std::env::set_var("WENLAN_ACCOUNT_URL", url),
-            None => std::env::remove_var("WENLAN_ACCOUNT_URL"),
-        }
-        wenlan_core::account::Account::open(root).unwrap()
-    };
-    state.write().await.account = Some(account(None));
-    sidebar_order_tick(&state, &db).await;
-    assert_eq!(sent(), 0);
-    state.write().await.account = Some(account(Some("http://127.0.0.1:9")));
-    sidebar_order_tick(&state, &db).await;
-    assert_eq!(sent(), 1);
+    std::env::set_var("WENLAN_ACCOUNT_URL", "http://127.0.0.1:9");
+    sidebar_order_tick(&db).await;
+    assert_eq!(sent(drive.path()), 0, "also once people can sign in");
+
+    leave_at(&settings_path(), &Scope::Library).unwrap();
+    let data = wenlan_core::config::data_root();
+    let github = wenlan_core::github_folder::library::folder_for(&data, "alex/wenlan").unwrap();
+    keep_in(github.clone()).await;
+    sidebar_order_tick(&db).await;
+    assert_eq!(sent(&github), 1);
 }

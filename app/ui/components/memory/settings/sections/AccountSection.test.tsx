@@ -352,4 +352,13 @@ describe("Settings › Account", () => {
     expect(screen.getByText("Synced")).toBeVisible();
   });
 
+  it("UX-SIGN-14: says which rule differs, and that rules gone here at once stay on the other computer", async () => {
+    now({ library: KEPT, shares: [{ ...SHARE, not_synced: [
+      { kind: "rules", name: "when-release", why: "differs" },
+      { kind: "rules", why: "all_gone" },
+    ] }] });
+    show();
+    expect(await screen.findByText("Not here yet: rule release (says something else there, change one to match the other), rules from your other computer (every rule here went at once, so the ones there stay)")).toBeVisible();
+    expect(screen.queryByText(/^Only on this computer/)).toBeNull();
+  });
 });

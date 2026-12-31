@@ -212,7 +212,50 @@ fn when_a_rule_applies_and_what_it_says_are_put_together_apart() {
     assert_eq!(text, "When: Later\n\nPX, Mac\n\nPX, PC\n");
     let theirs = when("Soon", "PX");
     let text = joined(&self::when("x"), &base, &theirs, &when("Later", "PY")).unwrap();
-    assert_eq!(text, "When: Soon\n\nPY\n");
+    assert_eq!(text, "When: Later; Soon\n\nPY\n");
+}
+
+#[test]
+fn ux_sign_12_two_answers_to_when_a_rule_applies_both_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mac = Computer::new(dir.path(), "mac");
+    let mut pc = Computer::new(dir.path(), "pc");
+    let rule = |applies: &str| format!("When: {applies}\n\nPX.\n");
+    mac.set(when("x"), &rule("Before a merge"));
+    settle(&mut mac, &mut pc);
+    mac.set(when("x"), &rule("Before a release"));
+    pc.set(when("x"), &rule("Before a push to main"));
+    settle(&mut mac, &mut pc);
+    let both = rule("Before a push to main; Before a release");
+    assert_eq!(pc.rules[&when("x")], both);
+    // Later each adds one more, and then one takes one out.
+    mac.set(
+        when("x"),
+        &rule("Before a push to main; Before a release; A"),
+    );
+    pc.set(
+        when("x"),
+        &rule("Before a push to main; Before a release; B"),
+    );
+    settle(&mut mac, &mut pc);
+    let four = rule("A; B; Before a push to main; Before a release");
+    assert_eq!(mac.rules[&when("x")], four);
+    pc.set(when("x"), &rule("B"));
+    settle(&mut mac, &mut pc);
+    assert_eq!(mac.rules[&when("x")], rule("B"));
+
+    // Too long together: each keeps its own, and it is said.
+    let long = |word: &str| rule(&word.repeat(60));
+    mac.set(when("x"), &long("ab"));
+    pc.set(when("x"), &long("cd"));
+    mac.sync();
+    pc.sync();
+    assert_eq!(pc.rules[&when("x")], long("cd"));
+    let said: Vec<_> = pc.stay.iter().map(|one| (&*one.name, one.why)).collect();
+    assert_eq!(said, [("when-x", NotSyncedWhy::Differs)]);
+    pc.set(when("x"), &long("ab"));
+    settle(&mut mac, &mut pc);
+    assert!(pc.stay.is_empty(), "gone once they are the same");
 }
 
 #[test]
@@ -464,9 +507,9 @@ fn a_change_that_could_not_be_written_here_is_offered_again_and_never_undone() {
 }
 
 #[test]
-fn rules_all_gone_at_once_are_not_removed_elsewhere() {
+fn ux_sign_12_rules_all_gone_at_once_are_not_removed_elsewhere() {
     let dir = tempfile::tempdir().unwrap();
-    let many = "- A\n- B\n- C\n- D\n- E\n- F\n";
+    let many = "- A\n- B\n";
     let mut mac = Computer::new(dir.path(), "mac").with(many);
     let mut pc = Computer::new(dir.path(), "pc");
     settle(&mut mac, &mut pc);
@@ -474,6 +517,8 @@ fn rules_all_gone_at_once_are_not_removed_elsewhere() {
     mac.set(SHARED, "");
     assert!(mac.look().is_empty());
     assert_eq!(files(dir.path()), files_before);
+    let said: Vec<_> = mac.stay.iter().map(|one| one.why).collect();
+    assert_eq!(said, [NotSyncedWhy::AllGone]);
     pc.sync();
     assert_eq!(pc.shared(), many);
     // No record of rules at all: the library's come back.
@@ -487,14 +532,20 @@ fn rules_all_gone_at_once_are_not_removed_elsewhere() {
     )
     .unwrap();
     assert_eq!(take[&SHARED], many);
-    // One rule, taken out by the person, goes everywhere.
-    let dir = tempfile::tempdir().unwrap();
-    let mut mac = Computer::new(dir.path(), "mac").with("- A\n");
-    let mut pc = Computer::new(dir.path(), "pc");
-    settle(&mut mac, &mut pc);
-    mac.set(SHARED, "");
-    settle(&mut mac, &mut pc);
-    assert_eq!(pc.shared(), "");
+    // The last one, taken out by the person, goes everywhere.
+    for (part, text) in [
+        (SHARED, "# Rules\n\n- A\n"),
+        (when("x"), "When: Now\n\nPX.\n\nPY.\n\nPZ.\n"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut mac = Computer::new(dir.path(), "mac");
+        let mut pc = Computer::new(dir.path(), "pc");
+        mac.set(part.clone(), text);
+        settle(&mut mac, &mut pc);
+        mac.set(part.clone(), "");
+        settle(&mut mac, &mut pc);
+        assert_eq!(pc.rules[&part], "");
+    }
 }
 
 #[test]

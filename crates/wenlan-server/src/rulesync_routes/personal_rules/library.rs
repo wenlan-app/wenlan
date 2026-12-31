@@ -18,7 +18,6 @@ use std::time::Instant;
 
 use wenlan_core::shared_space::rules::{self as shared, Part, Texts};
 use wenlan_core::shared_space::skills as shared_skills;
-use wenlan_types::account::AccountState;
 use wenlan_types::shared_space::{NotSynced, NotSyncedKind, NotSyncedWhy};
 
 use super::applied::AutoUpdate;
@@ -33,7 +32,7 @@ struct NeedsReview;
 const TRY_AGAIN: Duration = Duration::from_secs(10 * 60);
 static COULD_NOT: Mutex<Option<(Texts, Instant)>> = Mutex::new(None);
 
-/// What the last pass found: rules and skills do not travel yet.
+/// What the last pass found: rules and skills do not travel from here.
 static STAYS_HERE: AtomicBool = AtomicBool::new(false);
 
 /// Whether the library's main computer makes Wenlan's own changes to the
@@ -46,7 +45,7 @@ pub(super) fn left_to_main() -> bool {
 /// One pass with the library's folder. The caller has seen that Wenlan
 /// writes the tools' rules on this computer.
 pub(crate) async fn library_tick(state: &SharedState, db: &wenlan_core::db::MemoryDB) {
-    let travels = travels_now(state).await;
+    let travels = travels();
     STAYS_HERE.store(!travels, Ordering::Relaxed);
     if !travels {
         return;
@@ -63,10 +62,9 @@ pub(crate) async fn library_tick(state: &SharedState, db: &wenlan_core::db::Memo
     }
 }
 
-/// The person's order of the sidebar goes along like their rules, so not
-/// before people can sign in either.
-pub(crate) async fn sidebar_order_tick(state: &SharedState, db: &wenlan_core::db::MemoryDB) {
-    if !travels_now(state).await {
+/// The person's order of the sidebar goes along like their rules.
+pub(crate) async fn sidebar_order_tick(db: &wenlan_core::db::MemoryDB) {
+    if !travels() {
         return;
     }
     let settings = wenlan_core::shared_space::settings_path();
@@ -75,17 +73,12 @@ pub(crate) async fn sidebar_order_tick(state: &SharedState, db: &wenlan_core::db
     }
 }
 
-async fn travels_now(state: &SharedState) -> bool {
-    let account = state.read().await.account.clone();
-    let account = account.map(|account| account.status().state);
-    travels(account, crate::github_library_routes::on_or_starting())
-}
-
-/// Whether rules and skills go along with the library. They come with signing
-/// in, so not before people can (UX-SIGN-17): a library in a cloud folder
-/// takes along what it always did, until then.
-pub(super) fn travels(account: Option<AccountState>, on_github: bool) -> bool {
-    on_github || account.is_some_and(|state| state != AccountState::Off)
+/// Whether rules, skills and the sidebar's order go along with the library:
+/// only one kept on GitHub, where the person signed in for that. One in a
+/// cloud folder takes along what they were told when they chose it
+/// (UX-SIGN-17).
+fn travels() -> bool {
+    crate::github_library_routes::on_or_starting()
 }
 
 async fn pass(state: &SharedState, db: &wenlan_core::db::MemoryDB) -> Result<()> {

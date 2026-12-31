@@ -7429,11 +7429,12 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   shared ones, the ones for one tool, the ones read when needed, and what they
   took back. A change on one computer reaches the other's AI tools by itself,
   only where Wenlan writes their rules. When both sides changed, both changes
-  stay. When both changed which AI tools a rule is for, what either
+  stay, also when both changed when a rule applies: then it applies in both
+  cases. When both changed which AI tools a rule is for, what either
   added or took out counts, and a sync never gives it to a tool the person did
   not choose; when no tool is left, each computer keeps its own until the person makes them the same. While a text of rules holds what looks like a key or hidden characters,
-  that text is not sent or taken, and a computer that suddenly has no rules
-  deletes none elsewhere.
+  that text is not sent or taken. When more than one rule goes at once and none is
+  left on a computer, it deletes none elsewhere. Taking out the last one does.
   原文：「Yes, but I mean, pages/skills/rules, if they sync the gdrive, how is it different than wenlan's account」（2026-12-27 16:44Z）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
 - **UX-SIGN-13** `shipped` The skills the person gives every AI tool come along
   with the library, and so does a change to one. A plain skill goes to the AI
@@ -7451,7 +7452,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   in one line under the library in Settings and in `wenlan github`: which
   picture, rules or skill, and why, such as over 20 MB or may hold a
   key. The same for rules and skills from another computer that could not be
-  saved here yet. It asks nothing, and goes away when it no longer holds. A
+  saved here yet, for a rule that says something else on another computer and
+  cannot be put together, and for rules that all went at once here. It asks nothing, and goes away when it no longer holds. A
   skill meant for only some tools, or installed from an author, is not listed.
   原文：（尚無本人原話；2026-12-28 夜間由協調者提出「Nothing stays behind silently」，待本人看過）
 - **UX-SIGN-16** `shipped` The person's own order of the sidebar (UX-FIND-4)
@@ -7470,9 +7472,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   service is live. Until then the bottom row is Settings alone, Settings has
   Sync, with the cloud folder, where Account will be, and the terminal and AI
   tools name no way to sign in. Whoever is signed in on a computer already keeps
-  their row and their syncing. A library kept in a cloud folder takes along
-  what it did before, without rules, skills or the sidebar's order. All of it
-  opens by itself once the service is live.
+  their row and their syncing. All of it opens by itself once the service is live. A library kept in
+  a cloud folder goes on as before: rules, skills and the sidebar's order come
+  only with one kept on GitHub, where the person said yes to that. Settings
+  names them under what won't sync.
   原文：「If things like sign in to cross-device, then that's the bigger release. Later. For now, I think if the sign is ready, then we can publish the next big release. If not, we can have some smaller like fixed improvements on features」（2026-12-29 07:24Z）
 
 ## History
