@@ -905,6 +905,26 @@ fn ux_home_6_a_title_is_cut_to_plain_words() {
     assert!(label.work && label.about.is_empty() && label.status.is_empty());
 }
 
+/// UX-HOME-6: a title of the length the prompts ask for is kept whole, both a
+/// conversation's own and a new piece's.
+#[test]
+fn ux_home_6_a_title_is_kept_whole() {
+    let title = "International conference registration, accommodation and reimbursement planning";
+    let label = parse_label(&format!(r#"{{"work": true, "title": "{title}"}}"#), &[]).unwrap();
+    assert_eq!(label.title, title);
+    let pending = [Pending {
+        session_id: "s0".into(),
+        title: "Travel".into(),
+        about: String::new(),
+        space: String::new(),
+        status: String::new(),
+        touched: Vec::new(),
+    }];
+    let answer = format!(r#"{{"new": [{{"title": "{title}", "conversations": ["C0"]}}]}}"#);
+    let grouping = parse_grouping(&answer, &pending, 0).unwrap();
+    assert_eq!(grouping.new, vec![(title.to_string(), vec![0])]);
+}
+
 /// UX-WHO-6: the night's prompt numbers what the person typed, and each
 /// point names the line it came from; a point not in plain words is
 /// dropped (UX-HOME-6).

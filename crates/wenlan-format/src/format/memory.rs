@@ -4,7 +4,7 @@
 //! written only when someone stated it. Times are UTC, to the second.
 
 use super::{exact_text, render_exact, require_frontmatter, required, Keys};
-use crate::error::WenlanError;
+use crate::error::FormatError;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MemoryFile {
@@ -73,7 +73,7 @@ impl MemoryFile {
     }
 }
 
-pub fn parse(text: &str) -> Result<MemoryFile, WenlanError> {
+pub fn parse(text: &str) -> Result<MemoryFile, FormatError> {
     let (mut fields, body) = require_frontmatter(text, "memory")?;
     let id = required(fields.text("id"), "memory", "id")?;
     fields.expect_type("memory")?;
@@ -142,7 +142,7 @@ pub fn render(memory: &MemoryFile) -> String {
 }
 
 /// `[[name]]` → `name`; anything else as it is.
-pub(crate) fn unlink(link: &str) -> &str {
+pub fn unlink(link: &str) -> &str {
     link.strip_prefix("[[")
         .and_then(|rest| rest.strip_suffix("]]"))
         .unwrap_or(link)

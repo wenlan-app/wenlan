@@ -172,6 +172,7 @@ class MeasurementPlanTests(unittest.TestCase):
     def test_core_types_and_eval_changes_run_both(self) -> None:
         for path in (
             "crates/wenlan-core/src/lib.rs",
+            "crates/wenlan-format/src/version.rs",
             "crates/wenlan-types/src/lib.rs",
             "app/eval/fixtures/case.json",
         ):

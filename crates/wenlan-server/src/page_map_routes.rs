@@ -19,6 +19,7 @@ use wenlan_core::db::page_map::{
 };
 use wenlan_core::db::page_map_independent::canonical_idea_id;
 use wenlan_core::db::MemoryDB;
+use wenlan_core::page_outline::PAGE_LINK_PREFIX;
 use wenlan_core::read_scope::ReadScope;
 use wenlan_core::truth_contract::TruthGrant;
 use wenlan_types::page_map::{
@@ -240,7 +241,7 @@ async fn resolve_outline_links(
     grant: &TruthGrant,
     scope: &ReadScope,
     page: &wenlan_core::pages::Page,
-    outline: &mut [wenlan_core::page_outline::OutlineNode],
+    outline: &mut Vec<wenlan_core::page_outline::OutlineNode>,
 ) -> Result<(), ServerError> {
     if outline.iter().all(|node| node.links.is_empty()) {
         return Ok(());
@@ -283,6 +284,12 @@ async fn resolve_outline_links(
             }
         }
     }
+    // A link that hangs right under the page and reaches no page stays plain
+    // text, as one in a heading's paragraph does.
+    outline.retain(|node| {
+        !node.id.starts_with(PAGE_LINK_PREFIX)
+            || node.links.iter().any(|link| link.page_id.is_some())
+    });
     Ok(())
 }
 
@@ -1253,6 +1260,36 @@ mod tests {
         );
         assert_eq!(map.revision, 0, "resolving links must not write the map");
         assert!(map.nodes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn ux_view_4_a_link_above_the_first_heading_is_drawn_when_it_reaches_a_page() {
+        let (db, _tmp) = new_test_db().await;
+        let target_id = seed_page_with_content(&db, "Pomodoro", "## Why\n\n- it works\n").await;
+        let page_id = seed_page_with_content(
+            &db,
+            "Intro Links Page",
+            "Try [[pomodoro]] before [[No Such Page]].\n\n## Method\n",
+        )
+        .await;
+        let state = state_with_db(db);
+
+        let Json(map) = handle_get_page_map(
+            State(state),
+            SpaceHeader(None),
+            Path(page_id),
+            crate::truth_guard::TruthView::automatic(),
+            Query(MapIncludeQuery { include: None }),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(map.outline.len(), 2, "a miss gets no box");
+        let door = &map.outline[0];
+        assert_eq!(door.parent_id, None);
+        assert_eq!(door.links[0].page_id.as_deref(), Some(target_id.as_str()));
+        assert_eq!(door.links[0].title, "Pomodoro");
+        assert_eq!(map.outline[1].label, "Method");
     }
 
     #[tokio::test]

@@ -882,6 +882,36 @@ describe("PageCanvas", () => {
     expect((updatePage as ReturnType<typeof vi.fn>).mock.calls.length).toBe(writes);
   });
 
+  it("UX-VIEW-8 keeps the moved line picked when a link box has the same words", async () => {
+    const { getPageMap, getPage, updatePage } = await tauri();
+    let content = ["- one", "- two", "- three"].join("\n");
+    let version = 1;
+    // A link written above the lines is a box of its own with no line (UX-VIEW-4).
+    const outlineOf = (body: string): PageOutlineNode[] => [
+      { id: "l#1", parent_id: null, kind: "item", label: "one", text: "See one first." } as PageOutlineNode,
+      ...body.split("\n").map((raw, line) => ({ id: `i:${raw.slice(2)}`, parent_id: null, kind: "item", label: raw.slice(2), text: raw.slice(2), line }) as PageOutlineNode),
+    ];
+    (getPageMap as ReturnType<typeof vi.fn>).mockImplementation(async () =>
+      makeMap({ nodes: [node({ id: "n_root", ref_kind: "page", ref_id: "p1" })], edges: [], page_version: version, outline: outlineOf(content) }),
+    );
+    (getPage as ReturnType<typeof vi.fn>).mockImplementation(async () => ({ id: "p1", content, version }));
+    (updatePage as ReturnType<typeof vi.fn>).mockImplementation(async (input: { content: string }) => {
+      content = input.content;
+      version += 1;
+      return { outcome: "saved" };
+    });
+    const { user } = renderCanvas();
+    await screen.findByText("two");
+
+    await user.click(screen.getByLabelText("select outline:i:one"));
+    fireEvent.keyDown(surface(), { key: "ArrowDown", altKey: true });
+    await waitFor(() => expect(content).toBe(["- two", "- one", "- three"].join("\n")));
+    await waitFor(() => expect(getPageMap as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(2));
+    await new Promise((done) => setTimeout(done, 50));
+    fireEvent.keyDown(surface(), { key: "ArrowDown", altKey: true });
+    await waitFor(() => expect(content).toBe(["- two", "- three", "- one"].join("\n")));
+  });
+
   it("shows the map down to a level with Option-digit and finds a line with /", async () => {
     const { getPageMap } = await tauri();
     (getPageMap as ReturnType<typeof vi.fn>).mockResolvedValue(

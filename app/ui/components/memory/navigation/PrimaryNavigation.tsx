@@ -218,7 +218,13 @@ export function PrimaryNavigation({
               onDragStart={(event) => { setDraggedPin(page.id); event.dataTransfer.effectAllowed = "move"; }}
               onDrop={(event) => {
                 event.preventDefault();
-                if (draggedPin) onMovePinnedPage?.(draggedPin, page.id);
+                if (draggedPin) {
+                  // Dragged down, the page lands below the row it is dropped on,
+                  // so one row down moves it and the last place can be reached.
+                  const from = pinnedPages.findIndex((pin) => pin.id === draggedPin);
+                  const to = pinnedPages.findIndex((pin) => pin.id === page.id);
+                  onMovePinnedPage?.(draggedPin, from !== -1 && from < to ? pinnedPages[to + 1]?.id ?? null : page.id);
+                }
                 setDraggedPin(null);
               }}
             >
