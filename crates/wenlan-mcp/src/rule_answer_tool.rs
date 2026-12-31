@@ -776,7 +776,7 @@ fn waits_in_wenlan(count: usize) -> String {
 pub(super) enum Accepted {
     /// The version of the rules it wrote.
     Rules(String),
-    Skill(SkillUndo),
+    Skill(SkillUndo, Option<String>),
     /// One of two wordings, or each tool's own.
     Wording(SkillPick, Option<SkillUndo>),
 }
@@ -817,9 +817,14 @@ impl Asked {
             Ok(said) => said,
             Err(words) => (words, None),
         };
+        let mut words = words.to_string();
+        if let Some(Accepted::Skill(_, Some(message))) = &made {
+            words.push(' ');
+            words.push_str(message);
+        }
         Told {
             made,
-            words: words.to_string(),
+            words,
             refused,
             waits,
             stops,
@@ -1081,9 +1086,14 @@ impl WenlanMcpServer {
             )
             .await;
         Some(match answered {
-            Ok(SaveSkillResult::Saved { undo, .. }) => match pick {
+            Ok(SaveSkillResult::Saved { undo, delivery, .. }) => match pick {
                 Some(pick) => Asked::Done(WORDING_USED, Some(Accepted::Wording(pick, undo))),
-                None => Asked::Done(SKILL_SAVED, undo.map(Accepted::Skill)),
+                None => {
+                    let message = delivery
+                        .map(|report| report.message)
+                        .filter(|message| message.contains("was left out, its folder is gone."));
+                    Asked::Done(SKILL_SAVED, undo.map(|undo| Accepted::Skill(undo, message)))
+                }
             },
             Ok(SaveSkillResult::Dismissed { .. }) if pick == Some(SkillPick::KeepOwn) => {
                 Asked::Done(KEPT_OWN, Some(Accepted::Wording(SkillPick::KeepOwn, None)))
@@ -1301,7 +1311,7 @@ impl WenlanMcpServer {
             }
             (Waiting::Skill(skill), made) if !told.refused => {
                 let undo = match made {
-                    Some(Accepted::Skill(undo)) => Some(undo.clone()),
+                    Some(Accepted::Skill(undo, _)) => Some(undo.clone()),
                     _ => None,
                 };
                 vec![self.accepted_skill_item(skill, undo, &from)]

@@ -6343,7 +6343,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   原文：待 Qi-Xuan 確認。交辦內容（2026-12-09）：他核可了一個修正，讓他的規則在雲端工作階段開始時自動送達，工作階段被摘要之後也再送一次。這句話沒有說「系統提示」。細節待 Qi-Xuan 確認：字數上限（4,096，已在 Claude Code 2.1.332 量測，不是 8,000）、第一行的寫法與 170 字上限（Codex CLI 0.172.0 只傳第一行）、「這是把取回內容當資料的例外」的說法，以及哪些連線不送。
 - **UX-SKILL-50** `shipped` A skill has at most one waiting question, and a
   plain change an AI tool saved for a skill the person already holds asks
-  nothing. A save that reads the same as the skill Wenlan already has, once what a
+  nothing. For a save or person's yes for every tool, a connected tool whose own
+  folder is gone is left out and named, and a delivery that failed is tried again at
+  the next sync. When that tool comes back, nothing is written to it by itself: the
+  person is asked about it once, and after their yes it is like any other tool. A save that reads the same as the skill Wenlan already has, once what a
   person never sees is left out (UX-SKILL-53), changes nothing and asks nothing, and
   one that already waits goes away; another tool's different version still waits.
   Every save an AI tool makes of one skill is the same item: the
@@ -6443,6 +6446,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   and date; when the newest suggestion is still available, See changes shows it
   without answer buttons. Older records without saved text show the line alone.
   Tests named `ux_skill_50_*`, including
+  `ux_skill_50_gone_tool_folder_is_left_out_and_asked_when_it_returns`,
+  `ux_skill_50_failed_delivery_retries_at_next_sync`,
+  `ux_skill_50_yes_leaves_out_gone_tool_and_asks_when_it_returns`,
+  `ux_skill_50_failed_delivery_has_a_plain_reason`,
   `ux_skill_50_an_outdated_suggestion_is_set_aside_and_told_once` and
   `ux_skill_50_a_save_on_an_older_copy_never_drops_a_newer_change`,
   `ux_skill_50_a_suggestion_still_accepted_with_base_changed_keeps_waiting`,
