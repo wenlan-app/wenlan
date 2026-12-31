@@ -1384,18 +1384,35 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 - **UX-WHO-15** `shipped` An AI tool that saves a decision without naming the
   one it replaces is shown the three closest standing decisions it may read, and
   one that saves a plain fact is shown the fact or decision that is much like it.
+  A memory from another Space names that Space.
   The reply says that a change you settled on counts even while the work for it goes on, so
   the tool links it without asking you.
   When it says the new one takes the place of one of them, the copy already
   saved is linked to it and nothing is stored twice; the earlier one is marked
-  as replaced, and its pages catch up as in UX-HAND-7. Wenlan never decides
-  this from similar words by itself. When the one it replaces was itself another
-  AI tool's correction, the reply says what that one said, so the tool tells you
-  (proposed by the agents, not yet confirmed by Qi-Xuan; test
-  `the_second_correction_of_one_fact_hears_of_the_first`). Tests
+  as replaced, and its pages catch up as in UX-HAND-7. When the one it replaces was
+  itself another AI tool's correction, the reply says what that one said, so the tool
+  tells you (proposed by the agents, not yet confirmed by Qi-Xuan; test
+  `the_second_correction_of_one_fact_hears_of_the_first`).
+  If the tool names none and at least half the main words of the new decision or of
+  an earlier one are in the other, the page check asks once whether the new one
+  replaces it. Main words are words and numbers of four characters or more,
+  without common ones such as "this", or pairs of Chinese, Japanese or Korean
+  characters. There have to be two.
+  It links at most one, only when the answer quotes what changed in both
+  decisions, and never one you confirmed. Similar words alone never link them.
+  Once a decision replaces another, the saving tool, or the conversation that
+  answered the check, is shown once what may still give the old answer in the
+  same Space. It sees up to three standing decisions or facts, excluding any
+  saved later, confirmed by you or that replaced another one, and up to three lines of the Brief. It
+  corrects the Brief and names any further copies of the old answer to forget
+  them. Each can be restored. Tests
   `ux_who_15_a_saved_decision_is_shown_the_ones_it_may_replace`,
-  `ux_who_15_a_changed_fact_is_shown_the_one_it_is_like` and
-  `ux_who_15_a_save_reply_names_what_it_may_replace_once`.
+  `ux_who_15_a_changed_fact_is_shown_the_one_it_is_like`,
+  `ux_who_15_a_save_reply_names_what_it_may_replace_once`,
+  `ux_who_15_a_changed_decision_is_shown_what_still_says_the_old_one`,
+  `ux_who_15_capture_names_the_brief_lines_that_may_keep_the_old_answer`,
+  `ux_who_15_a_decision_nobody_named_is_asked_about_once` and
+  `ux_who_15_a_check_names_what_else_still_gives_the_old_answer`.
 - **UX-WHO-6** `shipped` Opening a sentence shows the lines of the
   conversation it came from: who said each one and when, at most three, each
   opening the whole conversation at that line. When no line says the same
