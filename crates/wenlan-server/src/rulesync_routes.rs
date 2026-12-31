@@ -8385,11 +8385,14 @@ impl Setup {
     }
 
     /// Whether a copy gone from this folder goes back since `wenlan backup
-    /// restore`: any copy at first, then the ones the mark still names.
+    /// restore`: any copy at first, then the ones the mark still names. A mark
+    /// that can't be read is read as any copy, so none counts as deleted by
+    /// the person.
     fn goes_back(&self, folder: &Path) -> bool {
-        fs::read_to_string(self.data.join(SKILLS_GO_BACK)).is_ok_and(|named| {
-            named.is_empty() || named.lines().any(|line| Path::new(line) == folder)
-        })
+        match fs::read_to_string(self.data.join(SKILLS_GO_BACK)) {
+            Ok(named) => named.is_empty() || named.lines().any(|line| Path::new(line) == folder),
+            Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+        }
     }
 
     /// As Wenlan starts, which is right after a restore and before any sync.

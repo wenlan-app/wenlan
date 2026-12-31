@@ -1599,6 +1599,11 @@ fn ux_cli_22_skills_gone_since_the_backup_go_back_to_the_tools() {
         f.sync_with("");
         assert!(copies[1].join("SKILL.md").is_file());
         assert!(!mark.exists());
+        // A mark that can't be read still brings every copy back.
+        fs::remove_dir_all(&copies[0]).unwrap();
+        fs::write(&mark, [0xff]).unwrap();
+        f.sync_with("");
+        assert!(copies[0].join("SKILL.md").is_file() && !mark.exists());
         // Wenlan starts after another restore with every copy there, so one
         // deleted after that stays out, also with no sync in between.
         fs::write(&mark, "").unwrap();
