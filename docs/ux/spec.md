@@ -5243,7 +5243,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   "<server> keeps its key in <tool>, so it isn't shared. Put the key in an
   environment variable and refer to it as ${NAME}; then it's shared to the
   tools that can read an environment reference." Use "A server" when the
-  name is unsafe to display. On the web Rules page those lines sit under one
+  name is unsafe to display. Wenlan's own entry never gets this line, also
+  with a value of the person's in it. On the web Rules page those lines sit under one
   short line, "2 servers with a key stay in their own tool", which opens to
   show them.
 
