@@ -3501,6 +3501,60 @@ async fn ux_chat_35_archiving_a_folders_pages_is_asked_in_the_box() {
     }
 }
 
+/// Pages still being written stay when their folder goes, and the box says so
+/// instead of calling them archived.
+#[tokio::test]
+async fn ux_find_4_the_box_says_pages_still_being_written_stay() {
+    // With a long path the box still shows the question a line each.
+    let folder = "Projects/2027-roadmap/Customer-interviews";
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    for (drafts, says_archived, kept) in [
+        (1, true, "Archived pages. 1 being written moves out."),
+        (
+            2,
+            false,
+            "The 2 pages in it, still being written, stay outside the folder.",
+        ),
+    ] {
+        let daemon = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/knowledge/folders/delete"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "path": folder, "archived_pages": 0,
+                "ask_about": ["page_a", "page_b"], "drafts": drafts
+            })))
+            .expect(1)
+            .mount(&daemon)
+            .await;
+        let (mut client, _, _task) = McpTestClient::connect_with(
+            server(daemon.uri()),
+            client_info(),
+            json!({"elicitation": {}}),
+        )
+        .await;
+        let mut asked = false;
+        client
+            .request_answering(
+                "tools/call",
+                json!({"name": "delete_folder", "arguments": {"path": folder}}),
+                |request| {
+                    let shown = request["params"]["message"].as_str().unwrap();
+                    assert!(shown.contains(kept) && shown.contains('\n'), "{shown}");
+                    assert_eq!(
+                        shown.contains("The 1 page in it goes to Archived pages"),
+                        says_archived,
+                        "{shown}"
+                    );
+                    asked = true;
+                    Some(answered("decline"))
+                },
+            )
+            .await;
+        assert!(asked);
+        daemon.verify().await;
+    }
+}
+
 /// A tool held to one Space asks as well. The daemon takes no yes from it, so
 /// the person's own page is refused with no question.
 #[tokio::test]

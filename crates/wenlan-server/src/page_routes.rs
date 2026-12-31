@@ -938,8 +938,10 @@ pub(crate) async fn folder_page_kept(
     if page.status == "archived" {
         return Ok(None);
     }
-    if !wenlan_core::pages::is_active_file_page(&page)
-        || reject_entity_page_mutation(db, id).await.is_err()
+    // A page still being written is not archived: it only leaves the folder.
+    if page.status != "draft"
+        && (!wenlan_core::pages::is_active_file_page(&page)
+            || reject_entity_page_mutation(db, id).await.is_err())
     {
         return Ok(Some(FolderPageKept::Stays));
     }

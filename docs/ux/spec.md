@@ -2512,8 +2512,11 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   A folder is renamed in its own row from its menu; its pages, drafts and files follow, and a name that cannot
   be used stays there with the reason. A folder that belongs to a Space, a team, a linked vault, Rules or Skills
   offers neither rename nor delete there. Deleting an empty folder needs no question; one that holds pages asks
-  once, with their number, and they move to Archived pages. That yes covers only the pages that were in it then: with
-  any other page in it, the folder stays and says so, here and in `wenlan pages delete-folder` (test
+  once, with their number, and they move to Archived pages. A page still being written counts too: the question
+  says it stays, and it moves out of the folder (test
+  `ux_find_4 asks before deleting a folder with a page still being written, and says it stays`).
+  That yes covers only the pages that were in it then: with any other page in it, the folder stays and says so,
+  here and in `wenlan pages delete-folder` (test
   `ux_find_4 a yes to deleting a folder covers only the pages asked about`). A folder holding any other file stays, and says so.
   An AI tool and `wenlan pages rename-folder` and `delete-folder` do the same and get the same reasons.
   Dragging a page onto a folder moves it there, with Undo; dropped among the pages in no folder, it leaves its
