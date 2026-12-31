@@ -284,6 +284,7 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
     come_back(&alex).await;
     assert!(!tried(&settled().await), "the old one came back");
     // They pick the old one again themselves, and GitHub is away: it comes back.
+    ANOTHER_CHOSEN.store(false, Ordering::SeqCst);
     let old = Starting::now("alex/notes");
     old.ended(worth_saying(&offline, By::ThePerson));
     old.try_again("alex");

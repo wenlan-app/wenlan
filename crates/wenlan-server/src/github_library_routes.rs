@@ -184,6 +184,9 @@ impl Starting {
     /// is the one that was kept here before. If the read fails, the person
     /// connects by hand then.
     fn try_again(&self, login: &str) {
+        if ANOTHER_CHOSEN.load(Ordering::SeqCst) {
+            return;
+        }
         let before = library_before_at(&settings_path());
         let mut first = first_time();
         let mine = first.as_mut().filter(|first| first.number == self.number);
