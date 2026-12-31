@@ -79,7 +79,7 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 38 | Alex drags Recipes above Work on the laptop | The desktop's sidebar shows the same order | test `ux_sign_16_an_order_made_on_one_computer_shows_on_the_other` |
 | 39 | Alex removes a rule, and the power goes out before it is sent | The rule stays removed, on both computers | test `ux_sign_12_a_removed_rule_stays_removed_when_the_removal_was_lost` |
 | 40 | Alex changes the same line of a skill on both computers | The newest is used on both, and the other text is kept until Alex says which one stays | test `ux_sign_13_the_same_line_changed_on_both_computers_keeps_both_versions` |
-| 41 | The account's sign-in on this computer runs out | Settings › Account asks Alex to sign in again; syncing goes on | tests `ux_sign_10_signing_in_to_github_signs_in_to_wenlan_and_removal_ends_both`, `UX-SIGN-10: an account that needs the person again asks for one press, while syncing goes on` |
+| 41 | The account's sign-in on this computer runs out | Settings › Account asks Alex to sign in again; syncing goes on | test `ux_sign_10_signing_in_to_github_signs_in_to_wenlan_and_removal_ends_both` |
 
 ## Where it falls short today
 

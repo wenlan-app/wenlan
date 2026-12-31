@@ -118,7 +118,13 @@ async fn stands(state: &SharedState, account: &Account) -> AccountStatus {
     let mut status = account.status();
     let github = state.read().await.github_sign_in.clone();
     let on_github = github.is_some_and(|it| it.status().state == GithubSignInState::SignedIn);
-    if status.state == AccountState::SignedOut && on_github && account.due_anew().is_none() {
+    // A computer that was removed was signed out of GitHub too, so here the
+    // person signed in again since.
+    let out = matches!(
+        status.state,
+        AccountState::SignedOut | AccountState::RemovedElsewhere
+    );
+    if out && on_github && account.due_anew().is_none() {
         status.state = AccountState::SignInAgain;
     }
     status
