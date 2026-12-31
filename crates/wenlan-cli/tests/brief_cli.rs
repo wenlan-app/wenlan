@@ -188,6 +188,55 @@ fn handoff_command_posts_the_same_file_twice_with_one_operation_id() {
 }
 
 #[test]
+fn ux_hand_6_a_refused_change_is_never_reported_as_saved() {
+    let refused = serde_json::json!({"mutation_index": 1, "kind": "edit", "item_id": "item-2",
+        "reason": "version_mismatch", "current_version": 4});
+    let added =
+        serde_json::json!({"mutation_index": 0, "kind": "add", "item_id": "item-1", "version": 1});
+    let request = serde_json::json!({
+        "caller_id": "cli", "operation_id": "op-refused", "space": "work",
+        "mutations": [{"kind": "add", "text": "One", "state": "active"}],
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let update = dir.path().join("update.json");
+    std::fs::write(&update, request.to_string()).unwrap();
+    let handoff = dir.path().join("handoff.json");
+    let file = serde_json::json!({"schema": "wenlan.handoff.v1", "request": request});
+    std::fs::write(&handoff, file.to_string()).unwrap();
+    for (applied, said) in [
+        (vec![], "was not saved: the Brief"),
+        (vec![added], "was saved only in part (1 saved, 1 not)"),
+    ] {
+        let receipt = serde_json::json!({
+            "space": "work", "brief_version": 7, "applied": applied,
+            "conflicts": [refused.clone()], "warnings": []
+        })
+        .to_string();
+        for command in [
+            vec!["handoff", "--file", handoff.to_str().unwrap()],
+            vec!["brief", "update", "--file", update.to_str().unwrap()],
+        ] {
+            for format in ["table", "json"] {
+                let (host, _) = spawn_stub(vec![response(&receipt)]);
+                let mut cli = cli();
+                cli.env("WENLAN_HOST", &host)
+                    .args(["--space", "work", "--format", format])
+                    .args(&command)
+                    .assert()
+                    .failure()
+                    .stderr(predicate::str::contains(said))
+                    .stdout(predicate::str::contains("Handoff saved").not())
+                    .stdout(predicate::str::contains("Updated Brief").not())
+                    .stdout(
+                        predicate::str::contains("version_mismatch")
+                            .count(usize::from(format == "json")),
+                    );
+            }
+        }
+    }
+}
+
+#[test]
 fn ux_hand_6_daemon_down_saves_one_stable_handoff_file_in_the_project() {
     let temp = tempfile::tempdir().unwrap();
     std::fs::create_dir(temp.path().join(".git")).unwrap();

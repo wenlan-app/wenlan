@@ -126,6 +126,7 @@ pub async fn run(
                     ResolvedFormat::Table => print!("{}", format_update_receipt(&receipt)),
                 }
             }
+            refuse_unsaved("Brief update", &receipt)?;
         }
         None => {
             let response = client
@@ -394,13 +395,33 @@ fn format_items(output: &mut String, heading: &str, items: &[BriefItem], plain: 
     }
 }
 
+/// UX-HAND-6: a write with refused changes ends as a failure that says so, and
+/// what a script reads as success is a write that saved everything.
+pub(super) fn refuse_unsaved(what: &str, receipt: &BriefUpdateReceipt) -> Result<()> {
+    let refused = receipt.conflicts.len();
+    if refused == 0 {
+        return Ok(());
+    }
+    let saved = match receipt.applied.len() {
+        0 => format!("The {what} was not saved"),
+        applied => format!("The {what} was saved only in part ({applied} saved, {refused} not)"),
+    };
+    bail!(
+        "{saved}: the Brief for Space '{}' changed after it was read. Run `wenlan brief`, put what \
+         was not saved into the words it shows now, and send only that, with a new operation_id.",
+        receipt.space
+    )
+}
+
 fn format_update_receipt(receipt: &BriefUpdateReceipt) -> String {
-    let mut output = format!(
-        "Updated Brief for '{}': {} applied, {} conflict(s).\n",
-        receipt.space,
-        receipt.applied.len(),
-        receipt.conflicts.len()
-    );
+    let mut output = String::new();
+    if receipt.conflicts.is_empty() {
+        output.push_str(&format!(
+            "Updated Brief for '{}': {} applied.\n",
+            receipt.space,
+            receipt.applied.len()
+        ));
+    }
     if let Some(path) = &receipt.projection_path {
         output.push_str(&format!("Receipt: {path}\n"));
     }

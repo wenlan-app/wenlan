@@ -104,6 +104,16 @@ printf '%s' "$no_space" | grep -Fq 'call recall for it'
 if printf '%s' "$no_space" | grep -Fq 'Wenlan Brief'; then echo "a Brief was shown with no Space" >&2; exit 1; fi
 ! grep -q 'import-pending' "$tmpbase/wenlan-args"
 
+# Wenlan is down: nothing, unless a handoff file waits in the project (UX-HAND-5, UX-HAND-6).
+mkdir -p "$tmpbase/waiting-bin"
+for waits in "" "Kept .wenlan-handoff-1.json: Wenlan is not running"; do
+    printf '#!/usr/bin/env bash\nprintf "%%s" "%s"\n' "$waits" >"$tmpbase/waiting-bin/wenlan"
+    chmod +x "$tmpbase/waiting-bin/wenlan"
+    down=$(printf '{"cwd":"%s"}' "$PWD" | PATH="$tmpbase/waiting-bin:$PATH" CLAUDE_PLUGIN_ROOT="$SCRIPT_DIR/.." \
+        WENLAN_HOST=http://127.0.0.1:9 WENLAN_SPACE=work bash "$HOOK")
+    [ "$down" = "${waits:+Wenlan handoff import: $waits}" ]
+done
+
 out=$(printf '{"cwd":"%s"}' "$PWD" | WENLAN_HOST="$host" WENLAN_SPACE=work bash "$HOOK")
 printf '%s' "$out" | grep -Fq 'item-1: Ship S2'
 printf '%s' "$out" | grep -Fq 'item-2: Later work'

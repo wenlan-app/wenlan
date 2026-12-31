@@ -69,19 +69,21 @@ pub async fn run(
                 match format {
                     ResolvedFormat::Json => print_json(&receipt)?,
                     ResolvedFormat::Table => {
-                        println!(
-                            "Handoff saved for Space '{}' at Brief version {} ({} applied, {} conflicts).",
-                            receipt.space,
-                            receipt.brief_version,
-                            receipt.applied.len(),
-                            receipt.conflicts.len()
-                        );
+                        if receipt.conflicts.is_empty() {
+                            println!(
+                                "Handoff saved for Space '{}' at Brief version {} ({} applied).",
+                                receipt.space,
+                                receipt.brief_version,
+                                receipt.applied.len()
+                            );
+                        }
                         for warning in &receipt.warnings {
                             println!("Warning: {warning}");
                         }
                     }
                 }
             }
+            super::brief::refuse_unsaved("handoff", &receipt)?;
         }
         Err(error) if client.is_local() && outbox::is_daemon_unreachable(&error) => {
             let path = write_project_file(&handoff, &std::env::current_dir()?)?;
