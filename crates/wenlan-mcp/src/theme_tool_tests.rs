@@ -210,4 +210,14 @@ async fn an_empty_list_says_the_built_in_look_is_in_use_and_how_to_make_one() {
         text.contains(r#"theme(action="save", id="purple""#),
         "{text}"
     );
+    let body = text
+        .split_once('\n')
+        .unwrap()
+        .1
+        .split_once("\n\nTo make one")
+        .unwrap()
+        .0;
+    assert_eq!(body.lines().count(), 1);
+    let value: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(value["themes"], serde_json::json!([]));
 }

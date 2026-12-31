@@ -1161,8 +1161,8 @@ async fn list_pending_imports_happy_path() {
         .await
         .unwrap();
     let text = text_of(&result);
-    let expected = serde_json::to_string_pretty(&vec![sample_pending_import("imp_1")]).unwrap();
-    assert_eq!(text, format!("1 pending import(s)\n{expected}"));
+    let expected = serde_json::to_string(&sample_pending_import("imp_1")).unwrap();
+    assert_eq!(text, format!("1 pending import(s)\n[\n{expected}\n]"));
 }
 
 #[tokio::test]
@@ -1252,9 +1252,8 @@ async fn list_rejections_happy_path() {
         .await
         .unwrap();
     let text = text_of(&result);
-    assert!(text.starts_with("1 rejection(s)"), "got: {text}");
-    assert!(text.contains("rej_abc1"), "got: {text}");
-    assert!(text.contains("low_quality"), "got: {text}");
+    let expected = serde_json::to_string(&sample_rejection_record("rej_abc1")).unwrap();
+    assert_eq!(text, format!("1 rejection(s)\n[\n{expected}\n]"));
 }
 
 #[tokio::test]
@@ -1344,6 +1343,9 @@ async fn list_pending_revisions_happy_path() {
         .expect("list_pending_revisions_impl failed");
 
     let text = text_of(&result);
+    let expected =
+        serde_json::to_string(&sample_pending_revision_item("mem_target", "mem_rev")).unwrap();
+    assert_eq!(text, format!("1 pending revision(s)\n[\n{expected}\n]"));
     assert!(
         text.contains("mem_target"),
         "target_source_id must appear in output: {text}"
@@ -1655,12 +1657,16 @@ async fn dismiss_revision_forwards_x_agent_name() {
         .mount(&mock)
         .await;
     let server = make_server(client);
-    server
+    let result = server
         .dismiss_revision_impl(DismissRevisionRequest {
             target_source_id: "mem_hdr".into(),
         })
         .await
         .unwrap();
+    assert_eq!(
+        text_of(&result),
+        r#"{"target_source_id":"mem_hdr","wrote":true,"dismissed":false}"#
+    );
     let received = requests(&mock).await;
     assert_eq!(received.len(), 1, "expected exactly 1 request");
     let value = received[0]
@@ -1721,10 +1727,8 @@ async fn t_list_pending_uses_post_with_confirmed_false() {
         .expect("list_pending_impl failed");
 
     let text = text_of(&result);
-    assert!(
-        text.contains("mem_pending1"),
-        "expected source_id in output; got: {text}"
-    );
+    let expected = serde_json::to_string(&response.memories[0]).unwrap();
+    assert_eq!(text, format!("[\n{expected}\n]"));
 
     // Verify the request used POST with confirmed=false in the body
     let body = captured_body(&mock).await;

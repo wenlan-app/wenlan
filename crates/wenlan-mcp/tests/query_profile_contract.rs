@@ -276,8 +276,9 @@ async fn query_sources_omit_unavailable_evidence_without_changing_standard() {
         assert_eq!(
             text.text,
             format!(
-                "2 sources\n{}",
-                serde_json::to_string_pretty(&sources()).unwrap()
+                "2 sources\n[\n{},\n{}\n]",
+                serde_json::to_string(&sources()[0]).unwrap(),
+                serde_json::to_string(&sources()[1]).unwrap()
             )
         );
     }

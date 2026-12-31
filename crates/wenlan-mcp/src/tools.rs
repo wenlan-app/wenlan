@@ -6271,16 +6271,15 @@ impl WenlanMcpServer {
                 // payload, synthesizes each cluster in-session, and POSTs the
                 // resulting pages back to /api/pages. The MCP tool stays as a
                 // thin wrapper; the synthesis lives where the LLM is.
-                let pretty =
-                    serde_json::to_string_pretty(&resp).unwrap_or_else(|_| resp.to_string());
+                let json = resp.to_string();
                 let pending = resp
                     .get("pending")
                     .and_then(|v| v.as_array())
                     .map_or(0, Vec::len);
                 let text = if pending == 0 {
-                    pretty
+                    json
                 } else {
-                    format!("{}\n\n{}", distill_pending_guide(pending), pretty)
+                    format!("{}\n\n{}", distill_pending_guide(pending), json)
                 };
                 Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
             }
@@ -6305,7 +6304,7 @@ impl WenlanMcpServer {
         };
         let resp: ListMemoriesResponse =
             try_call!(self.client.post("/api/memory/list", &req), "list_pending");
-        let body = serde_json::to_string_pretty(&resp.memories)
+        let body = query_output::json_lines(&resp.memories)
             .unwrap_or_else(|e| format!("serialization error: {e}"));
         Ok(CallToolResult::success(vec![ContentBlock::text(body)]))
     }
@@ -6392,7 +6391,7 @@ impl WenlanMcpServer {
         }
 
         let resp: ListRefinementsResponse = try_call!(self.client.get(&path), "list_refinements");
-        let pretty = serde_json::to_string_pretty(&resp.proposals)
+        let pretty = query_output::json_lines(&resp.proposals)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
         let count = resp.proposals.len();
         // Found, not applied = listed by the action filter but not in the default
@@ -7785,7 +7784,7 @@ impl WenlanMcpServer {
                 "theme check"
             );
             if !check.ok {
-                let body = serde_json::to_string_pretty(&check.problems).unwrap_or_default();
+                let body = query_output::json_lines(&check.problems).unwrap_or_default();
                 return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
                     "Theme {id} was not saved: fix these and call save again.\n{body}"
                 ))]));
@@ -7816,7 +7815,7 @@ impl WenlanMcpServer {
                 ));
             }
             if matches!(params.action, ThemeAction::Save) {
-                let body = serde_json::to_string_pretty(&saved).unwrap_or_default();
+                let body = serde_json::to_string(&saved).unwrap_or_default();
                 return Ok(CallToolResult::success(vec![ContentBlock::text(format!(
                     "{saved_note} Call theme(action=\"apply\", id=\"{id}\") to use it.\n{body}"
                 ))]));
@@ -7833,7 +7832,7 @@ impl WenlanMcpServer {
                 };
                 return Ok(CallToolResult::success(vec![ContentBlock::text(format!(
                     "{intro}\n{}\n\nTo make one, save it and apply it, for example:\n{THEME_EXAMPLE}\nthen theme(action=\"apply\", id=\"purple\"). Or pass `theme` to apply to do both at once.",
-                    serde_json::to_string_pretty(&list).unwrap_or_default()
+                    serde_json::to_string(&list).unwrap_or_default()
                 ))]));
             }
             ThemeAction::Save => {
@@ -7851,7 +7850,7 @@ impl WenlanMcpServer {
                         .post("/api/themes/check", &CheckThemeRequest { id, theme: None }),
                     "theme check"
                 );
-                serde_json::to_string_pretty(&check)
+                serde_json::to_string(&check)
             }
             ThemeAction::Apply => {
                 let id = match need_id(&params.id) {
@@ -7869,7 +7868,7 @@ impl WenlanMcpServer {
                     "theme check"
                 );
                 if !check.ok {
-                    let body = serde_json::to_string_pretty(&check).unwrap_or_default();
+                    let body = serde_json::to_string(&check).unwrap_or_default();
                     return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
                         "Theme {id} was not applied because it fails these checks. Fix theme.json and try again.\n{body}"
                     ))]));
@@ -7885,7 +7884,7 @@ impl WenlanMcpServer {
                     "{saved_note}{}Theme {} is in use; the app switches within a few seconds.\n{}",
                     if saved_note.is_empty() { "" } else { " " },
                     active.id.as_deref().unwrap_or_default(),
-                    serde_json::to_string_pretty(&active).unwrap_or_default()
+                    serde_json::to_string(&active).unwrap_or_default()
                 ))]));
             }
             ThemeAction::Reset => {
@@ -7894,7 +7893,7 @@ impl WenlanMcpServer {
                         .put("/api/themes/active", &SetActiveThemeRequest { id: None }),
                     "theme reset"
                 );
-                serde_json::to_string_pretty(&active)
+                serde_json::to_string(&active)
             }
         };
         Ok(CallToolResult::success(vec![ContentBlock::text(
@@ -8125,7 +8124,7 @@ impl WenlanMcpServer {
         }
 
         let visible = visible_page_sources_for_standard(&resp, crate::lock_state::is_locked());
-        let pretty = serde_json::to_string_pretty(&visible)
+        let pretty = query_output::json_lines(&visible)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::success(vec![ContentBlock::text(format!(
             "{} sources\n{}",
@@ -9192,7 +9191,7 @@ impl WenlanMcpServer {
         let path = format!("/api/memory/{}/revisions", memory_id);
         let resp: ListMemoryRevisionsResponse =
             try_call!(self.client.get(&path), "get_memory_revisions");
-        let pretty = serde_json::to_string_pretty(&resp)
+        let pretty = serde_json::to_string(&resp)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::success(vec![ContentBlock::text(format!(
             "chain depth {}\n{}",
@@ -9214,7 +9213,7 @@ impl WenlanMcpServer {
             item.left_out.clear();
             item.decision = None;
         }
-        let pretty = serde_json::to_string_pretty(&resp)
+        let pretty = serde_json::to_string(&resp)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::success(vec![ContentBlock::text(format!(
             "version {} ({} entries)\n{}",
@@ -9252,7 +9251,7 @@ impl WenlanMcpServer {
             self.client.post_empty::<RevisionDismissResponse>(&path),
             "dismiss_revision"
         );
-        let pretty = serde_json::to_string_pretty(&response)
+        let pretty = serde_json::to_string(&response)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::success(vec![ContentBlock::text(pretty)]))
     }
@@ -9270,9 +9269,9 @@ impl WenlanMcpServer {
         {
             let progress: Vec<PendingImportProgress> =
                 resp.iter().map(PendingImportProgress::from).collect();
-            serde_json::to_string_pretty(&progress)
+            query_output::json_lines(&progress)
         } else {
-            serde_json::to_string_pretty(&resp)
+            query_output::json_lines(&resp)
         }
         .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::success(vec![ContentBlock::text(format!(
@@ -9301,7 +9300,7 @@ impl WenlanMcpServer {
 
         let resp: Vec<wenlan_types::memory::RejectionRecord> =
             try_call!(self.client.get(&path), "list_rejections");
-        let pretty = serde_json::to_string_pretty(&resp)
+        let pretty = query_output::json_lines(&resp)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::success(vec![ContentBlock::text(format!(
             "{} rejection(s)\n{}",
@@ -9320,7 +9319,7 @@ impl WenlanMcpServer {
         };
         let resp: Vec<wenlan_types::responses::PendingRevisionItem> =
             try_call!(self.client.get(&path), "list_pending_revisions");
-        let pretty = serde_json::to_string_pretty(&resp)
+        let pretty = query_output::json_lines(&resp)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::success(vec![ContentBlock::text(format!(
             "{} pending revision(s)\n{}",
@@ -13850,7 +13849,7 @@ mod tests {
             .unwrap();
         let visible = visible_page_sources_for_standard(&sources, true);
         assert!(visible.is_empty());
-        assert_eq!(serde_json::to_string_pretty(&visible).unwrap(), "[]");
+        assert_eq!(query_output::json_lines(&visible).unwrap(), "[]");
     }
 
     #[test]
@@ -23024,6 +23023,8 @@ mod tests {
             listed.contains("wait for the person's decision"),
             "{listed}"
         );
+        assert!(listed.contains("\n[\n{\"id\":"), "{listed}");
+        assert!(listed.ends_with("\n]"), "{listed}");
         assert!(!listed.contains("the rest"), "{listed}");
     }
 
