@@ -720,22 +720,31 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `a_refused_team_page_write_sends_the_ai_back_to_read`.
 - **UX-HAND-5** `shipped` Starting a Claude Code or Codex session
   automatically brings in each Brief item's one line and id, capped at about
-  2,000 tokens. If Wenlan is down, the hook prints nothing and exits
-  successfully. A normal `brief` read omits every item's details; passing an
+  2,000 tokens. If Wenlan is down, the hook exits successfully and prints
+  nothing, except one line when a handoff file waits in the project
+  (UX-HAND-6). A normal `brief` read omits every item's details; passing an
   item id returns details for that item only.
   Test `ux_hand_5_session_start_brief_is_wired_to_its_behavioral_test` and
   `plugin/hooks/test-brief-context.sh`; server test
   `brief_omits_details_by_default_and_returns_only_requested_item_details`.
-- **UX-HAND-6** `shipped` A failed save is never reported as saved. If the
-  daemon is unreachable, the terminal says the handoff is in the project
+- **UX-HAND-6** `shipped` A failed save is never reported as saved. When the Brief
+  changed since it was read, the terminal says what of a handoff or Brief update was not
+  saved and what to do, and ends as a failure, also when only a part was refused. One
+  refused while it waited in the queue is kept, also when it is sent again. An add
+  left out as already present with non-empty details is reported as unsaved, and a
+  waiting request that contains it is kept. If the daemon is unreachable, the terminal
+  says the handoff is in the project
   folder and names the file. SessionStart imports pending files from that
   project root only after resolving the same project Space, preserving
   operation ids. Each file is atomically claimed before posting; a replacement
   written while the request is in flight stays pending. Successful or duplicate
   claims move without overwrite into a real, non-symlink `imported/` directory;
   malformed, mismatched, conflicting, or symlink files stay pending with a
-  one-line note.
-  Tests `ux_hand_6_offline_file_is_project_local_and_same_operation_is_stable`,
+  one-line note, and the import ends as a failure. It says how many lines the Brief
+  already had.
+  Tests `ux_hand_6_a_refused_change_is_never_reported_as_saved`,
+  `ux_hand_6_a_waiting_handoff_that_was_not_taken_ends_as_a_failure`,
+  `ux_hand_6_offline_file_is_project_local_and_same_operation_is_stable`,
   `import_pending_moves_success_replays_once_and_keeps_bad_file`,
   `import_pending_requires_the_resolved_matching_space`,
   `import_pending_claims_before_posting_and_leaves_a_replacement_pending`, and
