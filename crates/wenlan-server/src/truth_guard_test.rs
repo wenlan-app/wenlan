@@ -387,3 +387,315 @@ async fn an_automatic_page_read_carries_no_axes() {
         "an automatic reader must see the pre-M5 page shape: {decoded}"
     );
 }
+
+#[tokio::test]
+async fn ux_skill_2_page_reads() {
+    let (state, db, _tmp) = db_state().await;
+    let app = crate::router::build_router(state);
+    db.create_space("Atlas", None, false).await.unwrap();
+    db.register_agent("test-agent").await.unwrap();
+    let mut ids = Vec::new();
+    for title in ["Atlas public", "Atlas private"] {
+        let page = wenlan_core::post_write::create_page(
+            &db,
+            wenlan_types::requests::CreateConceptRequest {
+                title: title.into(),
+                content: "Atlas earlier words".into(),
+                summary: Some(title.into()),
+                entity_id: None,
+                space: Some("Atlas".to_string()).into(),
+                source_memory_ids: vec![],
+                creation_kind: Some("authored".into()),
+                workspace: Some("Atlas".into()),
+            },
+            "test",
+            None,
+        )
+        .await
+        .unwrap();
+        ids.push(page.id);
+    }
+    let id = &ids[1];
+    db.update_page_content(id, "#NOT-FOR-AI-TOOLS\nAtlas private words", &[], "edit")
+        .await
+        .unwrap();
+    let before = db.get_page(id).await.unwrap().unwrap();
+    let marked = Request::builder()
+        .uri(format!("/api/pages/{id}"))
+        .header(INTENT_HEADER, "explicit")
+        .header(CONTRACT_HEADER, "1")
+        .header("x-wenlan-caller", "person")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(marked).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let staged = wenlan_core::post_write::stage_page_revision_card(
+        &db,
+        &before,
+        "#NOT-FOR-AI-TOOLS\nAtlas private words, shorter",
+        &[],
+        0,
+        "agent",
+        None,
+    )
+    .await
+    .unwrap();
+    let call = |person: bool, method: &str, path: String, body: &str| {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("content-type", "application/json")
+            .header("x-wenlan-caller", "person");
+        if person {
+            req = req.header("x-wenlan-person-key", crate::person_key::test_key());
+        } else {
+            req = req.header("x-agent-name", "test-agent");
+        }
+        let req = req.body(Body::from(body.to_owned())).unwrap();
+        let app = app.clone();
+        async move {
+            let response = app.oneshot(req).await.unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                .await
+                .unwrap();
+            (status, String::from_utf8(bytes.to_vec()).unwrap())
+        }
+    };
+    for (method, path, body) in [
+        ("GET", "", ""),
+        ("GET", "/revisions?include=text&version=1", ""),
+        ("GET", "/sources?links=true", ""),
+        ("GET", "/links", ""),
+        ("GET", "/sessions", ""),
+        ("GET", "/sentences", ""),
+        ("GET", "/look", ""),
+        ("GET", "/look/data", ""),
+        ("GET", "/map", ""),
+        ("GET", "/files", ""),
+        ("GET", "/original", ""),
+        (
+            "POST",
+            "/rename",
+            r#"{"title":"Changed","expected_version":2}"#,
+        ),
+        ("POST", "/archive", "{}"),
+        ("PUT", "", r#"{"content":"Changed","source_memory_ids":[]}"#),
+        ("DELETE", "", ""),
+    ] {
+        let uri = format!("/api/pages/{id}{path}");
+        let (status, text) = call(false, method, uri.clone(), body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+        assert_eq!(text, wenlan_types::responses::PAGE_STOPPED, "{uri}");
+        if method == "GET" {
+            let (status, text) = call(true, method, uri.clone(), body).await;
+            assert!(
+                status.is_success() || (path == "/original" && status == StatusCode::NOT_FOUND),
+                "{uri} {text}"
+            );
+            if path.is_empty() {
+                assert!(text.contains("Atlas private words"));
+            }
+            if path.starts_with("/revisions") {
+                assert!(text.contains("Atlas earlier words"));
+            }
+        }
+    }
+    // A waiting change to the page holds its words under an id of its own.
+    let card = staged.revision_card_id.as_ref().unwrap();
+    for path in [
+        format!("/api/chunks/{card}"),
+        format!("/api/memory/{card}/detail"),
+        format!("/api/memory/{card}/revisions"),
+        format!("/api/memory/pending-revision/{id}"),
+    ] {
+        let (status, text) = call(false, "GET", path.clone(), "").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path} {text}");
+        assert_eq!(text, wenlan_types::responses::PAGE_STOPPED, "{path}");
+    }
+    let (status, text) = call(true, "GET", format!("/api/chunks/{card}"), "").await;
+    assert!(
+        status.is_success() && text.contains("private words, shorter"),
+        "{text}"
+    );
+    // The same read also takes the id of one stored row.
+    let rows: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let row = format!("/api/chunks/{}", rows[0]["id"].as_str().unwrap());
+    let (status, text) = call(false, "GET", row, "").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{text}");
+    for list in ["/api/memory/recent", "/api/indexed-files"] {
+        for person in [false, true] {
+            let (status, text) = call(person, "GET", list.into(), "").await;
+            assert!(status.is_success(), "{list} {text}");
+            assert_eq!(text.contains(card.as_str()), person, "{list} {text}");
+        }
+    }
+    for (method, path, body) in [
+        ("GET", "/api/pages?limit=1", ""),
+        ("GET", "/api/pages/recent?limit=1", ""),
+        ("GET", "/api/pages/recent-changes?limit=1", ""),
+        (
+            "GET",
+            "/api/pages/recent-changes?per_version=true&limit=1",
+            "",
+        ),
+        (
+            "POST",
+            "/api/pages/search",
+            r#"{"query":"Atlas","limit":1}"#,
+        ),
+        (
+            "POST",
+            "/api/memory/search",
+            r#"{"query":"Atlas","limit":1,"rerank":true}"#,
+        ),
+        ("POST", "/api/search", r#"{"query":"Atlas","limit":1}"#),
+        (
+            "POST",
+            "/api/pages/search",
+            r#"{"query":"Atlas","space":"Atlas","limit":2}"#,
+        ),
+    ] {
+        let (status, text) = call(false, method, path.into(), body).await;
+        assert!(status.is_success(), "{path} {text}");
+        assert!(
+            !text.contains(id) && !text.contains("Atlas private"),
+            "{path} {text}"
+        );
+        if (path.starts_with("/api/pages") || method == "POST") && path != "/api/search" {
+            assert!(text.contains(&ids[0]), "{path} {text}");
+        }
+        let (status, text) = call(true, method, path.into(), body).await;
+        assert!(status.is_success(), "{path} {text}");
+        if body.contains("space") {
+            assert!(text.contains(&ids[0]), "{path} {text}");
+        }
+        if (path.starts_with("/api/pages") || method == "POST")
+            && path != "/api/search"
+            && !path.contains("limit=1")
+            && !body.contains("\"limit\":1")
+        {
+            assert!(text.contains(id), "{path} {text}");
+        }
+    }
+    let after = db.get_page(id).await.unwrap().unwrap();
+    assert_eq!(
+        (after.version, after.content, after.title),
+        (before.version, before.content, before.title)
+    );
+    let (status, text) = call(
+        true,
+        "POST",
+        format!("/api/memory/{id}/update-page"),
+        r##"{"content":"#not-for-ai-tools\nMy edit"}"##,
+    )
+    .await;
+    assert!(status.is_success(), "{text}");
+    assert!(db
+        .get_page(id)
+        .await
+        .unwrap()
+        .unwrap()
+        .content
+        .contains("My edit"));
+}
+
+#[test]
+fn page_readers_use_the_request_view() {
+    use wenlan_core::truth_manifest::{PageBearing, HTTP_READERS};
+    // Named routes get the guard before the handler. A collection must
+    // explicitly use the request view to filter its rows before returning.
+    let sources = [
+        include_str!("page_routes.rs"),
+        include_str!("routes.rs"),
+        include_str!("page_basis_routes.rs"),
+        include_str!("code_basis_routes.rs"),
+        include_str!("memory_routes.rs"),
+        include_str!("memory_revision_routes.rs"),
+        include_str!("refinery_routes.rs"),
+        include_str!("brief_routes.rs"),
+        include_str!("session_routes.rs"),
+        include_str!("things_routes.rs"),
+        include_str!("activity_tag_routes.rs"),
+        include_str!("entity_graph_routes.rs"),
+        include_str!("source_annotation_routes.rs"),
+        include_str!("check_routes.rs"),
+        include_str!("knowledge_routes.rs"),
+        include_str!("trust_scan_routes.rs"),
+        include_str!("steep_routes.rs"),
+        include_str!("untold_routes.rs"),
+        include_str!("spaces_routes.rs"),
+        include_str!("indexed_files_routes.rs"),
+    ];
+    for reader in HTTP_READERS {
+        if reader.page_bearing != PageBearing::Yes || super::named_page_path(reader.path) {
+            continue;
+        }
+        // The manifest also covers memory, document, repair, rule and team
+        // responses. A new reader needs a checked handler or a review here.
+        if matches!(
+            reader.adapter,
+            "handle_delete_agent"
+                | "handle_get_briefing"
+                | "handle_capture_stats"
+                | "handle_get_webpage_chunks"
+                | "handle_get_home_stats"
+                | "handle_lint"
+                | "handle_lint_submission"
+                | "handle_get_memories_by_ids"
+                | "handle_link_entity"
+                | "handle_list_memories"
+                | "handle_list_pinned_memories"
+                | "handle_get_repair_memory_detail"
+                | "handle_next"
+                | "handle_apply"
+                | "handle_status"
+                | "handle_cancel"
+                | "handle_plan_entries"
+                | "handle_prepare"
+                | "handle_prepare_current"
+                | "handle_prepare_operation"
+                | "handle_prepare_status"
+                | "handle_prepare_cancel"
+                | "handle_get_repair_recovery"
+                | "handle_read_rules"
+                | "merge_preview"
+                | "personal_rules::plan"
+                | "review_list::list"
+                | "rulesync_team::local_space_proposals"
+                | "handle_space_suggestions"
+                | "handle_suggestions"
+                | "handle_apply_suggestion"
+                | "handle_dismiss_suggestion"
+                | "handle_undo_suggestion"
+                | "handle_record"
+                | "handle_shutdown"
+                | "terminal"
+                | "handle_joined_library"
+                | "handle_joined_page"
+                | "draft"
+                | "shared_space::received_rules_at"
+                | "shared_space::offer_team_rules"
+                | "rulesync_team::host_shared_rules"
+                | "rulesync_team::host_proposals"
+                | "handle_toggle_space_starred"
+                // These three do not ask yet.
+                | "handle_trust_scan"
+                | "handle_move_space"
+                | "handle_delete_space"
+        ) {
+            continue;
+        }
+        let signature = format!("fn {}(", reader.adapter);
+        let handler = sources
+            .iter()
+            .find_map(|source| source.split_once(&signature))
+            .map(|(_, rest)| rest.split("\n}").next().unwrap())
+            .unwrap_or_default();
+        assert!(
+            handler.contains("TruthView") && handler.matches("view").count() > 1,
+            "{}",
+            reader.path
+        );
+    }
+}

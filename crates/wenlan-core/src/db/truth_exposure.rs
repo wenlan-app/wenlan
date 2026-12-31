@@ -37,7 +37,7 @@
 use super::MemoryDB;
 use crate::truth_contract::{visible_at, MarkerOutcome, TruthGrant, Visibility};
 use crate::WenlanError;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// `app_metadata` key holding the durable cutover generation. Absent or `0`
 /// means every truth adapter is inert.
@@ -649,33 +649,173 @@ impl MemoryDB {
         Ok(out)
     }
 
-    /// One call's verdict for a batch of pages -- **the** entry point every
-    /// adapter uses.
-    ///
-    /// At generation 0 this is a single `app_metadata` read and every page comes
-    /// back `Full`, so an inert adapter costs one cheap lookup and never touches
-    /// `page_truth_state` at all. That is what makes installing 79 of them
-    /// before the cutover affordable.
-    ///
-    /// A page ID with no entry in the result was not asked about; adapters
-    /// should treat a missing key the same as `Hidden` rather than as
-    /// permission, but the map is total over `page_ids` by construction.
+    /// A Space move also rewrites archived pages and drafts.
+    pub async fn require_space_pages(
+        &self,
+        grant: &TruthGrant,
+        space: &str,
+    ) -> Result<(), WenlanError> {
+        if !grant.is_tool() {
+            return Ok(());
+        }
+        let conn = self.conn.lock().await;
+        let error = |e: libsql::Error| WenlanError::VectorDb(e.to_string());
+        let mut rows = conn
+            .query(
+                "SELECT content FROM pages WHERE space = ?1 OR workspace = ?1",
+                libsql::params![space],
+            )
+            .await
+            .map_err(error)?;
+        while let Some(row) = rows.next().await.map_err(error)? {
+            if !grant.allows_page(&row.get::<String>(0).map_err(error)?) {
+                return Err(WenlanError::AgentDisabled(
+                    crate::truth_contract::PAGE_STOPPED.into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Read the current page even for a history or index hit. A waiting change
+    /// to a page holds that page's words, so its own id counts as the page.
+    pub async fn stopped_pages(
+        &self,
+        grant: &TruthGrant,
+        ids: &[String],
+    ) -> Result<HashSet<String>, WenlanError> {
+        let mut stopped = HashSet::new();
+        if !grant.is_tool() || ids.is_empty() {
+            return Ok(stopped);
+        }
+        let conn = self.conn.lock().await;
+        let error = |e: libsql::Error| WenlanError::VectorDb(e.to_string());
+        for chunk in ids.chunks(400) {
+            let placeholders = (1..=chunk.len())
+                .map(|i| format!("?{i}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let params = chunk
+                .iter()
+                .cloned()
+                .map(libsql::Value::Text)
+                .collect::<Vec<_>>();
+            let mut rows = conn
+                .query(
+                    &format!(
+                        "SELECT id, content FROM pages WHERE id IN ({placeholders}) \
+                         UNION ALL SELECT m.source_id, p.content FROM memories m \
+                         JOIN pages p ON p.id = m.supersedes \
+                         WHERE m.source_id IN ({placeholders}) \
+                         UNION ALL SELECT m.id, p.content FROM memories m \
+                         JOIN pages p ON p.id = m.supersedes \
+                         WHERE m.id IN ({placeholders})"
+                    ),
+                    params,
+                )
+                .await
+                .map_err(error)?;
+            while let Some(row) = rows.next().await.map_err(error)? {
+                let content: String = row.get(1).map_err(error)?;
+                if !grant.allows_page(&content) {
+                    stopped.insert(row.get(0).map_err(error)?);
+                }
+            }
+        }
+        Ok(stopped)
+    }
+
+    /// Activity detail can name a page by its title alone, even a past title.
+    pub(crate) async fn stopped_activity_titles(
+        &self,
+        grant: &TruthGrant,
+    ) -> Result<HashSet<String>, WenlanError> {
+        let mut titles = HashSet::new();
+        if !grant.is_tool() {
+            return Ok(titles);
+        }
+        let conn = self.conn.lock().await;
+        let error = |e: libsql::Error| WenlanError::VectorDb(e.to_string());
+        let mut rows = conn.query(
+            "SELECT content, title, id FROM pages WHERE instr(lower(content), 'not-for-ai-tools') > 0", ()
+        ).await.map_err(error)?;
+        let mut ids = Vec::new();
+        while let Some(row) = rows.next().await.map_err(error)? {
+            if !grant.allows_page(&row.get::<String>(0).map_err(error)?) {
+                titles.insert(row.get::<String>(1).map_err(error)?);
+                ids.push(row.get::<String>(2).map_err(error)?);
+            }
+        }
+        drop(rows);
+        for id in ids {
+            let mut rows = conn.query("SELECT DISTINCT title FROM page_history WHERE page_id = ?1 AND title IS NOT NULL", libsql::params![id]).await.map_err(error)?;
+            while let Some(row) = rows.next().await.map_err(error)? {
+                titles.insert(row.get::<String>(0).map_err(error)?);
+            }
+        }
+        titles.remove("");
+        Ok(titles)
+    }
+
+    /// Allow room for stopped pages before taking a limited window. The substring
+    /// only narrows the scan. The same line check as rule delivery decides.
+    pub async fn stopped_page_count(&self, grant: &TruthGrant) -> Result<usize, WenlanError> {
+        let mut stopped = 0;
+        if grant.is_tool() {
+            let conn = self.conn.lock().await;
+            let mut rows = conn
+                .query(
+                    "SELECT content FROM pages WHERE instr(lower(content), 'not-for-ai-tools') > 0",
+                    (),
+                )
+                .await
+                .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+            while let Some(row) = rows
+                .next()
+                .await
+                .map_err(|e| WenlanError::VectorDb(e.to_string()))?
+            {
+                let content: String = row
+                    .get(0)
+                    .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+                if !grant.allows_page(&content) {
+                    stopped += 1;
+                }
+            }
+        }
+        Ok(stopped)
+    }
+
+    /// One call's verdict for a batch of pages, including before cutover.
     pub async fn page_visibility(
         &self,
         grant: &TruthGrant,
         page_ids: &[String],
     ) -> Result<HashMap<String, Visibility>, WenlanError> {
+        let stopped = self.stopped_pages(grant, page_ids).await?;
         let generation = self.truth_cutover_generation().await?;
         if generation == 0 {
             return Ok(page_ids
                 .iter()
-                .map(|id| (id.clone(), Visibility::Full))
+                .map(|id| {
+                    (
+                        id.clone(),
+                        if stopped.contains(id) {
+                            Visibility::Hidden
+                        } else {
+                            Visibility::Full
+                        },
+                    )
+                })
                 .collect());
         }
         let states = self.page_truth_states(page_ids).await?;
         Ok(page_ids
             .iter()
             .map(|id| {
+                if stopped.contains(id) {
+                    return (id.clone(), Visibility::Hidden);
+                }
                 // A page with no row at all has never been judged either, so it
                 // gets the unjudged verdict rather than the failed one. Same
                 // reasoning as the NULL `evaluated_at` above: absence of a
@@ -725,7 +865,7 @@ impl MemoryDB {
             let mut rows = conn
                 .query(
                     &format!(
-                        "SELECT title FROM pages WHERE id = ?1 AND status = 'active' \
+                        "SELECT title, content FROM pages WHERE id = ?1 AND status = 'active' \
                      AND space = ?2 AND COALESCE(kind, 'concept') != 'entity'{shared}"
                     ),
                     libsql::params![page_id, expected_scope],
@@ -737,9 +877,17 @@ impl MemoryDB {
                 .await
                 .map_err(|e| WenlanError::VectorDb(format!("conflict identity next: {e}")))?
             {
-                Some(row) => row
-                    .get::<String>(0)
-                    .map_err(|e| WenlanError::VectorDb(format!("conflict identity title: {e}")))?,
+                Some(row) => {
+                    let content: String = row
+                        .get(1)
+                        .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+                    if !grant.allows_page(&content) {
+                        return Ok(None);
+                    }
+                    row.get::<String>(0).map_err(|e| {
+                        WenlanError::VectorDb(format!("conflict identity title: {e}"))
+                    })?
+                }
                 None => return Ok(None),
             }
         };

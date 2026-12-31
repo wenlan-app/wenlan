@@ -85,6 +85,9 @@ pub fn marker_present(raw: Option<&str>) -> bool {
 /// What this call may see of unsupported pages.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TruthGrant {
+    /// The caller has no verified person mark. A browse gesture still controls
+    /// truth exposure, but cannot change which pages AI tools read.
+    Tool(Box<TruthGrant>),
     /// Unsupported pages excluded entirely -- not the title, not a summary, not
     /// prose, not an excerpt, not an ID with content hanging off it. The default
     /// for every call, and what the overwhelming majority of calls get.
@@ -103,6 +106,32 @@ pub enum TruthGrant {
     /// payload; a grant for page A does not cover page B's title in A's links.
     NamedPages(Vec<String>),
 }
+
+impl TruthGrant {
+    pub fn for_tool(self) -> Self {
+        if self.is_tool() {
+            return self;
+        }
+        Self::Tool(Box::new(self))
+    }
+
+    pub fn is_tool(&self) -> bool {
+        matches!(self, Self::Tool(_))
+    }
+
+    pub fn base(&self) -> &Self {
+        match self {
+            Self::Tool(grant) => grant.base(),
+            grant => grant,
+        }
+    }
+
+    pub fn allows_page(&self, content: &str) -> bool {
+        !self.is_tool() || !crate::skill_grow::page_is_not_for_ai_tools(content)
+    }
+}
+
+pub use wenlan_types::responses::PAGE_STOPPED;
 
 /// The guard's verdict for one call.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -248,6 +277,7 @@ pub fn visible_at(
         Support::Unsupported => {}
     }
     match grant {
+        TruthGrant::Tool(inner) => visible_at(generation, inner, page_id, support, human_reviewed),
         TruthGrant::Automatic => Visibility::Hidden,
         TruthGrant::CollectionEntries => Visibility::EntryOnly,
         // The grant covers the page the call named and nothing riding along
@@ -292,6 +322,9 @@ impl MarkerOutcome {
     pub fn of(decision: &TruthDecision) -> Self {
         match decision {
             TruthDecision::Refuse => Self::Refused,
+            TruthDecision::Grant(TruthGrant::Tool(grant)) => {
+                Self::of(&TruthDecision::Grant(*grant.clone()))
+            }
             TruthDecision::Grant(TruthGrant::Automatic) => Self::Automatic,
             TruthDecision::Grant(TruthGrant::CollectionEntries) => Self::GrantedCollection,
             TruthDecision::Grant(TruthGrant::NamedPages(_)) => Self::GrantedNamedPage,

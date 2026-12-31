@@ -1465,26 +1465,41 @@ pub async fn handle_search_pages(
     // when some pages contain the words, the results are those (UX-FIND-1).
     // A search narrowed to one kind of page keeps the usual path.
     let limit = req.limit.unwrap_or(20);
+    let fetch = limit.saturating_add(db.stopped_page_count(&view.grant).await?);
     if !crate::team_actor::can_read_private_memories(&headers) {
-        let pages =
-            hosted_page_candidates(&db, &req.query, limit, req.page_type.as_deref(), &scope)
-                .await?;
+        let pages = hosted_page_candidates(
+            &db,
+            &req.query,
+            limit,
+            req.page_type.as_deref(),
+            &scope,
+            &view.grant,
+        )
+        .await?;
         let pages = wenlan_core::truth_adapter::filter_pages(&db, &view.grant, pages).await?;
         return Ok(PageResponse::Member(MemberPages {
             pages: pages.into_iter().map(member_view::page).collect(),
         }));
     }
     let literal = if req.page_type.is_none() && req.query.chars().any(is_cjk_char) {
-        db.pages_containing_text(&req.query, limit, &scope)
+        db.pages_containing_text(&req.query, fetch, &scope)
             .await
             .map_err(|e| ServerError::SearchFailed(e.to_string()))?
     } else {
         Vec::new()
     };
+    let literal = wenlan_core::truth_adapter::filter_pages(&db, &view.grant, literal).await?;
     let mut results = if literal.is_empty() {
-        db.search_pages_scoped_browse(&req.query, limit, req.page_type.as_deref(), &scope)
-            .await
-            .map_err(|e| ServerError::SearchFailed(e.to_string()))?
+        db.search_pages_for(
+            &req.query,
+            limit,
+            req.page_type.as_deref(),
+            &scope,
+            wenlan_core::db::PageReader::Browse,
+            &view.grant,
+        )
+        .await
+        .map_err(|e| ServerError::SearchFailed(e.to_string()))?
     } else {
         literal
     };
@@ -1493,7 +1508,7 @@ pub async fn handle_search_pages(
     // the words above the page itself.
     if req.page_type.is_none() {
         let mut titled = db
-            .pages_titled(&req.query, limit, &scope)
+            .pages_titled(&req.query, fetch, &scope)
             .await
             .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
         for page in &mut titled {
@@ -1505,10 +1520,10 @@ pub async fn handle_search_pages(
         titled.append(&mut results);
         results = titled;
     }
-    results.truncate(limit);
-    let results = wenlan_core::truth_adapter::filter_pages(&db, &view.grant, results)
+    let mut results = wenlan_core::truth_adapter::filter_pages(&db, &view.grant, results)
         .await
         .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
+    results.truncate(limit);
     Ok(PageResponse::Local(
         wenlan_types::responses::SearchPagesResponse { pages: results },
     ))
@@ -1520,15 +1535,26 @@ async fn hosted_page_candidates(
     limit: usize,
     page_type: Option<&str>,
     scope: &wenlan_core::read_scope::ReadScope,
+    grant: &wenlan_core::truth_contract::TruthGrant,
 ) -> Result<Vec<wenlan_types::Page>, ServerError> {
     if page_type.is_none() && (query.chars().any(is_cjk_char) || !db.embedder_ready()) {
-        let pages = db.shared_pages_containing_text(query, limit, scope).await?;
+        let fetch = limit.saturating_add(db.stopped_page_count(grant).await?);
+        let mut pages = db.shared_pages_containing_text(query, fetch, scope).await?;
+        pages.retain(|p| grant.allows_page(&p.content));
+        pages.truncate(limit);
         if !pages.is_empty() || !db.embedder_ready() {
             return Ok(pages);
         }
     }
     Ok(db
-        .search_shared_pages_scoped(query, limit, page_type, scope)
+        .search_pages_for(
+            query,
+            limit,
+            page_type,
+            scope,
+            wenlan_core::db::PageReader::Shared,
+            grant,
+        )
         .await?)
 }
 
@@ -1539,7 +1565,7 @@ pub(crate) async fn search_hosted_page_hits(
     scope: &wenlan_core::read_scope::ReadScope,
     grant: &wenlan_core::truth_contract::TruthGrant,
 ) -> Result<Vec<wenlan_types::SearchResult>, ServerError> {
-    let pages = hosted_page_candidates(db, query, limit, None, scope).await?;
+    let pages = hosted_page_candidates(db, query, limit, None, scope, grant).await?;
     let pages =
         wenlan_core::truth_adapter::filter_page_refs(db, grant, pages, |p| p.id.as_str()).await?;
     Ok(pages
@@ -2423,6 +2449,7 @@ fn normalize_page_write_target(
 
 /// POST /api/pages/export
 pub async fn handle_export_pages(
+    view: crate::truth_guard::TruthView,
     State(state): State<Arc<RwLock<ServerState>>>,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     Json(req): Json<ExportPagesRequest>,
@@ -2449,7 +2476,7 @@ pub async fn handle_export_pages(
     let read_window = if is_okf {
         i64::MAX
     } else {
-        OBSIDIAN_EXPORT_WINDOW
+        OBSIDIAN_EXPORT_WINDOW.saturating_add(db.stopped_page_count(&view.grant).await? as i64)
     };
     // While a truth cutover is `preparing`, `page_write_permit` declines every
     // page. The OKF writer would then plan nothing and delete every page file
@@ -2472,9 +2499,15 @@ pub async fn handle_export_pages(
     // through `write_page_gated`; this exporter has no such twin, so the permit
     // is taken here. A declined page is skipped rather than failing the export:
     // refusing to export an unsupported page is the contract working.
+    let pages =
+        wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, pages, |p| &p.id).await?;
     let mut exportable = Vec::with_capacity(pages.len());
     let mut declined = 0usize;
-    for page in pages {
+    for page in pages.into_iter().take(if is_okf {
+        usize::MAX
+    } else {
+        OBSIDIAN_EXPORT_WINDOW as usize
+    }) {
         if wenlan_core::truth_adapter::page_write_permit(&db, &page.id)
             .await
             .map_err(|e| ServerError::Internal(e.to_string()))?
