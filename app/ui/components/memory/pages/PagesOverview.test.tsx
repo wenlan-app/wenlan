@@ -13,12 +13,15 @@ import {
   listWorkingOn,
   listSpaces,
   listRecentChanges,
+  listRecentVersionChanges,
+  listShares,
   listThings,
   listSetAsideMaterial,
   type Space,
   type ThingSummary,
   type DistillReviewResponse,
   type Page,
+  type SharedStatus,
 } from "../../../lib/tauri";
 import { PagesOverview } from "./PagesOverview";
 import { teamJoinedLibrary } from "../../../lib/tauri";
@@ -43,6 +46,8 @@ vi.mock("../../../lib/tauri", async (importOriginal) => ({
   listWorkingOn: vi.fn().mockResolvedValue([]),
   listSpaces: vi.fn().mockResolvedValue([]),
   listRecentChanges: vi.fn().mockResolvedValue([]),
+  listRecentVersionChanges: vi.fn().mockResolvedValue([]),
+  listShares: vi.fn().mockResolvedValue([]),
   listThings: vi.fn().mockResolvedValue([]),
   listSetAsideMaterial: vi.fn().mockResolvedValue({ groups: [] }),
   setUiLanguage: vi.fn().mockResolvedValue(undefined),
@@ -419,6 +424,54 @@ describe("PagesOverview reading workspace", () => {
       ]);
       expect(rows[0]).not.toHaveTextContent("AI wrote");
       expect(rows[1]).toHaveTextContent("AI wrote");
+    });
+
+    describe("a page with few sources, which either of you may have written", () => {
+      const day = (date: string) => Math.floor(Date.parse(date) / 1000);
+      const noted = (id: string, title: string, overrides: Partial<Page> = {}) =>
+        page({ id, title, creation_kind: "authored", created_at: "2026-10-30T00:00:00Z", last_modified: "2026-10-30T00:00:00Z", ...overrides });
+      const listed = async () => {
+        const list = await screen.findByTestId("wiki-new-pages");
+        return [...list.querySelectorAll(".wiki-new-pages-row")].map((row) => [
+          row.querySelector(".wiki-new-pages-title")?.textContent, row.textContent?.includes("AI wrote"),
+        ]);
+      };
+
+      it("UX-HOME-3 marks one an AI tool wrote as the AI's, and places yours by when you last edited it", async () => {
+        vi.mocked(listPagesExplicitBrowse).mockImplementation(async status => status === "draft" ? [] : [
+          noted("chat", "From a chat", { last_modified: "2026-11-02T00:00:00Z" }),
+          noted("mine", "My note", { created_at: "2026-10-31T00:00:00Z" }),
+          noted("held", "Held back, writer not told", { created_at: "2026-10-29T00:00:00Z", last_modified: "2026-10-29T00:00:00Z", truth: { supported: false, support: "unsupported", human_reviewed: false } }),
+          noted("old", "Old note, touched up by the AI", { user_edited: true, human_edited_at: day("2026-10-01T00:00:00Z"), last_modified: "2026-11-02T00:00:00Z" }),
+        ]);
+        vi.mocked(listRecentVersionChanges).mockResolvedValue([
+          { page_id: "mine", title: "My note", version: 1, at: day("2026-10-31T00:00:00Z"), edited_by: "person_create" },
+        ]);
+        renderOverview();
+        await waitFor(async () => expect(await listed()).toEqual([
+          ["My note", false],
+          ["From a chat", true],
+          ["Held back, writer not told", false],
+          ["Old note, touched up by the AI", false],
+        ]));
+      });
+
+      it("UX-HOME-3 does not call one the AI's when Wenlan can't tell: your saves can't be read, or others share its Space", async () => {
+        vi.mocked(listPagesExplicitBrowse).mockImplementation(async status => status === "draft" ? [] : [noted("a", "In a shared Space", { space: "Trip" })]);
+        vi.mocked(listShares).mockResolvedValue([{ kind: "space", target: "Trip", members: [] } as unknown as SharedStatus]);
+        vi.mocked(listRecentVersionChanges).mockResolvedValue([]);
+        const shared = renderOverview();
+        await waitFor(() => expect(shared.queryClient.getQueryState(["recentPageVersions", "home", ["a"]])?.status).toBe("success"));
+        expect(await listed()).toEqual([["In a shared Space", false]]);
+        shared.unmount();
+
+        vi.mocked(listShares).mockResolvedValue([]);
+        vi.mocked(listRecentVersionChanges).mockRejectedValue(new Error("older service"));
+        const unread = renderOverview();
+        await waitFor(() => expect(unread.queryClient.getQueryState(["recentPageVersions", "home", ["a"]])?.status).toBe("error"));
+        expect(await listed()).toEqual([["In a shared Space", false]]);
+        vi.mocked(listRecentVersionChanges).mockResolvedValue([]);
+      });
     });
 
     it("UX-HOME-2 lists new pages without counting their sources", async () => {

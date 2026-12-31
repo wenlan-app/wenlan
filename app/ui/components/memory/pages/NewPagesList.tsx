@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { CheckCircle } from "@phosphor-icons/react";
-import type { Page, SharedStatus } from "../../../lib/tauri";
+import { listRecentVersionChanges, type Page, type PageVersionChange, type SharedStatus } from "../../../lib/tauri";
+import { isTeamMemberMode } from "../../../web/team";
 import { PeopleIcon } from "../sharing/SharedWithLine";
 import { others, pageShare, spaceShare } from "../sharing/sharing";
 import { useScope } from "../team/scope";
@@ -59,17 +61,40 @@ export interface RecentPage {
   readonly at: number;
 }
 
+/** How many of your newest saves say who wrote a page nobody edited. */
+const OWN_SAVES_READ = 100;
+
+/** "authored" says how few sources a page has, not who wrote it: an AI tool's
+ *  page from a chat is one too. Until you edit it, the page itself can't say. */
+const writerUnsaid = (page: Page) =>
+  page.creation_kind === "authored" && page.user_edited !== true && page.human_edited_at == null;
+
 /**
- * The home's recent list (UX-HOME-3): pages you edited, by when they last
- * changed, and pages the AI newly wrote, by when it wrote them. The AI's
- * small edits to its older pages don't bring them back up. A page counts as
- * yours once you wrote or edited it.
+ * The home's recent list (UX-HOME-3): pages you edited, by when you last did,
+ * and pages the AI newly wrote, by when it wrote them. The AI's small edits
+ * don't bring a page back up. A page counts as yours once you wrote or edited
+ * it. `ownSaves` are your newest saves, new pages included: they tell your
+ * "authored" pages from an AI tool's. Without them, or on a page others share,
+ * an "authored" page counts as yours.
  */
-export function recentPages(pages: readonly Page[], limit = HOME_RECENT_LISTED): RecentPage[] {
+export function recentPages(
+  pages: readonly Page[],
+  limit = HOME_RECENT_LISTED,
+  ownSaves?: readonly PageVersionChange[],
+  shares?: readonly SharedStatus[],
+): RecentPage[] {
+  // Pages older than a full list's last save may be yours too.
+  const readBackTo = ownSaves && ownSaves.length >= OWN_SAVES_READ ? ownSaves[ownSaves.length - 1].at * 1000 : 0;
   return askablePages(pages)
     .map((page) => {
-      const yours = page.user_edited === true || page.creation_kind === "authored";
-      return { page, byAi: !yours, at: Date.parse(yours ? page.last_modified : page.created_at) || 0 };
+      const created = Date.parse(page.created_at) || 0;
+      const save = writerUnsaid(page) ? ownSaves?.find((own) => own.page_id === page.id) : undefined;
+      // A page Wenlan holds back for its support (`truth`) is left out of the saves, whoever wrote it.
+      const aiWrote = writerUnsaid(page) && !save && !page.truth && ownSaves !== undefined && created >= readBackTo
+        && shares !== undefined && !pageShare(shares, page.id) && !(page.space && spaceShare(shares, page.space));
+      const yours = page.user_edited === true || (page.creation_kind === "authored" && !aiWrote);
+      const edited = page.human_edited_at ?? save?.at;
+      return { page, byAi: !yours, at: !yours ? created : edited != null ? edited * 1000 : Date.parse(page.last_modified) || 0 };
     })
     .sort((a, b) => b.at - a.at)
     .slice(0, limit)
@@ -101,7 +126,16 @@ export function NewPagesList({
 }) {
   const { t, i18n } = useTranslation();
   const scope = useScope();
-  const rows = recentPages(pages);
+  const unsaid = pages.filter(writerUnsaid).map((page) => page.id);
+  // Asked again when a page joins, so its writer is never told from an older answer.
+  const ownSaves = useQuery({
+    queryKey: ["recentPageVersions", "home", unsaid],
+    queryFn: () => listRecentVersionChanges(OWN_SAVES_READ),
+    // A team's page may be another member's, and this list holds only yours.
+    enabled: unsaid.length > 0 && !scope.team && !isTeamMemberMode(),
+    staleTime: 30_000,
+  });
+  const rows = recentPages(pages, HOME_RECENT_LISTED, ownSaves.data, shares);
   if (rows.length === 0) return null;
   return (
     <section className="wiki-new-pages" data-testid="wiki-new-pages" aria-labelledby="wiki-new-pages-title">
