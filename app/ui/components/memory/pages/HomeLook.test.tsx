@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActiveTheme, LookData, Page, PageLook } from "../../../lib/tauri";
@@ -113,11 +113,15 @@ describe("UX-LOOK-10 home's HTML view", () => {
   it("Settings takes the view off with Undo, and without one says how to ask for it", async () => {
     renderSetting();
     expect(await screen.findByText("Home in this theme")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Usual" })).toBeNull();
-    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    const remove = await screen.findByRole("button", { name: "Remove" });
+    // Taking the view off is the one way back to the usual home here.
+    const buttons = () => within(screen.getByTestId("home-look-setting")).getAllByRole("button").map((button) => button.textContent);
+    expect(buttons()).toEqual(["Remove"]);
+    fireEvent.click(remove);
     mocks.getPageLook.mockResolvedValue({ look: null, versions: [] });
     await waitFor(() => expect(mocks.removePageLook).toHaveBeenCalledWith(HOME_LOOK_ID));
     expect(await screen.findByText("Ask your AI to make this theme's home an HTML view.")).toBeTruthy();
+    expect(buttons()).toEqual(["Copy request"]);
     const calls = vi.mocked(toast).mock.calls;
     const undo = calls[calls.length - 1]?.[1]?.action as { onClick: () => void } | undefined;
     undo?.onClick();

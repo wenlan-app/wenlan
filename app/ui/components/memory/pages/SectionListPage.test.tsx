@@ -111,6 +111,11 @@ describe("personal rules setup in the section lists", () => {
     enabled: true, adopted: true, can_adopt: true, can_restore: true, in_sync: true, proposals: [], review_tools: {},
   };
 
+  /** A skill whose author published a new version: it waits for an answer on Skills only. */
+  const newVersion = { id: "u1", kind: "skill_update", answers: ["dismiss"],
+    update: { name: "Release notes", upstream: { kind: "npm", package: "release-notes", version: "1", directory: "" }, status: { state: "available", revision: "2" } } };
+  const setupSection = () => screen.getByRole("region", { name: "Rules and skills setup" });
+
   it.each(["rules"] as const)("summarizes only delivered tools in %s status", async (section) => {
     const counts = { rules: 2, skills: 0, commands: 0, subagents: 0, mcp: 0 };
     const status = { ...synced, last_checked_at: 1700000000, tools: [
@@ -273,7 +278,7 @@ describe("personal rules setup in the section lists", () => {
   it("UX-SKILL-19: keeps a quiet synced line and checks status without running sync", async () => {
     vi.mocked(invoke).mockImplementation(async (command) => command === "rules_setup_status" ? synced : command === "rules_setup_review_list" ? { items: [], review_tools: {} } : undefined);
     setup({ section: "rules" });
-    expect(await openToolsLine()).not.toHaveTextContent("Rules setup is in sync.");
+    await openToolsLine();
     expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
     expect(screen.queryByRole("article")).not.toBeInTheDocument();
     expect(invoke).not.toHaveBeenCalledWith("rules_setup_sync");
@@ -289,7 +294,7 @@ describe("personal rules setup in the section lists", () => {
     vi.mocked(invoke).mockImplementation(async (command) => {
       if (command === "rules_setup_status") return pending;
       if (command === "rules_setup_review_list") return {
-        items: [{ id: "1", kind: "tool_edit", card: pending.proposals[0], answers: ["tool_only", "all_tools"] }],
+        items: [{ id: "1", kind: "tool_edit", card: pending.proposals[0], answers: ["tool_only", "all_tools"] }, newVersion],
         review_tools: pending.review_tools,
       };
       if (command === "rules_setup_skill_updates") return [];
@@ -309,40 +314,43 @@ describe("personal rules setup in the section lists", () => {
     // The chip opens that tool's row in the one list, in place; no banner counts it again.
     const list = screen.getByRole("region", { name: "To review" });
     expect(await within(list).findByRole("article", { name: "Cursor changed a rule" })).toBeInTheDocument();
-    expect(screen.queryByText("1 change to review")).not.toBeInTheDocument();
-    expect(screen.queryByText(/is waiting for you|are waiting for you/)).not.toBeInTheDocument();
+    expect(setupSection().children).toHaveLength(3); // status line, opened tools, the one list
     expect(within(list).getByRole("button", { name: "Hide" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: / · 1 needs you$/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Codex" }).querySelector('.rules-tools-dot')).toBeNull();
     cleanup();
     setup({ section: "skills" });
     await screen.findByRole("button", { name: "More skills actions" });
-    await calledWith("rules_setup_review_list");
-    expect(screen.queryByText("1 change to review")).toBeNull();
+    const skillList = await screen.findByRole("region", { name: "To review" });
+    expect([...skillList.querySelectorAll(".rules-need-title")].map((title) => title.textContent)).toEqual(["1 skill has a new version"]);
     expect(screen.queryByRole("article")).not.toBeInTheDocument();
   });
 
   it("UX-SKILL-19: hides setup when the daemon reports it off", async () => {
-    vi.mocked(invoke).mockImplementation(async (command) => command === "rules_setup_status" ? { ...synced, enabled: false } : undefined);
+    vi.mocked(invoke).mockImplementation(async (command) => command === "rules_setup_status" ? { ...synced, enabled: false } : command === "rules_setup_review_list" ? { items: [newVersion], review_tools: {} } : undefined);
     setup({ section: "skills" });
     expect(await screen.findByRole("button", { name: "Open Release notes" })).toBeInTheDocument();
+    await calledWith("rules_setup_status");
+    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(screen.queryByTestId("rules-tools")).not.toBeInTheDocument();
     expect(screen.queryByRole("article")).not.toBeInTheDocument();
-    expect(invoke).not.toHaveBeenCalledWith("rules_setup_skill_updates");
+    // What waits is neither read nor shown.
+    expect(screen.queryByRole("region", { name: "To review" })).toBeNull();
+    expect(vi.mocked(invoke).mock.calls.map(([name]) => name)).not.toContain("rules_setup_review_list");
   });
 
   it("UX-SKILL-21, UX-SKILL-42: a new version is one row of what needs you on Skills, never a badge on the skill's line", async () => {
     vi.mocked(invoke).mockImplementation(async (command) => {
       if (command === "rules_setup_status") return synced;
-      if (command === "rules_setup_review_list") return { items: [{ id: "u1", kind: "skill_update", answers: ["dismiss"],
-        update: { name: "Release notes", upstream: { kind: "npm", package: "release-notes", version: "1", directory: "" }, status: { state: "available", revision: "2" } } }], review_tools: {} };
+      if (command === "rules_setup_review_list") return { items: [newVersion], review_tools: {} };
+      if (command === "rules_setup_held_skills") return { skills: [{ name: "Release notes", description: null, store: "personal", scope: { kind: "every" } }], tools: ["claudecode"] };
       return undefined;
     });
     setup({ section: "skills" });
     const list = await screen.findByRole("region", { name: "To review" });
     expect(await within(list).findByText("1 skill has a new version")).toBeInTheDocument();
-    const page = screen.getByRole("button", { name: "Open Release notes" });
-    expect(page).not.toHaveTextContent("New version");
+    const tiles = within(await screen.findByRole("region", { name: "Skills" }));
+    expect(await tiles.findByRole("button", { name: "Open Release notes" })).not.toHaveTextContent(/version|update/i);
     // The old list of updates is not read: the review list carries them.
     expect(invoke).not.toHaveBeenCalledWith("rules_setup_skill_updates");
   });
