@@ -7277,6 +7277,12 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   locks and source imports keep their own output; undoing a change is
   UX-CLI-19. Tests
   `ux_cli_18_receipts_have_one_wording` and `ux_cli_18_terminal_receipts_match_the_ai_tool`.
+  A page command says what actually changed, including when nothing changed
+  or a file could not be updated, and a command that did nothing ends as a
+  failure, also with `--quiet` (proposed by the agents, not yet confirmed by
+  Qi-Xuan). Tests `unchanged_page_and_folder_moves_and_renames_say_so`,
+  `page_writers_do_not_claim_a_write_that_did_not_happen` and
+  `unsuccessful_page_delete_and_memory_confirm_fail_even_when_quiet`.
   原文：「Sounds good, let's go build, you as the lead」（2026-12-16，經協調者轉述）。
 
 - **UX-CLI-19** `shipped` A receipt ends with `Undo wenlan undo CODE` when that
