@@ -85,14 +85,14 @@ pub async fn drain_once(state: SharedState) -> OutboxDrainReport {
                 if let Some(receipt) = receipt.filter(|receipt| {
                     !receipt.conflicts.is_empty() || matches!(&envelope.payload, OutboxPayload::BriefUpdate(request) if !receipt.unsaved_add_details(request).is_empty())
                 }) {
-                    let details = match &envelope.payload {
-                        OutboxPayload::BriefUpdate(request) => receipt.unsaved_add_details(request),
-                        _ => Vec::new(),
-                    };
-                    let mut error = format!("brief receipt contains {} conflict(s)", receipt.conflicts.len());
-                    if !details.is_empty() {
-                        error.push_str(&format!("; details were not saved for already-present lines: {}. Read their details and add yours to them", details.join(", ")));
+                    let mut reasons = Vec::new();
+                    if !receipt.conflicts.is_empty() {
+                        reasons.push(format!("brief receipt contains {} conflict(s)", receipt.conflicts.len()));
                     }
+                    if let OutboxPayload::BriefUpdate(request) = &envelope.payload {
+                        reasons.extend(receipt.unsaved_add_details_message(request));
+                    }
+                    let error = reasons.join("; ");
                     let receipt_value = serde_json::to_value(&receipt).unwrap_or_else(
                         |_| serde_json::json!({"error": "failed to serialize receipt"}),
                     );

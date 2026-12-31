@@ -9309,13 +9309,11 @@ impl WenlanMcpServer {
             try_call!(client.patch(endpoint, &request), verb)
         };
         let changed_since = !receipt.conflicts.is_empty();
-        let unsaved_details = receipt.unsaved_add_details(&request);
-        let details_step = (!unsaved_details.is_empty()).then(|| {
-            format!(
-                "The details were not saved because the line was already on the Brief: {}. Call brief to find the item, read it with `item` to see its details, put your change into them, and send an edit.",
-                unsaved_details.join(", ")
-            )
-        });
+        let details_step = receipt
+            .unsaved_add_details_message(&request)
+            .map(|message| {
+                format!("{message} Call brief to find the item, then read it with `item`.")
+            });
         let mut value = serde_json::to_value(receipt)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
         if changed_since {

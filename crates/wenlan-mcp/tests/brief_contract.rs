@@ -83,7 +83,7 @@ async fn handoff_tool_posts_the_shared_write_shape() {
             "space": "wenlan",
             "caller_id": "test-agent",
             "operation_id": "handoff-op",
-            "mutations": [{"kind": "add", "text": "Ship it", "state": "active"}]
+            "mutations": [{"kind": "add", "text": "Ship it", "details": "Saved details", "state": "active"}]
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "space": "wenlan",
@@ -103,7 +103,7 @@ async fn handoff_tool_posts_the_shared_write_shape() {
             summary: None,
             mutations: vec![BriefMutationParam::Add {
                 text: "Ship it".into(),
-                details: None,
+                details: Some("Saved details".into()),
                 state: BriefItemStateParam::Active,
                 gate: None,
             }],
@@ -165,7 +165,7 @@ async fn dropped_add_details_are_named_with_next_steps_even_with_conflicts() {
         Mock::given(method(if post { "POST" } else { "PATCH" }))
             .and(path(if post { "/api/handoff" } else { "/api/brief" }))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "space":"wenlan", "brief_version":6, "applied":[],
+                "space":"wenlan", "brief_version":6, "applied":[{"mutation_index":2, "kind":"add", "item_id":"item-new", "version":1}],
                 "conflicts":conflicts, "warnings":[]
             })))
             .mount(&mock)
@@ -184,6 +184,12 @@ async fn dropped_add_details_are_named_with_next_steps_even_with_conflicts() {
                 BriefMutationParam::Add {
                     text: "Another line".into(),
                     details: Some("More details".into()),
+                    state: BriefItemStateParam::Active,
+                    gate: None,
+                },
+                BriefMutationParam::Add {
+                    text: "Saved line".into(),
+                    details: Some("Saved details".into()),
                     state: BriefItemStateParam::Active,
                     gate: None,
                 },
@@ -210,6 +216,7 @@ async fn dropped_add_details_are_named_with_next_steps_even_with_conflicts() {
         ] {
             assert!(next.contains(words), "{reply}");
         }
+        assert!(!next.contains("Saved line"), "{reply}");
         if conflict {
             assert!(next.contains("Call brief again"), "{reply}");
             assert!(!reply.to_string().contains('6'), "{reply}");

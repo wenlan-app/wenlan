@@ -317,7 +317,7 @@ async fn drain_replays_both_kinds_and_handles_duplicates_and_malformed_files() {
             report.details.iter().any(|detail| detail
                 .error
                 .as_deref()
-                .is_some_and(|error| error.contains("details were not saved for already-present lines: Existing line. Read their details and add yours to them"))),
+                .is_some_and(|error| error.contains("The details were not saved because the line was already on the Brief: \"Existing line\". Read the item's details, put your change into them, and send an edit.") && !error.contains("0 conflict"))),
             "{report:?}"
         );
         let kept = wenlan_core::config::outbox_dir()

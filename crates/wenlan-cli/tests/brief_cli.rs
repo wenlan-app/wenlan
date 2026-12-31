@@ -326,8 +326,12 @@ fn ux_hand_6_existing_line_with_details_is_not_saved() {
             combined.contains("details were not saved") && combined.contains("One"),
             "{combined}"
         );
-        if command == ["handoff", "import-pending"] {
-            assert!(combined.contains("details were not saved, the line was already on this Brief: One. Read its details and add yours to them"), "{combined}");
+        assert!(combined.contains("The details were not saved because the line was already on the Brief: \"One\". Read the item's details, put your change into them, and send an edit."), "{combined}");
+        if command != ["handoff", "import-pending"] {
+            assert!(
+                combined.contains("Send left-out details as an edit, not as an add again."),
+                "{combined}"
+            );
         }
         assert!(!combined.contains("Handoff saved"), "{combined}");
         assert!(!combined.contains("Updated Brief"), "{combined}");

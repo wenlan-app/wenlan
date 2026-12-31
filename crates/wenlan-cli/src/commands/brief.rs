@@ -422,10 +422,9 @@ pub(super) fn refuse_unsaved(
         format!("`wenlan --space={space} tool call brief item={}` and put your change into the details it shows now", quoted(id))
     };
     let mut lines = String::new();
-    for text in details {
+    if let Some(message) = receipt.unsaved_add_details_message(request) {
         lines.push_str(&format!(
-            "\n  - {text}: details were not saved because the line was already on this Brief\
-             \n    Find its id with {read_all}, then read {}.",
+            "\n  - {message}\n    Find the item id with {read_all}, then read {}.",
             read_one("ID")
         ));
     }
@@ -446,10 +445,14 @@ pub(super) fn refuse_unsaved(
             lines.push_str(&format!("\n    Read {}.", read_one(id)));
         }
     }
+    let next = if details.is_empty() {
+        "Then send only what was not saved, with a new operation_id."
+    } else {
+        "Then send only what was not saved, with a new operation_id. Send left-out details as an edit, not as an add again."
+    };
     bail!(
         "{saved} on the Brief for Space '{space}'. Not saved:{lines}\nFor a refused summary, read \
-         {read_all}. Then send only what was not saved, \
-         with a new operation_id.",
+         {read_all}. {next}",
         space = receipt.space
     )
 }
