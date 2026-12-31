@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use wenlan_types::page_files::{FindPageFileResponse, PageFile, PageFileState, PageFilesResponse};
 
 use super::tool::{Caller, Session};
+use crate::client;
 use crate::output::ResolvedFormat;
 
 #[derive(Subcommand, Debug)]
@@ -825,7 +826,10 @@ pub fn run_pages(
                     }
                 };
             };
-            let path = pick_file(&files.files, &wanted, dirs::home_dir().as_deref())?;
+            // Only Wenlan on this computer has this home folder.
+            let home = dirs::home_dir()
+                .filter(|_| client::is_local_daemon_url(&client::origin_host_from_env()));
+            let path = pick_file(&files.files, &wanted, home.as_deref())?;
             let text = session.call_text(
                 "page_files",
                 json!({ "page_id": id, "action": action, "path": path }),
