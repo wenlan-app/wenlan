@@ -934,16 +934,16 @@ async fn distill_one_cluster_with_tuning(
                 None => topic.to_string(),
             };
 
-            // The page opens with a one-sentence TLDR in plain prose; that
-            // sentence is the summary. Bullets only appear in enumerable lists
-            // and under "Open Questions", so they are never the summary.
-            let summary = extract_page_summary(&content);
-
             // Verify [N] markers the LLM emitted against the numbered sources:
             // out-of-range markers are stripped, each remaining occurrence gets
             // a verified/unverified status via union-of-cited-sources overlap.
             let (content, cites, stats) =
                 crate::citations::process_citation_output(&content, &numbered);
+            // The page opens with a one-sentence TLDR in plain prose; that
+            // sentence is the summary. Bullets only appear in enumerable lists
+            // and under "Open Questions", so they are never the summary. Taken
+            // from the text as it is stored, its source marks checked.
+            let summary = extract_page_summary(&content);
             let problems = crate::page_check::page_problems(&title, &content, &source_texts);
             if !problems.is_empty() {
                 log::warn!("[distill] page for topic='{topic}' not saved: {problems:?}");

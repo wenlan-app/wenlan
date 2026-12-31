@@ -4,11 +4,35 @@
 //! before that fix keep their bullet, which on a page with an Open Questions
 //! list is a question standing in for the page's claim. Nothing rewrites an
 //! existing page's summary without an LLM pass, so the daemon reconciles
-//! them once at start.
+//! them once at start, and leaves every summary somebody wrote (UX-FIND-13).
 
 use super::MemoryDB;
+use crate::citations::{normalize_markers, strip_markers};
 use crate::error::WenlanError;
 use crate::synthesis::distill::extract_page_summary;
+
+/// `app_metadata` marker of the one-time repair.
+const SUMMARIES_REPAIRED_MARKER: &str = "page_summaries_repaired_v1";
+
+fn db_err(context: &str) -> impl Fn(libsql::Error) -> WenlanError + '_ {
+    move |error| WenlanError::VectorDb(format!("summary backfill {context}: {error}"))
+}
+
+/// Whether Wenlan took `summary` from `body` by itself: its first sentence,
+/// or its first bullet by the rule before #642. Any other summary was
+/// written by somebody and is not Wenlan's to replace. Source marks and
+/// spacing don't count: a line was once taken before its marks were checked.
+fn taken_from_body(summary: &str, body: &str) -> bool {
+    let words = |text: &str| -> String {
+        strip_markers(&normalize_markers(text))
+            .split_whitespace()
+            .collect()
+    };
+    let summary = words(summary);
+    let first_bullet = body.lines().find_map(|line| line.strip_prefix("- "));
+    extract_page_summary(body).is_some_and(|first| words(&first) == summary)
+        || first_bullet.is_some_and(|bullet| words(bullet) == summary)
+}
 
 /// Whether the page's line in the page list is the first sentence of its
 /// body. A summary somebody wrote separately is not, and stays theirs.
@@ -47,56 +71,109 @@ pub(super) async fn set_summary_from_body(
 }
 
 impl MemoryDB {
-    /// Set every distilled, machine-owned page's summary to the first prose
-    /// sentence of its body when the stored summary differs. Pages a human
-    /// edited (`user_edited = 1`) and pages of other kinds (authored, entity,
-    /// source documents) are left alone: their summaries are not derived
-    /// from the body by this rule. Idempotent; returns the number of pages
-    /// changed. `last_modified` is untouched so the pass does not surface as
-    /// recent activity.
+    /// Give a distilled, machine-owned page the first prose sentence of its
+    /// body as its summary, where the page has none. Once per database, do
+    /// the same where the stored summary is one Wenlan took from the page's
+    /// text, as it is now or was in an earlier version, by a rule or before a
+    /// correction that left it behind. A summary somebody wrote stays, and so
+    /// do pages a human edited (`user_edited = 1`) and pages of other kinds
+    /// (authored, entity, source documents). The changes and the marker land
+    /// together, so a pass that stops halfway runs again whole. Returns the
+    /// number of pages changed. `last_modified` is untouched so the pass does
+    /// not surface as recent activity.
     pub async fn backfill_page_summaries(&self) -> Result<usize, WenlanError> {
         let conn = self.conn.lock().await;
+        let mut marker = conn
+            .query(
+                "SELECT 1 FROM app_metadata WHERE key = ?1",
+                libsql::params![SUMMARIES_REPAIRED_MARKER],
+            )
+            .await
+            .map_err(db_err("marker"))?;
+        let repaired = marker.next().await.map_err(db_err("marker row"))?.is_some();
+        drop(marker);
         let mut rows = conn
             .query(
                 "SELECT id, summary, content FROM pages
                   WHERE COALESCE(creation_kind, 'distilled') = 'distilled'
-                    AND COALESCE(user_edited, 0) = 0",
-                (),
+                    AND COALESCE(user_edited, 0) = 0
+                    AND (?1 = 0 OR COALESCE(summary, '') = '')",
+                libsql::params![i64::from(repaired)],
             )
             .await
-            .map_err(|error| WenlanError::VectorDb(format!("summary backfill select: {error}")))?;
+            .map_err(db_err("select"))?;
         let mut updates: Vec<(String, Option<String>)> = Vec::new();
-        while let Some(row) = rows
-            .next()
-            .await
-            .map_err(|error| WenlanError::VectorDb(format!("summary backfill row: {error}")))?
-        {
-            let id: String = row
-                .get(0)
-                .map_err(|error| WenlanError::VectorDb(format!("summary backfill id: {error}")))?;
-            let stored: Option<String> = row.get(1).map_err(|error| {
-                WenlanError::VectorDb(format!("summary backfill summary: {error}"))
-            })?;
-            let content: String = row.get(2).map_err(|error| {
-                WenlanError::VectorDb(format!("summary backfill content: {error}"))
-            })?;
+        // Summaries that do not come from the page's text as it is now.
+        let mut unsure: Vec<(String, String, Option<String>)> = Vec::new();
+        while let Some(row) = rows.next().await.map_err(db_err("row"))? {
+            let id: String = row.get(0).map_err(db_err("id"))?;
+            let stored: Option<String> = row.get(1).map_err(db_err("summary"))?;
+            let content: String = row.get(2).map_err(db_err("content"))?;
             let derived = extract_page_summary(&content);
-            if derived != stored {
-                updates.push((id, derived));
+            if derived == stored {
+                continue;
+            }
+            match stored {
+                Some(stored) if !stored.is_empty() && !taken_from_body(&stored, &content) => {
+                    unsure.push((id, stored, derived));
+                }
+                _ => updates.push((id, derived)),
             }
         }
         drop(rows);
-        for (id, summary) in &updates {
+        for (id, stored, derived) in unsure {
+            let mut earlier = conn
+                .query(
+                    "SELECT content FROM page_history WHERE page_id = ?1 ORDER BY version DESC",
+                    libsql::params![id.clone()],
+                )
+                .await
+                .map_err(db_err("history"))?;
+            while let Some(row) = earlier.next().await.map_err(db_err("history row"))? {
+                let content: String = row.get(0).map_err(db_err("history content"))?;
+                if taken_from_body(&stored, &content) {
+                    updates.push((id, derived));
+                    break;
+                }
+            }
+        }
+        if repaired && updates.is_empty() {
+            return Ok(0);
+        }
+        conn.execute("BEGIN IMMEDIATE", ())
+            .await
+            .map_err(db_err("begin"))?;
+        let write: Result<(), WenlanError> = async {
+            for (id, summary) in &updates {
+                conn.execute(
+                    "UPDATE pages SET summary = ?1 WHERE id = ?2",
+                    libsql::params![summary.clone(), id.clone()],
+                )
+                .await
+                .map_err(db_err("update"))?;
+            }
             conn.execute(
-                "UPDATE pages SET summary = ?1 WHERE id = ?2",
-                libsql::params![summary.clone(), id.clone()],
+                "INSERT INTO app_metadata (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO NOTHING",
+                libsql::params![SUMMARIES_REPAIRED_MARKER, updates.len().to_string()],
             )
             .await
-            .map_err(|error| {
-                WenlanError::VectorDb(format!("summary backfill update {id}: {error}"))
-            })?;
+            .map_err(db_err("marker write"))?;
+            Ok(())
         }
-        Ok(updates.len())
+        .await;
+        match write {
+            Ok(()) => {
+                super::commit_or_rollback(&conn)
+                    .await
+                    .map_err(db_err("commit"))?;
+                Ok(updates.len())
+            }
+            Err(error) => {
+                let _ = conn.execute("ROLLBACK", ()).await;
+                Err(error)
+            }
+        }
     }
 }
 
@@ -107,6 +184,7 @@ mod tests {
     const BODY: &str = "Tally stores all data in one SQLite file next to the app [2][6]. \
 The app process is the only writer [3].\n\n## Open Questions\n\
 - Is there evidence that iCloud backups have ever failed?\n";
+    const OLD_BULLET: &str = "Is there evidence that iCloud backups have ever failed?";
 
     #[tokio::test]
     async fn rewrites_a_first_bullet_summary_to_the_first_sentence() {
@@ -115,7 +193,7 @@ The app process is the only writer [3].\n\n## Open Questions\n\
         db.insert_page(
             "page_old_rule",
             "Tally",
-            Some("Is there evidence that iCloud backups have ever failed?"),
+            Some(OLD_BULLET),
             BODY,
             None,
             None,
@@ -141,18 +219,9 @@ The app process is the only writer [3].\n\n## Open Questions\n\
         let (db, _dir) = test_db().await;
         let now = chrono::Utc::now().to_rfc3339();
         for id in ["page_human", "page_authored"] {
-            db.insert_page(
-                id,
-                "Tally",
-                Some("A summary someone chose."),
-                BODY,
-                None,
-                None,
-                &[],
-                &now,
-            )
-            .await
-            .unwrap();
+            db.insert_page(id, "Tally", Some(OLD_BULLET), BODY, None, None, &[], &now)
+                .await
+                .unwrap();
         }
         {
             let conn = db.test_primary_session().await;
@@ -173,7 +242,94 @@ The app process is the only writer [3].\n\n## Open Questions\n\
         assert_eq!(db.backfill_page_summaries().await.unwrap(), 0);
         for id in ["page_human", "page_authored"] {
             let page = db.get_page(id).await.unwrap().unwrap();
-            assert_eq!(page.summary.as_deref(), Some("A summary someone chose."));
+            assert_eq!(page.summary.as_deref(), Some(OLD_BULLET));
+        }
+    }
+
+    #[tokio::test]
+    async fn ux_find_13_a_start_keeps_a_summary_someone_wrote() {
+        let (db, _dir) = test_db().await;
+        let now = chrono::Utc::now().to_rfc3339();
+        let own = "How Tally keeps its data, and what is still open";
+        let summary_of = |id: &'static str| {
+            let db = &db;
+            async move { db.get_page(id).await.unwrap().unwrap().summary }
+        };
+        db.insert_page("page_own", "Own", Some(own), BODY, None, None, &[], &now)
+            .await
+            .unwrap();
+        // Taken by Wenlan before its source marks were checked.
+        db.insert_page(
+            "page_marks",
+            "Marks",
+            Some("Tally stores all data in one SQLite file next to the app [2, 6]."),
+            BODY,
+            None,
+            None,
+            &[],
+            &now,
+        )
+        .await
+        .unwrap();
+        // A line left behind by a correction made before corrections took
+        // their line along: the first sentence of an earlier version.
+        db.insert_page(
+            "page_left_behind",
+            "Launch",
+            Some("The launch is on March 3."),
+            "The launch is on March 3. Plans start at $12.",
+            None,
+            None,
+            &[],
+            &now,
+        )
+        .await
+        .unwrap();
+        db.update_page_content(
+            "page_left_behind",
+            "The launch is on April 7. Plans start at $12.",
+            &[],
+            "agent_edit",
+        )
+        .await
+        .unwrap();
+        db.update_page_summary("page_left_behind", Some("The launch is on March 3."))
+            .await
+            .unwrap();
+
+        // The first start after the upgrade.
+        assert_eq!(db.backfill_page_summaries().await.unwrap(), 2);
+        assert_eq!(
+            summary_of("page_marks").await.as_deref(),
+            Some("Tally stores all data in one SQLite file next to the app.")
+        );
+        assert_eq!(summary_of("page_own").await.as_deref(), Some(own));
+        assert_eq!(
+            summary_of("page_left_behind").await.as_deref(),
+            Some("The launch is on April 7.")
+        );
+
+        // Every later start: the repair is over, so even a summary in the
+        // words of an earlier version stays, and a page without one gets it.
+        db.update_page_summary("page_left_behind", Some("The launch is on March 3."))
+            .await
+            .unwrap();
+        for (id, none) in [("page_none", None), ("page_blank", Some(""))] {
+            db.insert_page(id, id, none, BODY, None, None, &[], &now)
+                .await
+                .unwrap();
+        }
+        assert_eq!(db.backfill_page_summaries().await.unwrap(), 2);
+        assert_eq!(summary_of("page_own").await.as_deref(), Some(own));
+        assert_eq!(
+            summary_of("page_left_behind").await.as_deref(),
+            Some("The launch is on March 3.")
+        );
+        for id in ["page_none", "page_blank"] {
+            assert_eq!(
+                summary_of(id).await.as_deref(),
+                Some("Tally stores all data in one SQLite file next to the app.")
+            );
         }
     }
 

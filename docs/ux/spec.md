@@ -2686,8 +2686,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 - **UX-FIND-13** `shipped` When a page is corrected, its line in the page list,
   the one an AI tool reads first, says the new answer right away, on every
   computer the page reaches. A summary someone wrote separately stays as it is.
-  Proposed by the agents, not yet confirmed by Qi-Xuan. Test
-  `ux_find_13_a_correction_reaches_the_page_list_without_a_restart`.
+  Proposed by the agents, not yet confirmed by Qi-Xuan. Tests
+  `ux_find_13_a_correction_reaches_the_page_list_without_a_restart` and
+  `ux_find_13_a_start_keeps_a_summary_someone_wrote`.
 - **UX-FIND-14** `shipped` An AI tool that reads a page gets its text, its
   version, what is out of date and which source backs which sentence, without
   Wenlan's own bookkeeping, so a short page stays a short read.
