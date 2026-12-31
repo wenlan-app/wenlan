@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::WenlanError;
+use crate::error::FormatError;
 
 /// What Wenlan knows about a node it placed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,9 +80,9 @@ pub struct CanvasFile {
 /// The sidecar: each node's `wenlan` data by node id.
 pub type Sidecar = BTreeMap<String, WenlanNode>;
 
-pub fn parse(text: &str) -> Result<CanvasFile, WenlanError> {
+pub fn parse(text: &str) -> Result<CanvasFile, FormatError> {
     serde_json::from_str(text)
-        .map_err(|error| WenlanError::Validation(format!("not a JSON Canvas file: {error}")))
+        .map_err(|error| FormatError::Validation(format!("not a JSON Canvas file: {error}")))
 }
 
 /// Tab-indented, the way Obsidian writes canvases, so a save in Obsidian

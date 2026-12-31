@@ -5341,7 +5341,7 @@ fn space_brief_view(brief: Brief, plain: BriefPlainView) -> Option<SpaceBriefVie
         .summary
         .filter(|s| !s.trim().is_empty())
         .or_else(|| {
-            Some(wenlan_core::brief_text::clean(
+            Some(wenlan_core::brief_text::plain_summary(
                 brief.last_session_summary.trim(),
             ))
         })
@@ -10186,6 +10186,25 @@ mod working_on_tests {
         let mut empty = brief("x", vec![]);
         empty.last_session_summary = " ".into();
         assert!(space_brief_view(empty, BriefPlainView::default()).is_none());
+    }
+
+    #[test]
+    fn ux_space_1_a_long_summary_shows_its_first_two_sentences() {
+        for (summary, shown) in [
+            (
+                "Trust fixes merged (#1236). Signing, e.g. on Windows, waits. Next is the docs.",
+                "Trust fixes merged. Signing, e.g. on Windows, waits.",
+            ),
+            (
+                "修正都合併了。Windows 簽章還沒好！接下來寫文件。",
+                "修正都合併了。Windows 簽章還沒好！",
+            ),
+        ] {
+            let mut b = brief("wenlan", vec![]);
+            b.last_session_summary = summary.into();
+            let view = space_brief_view(b, BriefPlainView::default()).unwrap();
+            assert_eq!(view.summary.as_deref(), Some(shown));
+        }
     }
 
     fn brief(space: &str, active: Vec<BriefItem>) -> Brief {

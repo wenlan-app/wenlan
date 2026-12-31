@@ -358,18 +358,31 @@ export function withoutMetadataLines(text: string): string {
  * shows.
  */
 export function readableBriefText(text: string, firstSentenceOnly = false): string {
+  const out = cleanSentences(text);
+  // Clean first, then take the first sentence: an id is never half kept.
+  return firstSentenceOnly ? cutAtWord((out.split(SENTENCE_END)[0] ?? out).trim(), FALLBACK_MAX) : out;
+}
+
+/** Where the work stands, until the night writes it in plain words (UX-SPACE-1): the first two sentences, cleaned, as `plain_summary` in brief_text.rs. */
+export function readableBriefSummary(text: string): string {
+  return cleanSentences(text, 2);
+}
+
+/** The first `count` sentences of `text`, cleaned. */
+function cleanSentences(text: string, count = Infinity): string {
   const input = text.replace(/[ \t]?\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "");
   let out = "";
+  let kept = 0;
   for (const [body, term, after] of sentences(input)) {
+    if (kept === count) break;
     const cleaned = cleanSentence(body);
     if (cleaned.trim() === "") continue;
+    kept += 1;
     out += cleaned + term;
     if (after === "" && term !== "" && !"。！？".includes(term)) out += " ";
     out += after;
   }
-  out = out.trim();
-  // Clean first, then take the first sentence: an id is never half kept.
-  return firstSentenceOnly ? cutAtWord((out.split(SENTENCE_END)[0] ?? out).trim(), FALLBACK_MAX) : out;
+  return out.trim();
 }
 
 /** The longest an unrewritten item shows; keep in step with the 80 the daemon passes to `plain_fallback`. */

@@ -1,7 +1,7 @@
 # Product requirements
 
 One page per big feature, between the promises and stories in
-[Wenlan on one page](../ux/spec.md#wenlan-on-one-page) and the detailed rules
+[Wenlan on one page](../ux/spec.md#wenlan-on-one-page) and the detailed spec requirements
 below them. A story says what a person does. A requirement says exactly what
 must be true for it to count as done.
 
@@ -17,7 +17,7 @@ In the order of "What matters now":
 Each page has the same five parts: the story it serves, what must be true,
 about ten examples with their expected results, what falls short today, and
 what is left out. Write the examples before the code. Keep the page to one
-screen or two and link to the rules instead of repeating them.
+screen or two and link to the spec requirements instead of repeating them.
 
 The last column of the examples names what checks each one: a line of the
 nightly product check, a test, or "Not checked". `scripts/product_check.test.py`

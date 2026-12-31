@@ -7,6 +7,7 @@ import { i18n } from "../../i18n";
 
 vi.mock("../../lib/tauri", () => ({
   STABILITY_TIERS: { fact: "standard", preference: "protected" },
+  agentDisplayName: (slug: string) => slug,
   getPendingRevision: vi.fn().mockResolvedValue(null),
   acceptPendingRevision: vi.fn().mockResolvedValue(undefined),
   dismissPendingRevision: vi.fn().mockResolvedValue(undefined),
@@ -99,9 +100,16 @@ describe("MemoryListRow reading and operations", () => {
   });
 
   it("does not add placeholder metadata when no space is present", () => {
-    const { container } = render(<MemoryListRow memory={makeMemory({ domain: null })} {...callbacks()} />);
+    const { container } = render(<MemoryListRow memory={makeMemory({ domain: null, source_agent: undefined })} {...callbacks()} />);
     expect(container.querySelector(".memory-list-row-context")).toBeNull();
     expect(screen.queryByText("—")).not.toBeInTheDocument();
+  });
+
+  it("UX-MEM-10 names the AI tool that saved a memory, and only the tools it was read from when there are any", () => {
+    const row = render(<MemoryListRow memory={makeMemory({ source_agent: "codex" })} {...callbacks()} />);
+    expect(screen.getByText("ChatGPT / Codex")).toBeInTheDocument();
+    row.rerender(<MemoryListRow memory={makeMemory({ source_agent: "codex" })} tools={[{ tool: "claude-code", name: "Claude Code" }]} {...callbacks()} />);
+    expect(screen.queryByText("ChatGPT / Codex")).not.toBeInTheDocument();
   });
 
   it("opens the memory from content or the article keyboard without selecting it from controls", async () => {

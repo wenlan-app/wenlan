@@ -184,6 +184,7 @@ pub async fn run(
     else {
         return Ok(());
     };
+    eprint!("{}", super::page_tools::warnings_in(&said));
     if quiet {
         return Ok(());
     }
@@ -197,13 +198,17 @@ pub async fn run(
                 name: &candidate.name,
             })?
         );
-        eprint!("{}", super::page_tools::warnings_in(&said));
         return Ok(());
     }
     if let Some(item) = item {
         println!("{}", super::receipt::text(vec![item]));
     }
-    print!("{said}");
+    for line in said
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("warning: "))
+    {
+        print!("{line}");
+    }
     Ok(())
 }
 
@@ -675,7 +680,15 @@ async fn undo(
                 put_back,
                 Some(OpenItem::Page(id)),
             );
-            (Some(item), String::new())
+            (
+                Some(item),
+                restored
+                    .projection_error
+                    .map(|error| {
+                        format!("warning: The page's file could not be updated: {error}\n")
+                    })
+                    .unwrap_or_default(),
+            )
         }
         Change::Memory { id } => {
             ensure!(

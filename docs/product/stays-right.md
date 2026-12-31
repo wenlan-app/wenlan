@@ -17,7 +17,7 @@ your mind once, in any AI tool. **Promises:** `pages-current`, `remembers`,
    said yes to. An idea changes nothing.
 6. Every change can be put back, and the same decision does not make it again.
 
-Rules in full: [UX-HAND-7, UX-HAND-9, UX-HAND-12, UX-WHO-2, UX-WHO-12 and UX-FIND-10](../ux/spec.md).
+Requirements in full: [UX-HAND-7, UX-HAND-9, UX-HAND-12, UX-WHO-2, UX-WHO-12 and UX-FIND-10](../ux/spec.md).
 
 ## Examples
 

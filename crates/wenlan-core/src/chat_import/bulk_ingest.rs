@@ -341,6 +341,7 @@ pub(crate) async fn bulk_import_conversations_with_flush(
         i64,
     )> = Vec::new();
     let mut memories_stored: usize = 0;
+    let mut forgotten = std::collections::HashSet::new();
     let mut last_emitted_count: usize = 0;
     let mut slice: Vec<&ParsedConversation> = Vec::new();
     // Conversations already in from an earlier import count as done.
@@ -350,8 +351,14 @@ pub(crate) async fn bulk_import_conversations_with_flush(
 
     for PendingConversation { conv, new, grown } in &pending {
         if !entries.is_empty() && entries.len() + new.len() > flush_entries {
-            memories_stored += db.store_raw_import_memories_batch(&entries).await?;
+            let (stored, left_out) = db.store_raw_import_memories_batch_checked(&entries).await?;
+            memories_stored += stored;
+            forgotten.extend(left_out);
             entries.clear();
+            done += slice.len();
+            slice.retain(|conv| {
+                !forgotten.contains(&conv.vendor.build_source_id(&conv.external_id))
+            });
             keep_slice_originals(
                 &db,
                 originals,
@@ -360,15 +367,18 @@ pub(crate) async fn bulk_import_conversations_with_flush(
                 &mut originals_failed,
             )
             .await;
-            done += slice.len();
             record_progress(&db, import_id, done).await;
             slice.clear();
         }
         slice.push(*conv);
-        for (row_id, msg) in grown {
-            db.extend_raw_import_memory(row_id, &msg.content).await?;
-        }
         let source_id = conv.vendor.build_source_id(&conv.external_id);
+        for (row_id, msg) in grown {
+            if !db.extend_raw_import_memory(row_id, &msg.content).await?
+                && db.import_source_is_forgotten(&source_id).await?
+            {
+                forgotten.insert(source_id.clone());
+            }
+        }
         for (chunk_index, msg) in new {
             entries.push((
                 source_id.clone(),
@@ -398,8 +408,11 @@ pub(crate) async fn bulk_import_conversations_with_flush(
     }
 
     if !entries.is_empty() {
-        memories_stored += db.store_raw_import_memories_batch(&entries).await?;
+        let (stored, left_out) = db.store_raw_import_memories_batch_checked(&entries).await?;
+        memories_stored += stored;
+        forgotten.extend(left_out);
     }
+    slice.retain(|conv| !forgotten.contains(&conv.vendor.build_source_id(&conv.external_id)));
     keep_slice_originals(
         &db,
         originals,
@@ -426,6 +439,16 @@ pub(crate) async fn bulk_import_conversations_with_flush(
         let _ = emitter.emit("chat-import-progress", &payload.to_string());
     }
 
+    for item in &pending {
+        if forgotten.contains(&item.conv.vendor.build_source_id(&item.conv.external_id)) {
+            conversations_left_out += 1;
+            if existing.contains(&item.conv.vendor.build_source_id(&item.conv.external_id)) {
+                conversations_updated -= 1;
+            } else {
+                conversations_ingested -= 1;
+            }
+        }
+    }
     Ok(BulkImportResult {
         conversations_ingested,
         conversations_updated,
@@ -802,6 +825,68 @@ mod tests {
         let rows = db.get_memories_by_source_id("memory", &id).await.unwrap();
         assert_eq!(rows.len(), 1, "the new message was stored");
         assert_eq!(import(later).await.memories_stored, 1);
+    }
+
+    #[tokio::test]
+    async fn forgotten_chat_rejects_an_import_already_ready_to_write() {
+        let (db, _tmp) = crate::db::tests::test_db().await;
+        let db = Arc::new(db);
+        let id = Vendor::Claude.build_source_id("c1");
+        let first = bulk_import_conversations(
+            db.clone(),
+            &[make_convo("c1", &["first message"])],
+            noop_emitter(),
+            "imp_test",
+        )
+        .await
+        .unwrap();
+        assert_eq!(first.memories_stored, 1);
+        assert!(!db.import_source_is_forgotten(&id).await.unwrap());
+        let rows = db.get_memories_by_source_id("memory", &id).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        let stored = rows
+            .into_iter()
+            .map(|row| (row.id, i64::from(row.chunk_index), row.content))
+            .collect();
+        let later = make_convo("c1", &["first message", "new message"]);
+        let missing = pending_for_existing(&later, stored);
+        assert_eq!(missing.new.len(), 1);
+        let pending: Vec<_> = missing
+            .new
+            .iter()
+            .map(|(index, message)| {
+                (
+                    id.clone(),
+                    message.content.clone(),
+                    later.title.clone(),
+                    message.created_at,
+                    *index,
+                )
+            })
+            .collect();
+        assert_eq!(
+            db.forget_memory(&id, "person", "test").await.unwrap(),
+            crate::db::ForgetOutcome::Forgotten
+        );
+        assert!(db.import_source_is_forgotten(&id).await.unwrap());
+        let mut mixed = pending;
+        let other_id = Vendor::Claude.build_source_id("c2");
+        mixed.push((other_id.clone(), "other message".into(), None, None, 0));
+        let (stored, left_out) = db
+            .store_raw_import_memories_batch_checked(&mixed)
+            .await
+            .unwrap();
+        assert_eq!(stored, 1);
+        assert!(left_out.contains(&id));
+        assert_eq!(
+            db.get_memories_by_source_id("memory", &other_id)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        let rows = db.get_memories_by_source_id("memory", &id).await.unwrap();
+        assert_eq!(rows.len(), 1, "the new message must not be stored");
     }
 
     /// A newer export of a chat that went on: the last question got its reply,

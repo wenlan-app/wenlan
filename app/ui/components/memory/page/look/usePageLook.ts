@@ -50,6 +50,8 @@ export function usePageLook({ pageId, supported, version }: {
   const look: PageLook | null = enabled ? (query.data?.look ?? null) : null;
 
   const [chosen, setChosen] = useState<{ pageId: string; mode: LookMode } | null>(null);
+  // The choice is for this visit: the page screen stays open while its page changes.
+  if (chosen && chosen.pageId !== pageId) setChosen(null);
   const mode: LookMode = chosen?.pageId === pageId ? chosen.mode : "look";
 
   const failureKey = look ? `${pageId}:${look.id}:${version}` : null;
