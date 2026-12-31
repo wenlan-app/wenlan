@@ -1477,10 +1477,13 @@ and wait for evidence that people need them.
   when the person wants to confirm one, or one after the other when they ask
   what waits (`decide_held_memory`, `confirm_memory`), at most 5 at a time and
   after memories on hold (UX-MEM-7). The box shows all of the memory, and the yes
-  counts only for those words: if they changed meanwhile, nothing is confirmed.
-  For a preference it asks "Make this a rule for all your AI tools?", since the
-  yes also adds it to the shared rules; if only that part fails, the AI tool
-  says the memory is confirmed and the rule is not there yet.
+  counts only for those words, kept there and of that kind: if any of it changed
+  meanwhile, nothing is confirmed.
+  A preference outside every Space is asked as "Make this a rule for all your AI
+  tools?", and the yes makes it one. In a Space the box names the Space, and a
+  rule for all tools waits for a yes of its own, which the reply says.
+  If only adding the rule fails, the AI tool says the memory is confirmed and the
+  rule is not there yet.
   It starts on "Not now", which leaves the memory waiting; closing the box stops.
   One the box would cut, or with hidden letters, is not asked there and is said
   to wait. An AI tool still can't confirm one itself, and over the web nothing

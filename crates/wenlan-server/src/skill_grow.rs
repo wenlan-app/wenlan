@@ -1546,12 +1546,14 @@ fn preference_names_absolute_path(text: &str) -> bool {
 
 /// A person-confirmed preference is either offered for an explicitly named
 /// repository or added to personal rules. Team proposals still need a second
-/// confirmation through shared-edits.
+/// confirmation through shared-edits. `read_in_the_box`: the person said yes to
+/// this very text in their AI tool's question box.
 pub(crate) async fn preference_rule_on_confirm(
     db: &MemoryDB,
     page_root: Option<&Path>,
     headers: &HeaderMap,
     source_id: &str,
+    read_in_the_box: bool,
 ) -> Result<Option<String>, ServerError> {
     let Some(memory) = db.get_memory_detail(source_id).await? else {
         return Ok(None);
@@ -1710,7 +1712,14 @@ pub(crate) async fn preference_rule_on_confirm(
     } else {
         None
     };
-    let own_words = db.memory_in_own_words(source_id, &memory.content).await?;
+    // The box asks to make a preference outside every Space a rule for all
+    // tools, so that yes covers the rule. In a Space it asked no such thing,
+    // and the rule waits for a yes of its own.
+    let own_words = if read_in_the_box {
+        in_no_space(&memory.space)
+    } else {
+        db.memory_in_own_words(source_id, &memory.content).await?
+    };
     let generated = ToolFileLines::read(db, page_root).await?;
     Ok(crate::rulesync_routes::personal_rules::preference_change(
         headers, generated, snapshot, from_tool, own_words,

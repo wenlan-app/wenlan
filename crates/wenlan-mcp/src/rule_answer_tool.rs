@@ -442,7 +442,7 @@ fn wrapped_rows(line: &str) -> usize {
 }
 
 /// A question of one line stays one line, which the box wraps, not cuts.
-fn host_question(question: &str) -> String {
+pub(crate) fn host_question(question: &str) -> String {
     let gap = if question.contains('\n') { "\n" } else { " " };
     format!("{question}{gap}{ONLY_YOU}")
 }

@@ -2121,6 +2121,52 @@ async fn ux_chat_29_each_waiting_memory_is_asked_and_answered_on_its_own() {
     daemon.verify().await;
 }
 
+/// More than one call asks about: the next call starts with the others. A
+/// memory in a Space is not asked as a rule, and its reply says the rule waits.
+#[tokio::test]
+async fn ux_chat_29_the_next_call_asks_about_the_ones_not_asked_yet() {
+    let texts: Vec<(String, String)> = (0..6)
+        .map(|n| (format!("mem_turn_{n}"), format!("Turn rule {n}.")))
+        .collect();
+    let listed: Vec<(&str, &str)> = texts.iter().map(|(a, b)| (&**a, &**b)).collect();
+    let daemon = daemon_with_waiting(&listed).await;
+    Mock::given(method("POST"))
+        .and(path("/api/memory/confirm/mem_turn_5"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "confirmed": true, "updated": true, "rule_plan": "plan_1"
+        })))
+        .expect(1)
+        .mount(&daemon)
+        .await;
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let mut shown = Vec::new();
+    let mut said = String::new();
+    for _ in 0..2 {
+        let reply = client
+            .request_answering(
+                "tools/call",
+                json!({"name": "decide_held_memory", "arguments": {}}),
+                |request| {
+                    let asked = request["params"]["message"].as_str().unwrap().to_string();
+                    let last = asked.contains("Turn rule 5.");
+                    shown.push(asked);
+                    Some(answered(if last { "accept" } else { "decline" }))
+                },
+            )
+            .await;
+        said = text_of(&reply);
+    }
+    assert_eq!(shown.len(), 10);
+    assert!(shown[5].contains("Turn rule 5."), "{shown:?}");
+    assert!(said.contains("1 could also be a rule"), "{said}");
+    daemon.verify().await;
+}
+
 /// The memory is saved, but the rule it becomes is not: both are said.
 #[tokio::test]
 async fn ux_chat_29_a_yes_whose_rule_failed_says_both_parts() {

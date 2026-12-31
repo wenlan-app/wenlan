@@ -10,6 +10,8 @@ use rmcp::model::{
 use rmcp::service::RoleServer;
 use rmcp::{ErrorData as McpError, Peer};
 use serde::Deserialize;
+use std::collections::BTreeSet;
+use std::sync::Mutex;
 use std::time::Duration;
 use wenlan_types::ai_memory_import::{
     AiMemoryAnswer, AiMemoryImportStatus, AiMemoryImportUndo, AiMemorySession,
@@ -636,9 +638,10 @@ impl WenlanMcpServer {
         waiting: Vec<String>,
     ) -> String {
         let mut total = waiting.len();
-        let (mut kept, mut asked, mut too_long) = (0, 0, 0);
-        let mut said = Vec::new();
-        for id in waiting {
+        let (mut kept, mut asked) = (0, 0);
+        let (mut said, mut not_shown) = (Vec::new(), Vec::new());
+        let mut rules_waiting = 0;
+        for id in not_asked_yet_first(waiting) {
             if asked == MOST_ASKED {
                 break;
             }
@@ -648,10 +651,11 @@ impl WenlanMcpServer {
                 continue;
             };
             let Some(question) = waiting_question(&memory) else {
-                too_long += 1;
+                not_shown.push(memory.source_id);
                 continue;
             };
             asked += 1;
+            ASKED.lock().unwrap().insert(memory.source_id.clone());
             match super::rule_answer_tool::ask_host(peer, &question).await {
                 Some(HostAnswer::Accept) => {}
                 Some(HostAnswer::Decline) => continue,
@@ -660,6 +664,8 @@ impl WenlanMcpServer {
             let yes = WaitingMemoryYes {
                 source: AiToolAnswerSource::HostPrompt,
                 shown_content: memory.content.clone(),
+                shown_space: memory.space.clone(),
+                shown_type: memory.memory_type.clone(),
             };
             let path = format!(
                 "/api/memory/confirm/{}",
@@ -675,7 +681,10 @@ impl WenlanMcpServer {
                 )
                 .await
             {
-                Ok(reply) if reply.updated && reply.confirmed => kept += 1,
+                Ok(reply) if reply.updated && reply.confirmed => {
+                    kept += 1;
+                    rules_waiting += usize::from(reply.rule_plan.is_some());
+                }
                 // Its rule can fail after the memory itself was confirmed.
                 Err(_) if self.is_confirmed(&memory.source_id).await => {
                     kept += 1;
@@ -705,16 +714,45 @@ impl WenlanMcpServer {
             n => format!("{SAID_YES} {n} memories are confirmed for their AI tools."),
         };
         said.insert(0, first);
-        let left = total - kept - too_long;
+        if rules_waiting > 0 {
+            said.push(format!(
+                "{rules_waiting} could also be a rule for all their AI tools, which waits for \
+                 a yes of its own: ask_to_sync_rules asks them."
+            ));
+        }
+        let left = total - kept - not_shown.len();
         if left > 0 {
             said.push(format!(
                 "{left} still wait{} for the person's yes. Ask again only when they want to.",
                 if left == 1 { "s" } else { "" }
             ));
         }
-        said.extend(not_asked_here(too_long));
+        if let Some(first) = not_shown.first() {
+            said.push(format!(
+                "{} not asked about here: this box can't show it all. Only the person can \
+                 confirm it, in the Wenlan app or with `wenlan memories confirm {first}` in \
+                 their own terminal.",
+                match not_shown.len() {
+                    1 => "1 memory was".to_string(),
+                    n => format!("{n} memories were"),
+                }
+            ));
+        }
         said.join("\n")
     }
+}
+
+/// The memories this AI tool's session has asked about: the others come first
+/// next time, so more than [`MOST_ASKED`] can all be reached.
+static ASKED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+fn not_asked_yet_first(mut waiting: Vec<String>) -> Vec<String> {
+    let mut asked = ASKED.lock().unwrap();
+    if waiting.iter().all(|id| asked.contains(id)) {
+        asked.retain(|id| !waiting.contains(id));
+    }
+    waiting.sort_by_key(|id| asked.contains(id));
+    waiting
 }
 
 /// What only the person may confirm (UX-CHAT-5).
@@ -733,15 +771,23 @@ fn waits_for_a_yes(memory: &MemoryItem) -> bool {
         && memory.supersede_mode != "evicted"
 }
 
+/// Whether text can't be put in a question's quote marks: it holds a hidden
+/// letter (Rust prints one as an escape), or marks like them, after which the
+/// rest would read as Wenlan's own words.
+pub(super) fn cannot_be_quoted(text: &str) -> bool {
+    text.chars()
+        .any(|c| matches!(c, '“' | '”') || (!c.is_ascii() && c.escape_debug().len() > 1))
+}
+
 /// The box's text. `None` when it would not show all of the memory.
 fn waiting_question(memory: &MemoryItem) -> Option<String> {
     let content = memory.content.trim();
-    // Rust prints a hidden letter as an escape, a visible one as itself.
-    let hidden = content
-        .chars()
-        .any(|c| !c.is_ascii() && c.escape_debug().len() > 1);
     let gap = if content.contains('\n') { "\n" } else { " " };
-    let question = match &memory.space {
+    let space = memory
+        .space
+        .as_deref()
+        .filter(|space| !space.is_empty() && *space != super::UNFILED_SPACE_ID);
+    let question = match space {
         Some(space) => format!("Remember this for your AI tools in {space}?{gap}“{content}”"),
         // Its yes also adds it to the rules every AI tool follows.
         None if memory.memory_type.as_deref() == Some("preference") => {
@@ -749,6 +795,9 @@ fn waiting_question(memory: &MemoryItem) -> Option<String> {
         }
         None => format!("Remember this for all your AI tools?{gap}“{content}”"),
     };
-    (!content.is_empty() && !hidden && super::rule_answer_tool::shows_whole(&question))
-        .then_some(question)
+    let asked = super::rule_answer_tool::host_question(&question);
+    (!content.is_empty()
+        && !cannot_be_quoted(content)
+        && super::rule_answer_tool::shows_whole(&asked))
+    .then_some(question)
 }

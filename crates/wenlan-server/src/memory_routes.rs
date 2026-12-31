@@ -2143,6 +2143,8 @@ async fn confirm_waiting_memory(
         .ok_or(ServerError::DbNotInitialized)?;
     let still_waits = db.get_memory_detail(&id).await?.is_some_and(|memory| {
         memory.content == yes.shown_content
+            && memory.space == yes.shown_space
+            && memory.memory_type == yes.shown_type
             && !memory.confirmed
             && memory.on_hold.is_none()
             && !memory.is_archived
@@ -2150,10 +2152,10 @@ async fn confirm_waiting_memory(
     });
     if !still_waits {
         return Err(ServerError::Conflict(
-            "This memory changed or no longer waits. Ask again to see it as it is now.".into(),
+            wenlan_types::requests::WAITING_MEMORY_CHANGED.into(),
         ));
     }
-    confirm_memory(State(state), person_headers(), Path(id), None).await
+    confirm_memory_as(state, person_headers(), id, true, true).await
 }
 
 /// POST /api/memory/confirm/{source_id}
@@ -2164,6 +2166,17 @@ pub(crate) async fn confirm_memory(
     body: Option<Json<ConfirmRequest>>,
 ) -> Result<Json<ConfirmResponse>, ServerError> {
     let confirmed = body.map(|b| b.confirmed).unwrap_or(true);
+    confirm_memory_as(state, headers, source_id, confirmed, false).await
+}
+
+/// `read_in_the_box`: a yes to the whole text in the AI tool's question box.
+async fn confirm_memory_as(
+    state: SharedState,
+    headers: HeaderMap,
+    source_id: String,
+    confirmed: bool,
+    read_in_the_box: bool,
+) -> Result<Json<ConfirmResponse>, ServerError> {
     // Snapshot the DB Arc so the read guard is not held across the awaits below
     // (AGENTS.md: never hold a tokio RwLock guard across .await).
     let db = {
@@ -2182,6 +2195,7 @@ pub(crate) async fn confirm_memory(
             preference_page_root(&state).await.as_deref(),
             &headers,
             &source_id,
+            false,
         )
         .await?;
         return Ok(Json(ConfirmResponse {
@@ -2211,12 +2225,14 @@ pub(crate) async fn confirm_memory(
     }
     // A preference with no Space follows the personal-rule move. A confirmed
     // preference in a bound Space proposes a project rule independently.
+    let mut rule_plan = None;
     if confirmed && (moved || caller_is_person(&headers)) {
-        crate::skill_grow::preference_rule_on_confirm(
+        rule_plan = crate::skill_grow::preference_rule_on_confirm(
             &db,
             preference_page_root(&state).await.as_deref(),
             &headers,
             &source_id,
+            read_in_the_box,
         )
         .await
         .map_err(preference_rule_failed)?;
@@ -2227,7 +2243,8 @@ pub(crate) async fn confirm_memory(
     Ok(Json(ConfirmResponse {
         confirmed,
         updated,
-        rule_plan: None,
+        // Only the box's reply says that the rule still waits.
+        rule_plan: rule_plan.filter(|_| read_in_the_box),
     }))
 }
 
@@ -3076,6 +3093,7 @@ pub async fn handle_update_memory(
             preference_page_root(&state).await.as_deref(),
             &headers,
             &id,
+            false,
         )
         .await
         .map_err(preference_rule_failed)?;
