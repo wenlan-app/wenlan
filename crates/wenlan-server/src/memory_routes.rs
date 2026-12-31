@@ -229,6 +229,12 @@ async fn record_near_duplicate_flag(
 /// changed decisions; a fifth took 89.
 const EARLIER_DECISIONS: usize = 3;
 
+/// How many closest memories of another kind a saved decision is shown besides.
+/// A guess, kept small because every one is read by the AI tool: of ten answers
+/// replaced without a word on a real library (2026-12-30), seven were of
+/// another kind. Look again with real use after 2027-01-31.
+const EARLIER_OF_ANOTHER_KIND: usize = 2;
+
 /// What a capture's `entity` / `entity_id` asks for, decided before the store.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CaptureEntity {
@@ -1520,6 +1526,28 @@ async fn handle_store_memory_inner(
             if let Err(error) = origin_db.note_unnamed_decision(&source_id).await {
                 tracing::warn!("[memory] unnamed decision not kept: {error}");
             }
+        }
+    }
+    // What it changes may be kept as another kind of memory, for a decision and
+    // for a preference, lesson or gotcha alike.
+    if supersedes_for_activity.is_none() && trust_level == "full" && !caller_is_person(&headers) {
+        let limit = if memory_type_str == "decision" {
+            EARLIER_OF_ANOTHER_KIND
+        } else {
+            EARLIER_DECISIONS
+        };
+        match origin_db
+            .earlier_answers_of_another_kind(&source_id, &req.content, &caller_scope, limit)
+            .await
+        {
+            Ok(others) => {
+                for other in others {
+                    if said.memories.iter().all(|m| m.source_id != other.source_id) {
+                        said.memories.push(other);
+                    }
+                }
+            }
+            Err(error) => tracing::warn!("[memory] earlier answers not read: {error}"),
         }
     }
 
@@ -5898,6 +5926,71 @@ mod gated_store_tests {
         let (status, text) = send("Backups of orders are kept in Oslo", Some(&new.source_id)).await;
         assert!(status.is_client_error(), "{text}");
         assert!(text.contains("it was not linked"), "{text}");
+    }
+
+    /// What a save changes is often kept as another kind of memory.
+    #[tokio::test]
+    async fn ux_who_15_a_save_is_shown_an_earlier_answer_of_another_kind() {
+        let (state, _tmp) = build_state_with_db().await;
+        let app = crate::router::build_router(state.clone());
+        let save = |content: &str, kind: &str, supersedes: Option<&str>| {
+            let body = serde_json::json!({
+                "content": content, "memory_type": kind, "supersedes": supersedes,
+            });
+            let request = Request::builder()
+                .method("POST")
+                .uri("/api/memory/store")
+                .header("content-type", "application/json")
+                .header("x-agent-name", "codex")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let app = app.clone();
+            async move {
+                let resp = app.oneshot(request).await.unwrap();
+                let status = resp.status();
+                let bytes = axum::body::to_bytes(resp.into_body(), 1_048_576)
+                    .await
+                    .unwrap();
+                let text = String::from_utf8(bytes.to_vec()).unwrap();
+                assert_eq!(status, StatusCode::OK, "{text}");
+                serde_json::from_str::<wenlan_types::responses::StoreMemoryResponse>(&text).unwrap()
+            }
+        };
+        let ids = |saved: &wenlan_types::responses::StoreMemoryResponse| -> Vec<String> {
+            let earlier = saved.earlier_decisions.iter();
+            earlier.map(|e| e.source_id.clone()).collect()
+        };
+        let db = state.read().await.db.clone().unwrap();
+        let mut old = save("Reports are written in plain English", "preference", None).await;
+        // Each one changes the one before it, whatever kind either is.
+        for (words, kind) in [
+            ("From now on the reports are in French", "decision"),
+            (
+                "Weekly reports come in Spanish, the readers asked",
+                "lesson",
+            ),
+            (
+                "Reports must be Dutch or the printer drops letters",
+                "gotcha",
+            ),
+            ("Likes the reports in Danish best", "preference"),
+        ] {
+            let new = save(words, kind, None).await;
+            assert_eq!(ids(&new), [old.source_id.clone()], "{kind}");
+            let again = save(words, kind, Some(&old.source_id)).await;
+            assert_eq!(again.source_id, new.source_id, "nothing is stored twice");
+            let saved = db.get_memory_detail(&new.source_id).await.unwrap().unwrap();
+            assert_eq!(saved.supersedes, Some(old.source_id), "{kind}");
+            old = new;
+        }
+        // A plain fact brings nothing along unless it is much like one.
+        let fact = save("The office kitchen closes at five", "fact", None).await;
+        assert!(ids(&fact).is_empty());
+        // What the person confirmed as a way of working is not an AI tool's to
+        // replace, so it is not offered either.
+        db.confirm_memory(&old.source_id).await.unwrap();
+        let new = save("Reports switch to Italian this spring", "decision", None).await;
+        assert_eq!(ids(&new), [fact.source_id]);
     }
 
     /// Two AI tools read the same fact and each saves its own correction. Both

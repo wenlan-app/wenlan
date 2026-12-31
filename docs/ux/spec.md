@@ -1383,7 +1383,11 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標：改變一次決定，每個 AI 工具都有新的答案；先查 Wenlan 這一項由協調者歸入這個目標）
 - **UX-WHO-15** `shipped` An AI tool that saves a decision without naming the
   one it replaces is shown the three closest standing decisions it may read, and
-  one that saves a plain fact is shown the fact or decision that is much like it.
+  the two closest facts, preferences, lessons or gotchas. One that saves a
+  preference, lesson or gotcha is shown the three closest of any of these kinds, and
+  one that saves a plain fact is shown the one that is much like it. A preference,
+  lesson or gotcha you confirmed is not shown there, since only you can replace it.
+  (The other kinds are proposed by the agents, not yet confirmed by Qi-Xuan.)
   A memory from another Space names that Space.
   The reply says that a change you settled on counts even while the work for it goes on, so
   the tool links it without asking you.
@@ -1402,11 +1406,12 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   decisions, and never one you confirmed. Similar words alone never link them.
   Once a decision replaces another, the saving tool, or the conversation that
   answered the check, is shown once what may still give the old answer in the
-  same Space. It sees up to three standing decisions or facts, excluding any
+  same Space. It sees up to three standing memories of these kinds, excluding any
   saved later, confirmed by you or that replaced another one, and up to three lines of the Brief. It
   corrects the Brief and names any further copies of the old answer to forget
   them. Each can be restored. Tests
   `ux_who_15_a_saved_decision_is_shown_the_ones_it_may_replace`,
+  `ux_who_15_a_save_is_shown_an_earlier_answer_of_another_kind`,
   `ux_who_15_a_changed_fact_is_shown_the_one_it_is_like`,
   `ux_who_15_a_save_reply_names_what_it_may_replace_once`,
   `ux_who_15_a_changed_decision_is_shown_what_still_says_the_old_one`,

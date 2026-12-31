@@ -19,6 +19,14 @@ pub struct DecisionCursor {
     pub id: String,
 }
 
+/// The kinds of memory that give an answer a newer save can change.
+const ANSWER_KINDS: &str = "'decision', 'fact', 'preference', 'lesson', 'gotcha'";
+
+/// One the person confirmed as a way of working: an AI tool's newer version
+/// waits for their yes, so nothing links over it. For the alias `m`.
+const CONFIRMED_WAY: &str = "(m.memory_type NOT IN ('decision', 'fact')
+     AND (m.confirmed = 1 OR COALESCE(m.stability, 'new') = 'confirmed'))";
+
 /// Before the id of each decision confirmed and not yet checked against its
 /// closest pages.
 const CONFIRMED_KEY: &str = "contradiction_fix_confirmed_v1:";
@@ -146,7 +154,7 @@ pub(super) async fn unconfirm_replaced(
 impl MemoryDB {
     /// The standing decisions closest in meaning to a decision just saved,
     /// closest first: the ones it may take the place of. With `flagged`, also
-    /// that like memory when it is a fact, and for a plain fact only that one.
+    /// that like memory whatever its kind, and for a plain fact only that one.
     /// With `replaced`, find standing decisions and facts closest to the old
     /// answer instead, excluding later memories and any the person confirmed.
     /// Never a fact of the person's own files or imported chats.
@@ -168,7 +176,8 @@ impl MemoryDB {
              AND ((m.memory_type = 'decision'
                    AND EXISTS (SELECT 1 FROM memories new WHERE new.source_id = ?
                                   AND new.source = 'memory' AND new.memory_type = 'decision'))
-                  OR (m.memory_type IN ('decision', 'fact') AND (? OR m.source_id = ?)
+                  OR (m.memory_type IN ({ANSWER_KINDS}) AND NOT {CONFIRMED_WAY}
+                      AND (? OR m.source_id = ?)
                       AND COALESCE(m.source_agent, '') NOT IN ('folder', 'obsidian', 'logseq')
                       AND substr(m.source_id, 1, 7) <> 'import_'))
              AND m.pending_revision = 0 AND m.embedding IS NOT NULL
@@ -198,6 +207,59 @@ impl MemoryDB {
             );
             values.push(libsql::Value::Text(saved.to_string()));
         }
+        self.closest_first(conditions, values, vector, scope, limit)
+            .await
+    }
+
+    /// The standing memories closest in meaning to one just saved that
+    /// [`Self::earlier_decisions`] leaves out for their kind: a decision often
+    /// changes what was kept as a preference or a fact, and the other way
+    /// round. None the person confirmed as a way of working, which waits for
+    /// their own yes, and nothing of their files or imported chats.
+    /// Empty for a plain fact, which there are too many of.
+    pub async fn earlier_answers_of_another_kind(
+        &self,
+        saved: &str,
+        content: &str,
+        scope: &ReadScope,
+        limit: usize,
+    ) -> Result<Vec<wenlan_types::responses::EarlierDecision>, WenlanError> {
+        let Some(vector) = self.search_vector_sql(content)? else {
+            return Ok(Vec::new());
+        };
+        let conditions = vec![format!(
+            "m.source = 'memory' AND m.chunk_index = 0 AND m.memory_type IN ({ANSWER_KINDS})
+             AND EXISTS (SELECT 1 FROM memories new
+                          WHERE new.source_id = ? AND new.source = 'memory'
+                            AND new.memory_type IN ({ANSWER_KINDS}) AND new.memory_type <> 'fact'
+                            AND NOT (new.memory_type = 'decision' AND m.memory_type = 'decision'))
+             AND NOT {CONFIRMED_WAY}
+             AND COALESCE(m.source_agent, '') NOT IN ('folder', 'obsidian', 'logseq')
+             AND substr(m.source_id, 1, 7) <> 'import_'
+             AND m.pending_revision = 0 AND m.embedding IS NOT NULL
+             AND COALESCE(m.is_recap, 0) = 0 AND m.is_open_question = 0
+             AND {} AND {} AND {} AND NOT {} AND m.source_id <> ?",
+            super::not_self_archived("m"),
+            super::not_held("m"),
+            super::not_hidden_by_superseder(&ReadScope::Global, "m"),
+            super::superseder_archives(&ReadScope::Global, "m"),
+        )];
+        let values = vec![
+            libsql::Value::Text(saved.to_string()),
+            libsql::Value::Text(saved.to_string()),
+        ];
+        self.closest_first(conditions, values, vector, scope, limit)
+            .await
+    }
+
+    async fn closest_first(
+        &self,
+        mut conditions: Vec<String>,
+        mut values: Vec<libsql::Value>,
+        vector: String,
+        scope: &ReadScope,
+        limit: usize,
+    ) -> Result<Vec<wenlan_types::responses::EarlierDecision>, WenlanError> {
         super::push_read_scope_filter_folded(scope, "m.space", &mut conditions, &mut values);
         values.push(libsql::Value::Text(vector));
         values.push(libsql::Value::Integer(limit as i64));
@@ -502,12 +564,12 @@ impl MemoryDB {
                                  AND EXISTS (SELECT 1 FROM memories m
                                               WHERE m.source_id = ?2 AND m.chunk_index = 0
                                                 AND COALESCE(m.stability, 'new') <> 'confirmed'
-                                                AND m.memory_type IN ('decision', 'fact')
+                                                AND m.memory_type IN ({ANSWER_KINDS})
                                                 AND (m.created_at, m.rowid) < (memories.created_at, memories.rowid)
                                                 AND m.space IS memories.space)))
                             AND EXISTS (SELECT 1 FROM memories m
                                          WHERE m.source_id = ?1 AND m.chunk_index = 0
-                                           AND m.memory_type IN ('decision', 'fact') AND {stands})
+                                           AND m.memory_type IN ({ANSWER_KINDS}) AND {stands})
                             AND EXISTS (SELECT 1 FROM memories m
                                          WHERE m.source_id = ?2 AND m.chunk_index = 0 AND {stands})"
                     ),
