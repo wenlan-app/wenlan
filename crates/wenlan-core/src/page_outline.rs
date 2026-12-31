@@ -15,6 +15,8 @@
 //! - A lone top heading that repeats the page title is skipped.
 //! - A page with no headings and no items falls back to the first sentence
 //!   of its paragraphs.
+//! - A link written above the first heading, or on a page with no headings,
+//!   is a box of its own right under the page.
 
 pub use wenlan_types::page_map::{OutlineKind, OutlineLink, PageOutlineNode as OutlineNode};
 
@@ -24,6 +26,8 @@ const MAX_NODES: usize = 400;
 const MAX_FALLBACK_ITEMS: usize = 7;
 /// Short-label budget in display columns (a CJK character counts as two).
 const SHORT_COLUMNS: usize = 40;
+/// Id prefix of a link that no heading or item holds.
+pub const PAGE_LINK_PREFIX: &str = "l#";
 
 /// Headings whose section is left out of the map (source lists are for
 /// checking, not for reading the page's shape).
@@ -48,6 +52,8 @@ pub fn page_outline(body: &str, title: &str) -> Vec<OutlineNode> {
         .filter(|o| *o + human.len() <= body.len() && body.is_char_boundary(*o))
         .map(|o| body[..o].matches('\n').count());
     let mut out = Vec::new();
+    // Links in text that sits under no heading.
+    let mut page_links: Vec<OutlineNode> = Vec::new();
     // (level, id) of the open headings, innermost last.
     let mut stack: Vec<(usize, String)> = Vec::new();
     let mut item_counts: std::collections::HashMap<Option<String>, usize> = Default::default();
@@ -61,7 +67,7 @@ pub fn page_outline(body: &str, title: &str) -> Vec<OutlineNode> {
 
     for (index, raw) in human.lines().enumerate() {
         let line_no = first_line.map(|first| first + index);
-        if out.len() >= MAX_NODES {
+        if out.len() + page_links.len() >= MAX_NODES {
             break;
         }
         let line = raw.trim_end();
@@ -142,13 +148,32 @@ pub fn page_outline(body: &str, title: &str) -> Vec<OutlineNode> {
         };
         if item.is_none() {
             // A paragraph (or an indented list line): its links belong to the
-            // heading it sits under. Before any heading there is no owner.
+            // heading it sits under, or before any heading to the page.
             if let Some(owner) = parent.as_deref() {
                 let found = scan_links(trimmed, false);
                 if !found.is_empty() {
                     if let Some(node) = out.iter_mut().rev().find(|n| n.id == owner) {
                         node.links.extend(found);
                     }
+                }
+            } else {
+                for link in scan_links(trimmed, false) {
+                    let n = page_links.len() + 1;
+                    page_links.push(OutlineNode {
+                        id: format!("{PAGE_LINK_PREFIX}{n}"),
+                        parent_id: None,
+                        kind: OutlineKind::Item,
+                        label: shorten(&link.title),
+                        text: clean_inline(trimmed),
+                        anchor: None,
+                        // The box is the link, not the line it was written in,
+                        // so an edit on the map must not reach that line.
+                        line: None,
+                        links: vec![OutlineLink {
+                            whole_line: true,
+                            ..link
+                        }],
+                    });
                 }
             }
         }
@@ -182,7 +207,16 @@ pub fn page_outline(body: &str, title: &str) -> Vec<OutlineNode> {
 
     if out.is_empty() {
         out = paragraph_fallback(human);
+        // A paragraph that is only a link is already that link's box.
+        page_links.retain(|link| out.iter().all(|node| node.links != link.links));
     }
+    // After the page's own items and before its headings, where a heading's
+    // own links go too.
+    let at = out
+        .iter()
+        .position(|node| node.kind == OutlineKind::Heading)
+        .unwrap_or(out.len());
+    out.splice(at..at, page_links);
     out
 }
 
@@ -496,6 +530,8 @@ fn paragraph_fallback(body: &str) -> Vec<OutlineNode> {
         {
             continue;
         }
+        let mut links = scan_links(para, true);
+        links.retain(|link| link.whole_line);
         let text = clean_inline(&para.replace('\n', " "));
         let sentence = first_sentence(&text);
         if sentence.is_empty() {
@@ -510,7 +546,7 @@ fn paragraph_fallback(body: &str) -> Vec<OutlineNode> {
             text,
             anchor: None,
             line: None,
-            links: Vec::new(),
+            links,
         });
         if out.len() >= MAX_FALLBACK_ITEMS {
             break;
@@ -691,6 +727,48 @@ mod tests {
         );
         assert!(nodes[1].links.is_empty());
         assert!(nodes[2].links.is_empty());
+    }
+
+    #[test]
+    fn ux_view_4_a_link_above_the_first_heading_hangs_under_the_page() {
+        let body = "# P\n\nStart with [[Alpha]] or [[Beta|the other]].\n\n- item\n\n## One\n\nSee [[Gamma]].\n";
+        let nodes = page_outline(body, "P");
+        assert_eq!(
+            labels(&nodes),
+            vec![
+                ("i#1", None, "item"),
+                ("l#1", None, "Alpha"),
+                ("l#2", None, "the other"),
+                ("h:one", None, "One"),
+            ]
+        );
+        assert_eq!(nodes[1].text, "Start with Alpha or the other.");
+        assert_eq!(nodes[1].line, None);
+        assert_eq!(
+            nodes[2].links.iter().map(link_shape).collect::<Vec<_>>(),
+            vec![("Beta", "the other", true)]
+        );
+        assert_eq!(
+            nodes[3].links.iter().map(link_shape).collect::<Vec<_>>(),
+            vec![("Gamma", "Gamma", false)]
+        );
+    }
+
+    #[test]
+    fn ux_view_4_a_page_of_plain_paragraphs_keeps_its_links() {
+        let nodes = page_outline("First read [[Alpha]]. Then rest.\n\n[[Beta]]\n", "P");
+        assert_eq!(
+            labels(&nodes),
+            vec![
+                ("p#1", None, "First read Alpha."),
+                ("p#2", None, "Beta"),
+                ("l#1", None, "Alpha"),
+            ]
+        );
+        assert_eq!(
+            nodes[1].links.iter().map(link_shape).collect::<Vec<_>>(),
+            vec![("Beta", "Beta", true)]
+        );
     }
 
     #[test]
