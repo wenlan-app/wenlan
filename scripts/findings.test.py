@@ -32,7 +32,7 @@ class Findings(unittest.TestCase):
     def test_one_nobody_owns_is_named(self):
         for owner in ("", None, " TBD", "nobody", "via coordinator 14 Dec", "unowned", "The coordinator will pass it on", "the coordinator is passing it on"):
             self.assertIn("no thread owns it", said(owner=owner), owner)
-        self.assertEqual(said(owner="Coordinator"), "")
+        self.assertEqual(said(owner="Coordinator") + said(owner="Release coordinator"), "")
 
     def test_an_old_one_is_never_quiet(self):
         self.assertIn("open for 15 days", said(found="2026-12-15"))
@@ -76,7 +76,7 @@ class Findings(unittest.TestCase):
         url = "https://github.com/wenlan-app/wenlan/pull/2311"
         self.assertEqual(said(**{**done, "fix": url, "tried": f"Linux at {url} preserved edits"}), "")
         self.assertEqual(findings.text({"held_by": "never sends a fixture"}, "held_by"), "never sends a fixture")
-        self.assertEqual(said(**{**done, "tried": "Linux #2311 preserved edits"}), "")
+        self.assertEqual(said(**{**done, "tried": "Linux #2311 0 duplicates"}), "")
         self.assertEqual(said(**{**done, "weight": "small", "tried": "", "held_by": "none: typo only"}), "")
         self.assertEqual(said(**{**done, "fix": "outside the repository: /etc/hosts was corrected"}), "")
         self.assertEqual(said(**{**done, "weight": "small", "tried": "", "held_by": "none: only wording changed on that page"}), "")
@@ -132,6 +132,7 @@ class Findings(unittest.TestCase):
         self.assertTrue(findings.in_repo("test_the_commit_that_lands_was_reviewed"))
         self.assertTrue(findings.in_repo("test_a_name_in_the_repository_is_found"))
         self.assertFalse(findings.in_repo("a_real_test"), "its own samples prove nothing")
+        self.assertTrue(findings.in_repo("health-refused-is-a-negative"), "PowerShell")
         self.assertFalse(findings.in_repo("no_such" + "_test_anywhere"))
 
 

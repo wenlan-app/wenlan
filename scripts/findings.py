@@ -28,7 +28,7 @@ FOUND_BY = ("maintainer", "nightly", "daily", "weekly", "review", "thread")
 # Chosen, not measured: most fixes so far were merged within two days.
 DAYS = {("open", "serious"): 3, ("open", "small"): 14, ("fixed", "serious"): 7, ("fixed", "small"): 14}
 # Passing it on through the coordinator is how findings lost their owner in December.
-NOBODY = re.compile(r"^(via|unowned)\b|coordinator\W*\w|\w\W*coordinator", re.I)
+NOBODY = re.compile(r"^(via|unowned)\b|coordinator (will|is|has|to|should)\b", re.I)
 WAIT = 31  # days a finding may wait before someone looks again; a guess too
 PR = r"(?:#|/pull/)[1-9]\d*\b"
 BUILD = re.compile(r"(?<![\d.])v?\d+\.\d+\.\d+(?!\.?\d)|" + PR)
@@ -95,7 +95,7 @@ def stuck(row, today, holds):
             out.append("closed, but no test or check is named that would catch it coming back")
         elif not holds(held):
             out.append(f"closed, but nothing called {held} exists")
-        if weight == "serious" and (UNTRIED.match(tried) or not BUILD.search(tried) or len(re.findall(r"[^\W\d]{2,}", re.sub(r"https?://\S+", "", BUILD.sub("", tried)))) < 3):
+        if weight == "serious" and (UNTRIED.match(tried) or not BUILD.search(tried) or len(re.findall(r"\w+", re.sub(r"https?://\S+", "", BUILD.sub("", tried)))) < 3):
             out.append("serious, closed without a real try (tried: where, which version or PR, what came back)")
     else:
         again = day(row, "look_again")
@@ -107,8 +107,8 @@ def stuck(row, today, holds):
 
 
 def in_repo(name):
-    """A test name, a test title or a nightly check id, anywhere in the tracked sources."""
-    found = subprocess.run(["git", "-C", str(ROOT), "grep", "-qF", "-e", name, "--", "*.rs", "*.ts", "*.tsx", "*.js", "*.cjs", "*.mjs", "*.py", "*.sh", "*.yml", ":!scripts/findings*"])
+    """A test name, a test title or a nightly check id, anywhere in the tracked files but the prose."""
+    found = subprocess.run(["git", "-C", str(ROOT), "grep", "-qF", "-e", name, "--", ":!*.md", ":!scripts/findings*"])
     if found.returncode > 1:
         raise RuntimeError("git grep failed")
     # This script's own tests are full of made-up names, so there only a test's real name counts.
