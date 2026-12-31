@@ -10,11 +10,14 @@
 //! with the start of their hash, so what a page shows is the same file
 //! everywhere. None is ever written over or removed, here or in the folder.
 //! Large ones, and any past [`ROOM`], stay on their own computer: they would
-//! hold up the pages on a slow line.
+//! hold up the pages on a slow line, and the library says so.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+
+use wenlan_types::shared_space::NotSyncedWhy::{NoRoom, NotFromWenlan, TooLarge};
+use wenlan_types::shared_space::{NotSynced, NotSyncedKind};
 
 use super::version::{long_path_folder, sha256_hex};
 use crate::attachments::{is_media, kind_for_name, ATTACHMENTS_DIR, HASH_PREFIX_CHARS};
@@ -26,33 +29,54 @@ const LARGEST: u64 = 20 * 1024 * 1024;
 const ROOM: u64 = 200 * 1024 * 1024;
 
 /// Gives the folder the pictures called `names` that it lacks, and takes the
-/// ones that are missing here.
-pub(super) fn exchange(folder: &Path, pages_root: &Path, names: &BTreeSet<String>) {
-    let mut names = names
-        .iter()
-        .filter_map(|name| Some((name, hash_in(name)?)))
-        .peekable();
-    if names.peek().is_none() {
-        return;
+/// ones that are missing here. Answers with those of `shown` that stay here.
+pub(super) fn exchange(
+    folder: &Path,
+    pages_root: &Path,
+    names: &BTreeSet<String>,
+    shown: &BTreeSet<String>,
+) -> Vec<NotSynced> {
+    let mut stay = Vec::new();
+    if !names.iter().any(|name| kind_for_name(name).is_some()) {
+        return stay;
     }
     let pictures = folder.join(PICTURES_DIR);
     let mut there = in_folder(&pictures);
     let mut room = ROOM.saturating_sub(there.values().map(|copy| copy.bytes).sum());
     let here = pages_root.join(ATTACHMENTS_DIR);
-    for (name, hash) in names {
+    for name in names.iter().filter(|name| kind_for_name(name).is_some()) {
         let file = here.join(name);
+        let mut stays = |called: &str, why| {
+            if shown.contains(name) {
+                stay.push(NotSynced {
+                    kind: NotSyncedKind::Picture,
+                    name: called.to_owned(),
+                    why,
+                });
+            }
+        };
+        let Some(hash) = hash_in(name) else {
+            if file.is_file() {
+                stays(name, NotFromWenlan);
+            }
+            continue;
+        };
         let kept = there.get(hash);
         let moved = match (std::fs::symlink_metadata(&file), kept) {
             (Ok(_), Some(_)) => continue,
-            (Ok(found), None) if !found.is_file() || found.len() > LARGEST.min(room) => {
-                log::debug!("[shared_space] {name} stays on this computer");
+            (Ok(found), None) if !found.is_file() => continue,
+            (Ok(found), None) if found.len() > LARGEST.min(room) => {
+                let large = found.len() > LARGEST;
+                let why = if large { TooLarge } else { NoRoom };
+                stays(&as_the_person_named(name, hash), why);
                 continue;
             }
-            (Ok(_), None) => give(&pictures, name, hash, &file).map(|given| {
-                if let Some(copy) = given {
+            (Ok(_), None) => give(&pictures, name, hash, &file).map(|given| match given {
+                Some(copy) => {
                     room = room.saturating_sub(copy.bytes);
                     there.insert(hash.to_owned(), copy);
                 }
+                None => stays(&as_the_person_named(name, hash), NotFromWenlan),
             }),
             (Err(error), Some(copy)) if error.kind() == std::io::ErrorKind::NotFound => {
                 take(&here, name, copy)
@@ -64,6 +88,12 @@ pub(super) fn exchange(folder: &Path, pages_root: &Path, names: &BTreeSet<String
             log::warn!("[shared_space] the picture {name} is not synced this pass: {error}");
         }
     }
+    stay
+}
+
+/// `boat-7c0c3033fd.png` as `boat.png`.
+fn as_the_person_named(name: &str, hash: &str) -> String {
+    name.replacen(&format!("-{hash}."), ".", 1)
 }
 
 struct Copy {
@@ -199,13 +229,17 @@ mod tests {
             .into_iter()
             .cloned()
             .collect();
-        exchange(&folder, &pages, &names);
+        let stay = exchange(&folder, &pages, &names, &names);
+        let why: Vec<_> = stay.iter().map(|one| one.why).collect();
+        assert_eq!(why.len(), 3);
+        assert!(why.contains(&TooLarge) && why.contains(&NotFromWenlan));
+        assert!(stay.iter().all(|one| one.name == "boat.png"));
         let there = in_folder(&folder.join(PICTURES_DIR));
         assert_eq!(there.keys().collect::<Vec<_>>(), [hash_in(&sent).unwrap()]);
 
         // Drawn on here since: it stays as the person left it.
         std::fs::write(here.join(&sent), png(40)).unwrap();
-        exchange(&folder, &pages, &names);
+        exchange(&folder, &pages, &names, &names);
         assert_eq!(std::fs::read(here.join(&sent)).unwrap(), png(40));
     }
 }

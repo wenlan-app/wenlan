@@ -138,6 +138,18 @@ fn ux_sign_13_a_skill_from_another_computer_goes_on_when_plain_and_asks_when_it_
     skills::undo_sent_edit(&f.setup, &lines(&f)[0].id, fixture_skill_renderer).unwrap();
     assert_eq!(travels().travel[NAME]["SKILL.md"], skill_md(new));
 
+    // Changed on both computers: the text kept beside it asks nothing.
+    let both = [
+        ("SKILL.md".into(), skill_md("Hand it over.\n").into_bytes()),
+        ("SKILL-other-version-1a2b3c.md".into(), b"Mine.\n".to_vec()),
+    ];
+    crate::rulesync_registry::offer_from_library(&f.setup, NAME, both.into()).unwrap();
+    let card = pending(&f)[0].id.clone();
+    let gone_on = skills::flow_agent_save_where(&f.setup, &card, true, fixture_skill_renderer);
+    assert!(gone_on.unwrap().is_some());
+    assert_eq!(travels().travel[NAME].len(), 2);
+    assert!(travels().not_synced.is_empty());
+
     arrives("brand-new", "/opt/x/run --now\n");
     assert!(!flow(&f));
     assert_eq!(pending(&f)[0].name, "brand-new");

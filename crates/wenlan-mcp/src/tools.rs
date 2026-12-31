@@ -8791,20 +8791,34 @@ impl WenlanMcpServer {
             shown_pages: None,
             yes: None,
         };
-        let (first, pages) = self.send_delete_folder(asking).await?;
+        let (first, pages, drafts) = self.send_delete_folder(asking).await?;
         if pages.is_empty() {
             return Ok(first);
         }
         let path = params.path.trim_matches('/');
         let form = self.box_form(peer);
         let asks = format!("Delete the folder “{path}”?");
-        let what = match pages.len() {
-            1 => "The 1 page in it goes to Archived pages. You can restore it.".to_string(),
-            n => format!("The {n} pages in it go to Archived pages. You can restore them."),
+        let archived = pages.len().saturating_sub(drafts);
+        let mut what = match archived {
+            0 => String::new(),
+            1 => "The 1 page in it goes to Archived pages.".to_string(),
+            n => format!("The {n} pages in it go to Archived pages."),
         };
-        let theirs = "Some may hold your own writing. People you share them with lose them.";
+        what += &match (archived, drafts) {
+            (1, 0) => " You can restore it.".to_string(),
+            (_, 0) => " You can restore them.".to_string(),
+            (0, 1) => "The 1 page in it, still being written, stays outside the folder.".into(),
+            (0, n) => format!("The {n} pages in it, still being written, stay outside the folder."),
+            // Short, so that the box still shows the question whole.
+            (_, 1) => " 1 being written moves out.".to_string(),
+            (_, n) => format!(" {n} being written move out."),
+        };
+        let mut parts = vec![asks.as_str(), &what];
+        if archived > 0 {
+            parts.push("Some may hold your own writing. People you share them with lose them.");
+        }
         let question = (!ai_memory_tool::cannot_be_quoted(path))
-            .then(|| form.lay_out(&[&asks, &what, theirs], "deletes it"))
+            .then(|| form.lay_out(&parts, "deletes it"))
             .flatten();
         let answer = match question {
             Some(question) => form.ask(peer, question).await,
@@ -8830,7 +8844,7 @@ impl WenlanMcpServer {
             shown_pages: Some(pages),
             yes: Some(yes),
         };
-        let (mut deleted, _) = self.send_delete_folder(approved).await?;
+        let (mut deleted, ..) = self.send_delete_folder(approved).await?;
         if deleted.is_error != Some(true) {
             tell_the_answer(&mut deleted, rule_answer_tool::SAID_YES, false);
         }
@@ -8852,12 +8866,13 @@ impl WenlanMcpServer {
     }
 
     /// Send the deletion. The second part is the pages the person must be
-    /// asked about first; with any there, nothing was deleted.
+    /// asked about first; with any there, nothing was deleted. The third is how
+    /// many of them are still being written.
     async fn send_delete_folder(
         &self,
         request: wenlan_types::requests::DeleteKnowledgeFolderRequest,
-    ) -> Result<(CallToolResult, Vec<String>), McpError> {
-        let no_pages = |result| Ok((result, Vec::new()));
+    ) -> Result<(CallToolResult, Vec<String>, usize), McpError> {
+        let no_pages = |result| Ok((result, Vec::new(), 0));
         if self.transport == TransportMode::Http {
             return no_pages(CallToolResult::error(vec![ContentBlock::text(
                 "This tool is not available over remote connections. Use local stdio MCP on the machine running Wenlan.",
@@ -8891,7 +8906,7 @@ impl WenlanMcpServer {
         };
         let pages = std::mem::take(&mut response.ask_about);
         if !pages.is_empty() {
-            return Ok((not_asked_to_delete("folder"), pages));
+            return Ok((not_asked_to_delete("folder"), pages, response.drafts));
         }
         crate::updated::note_change(crate::updated::CardNote::FolderDeleted {
             archived: response.archived_pages,

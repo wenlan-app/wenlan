@@ -1151,6 +1151,12 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   half a sentence as a rule.
   原文：選擇卡「Should a new page count as a normal page once it has a name and some text?」→「Yes」（2026-12-30 07:45Z）。 The three exceptions are proposed by an agent, not yet settled by the maintainer. Test
   `UX-SAVE-5 makes a named page with text an ordinary page in a pause, with the caret and undo steps`.
+- **UX-SAVE-6** `shipped` What is typed inside `[[ ]]` stays inside: a page
+  name of several words, other words after `|`, a heading after `#`. Backspace
+  takes it back one letter at a time and keeps the link. Proposed by an agent
+  (2026-12-30), not yet settled by the maintainer. Tests
+  `UX-SAVE-6 keeps the caret inside a link while it is being typed`,
+  `UX-SAVE-6 Backspace takes back`.
 - **UX-VIEW-3** `shipped` The first screen is only for people; the details for
   AI are one collapsed section.
   原文：第一屏只有給人看的，給 AI 的細節是一個收起來的展開。
@@ -1244,7 +1250,12 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_ask_1_a_page_others_read_never_changes_what_the_person_wrote` and
   `ux_ask_1_a_locked_page_still_asks_for_what_the_person_typed`. A restore is never refused because sources no longer back
   the old text; those citations are marked as weak. The Lock still holds: a
-  locked page still waits as a card.
+  locked page still waits as a card. Anyone may lock a page; only you unlock it,
+  with its Lock switch in Wenlan or `wenlan pages unlock` in your own terminal,
+  never an AI tool or a command one runs. The same holds for how far an AI tool
+  is trusted (`wenlan agents edit`) and for what Wenlan reads from your AI
+  tools (UX-MEM-9). Tests `ux_who_2_only_the_person_unlocks_a_page` and
+  `ux_who_2_only_the_persons_terminal_unlocks_a_page`.
   You can delete a page you wrote from its menu in Wenlan or by typing
   `wenlan pages delete` in your own terminal and answering yes; it goes to
   Archived pages and can be undone. A pipe or `--yes` cannot, nor can
@@ -2518,8 +2529,11 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   A folder is renamed in its own row from its menu; its pages, drafts and files follow, and a name that cannot
   be used stays there with the reason. A folder that belongs to a Space, a team, a linked vault, Rules or Skills
   offers neither rename nor delete there. Deleting an empty folder needs no question; one that holds pages asks
-  once, with their number, and they move to Archived pages. That yes covers only the pages that were in it then: with
-  any other page in it, the folder stays and says so, here and in `wenlan pages delete-folder` (test
+  once, with their number, and they move to Archived pages. A page still being written counts too: the question
+  says it stays, and it moves out of the folder (test
+  `ux_find_4 asks before deleting a folder with a page still being written, and says it stays`).
+  That yes covers only the pages that were in it then: with any other page in it, the folder stays and says so,
+  here and in `wenlan pages delete-folder` (test
   `ux_find_4 a yes to deleting a folder covers only the pages asked about`). A folder holding any other file stays, and says so.
   An AI tool and `wenlan pages rename-folder` and `delete-folder` do the same and get the same reasons.
   Dragging a page onto a folder moves it there, with Undo; dropped among the pages in no folder, it leaves its
@@ -6479,7 +6493,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   In the AI tool's chat the same question comes up in its own question box when the
   person asks what waits (UX-CHAT-23): both wordings, every tool the pick goes to (how many,
   when their names do not fit), "Use the one in …" for each, "Keep each tool's own" and "Leave it waiting", which is picked
-  beforehand. It is asked there only when the words say every difference, the box shows
+  beforehand. It is asked there only when the words say every difference
+  (a list mark that both wordings have on the same line is none), the box shows
   them whole, the answer writes nothing but that skill's `SKILL.md` and it has Undo;
   else the chat says that it waits and gives the link. An answer to words that changed
   since is refused.
@@ -7367,6 +7382,15 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Proposed by an agent (2026-12-29), not yet settled by the maintainer. Tests
   `bulk_import_flushes_only_at_conversation_boundaries` and
   `UX-ADD-6 says how many chats are in while an import runs`.
+- **UX-ADD-7** `shipped` What a person forgot stays forgotten when its file or
+  chat comes in again, until they restore it. A folder note that is edited or
+  read again keeps its forgotten part out of search and lists, also when that
+  part moved or was partly reworded; restoring it brings back the text the note has
+  now. New text in the same note comes in as usual. A newer export adds nothing
+  to a forgotten chat, and the import's result says how many chats were left
+  out and that restoring them and importing again brings them in. A note file
+  that is renamed or moved counts as a new note, so its text comes in again.
+  Proposed by the agents, not yet confirmed by Qi-Xuan.
 
 ## Signing in to sync
 
@@ -7457,6 +7481,13 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   the same name both stay until one of them is changed, and a skill taken out on
   one computer stays on the others and comes back only when it changes there.
   原文：「Yes, but I mean, pages/skills/rules, if they sync the gdrive, how is it different than wenlan's account」（2026-12-27 16:44Z）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
+- **UX-SIGN-14** `shipped` What does not come along with the library is said once,
+  in one line under the library in Settings and in `wenlan github`: which
+  picture, rules or skill, and why, such as over 20 MB or may hold a
+  key. The same for rules and skills from another computer that could not be
+  saved here yet. It asks nothing, and goes away when it no longer holds. A
+  skill meant for only some tools, or installed from an author, is not listed.
+  原文：（尚無本人原話；2026-12-28 夜間由協調者提出「Nothing stays behind silently」，待本人看過）
 - **UX-SIGN-16** `shipped` The person's own order of the sidebar (UX-FIND-4)
   comes along with the library, once people can sign in (UX-SIGN-17): Spaces,
   folders, what is under More, and the folders inside a folder. The newest move wins, whole, whichever computer
