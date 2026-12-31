@@ -2613,7 +2613,7 @@ pub struct KeptNumbers {
 /// still rests on the source it had: put the numbers back where the page keeps
 /// that source under the same number. One that is on either side twice is left
 /// as sent, because nobody can tell which one is meant, and so is one whose
-/// number would now stand in code and be part of it.
+/// number would now stand in code and be part of it, or push another one there.
 pub fn keep_source_numbers(
     content: &str,
     source_ids: &[String],
@@ -2643,10 +2643,15 @@ pub fn keep_source_numbers(
         at
     };
     let in_new = once(&new);
-    let old_code = code_ranges(page.body);
-    let in_code =
-        |code: &[std::ops::Range<usize>], at: usize| code.iter().any(|range| range.contains(&at));
-    let mut back: Vec<(usize, usize, &str)> = Vec::new();
+    // The numbers that stand as numbers, not as part of code.
+    let outside_code = |text: &str| {
+        let code = code_ranges(text);
+        let mut spans = marker_spans(text);
+        spans.retain(|(at, _)| !code.iter().any(|range| range.contains(at)));
+        spans
+    };
+    let old_outside = outside_code(page.body);
+    let mut back = Vec::new();
     for (text, at) in once(&old) {
         let (Some(at), Some(Some(to))) = (at, in_new.get(&text)) else {
             continue;
@@ -2667,29 +2672,33 @@ pub fn keep_source_numbers(
                 .and_then(|index| source_ids.get(index))
                 == Some(&cite.locator)
         });
-        // As the page would read with the numbers back.
-        let mut trial = content.to_string();
-        trial.replace_range(now.start..now.end, &page.body[was.start..was.end]);
-        let new_code = code_ranges(&trial);
-        let into_code = old_markers
-            .iter()
-            .filter(|(start, end)| was.start <= *start && *end <= was.end)
-            .any(|(start, _)| {
-                !in_code(&old_code, *start) && in_code(&new_code, start - was.start + now.start)
-            });
-        if into_code {
-            continue;
-        }
         if same_number {
-            back.push((now.start, now.end, &page.body[was.start..was.end]));
-            result.kept += 1;
+            back.push((now.start, now.end, was));
         } else {
             result.lost += 1;
         }
     }
-    back.sort_unstable();
-    for (start, end, text) in back.into_iter().rev() {
-        result.content.replace_range(start..end, text);
+    // From the end, each one tried together with those already back: every
+    // number that stood outside code has to stand there again.
+    back.sort_unstable_by_key(|(start, ..)| std::cmp::Reverse(*start));
+    let mut standing = outside_code(content).len();
+    for (start, end, was) in back {
+        let mut trial = result.content.clone();
+        trial.replace_range(start..end, &page.body[was.start..was.end]);
+        let own = old_outside
+            .iter()
+            .filter(|(from, to)| was.start <= *from && *to <= was.end)
+            .count();
+        if outside_code(&trial).len() == standing + own {
+            result.content = trial;
+            result.kept += 1;
+            standing += own;
+        } else if !code_ranges(content)
+            .iter()
+            .any(|range| range.contains(&start))
+        {
+            result.lost += 1;
+        }
     }
     result
 }
