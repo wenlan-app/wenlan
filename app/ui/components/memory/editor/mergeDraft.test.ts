@@ -53,6 +53,16 @@ describe("mergeEdits", () => {
     expect(merge("- a\n- b\n", "- b\n- c\n", "- b\n")).toBe("- a\n- b\n- c\n");
   });
 
+  it("asks when replacing both blank lines joins one paragraph", () => {
+    const plan = "# Plan\n\nMiddle.\n\n# Next\n";
+    expect(merge(plan.replace("\n\n", "\nAbove\n"), plan.replace(".\n\n", ".\nBelow\n"), plan)).toBeNull();
+  });
+
+  it("joins separate pieces beside the same line", () => {
+    expect.soft(merge("Above.\n\nMiddle.\n", "Middle.\nBelow.\n", "Middle.\n")).toBe("Above.\n\nMiddle.\nBelow.\n");
+    expect.soft(merge("- a\n- b\n", "- b\n  more b\n", "- b\n")).toBe("- a\n- b\n  more b\n");
+  });
+
   it("leaves the choice to the person when both touched one paragraph or its neighbour line", () => {
     expect(merge("One.\n\nTwo, theirs.\n\nThree.\n\nFour.", "One.\n\nTwo, mine.\n\nThree.\n\nFour.")).toBeNull();
     expect(merge("- a\n- b theirs\n- c", "- a mine\n- b\n- c", "- a\n- b\n- c")).toBeNull();
