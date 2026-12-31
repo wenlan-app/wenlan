@@ -130,6 +130,44 @@ fn ux_skill_42_an_auto_shared_skill_is_one_shared_entry_with_every_tool() {
     assert_eq!(again.master.skills, manifest.master.skills);
 }
 
+/// Codex reads `~/.codex/skills` and `~/.agents/skills`. A skill in the older
+/// one stays Codex's one copy: no second goes beside it, a saved change lands
+/// in it, and different edits in two tools are one question.
+#[test]
+fn ux_skill_53_a_skill_in_codexs_older_folder_gets_no_second_copy() {
+    let f = Fixture::new();
+    fs::create_dir_all(f.setup.home.join(".gemini")).unwrap();
+    let copies = [".claude", ".codex", ".gemini"].map(|at| format!("{at}/skills/cite/SKILL.md"));
+    for copy in &copies[..2] {
+        fs::create_dir_all(f.setup.home.join(copy).parent().unwrap()).unwrap();
+        f.write(copy, CITE);
+    }
+    f.adopt_from_plan();
+    auto_share(&f);
+    let only_one = || assert!(!f.setup.home.join(".agents/skills/cite").exists());
+    assert_eq!(f.text(&copies[2]), CITE);
+    only_one();
+
+    let edited = |line: &str| format!("{CITE}\n{line}\n");
+    f.write(&copies[0], &edited("Say the year."));
+    f.sync_with("");
+    let sent = crate::rulesync_registry::send_tool_edits(&f.setup, fixture_skill_renderer);
+    assert!(sent.unwrap().answered);
+    for copy in &copies {
+        assert!(f.text(copy).contains("Say the year."), "{copy}");
+    }
+    only_one();
+
+    f.write(&copies[0], &edited("Say the page."));
+    f.write(&copies[1], &edited("Say the author."));
+    f.sync_with("");
+    let enrolled = f.setup.enrolled_target_ids().unwrap();
+    let waiting = crate::rulesync_registry::pending_skill_reviews(&f.setup, &enrolled).unwrap();
+    assert_eq!(waiting.len(), 1, "{waiting:#?}");
+    assert!(waiting[0].twin.is_some(), "{waiting:#?}");
+    only_one();
+}
+
 #[test]
 fn a_saved_two_tool_skill_reaches_a_new_tool_unless_kept_only() {
     for keep_only in [false, true] {

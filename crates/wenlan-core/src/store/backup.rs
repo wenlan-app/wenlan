@@ -112,6 +112,11 @@ const BLOBS: &str = "personal-blobs";
 /// What the rules store signs its receipts with.
 const RULES_KEY: &str = "settings-hmac.key";
 
+/// Left in the rules store by a restore, until the first sync after it: a
+/// skill copy gone from a tool since the backup goes back there, and does not
+/// count as one the person deleted.
+pub const SKILLS_GO_BACK: &str = "skills-go-back";
+
 /// Entries right inside a part that are never copied out and that a restore
 /// keeps as they are: this computer's key and lock; the exact files the tools
 /// had and the skills removed from one, which can hold sign-ins; and a git
@@ -749,6 +754,9 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
                     if backup.before_restore && exists(&key) {
                         // Its record was signed with this one, not today's.
                         std::fs::copy(key, to.join(RULES_KEY))?;
+                    }
+                    if !backup.before_restore {
+                        std::fs::write(to.join(SKILLS_GO_BACK), "")?;
                     }
                     rules_need_a_new_start = record
                         .left_out

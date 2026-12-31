@@ -18,6 +18,8 @@ const ACCOUNT: (&str, &str) = ("GET", "/api/account");
 struct Service {
     over: std::sync::Mutex<Option<&'static str>>,
     sign_ins: AtomicUsize,
+    /// Signing in is not answered.
+    away: std::sync::Mutex<bool>,
 }
 
 impl Service {
@@ -33,9 +35,12 @@ impl Service {
         let opened = json!({"session": "session-secret", "account": known});
         let me = self.clone();
         let sign_in = move || async move {
+            if *me.away.lock().unwrap() {
+                return Err(StatusCode::SERVICE_UNAVAILABLE);
+            }
             me.sign_ins.fetch_add(1, Ordering::SeqCst);
             *me.over.lock().unwrap() = None;
-            Json(opened)
+            Ok(Json(opened))
         };
         let me = self.clone();
         let session = move |method: axum::http::Method| async move {
@@ -136,14 +141,32 @@ async fn ux_sign_10_signing_in_to_github_signs_in_to_wenlan_and_removal_ends_bot
     let (_, library) = as_person(&state, ("GET", "/api/library/github")).await;
     assert_eq!(library["suggested"], "alex/notes");
 
-    // An old session is only renewed.
+    // Whatever the service says, only the person opens another session.
     service.over("signed_out");
-    look(&state, &account, &mut last, EVERY).await.unwrap();
-    assert_eq!(service.sign_ins(), 1, "not asked yet");
     let now = Duration::ZERO;
+    assert!(look(&state, &account, &mut last, now).await.is_err());
+    for _ in 0..3 {
+        look(&state, &account, &mut last, now).await.unwrap();
+    }
+    assert_eq!(both(&state).await, ["sign_in_again", "signed_in"]);
+    assert_eq!(service.sign_ins(), 1);
+    // Looking at a sign-in that is there already is not signing in.
+    as_person(&state, ("POST", "/api/github/sign-in/check")).await;
     look(&state, &account, &mut last, now).await.unwrap();
+    assert_eq!(service.sign_ins(), 1);
+    let sign_in_again = ("POST", "/api/account");
+    let (status, _) = ask(&state, sign_in_again, true, true, Some("claude-code")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(service.sign_ins(), 1);
+    // The service is away: they are told, and can press again.
+    *service.away.lock().unwrap() = true;
+    let (status, _) = as_person(&state, sign_in_again).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(both(&state).await, ["sign_in_again", "signed_in"]);
+    *service.away.lock().unwrap() = false;
+    let (_, answer) = as_person(&state, sign_in_again).await;
+    assert_eq!(answer["computers"][1]["name"], "PC");
     assert_eq!(service.sign_ins(), 2);
-    assert_eq!(both(&state).await, ["signed_in", "signed_in"]);
 
     // Removed: whichever call hears it first, both end and stay so.
     for heard_by in ["a look", "removing", "the library", "a restart"] {
@@ -176,6 +199,17 @@ async fn ux_sign_10_signing_in_to_github_signs_in_to_wenlan_and_removal_ends_bot
         );
         sign_in(&state, &account, &mut last).await;
     }
+
+    // Signing in again after a removal, with the service away until it was no
+    // longer tried by itself: they can still ask for it.
+    service.over("removed");
+    assert!(look(&state, &account, &mut last, now).await.is_err());
+    as_person(&state, ("POST", "/api/github/sign-in/start")).await;
+    as_person(&state, ("POST", "/api/github/sign-in/check")).await;
+    account.no_longer_anew();
+    assert_eq!(both(&state).await, ["sign_in_again", "signed_in"]);
+    let (_, answer) = as_person(&state, sign_in_again).await;
+    assert_eq!(answer["state"], "signed_in");
 
     // Signing in again before the removal was heard: the person's word counts.
     service.over("removed");

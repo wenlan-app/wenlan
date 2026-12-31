@@ -6518,7 +6518,7 @@ export interface AccountComputer {
 /** The person's Wenlan account, as it stood at the last look. */
 export interface WenlanAccount {
   /** `off`: this Wenlan has no account service to ask. */
-  state: "off" | "signed_out" | "signed_in" | "removed_elsewhere";
+  state: "off" | "signed_out" | "signed_in" | "removed_elsewhere" | "sign_in_again";
   sign_ins: { provider: string; login: string }[];
   /** Where the library is, as `github:alex/wenlan`. */
   library?: string;
@@ -6532,6 +6532,11 @@ export async function wenlanAccount(): Promise<WenlanAccount> {
 /** Sign another computer out. Its pages stay there. */
 export async function removeAccountComputer(id: string): Promise<WenlanAccount> {
   return invoke("remove_account_computer", { id });
+}
+
+/** Sign in to it again, once its own sign-in here ran out. */
+export async function signInToAccount(): Promise<WenlanAccount> {
+  return invoke("sign_in_to_account");
 }
 
 /** Delete what the account's service knows, and sign out here. */

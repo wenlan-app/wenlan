@@ -185,7 +185,7 @@ server also rejects all other tool names before dispatch, including direct
 calls to hidden tools. It requires a nonempty bearer token; `--no-auth` is not
 permitted. A strict `WENLAN_SPACE` pin is also required; an overridable
 `WENLAN_DEFAULT_SPACE` is not an authorization boundary. The default `standard`
-profile keeps its existing response format.
+profile answers in its own format.
 
 Query-only also exposes `GET /connector-info` behind the same bearer and Origin
 checks as `/mcp`. It reports contract version 1, `wenlan-mcp`, the query-only

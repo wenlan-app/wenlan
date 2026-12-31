@@ -9,6 +9,22 @@ const merge = (theirs: string, mine: string, from = base) => {
 };
 
 describe("mergeEdits", () => {
+  it("asks when removing the last line break meets an appended item", () => {
+    expect.soft(merge("- a", "- a\n- b\n", "- a\n")).toBeNull();
+    expect.soft(merge("- a\n- b\n", "- a", "- a\n")).toBeNull();
+  });
+
+  it("asks when both edits add the same item beside a replacement", () => {
+    expect.soft(merge("- A\n- b\n", "- a\n- b\n", "- a\n")).toBeNull();
+    expect.soft(merge("- a\n- b\n", "- A\n- b\n", "- a\n")).toBeNull();
+  });
+
+  it("asks when a list continuation and the next item both change", () => {
+    const list = "- a\n  note\n- b\n";
+    expect.soft(merge("- a\n  changed\n- b\n", "- a\n  note\n- B\n", list)).toBeNull();
+    expect.soft(merge("- a\n  note\n- B\n", "- a\n  changed\n- b\n", list)).toBeNull();
+  });
+
   it("keeps both when different paragraphs changed, whichever comes first", () => {
     expect(merge("One.\n\nTwo.\n\nThree, theirs.\n\nFour.", "One, mine.\n\nNew mine.\n\nTwo.\n\nThree.\n\nFour."))
       .toBe("One, mine.\n\nNew mine.\n\nTwo.\n\nThree, theirs.\n\nFour.");
@@ -41,6 +57,26 @@ describe("mergeEdits", () => {
     const list = "- a\n- b\n  more b\n- c\n- d";
     expect(merge(list.replace("- a", "- a, theirs"), list.replace("- d", "- d, mine"), list)).toBe("- a, theirs\n- b\n  more b\n- c\n- d, mine");
     expect(merge(list.replace("- b", "- b, theirs"), list.replace("more b", "more b, mine"), list)).toBeNull();
+  });
+
+  it("UX-SAVE-1 asks about lines added on both sides of one paragraph", () => {
+    const middle = "Middle.\n";
+    const above = "Above.\n" + middle;
+    const below = middle + "Below.\n";
+    expect(mergeEdits(middle, above, below)).toBeNull();
+    expect(merge(below, above, middle)).toBeNull();
+    expect(merge("Above.\n\n" + middle, middle + "\nBelow.\n", middle)).toBe("Above.\n\nMiddle.\n\nBelow.\n");
+    expect(merge("- a\n- b\n", "- b\n- c\n", "- b\n")).toBe("- a\n- b\n- c\n");
+  });
+
+  it("asks when replacing both blank lines joins one paragraph", () => {
+    const plan = "# Plan\n\nMiddle.\n\n# Next\n";
+    expect(merge(plan.replace("\n\n", "\nAbove\n"), plan.replace(".\n\n", ".\nBelow\n"), plan)).toBeNull();
+  });
+
+  it("joins separate pieces beside the same line", () => {
+    expect.soft(merge("Above.\n\nMiddle.\n", "Middle.\nBelow.\n", "Middle.\n")).toBe("Above.\n\nMiddle.\nBelow.\n");
+    expect.soft(merge("- a\n- b\n", "- b\n  more b\n", "- b\n")).toBe("- a\n- b\n  more b\n");
   });
 
   it("leaves the choice to the person when both touched one paragraph or its neighbour line", () => {
