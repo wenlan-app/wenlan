@@ -3012,7 +3012,7 @@ fn change_in_place<'a>(
     db: &'a MemoryDB,
     page: &'a Page,
     expected_version: i64,
-    texts: &'a [(String, String)],
+    texts: &'a [(String, String, bool, Option<&'a PageSentence>)],
     memory_id: &'a str,
     said: Option<&'a str>,
     knowledge_path: Option<&'a std::path::Path>,
