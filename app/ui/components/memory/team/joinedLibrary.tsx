@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Stack } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { teamJoinedLibrary, type JoinedTeamLibraries, type JoinedTeamLibraryState, type JoinedTeamLibrary, type TeamLibrarySpace, type TeamPageSummary } from "../../../lib/tauri";
+import { recentTeamPageId, useRecentPageVisits } from "../../../lib/recentPages";
 import { formatTimeAgo } from "../../../lib/dateFormat";
 import { PageIcon } from "../assets/PageIcon";
 import { HOME_RECENT_LISTED } from "../pages/NewPagesList";
@@ -199,6 +201,19 @@ export function shownJoinedTeamPages(
   return rows
     .filter((row) => !seen.has(row.page.id) && Boolean(seen.add(row.page.id)))
     .sort((a, b) => (Date.parse(b.page.published_at ?? "") || 0) - (Date.parse(a.page.published_at ?? "") || 0));
+}
+
+/** The shown team pages opened lately on this computer, newest first. One the
+ *  team took back is left out, and a renamed one has its new name. */
+export function useRecentTeamPages(libraries: JoinedTeamLibraries | undefined, team: TeamGroup | "every" | null): readonly { readonly id: string; readonly title: string; readonly teamId: string; readonly pageId: string; readonly visitedAt: number }[] {
+  const visits = useRecentPageVisits();
+  return useMemo(() => {
+    const shown = new Map(shownJoinedTeamPages(libraries, team).map((row) => [recentTeamPageId(row.teamId, row.page.id), row] as const));
+    return visits.flatMap(({ id, visitedAt }) => {
+      const row = shown.get(id);
+      return row ? [{ id, title: row.page.title, teamId: row.teamId, pageId: row.page.id, visitedAt }] : [];
+    });
+  }, [libraries, team, visits]);
 }
 
 /** The team's server answered that this person's link no longer works. */

@@ -12,11 +12,11 @@ already public.
 
 ## 2026-12-29: A small online service, not Wenlan in the cloud
 
-Planned, not built. It would end "the computer must be online" in "Web access goes
-through our own relay" (2026-09-23), once the question under "Not decided" is answered.
+Planned, not built. For reading it ends "the computer must be online" in "Web access goes
+through our own relay" (2026-09-23). Saving waits for the question under "Not decided".
 
 - **Chosen:** one small online service handles sign-in, the account and its devices,
-  syncing, and reading and saving for AI tools on the web. The library stays in the
+  syncing, and reading for AI tools on the web (saving is not decided, see below). The library stays in the
   person's own GitHub or Google Drive, and the app and the web version run on their
   computer. The host, the storage and the other parts can each be swapped. It
   should start on Cloudflare's free version.
@@ -24,8 +24,12 @@ through our own relay" (2026-09-23), once the question under "Not decided" is an
   their computers is asleep, and a service this size does not need the full app.
 - **Turned down:** running the full app in the cloud to do this. Left for later: a
   web version in the cloud, with storage Wenlan provides.
-- **Not decided:** whether the service may have lasting access to a library. Reading
-  and saving for web AI tools waits for that. The other open points are in the spec.
+- **Decided 2026-12-31:** the service may read the library of a person who switches
+  this on, and never change it. Turned down: letting each AI tool read the
+  repository with its own GitHub connection. It would have to be added to every chat
+  in Claude, and rules and limits per Space would not come along.
+- **Not decided:** saving while the computer is off. The other open points are in the
+  spec.
 - **Source:** [UX spec](ux/spec.md#your-library-from-anywhere), UX-ANYWHERE-1 to 4.
 
 ## 2026-12-28: About you is one file, not a page of the library
@@ -108,7 +112,7 @@ Replaced by "Mac tests run once a night" (2026-12-26) for what runs after a merg
 ## 2026-09-23: Web access goes through our own relay
 
 Still how it works. "A small online service, not Wenlan in the cloud" (2026-12-29) is
-planned to end the need for the computer to be online.
+planned to end the need for the computer to be online, for reading.
 
 - **Chosen:** the computer opens a connection out to `relay.wenlan.app`, with
   consent for each app. The library stays on the computer, which must be online.
