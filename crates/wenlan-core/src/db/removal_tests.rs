@@ -54,6 +54,361 @@ async fn found_by_search(db: &MemoryDB) -> bool {
 }
 
 #[tokio::test]
+async fn forgotten_memory_leaves_content_readers() {
+    let (db, _tmp) = test_db().await;
+    db.upsert_documents(vec![memory_doc()]).await.unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET memory_type = 'preference', stability = 'new', access_count = 1,
+             session_id = 'kestrel-session' WHERE source_id = ?1",
+            libsql::params![SOURCE_ID],
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "INSERT INTO memories (id, content, source, source_id, title, chunk_index, last_modified, chunk_type, episode_of)
+             VALUES ('kestrel-episode', 'quartz kestrel episode', 'episode', ?1, 'Kestrel', 0, 1, 'text', ?1)",
+            libsql::params![SOURCE_ID],
+        ).await.unwrap();
+        conn.execute(
+            "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
+             VALUES (1, 'test', 'read', ?1, '', '')",
+            libsql::params![SOURCE_ID],
+        )
+        .await
+        .unwrap();
+    }
+    let ids = vec![SOURCE_ID.to_string()];
+    for visible in [true, false] {
+        let checks = [
+            (
+                "briefing",
+                db.get_recent_memories_for_briefing(0, 50)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.title == "Kestrel marker"),
+            ),
+            (
+                "scoped briefing",
+                db.get_recent_memories_for_briefing_scoped(0, 50, &ReadScope::Uncategorized)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.title == "Kestrel marker"),
+            ),
+            (
+                "narrative",
+                db.get_memories_for_narrative(50)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.source_id == SOURCE_ID),
+            ),
+            (
+                "narrative count",
+                db.get_narrative_memory_count().await.unwrap() > 0,
+            ),
+            (
+                "unlinked",
+                db.get_unlinked_memories(50)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.0 == SOURCE_ID),
+            ),
+            (
+                "recent batch",
+                db.find_recent_batch("claude-code", 3_000_000_000, None)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.0 == SOURCE_ID),
+            ),
+            (
+                "indexed files",
+                db.list_indexed_files_scoped(&ReadScope::Global)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.source_id == SOURCE_ID),
+            ),
+            (
+                "chunks",
+                db.get_chunks_scoped(SOURCE_ID, &ReadScope::Global)
+                    .await
+                    .unwrap()
+                    .is_some(),
+            ),
+            (
+                "bulk",
+                db.get_memories_by_source_ids(&ids)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.source_id == SOURCE_ID),
+            ),
+            (
+                "source chunks",
+                !db.get_memories_by_source_id("memory", SOURCE_ID)
+                    .await
+                    .unwrap()
+                    .is_empty(),
+            ),
+            (
+                "single chunk detail",
+                db.get_memory_details("memory", SOURCE_ID, 0)
+                    .await
+                    .unwrap()
+                    .is_some(),
+            ),
+            (
+                "said anchor",
+                db.memory_said_anchor(SOURCE_ID, &ReadScope::Global)
+                    .await
+                    .unwrap()
+                    .is_some(),
+            ),
+            (
+                "episode",
+                db.search_episodes_scoped("quartz", 20, &ReadScope::Global)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.id == "kestrel-episode"),
+            ),
+            (
+                "recent retrievals",
+                db.list_recent_retrievals(50)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.memory_snippets.iter().any(|s| s == "Kestrel marker")),
+            ),
+            (
+                "gate unlinked",
+                db.unlinked_memories(50)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.0 == SOURCE_ID),
+            ),
+            (
+                "confirmed type",
+                db.get_memories_by_type_confirmed("preference", 0)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.title == "Kestrel marker"),
+            ),
+            (
+                "same type",
+                db.find_same_type_memories("other", "preference", None, 50)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.0 == SOURCE_ID),
+            ),
+            (
+                "refresh source contents",
+                db.get_refresh_source_contents_by_ids(&ids)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.0 == SOURCE_ID),
+            ),
+            (
+                "scoped bulk",
+                db.get_memories_by_source_ids_scoped(&ids, &ReadScope::Global)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.source_id == SOURCE_ID),
+            ),
+            (
+                "tag inputs",
+                db.get_tag_suggestion_inputs_scoped("memory", SOURCE_ID, &ReadScope::Global)
+                    .await
+                    .unwrap()
+                    .is_some(),
+            ),
+            (
+                "memory contents",
+                !db.get_memory_contents(&ids).await.unwrap().is_empty(),
+            ),
+            (
+                "resolution incoming",
+                db.get_incoming_for_resolution(SOURCE_ID)
+                    .await
+                    .unwrap()
+                    .is_some(),
+            ),
+            (
+                "nurture cards",
+                db.get_nurture_cards_scoped(50, &ReadScope::Global)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.source_id == SOURCE_ID),
+            ),
+            (
+                "export labels",
+                db.export_memory_texts(&ids)
+                    .await
+                    .unwrap()
+                    .contains_key(SOURCE_ID),
+            ),
+            (
+                "home top",
+                db.get_home_stats()
+                    .await
+                    .unwrap()
+                    .top_memories
+                    .iter()
+                    .any(|r| r.source_id == SOURCE_ID),
+            ),
+            (
+                "scoped home top",
+                db.get_home_stats_scoped(&ReadScope::Uncategorized)
+                    .await
+                    .unwrap()
+                    .top_memories
+                    .iter()
+                    .any(|r| r.source_id == SOURCE_ID),
+            ),
+        ];
+        for (reader, found) in checks {
+            assert_eq!(found, visible, "{reader}");
+        }
+        // The detail page must still be able to offer Undo.
+        assert!(db
+            .get_memory_detail_scoped(SOURCE_ID, &ReadScope::Global)
+            .await
+            .unwrap()
+            .is_some());
+        if visible {
+            db.forget_memory(SOURCE_ID, "person", "test").await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn forgotten_memory_leaves_entity_readers() {
+    let (db, _tmp) = test_db().await;
+    let entity = db
+        .create_entity("Kestrel topic", "topic", None)
+        .await
+        .unwrap();
+    db.upsert_documents(vec![memory_doc()]).await.unwrap();
+    db.link_memory_entities(SOURCE_ID, &[entity.as_str()])
+        .await
+        .unwrap();
+    for visible in [true, false] {
+        for scope in [ReadScope::Global, ReadScope::Uncategorized] {
+            assert_eq!(
+                db.get_memories_for_entities_scoped(std::slice::from_ref(&entity), 50, &scope)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|m| m.source_id == SOURCE_ID),
+                visible
+            );
+            assert_eq!(
+                db.get_knowledge_graph_scoped(&scope)
+                    .await
+                    .unwrap()
+                    .memories
+                    .iter()
+                    .any(|m| m.source_id == SOURCE_ID),
+                visible
+            );
+        }
+        if visible {
+            db.forget_memory(SOURCE_ID, "person", "test").await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn archived_memory_keeps_its_episode() {
+    let (db, _tmp) = test_db().await;
+    db.upsert_documents(vec![memory_doc()]).await.unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET supersede_mode = 'archive', memory_type = 'preference' WHERE source_id = ?1",
+            libsql::params![SOURCE_ID],
+        ).await.unwrap();
+        conn.execute(
+            "INSERT INTO memories (id, content, source, source_id, title, chunk_index, last_modified, chunk_type, episode_of)
+             VALUES ('archived-episode', 'quartz archive episode', 'episode', ?1, 'Kestrel', 0, 1, 'text', ?1)",
+            libsql::params![SOURCE_ID],
+        ).await.unwrap();
+    }
+    assert!(db
+        .search_episodes_scoped("quartz", 20, &ReadScope::Global)
+        .await
+        .unwrap()
+        .iter()
+        .any(|r| r.id == "archived-episode"));
+}
+
+#[tokio::test]
+async fn pending_revisions_hide_a_forgotten_target() {
+    let (db, _tmp) = test_db().await;
+    let mut revision = memory_doc();
+    revision.source_id = "mem-kestrel-revision".into();
+    db.upsert_documents(vec![memory_doc(), revision])
+        .await
+        .unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET pending_revision = 1, supersedes = ?1 WHERE source_id = ?2",
+            libsql::params![SOURCE_ID, "mem-kestrel-revision"],
+        )
+        .await
+        .unwrap();
+    }
+    for visible in [true, false] {
+        assert_eq!(
+            db.get_pending_revision_for(SOURCE_ID)
+                .await
+                .unwrap()
+                .is_some(),
+            visible
+        );
+        assert_eq!(
+            db.get_pending_revision_for_scoped(SOURCE_ID, &ReadScope::Global)
+                .await
+                .unwrap()
+                .is_some(),
+            visible
+        );
+        assert_eq!(
+            db.list_pending_revisions(50)
+                .await
+                .unwrap()
+                .iter()
+                .any(|r| r.revision_source_id == "mem-kestrel-revision"),
+            visible
+        );
+        assert_eq!(
+            db.list_pending_revisions_scoped(50, &ReadScope::Global)
+                .await
+                .unwrap()
+                .iter()
+                .any(|r| r.revision_source_id == "mem-kestrel-revision"),
+            visible
+        );
+        if visible {
+            db.forget_memory(SOURCE_ID, "person", "test").await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
 async fn ux_who_7_forget_keeps_the_rows_and_restore_brings_the_memory_back() {
     let (db, _tmp) = test_db().await;
     db.upsert_documents(vec![memory_doc()]).await.unwrap();

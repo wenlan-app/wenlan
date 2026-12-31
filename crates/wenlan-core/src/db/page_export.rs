@@ -553,7 +553,23 @@ async fn pending_on(
 ) -> Result<Option<Pending>, WenlanError> {
     // Match adoption: an edited single row uses content; multi-chunk cards
     // recover source_text only through the canonical privacy/time transforms.
-    let mut rows=conn.query("SELECT content,source_text,structured_fields,COALESCE(created_at,last_modified),EXISTS(SELECT 1 FROM memories sibling WHERE sibling.source='memory' AND sibling.source_id=memories.source_id AND sibling.chunk_index>0) FROM memories WHERE source='memory' AND source_id=?1 AND supersedes=?2 AND pending_revision=1 AND chunk_index=0 AND NULLIF(space,?3) IS ?4",libsql::params![id,page.page.id.as_str(),UNFILED_SPACE_ID,page.page.workspace.as_deref()]).await.map_err(sql)?;
+    let mut rows = conn
+        .query(
+            "SELECT content, source_text, structured_fields, COALESCE(created_at, last_modified),
+                EXISTS(SELECT 1 FROM memories sibling WHERE sibling.source = 'memory'
+                    AND sibling.source_id = memories.source_id AND sibling.chunk_index > 0)
+         FROM memories WHERE source = 'memory' AND source_id = ?1 AND supersedes = ?2
+           AND pending_revision = 1 AND chunk_index = 0
+           AND COALESCE(supersede_mode, '') <> 'evicted' AND NULLIF(space, ?3) IS ?4",
+            libsql::params![
+                id,
+                page.page.id.as_str(),
+                UNFILED_SPACE_ID,
+                page.page.workspace.as_deref()
+            ],
+        )
+        .await
+        .map_err(sql)?;
     let Some(row) = rows.next().await.map_err(sql)? else {
         return Ok(None);
     };

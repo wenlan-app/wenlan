@@ -796,11 +796,11 @@ mod tests {
             (result.memories_stored, result.conversations_updated),
             (0, 0)
         );
-        let rows = db.get_memories_by_source_id("memory", &id).await.unwrap();
-        assert_eq!(rows.len(), 1, "the new message was stored");
 
         // Restored, the next import brings the rest in.
         db.restore_forgotten_memory(&id, "person").await.unwrap();
+        let rows = db.get_memories_by_source_id("memory", &id).await.unwrap();
+        assert_eq!(rows.len(), 1, "the new message was stored");
         assert_eq!(import(later).await.memories_stored, 1);
     }
 

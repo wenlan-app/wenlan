@@ -104,6 +104,13 @@ FN = re.compile(
 )
 PROSE = re.compile(r'\b(content|title|summary|excerpt|body|snippet)\b')
 SQLBLK = re.compile(r'"[^"]*(?:FROM|JOIN)\s+pages\b[^"]*"', re.I | re.S)
+RUST_LITERAL_OR_COMMENT = re.compile(
+    r'//[^\n]*|/\*.*?\*/|r(?P<hashes>\#*)".*?"(?P=hashes)|"(?:\\.|[^"\\])*"',
+    re.S,
+)
+MEMORY_SQL = re.compile(r'\b(?:FROM|JOIN)\s+memories\b', re.I)
+MEMORY_TEXT = re.compile(r'\b(content|title|source_text|summary)\b', re.I)
+FORGOTTEN_ALLOWLIST = REPO_ROOT / 'crates/wenlan-core/contracts/forgotten-memory-readers.txt'
 RAW_STRING_START = re.compile(r'r(#{0,255})"')
 CHAR_LITERAL = re.compile(
     r"""'(?:\\(?:[nrt0\\'"]|x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]{1,6}\})|[^'\\])'"""
@@ -465,6 +472,43 @@ def _read_sources():
     }
 
 
+def forgotten_reader_errors(index, allowed):
+    needs_reason = set()
+    for function in index['functions']:
+        if not function['file'].startswith(CORE + '/'):
+            continue
+        body = function['body']
+        literals = (match.group() for match in RUST_LITERAL_OR_COMMENT.finditer(body)
+                    if not match.group().startswith(('//', '/*')))
+        if ('not_self_archived' not in body and 'evicted' not in body
+                and any(MEMORY_SQL.search(sql) and MEMORY_TEXT.search(sql) for sql in literals)):
+            needs_reason.add(function['locator'])
+    errors = [
+        '%s: add the filter, or list it with a reason' % locator
+        for locator in sorted(needs_reason - set(allowed))
+    ]
+    errors += [
+        '%s: allow-list entry no longer needs the list; remove it' % locator
+        for locator in sorted(set(allowed) - needs_reason)
+    ]
+    return errors
+
+
+def check_forgotten_readers(index):
+    allowed = {}
+    for line_number, line in enumerate(FORGOTTEN_ALLOWLIST.read_text().splitlines(), 1):
+        if not line.strip() or line.lstrip().startswith('#'):
+            continue
+        parts = re.split(r'\s{2,}', line.strip(), maxsplit=1)
+        if len(parts) != 2 or not parts[1].strip() or parts[0] in allowed:
+            raise ValueError('invalid forgotten reader entry at line %d' % line_number)
+        allowed[parts[0]] = parts[1]
+    errors = forgotten_reader_errors(index, allowed)
+    for error in errors:
+        print(error, file=sys.stderr)
+    return not errors
+
+
 def sweep(sources=None, index=None):
     if index is None:
         index = build_index(_read_sources() if sources is None else sources)
@@ -610,6 +654,16 @@ def selftest(repository_index=None):
     counted braces inside strings and comments, making `run_migrations` swallow
     later sibling methods and hiding a page-prose reader.
     """
+    fixture_index = build_index({'crates/wenlan-core/src/db.rs': '''
+fn bad() { let sql = "SELECT content FROM memories"; }
+fn good() { let sql = "SELECT title FROM memories WHERE supersede_mode != 'evicted'"; }
+'''})
+    assert forgotten_reader_errors(fixture_index, {}) == [
+        'core/db.rs::bad: add the filter, or list it with a reason'
+    ]
+    assert not forgotten_reader_errors(fixture_index, {'core/db.rs::bad': 'history'})
+    assert forgotten_reader_errors(fixture_index, {'core/db.rs::good': 'stale'})
+
     src = """#[cfg(test)]
 mod claim_identity_test;
 
@@ -909,6 +963,7 @@ if __name__ == '__main__':
         try:
             selftest(repository_index)
             ok = check_inventory(rows)
+            ok = check_forgotten_readers(repository_index) and ok
         except (OSError, ValueError) as error:
             print('reader inventory check failed: %s' % error, file=sys.stderr)
             sys.exit(1)

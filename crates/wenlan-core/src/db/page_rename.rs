@@ -719,6 +719,7 @@ pub(super) async fn staged_card_body_on(
                FROM memories
               WHERE source='memory' AND source_id=?1 AND pending_revision=1
                 AND chunk_index=0
+                AND COALESCE(supersede_mode, '') <> 'evicted'
               LIMIT 1",
             libsql::params![card_id],
         )

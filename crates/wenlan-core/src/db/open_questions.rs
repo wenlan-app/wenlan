@@ -103,8 +103,9 @@ impl MemoryDB {
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
-                "SELECT 1 FROM memories
-                  WHERE source = 'memory' AND source_id = ?1 AND chunk_index = 0 AND content = ?2",
+                &format!("SELECT 1 FROM memories
+                  WHERE source = 'memory' AND source_id = ?1 AND chunk_index = 0 AND content = ?2 AND {}",
+                  super::not_self_archived("memories")),
                 libsql::params![id, text],
             )
             .await

@@ -1,0 +1,43 @@
+core/db.rs::apply_memory_update_with_expected_content  row update and compare
+core/db.rs::count_nonempty_titles  only counts titles
+core/db.rs::exact_text  checks for forgotten duplicates
+core/db.rs::fts_only_search  evaluation only
+core/db.rs::get_all_source_memories_ordered  evaluation corpus
+core/db.rs::get_pending_reembeds  search index upkeep on this computer, so a restored memory is found again
+core/db.rs::get_reembed_candidates  search index upkeep on this computer, so a restored memory is found again
+core/db.rs::get_version_chain  version history
+core/db.rs::get_version_chain_scoped  scoped version history
+core/db.rs::guard_pending_revision_body  revision write fence
+core/db.rs::naive_vector_search  evaluation only
+core/db.rs::promote_edges_grounded  edge write fence
+core/db.rs::recover_null_memory_embeddings_batch  search index upkeep on this computer, so a restored memory is found again
+core/db.rs::run_migration_55_pass_a  migration backfill
+core/db.rs::run_migrations_up_to  schema migration
+core/db.rs::store_raw_import_memories_batch  import row upkeep
+core/db.rs::update_document_content  document row upkeep
+core/db.rs::upsert_memory_in_place  memory row upkeep
+core/db.rs::walk_supersede_chain  version history
+core/db.rs::walk_supersede_chain_scoped  scoped version history
+core/db/ai_memory_import.rs::ai_memory_point_fingerprint  fingerprint comparison
+core/db/citation_provenance.rs::resolve_source_reference  shared citation source filter
+core/db/citation_sources.rs::read_on  shared source eligibility filter
+core/db/citation_sources.rs::read_page_on  checks source identity
+core/db/claim_derivation.rs::ensure_support_invalidation_triggers  database triggers
+core/db/claim_derivation.rs::revalidate_candidate_locator  claim write fence
+core/db/claim_derivation.rs::revalidate_support_edge  claim write fence
+core/db/claim_identity.rs::ensure_claim_edge_lifecycle_triggers  database triggers
+core/db/claim_identity.rs::write_support_edge  claim write fence
+core/db/embedding_refresh.rs::outdated_rows  search index upkeep on this computer, so a restored memory is found again
+core/db/eval_lifecycle_integrity.rs::eval_lifecycle_archived_inputs  archive evaluation
+core/db/export_reads.rs::export_memory_rows_where  full export
+core/db/member_sync.rs::stage_card  revision write fence
+core/db/page_export.rs::source_presentation  preserve missing citation presentation
+core/db/research_runs.rs::source_snapshot_with_text  shared citation source filter
+core/db/sentence_history.rs::cited_source_state_on  citation history
+core/db/sessions.rs::backfill_import_sessions  migration backfill
+core/db/source_lines.rs::note_lines_on  citation attribution history
+core/db/steep.rs::list_source_check_pages  checks pending card existence
+core/db/steep_new.rs::unpaged_texts  shared unpaged filter
+core/lint/kg/query/aggregate.rs::substrate_counts  only counts
+core/lint/serving/query.rs::load  only counts
+core/lint/serving/query.rs::load_episode_eligible  only counts
