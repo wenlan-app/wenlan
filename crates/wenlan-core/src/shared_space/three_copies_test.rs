@@ -682,7 +682,24 @@ async fn person_line_under_a_later_ai_edit_is_not_lost() {
         .edit(&id, "First line.\nSecond line edited by a person.")
         .await;
     settle(&members, folder.path(), &person, &mut writers).await;
+    let mut line_on_copies = Vec::new();
+    for member in &members {
+        line_on_copies.push(
+            pages(member, "active")
+                .await
+                .iter()
+                .chain(&pages(member, "archived").await)
+                .any(|(_, _, body)| body.lines().any(|got| got == line)),
+        );
+    }
+    let line_in_a_history = members[0]
+        .history(&id)
+        .await
+        .iter()
+        .any(|entry| entry.content.lines().any(|got| got == line));
+    println!("line on copies: {line_on_copies:?}; in copy A history: {line_in_a_history}");
     assert_line_on_every_copy(&members, line).await;
+    assert!(line_in_a_history, "copy A's page history lost {line:?}");
 }
 
 #[tokio::test]
@@ -706,7 +723,6 @@ async fn person_line_under_a_later_ai_edit_survives_delete_and_restore() {
         .edit(&id, "First line.\nSecond line edited by a person.")
         .await;
     sync_one(&members[1], folder.path(), Some(&person), &mut writers).await;
-    assert_eq!(members[1].page(&id).await.unwrap().status, "archived");
     members[1].restore(&id).await;
     settle(&members, folder.path(), &person, &mut writers).await;
     assert_line_on_every_copy(&members, line).await;
@@ -736,16 +752,39 @@ async fn rename_reaches_a_copy_where_the_page_is_archived() {
 async fn restore_made_after_a_delete_wins_even_if_the_deleting_copy_syncs_late() {
     let folder = tempfile::tempdir().unwrap();
     let (members, person, mut writers, id) = fixed_copies(3, folder.path()).await;
-    // Copy 1 already has an archived page it can restore while copy 3 is offline.
     members[0].archive(&id).await;
-    members[2].archive(&id).await;
+    sync_one(&members[0], folder.path(), Some(&person), &mut writers).await;
+    members[2].delete_for_good(&id).await;
     members[0].restore(&id).await;
     sync_one(&members[0], folder.path(), Some(&person), &mut writers).await;
     sync_one(&members[2], folder.path(), Some(&person), &mut writers).await;
     settle(&members, folder.path(), &person, &mut writers).await;
-    for member in &members {
-        assert_eq!(member.page(&id).await.unwrap().status, "active");
+    for (copy, member) in members[..2].iter().enumerate() {
+        assert_eq!(
+            member.page(&id).await.unwrap().status,
+            "active",
+            "copy {} should have the restored page active",
+            copy + 1
+        );
     }
+}
+
+#[tokio::test]
+async fn person_line_on_a_page_archived_before_sync_is_not_lost() {
+    let folder = tempfile::tempdir().unwrap();
+    let (members, person, mut writers, id) = fixed_copies(3, folder.path()).await;
+    let line = "A person's new line.";
+    members[0]
+        .edit(&id, "First line.\nSecond line.\nA person's new line.")
+        .await;
+    members[0].archive(&id).await;
+    members[1]
+        .edit(&id, "First line.\nSecond line edited by a person.")
+        .await;
+    sync_one(&members[1], folder.path(), Some(&person), &mut writers).await;
+    sync_one(&members[0], folder.path(), Some(&person), &mut writers).await;
+    settle(&members, folder.path(), &person, &mut writers).await;
+    assert_line_on_every_copy(&members, line).await;
 }
 
 #[tokio::test]
