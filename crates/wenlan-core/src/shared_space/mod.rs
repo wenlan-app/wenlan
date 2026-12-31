@@ -3627,7 +3627,9 @@ impl Pass<'_> {
         // members): put together when they changed different lines, else
         // both kept, the one made here as a second page.
         let together = match mine {
-            Some(mine) => together(versions, mine, head.winner, self.library),
+            Some(mine) => {
+                together(versions, mine, head.winner, self.library, self.db, page).await?
+            }
             None => Together::Notice,
         };
         if self.settings.hosted && !rulesync_team::is_master_page(&page.id) {
@@ -5234,12 +5236,14 @@ fn deleted_since(held: Option<&str>, marker: &str) -> bool {
 /// [`Together`] for `mine`, made here, and `winner`, the head. In the
 /// library a move or an archive on one side leaves the text of the other
 /// alone; so does a side that changed no text, whoever made it.
-fn together(
+async fn together(
     versions: &[PageVersion],
     mine: &PageVersion,
     winner: &PageVersion,
     library: bool,
-) -> Together {
+    db: &MemoryDB,
+    page: &Page,
+) -> Result<Together, WenlanError> {
     use version::Versioned;
     let people = mine.by_person() && winner.by_person();
     // Deleted for good: the edit stays in the page archived here, never as a
@@ -5248,49 +5252,113 @@ fn together(
         || winner.is_delete_marker()
         || (!library && (!people || winner.meta.archived || mine.space() != winner.space()))
     {
-        return Together::Notice;
+        return Ok(Together::Notice);
     }
     let alike =
         library && mine.page.title == winner.page.title && mine.page.body == winner.page.body;
     let base = common_base(versions, mine, winner).or(alike.then_some(winner));
     let Some(base) = base else {
-        return if people {
+        return Ok(if people {
             Together::Both
         } else {
             Together::Notice
-        };
+        });
     };
     let same_text = |version: &PageVersion| {
         version.page.title == base.page.title && version.page.body == base.page.body
     };
-    if !people && !same_text(mine) && !same_text(winner) {
-        return Together::Notice;
+    let ai_conflict = !people && !same_text(mine) && !same_text(winner);
+    if ai_conflict && winner.meta.archived {
+        return Ok(Together::Notice);
     }
-    let title = match pick(&base.page.title, &mine.page.title, &winner.page.title) {
-        Some(title) => title.to_string(),
-        // Only the titles differ: one page, with the head's.
-        None if mine.page.body == winner.page.body => winner.page.title.clone(),
-        None => return Together::Both,
-    };
-    let Some(body) = merge::merge3(&base.page.body, &mine.page.body, &winner.page.body) else {
-        return Together::Both;
-    };
-    // The sources of both; a number each gave a different source cannot
-    // be told apart in the text.
-    let mut citations = winner.page.citations.clone();
-    for citation in &mine.page.citations {
-        match citations.iter().find(|kept| kept.marker == citation.marker) {
-            Some(kept) if kept.locator != citation.locator => return Together::Both,
-            Some(_) => {}
-            None => citations.push(citation.clone()),
+    let merged = (|| {
+        let title = match pick(&base.page.title, &mine.page.title, &winner.page.title) {
+            Some(title) => title.to_string(),
+            // Only the titles differ: one page, with the head's.
+            None if mine.page.body == winner.page.body => winner.page.title.clone(),
+            None => return None,
+        };
+        let body = merge::merge3(&base.page.body, &mine.page.body, &winner.page.body)?;
+        // The sources of both; a number each gave a different source cannot
+        // be told apart in the text.
+        let mut citations = winner.page.citations.clone();
+        for citation in &mine.page.citations {
+            match citations.iter().find(|kept| kept.marker == citation.marker) {
+                Some(kept) if kept.locator != citation.locator => return None,
+                Some(_) => {}
+                None => citations.push(citation.clone()),
+            }
+        }
+        citations.sort_by_key(|citation| citation.marker);
+        Some(Merged {
+            title,
+            body,
+            citations,
+        })
+    })();
+    if let Some(merged) = merged {
+        return Ok(Together::Merged(merged));
+    }
+    if !ai_conflict || nearest_person_differs(versions, mine, base) {
+        return Ok(Together::Both);
+    }
+    let history = db.list_page_history(&page.id, i64::MAX).await?;
+    // Rows are newest first. Only rows before the matching base are newer;
+    // without a match there is no safe boundary for this local history.
+    let at_base = history.iter().position(|row| {
+        row.content == base.page.body && row.title.as_deref() == Some(base.page.title.as_str())
+    });
+    let person_since_base = at_base.is_some_and(|at| {
+        history[..at].iter().enumerate().any(|(index, row)| {
+            matches!(
+                crate::authorship::version_author(&row.edited_by, &page.creation_kind),
+                crate::authorship::VersionAuthor::Person
+                    | crate::authorship::VersionAuthor::PersonAsked
+            ) && (row.content != history[index + 1].content
+                || row.title != history[index + 1].title)
+        })
+    });
+    Ok(if person_since_base {
+        Together::Both
+    } else {
+        Together::Notice
+    })
+}
+
+/// A person's version after the base on the losing version's ancestry.
+fn nearest_person_differs(
+    versions: &[PageVersion],
+    mine: &PageVersion,
+    base: &PageVersion,
+) -> bool {
+    use version::Versioned;
+    let mut queue = std::collections::VecDeque::from([mine.sha.as_str()]);
+    let mut seen = HashSet::new();
+    while let Some(sha) = queue.pop_front() {
+        if sha == base.sha || !seen.insert(sha) {
+            continue;
+        }
+        if let Some(ancestor) = versions.iter().find(|version| version.sha == sha) {
+            if !comes_after(versions, ancestor, &base.sha) {
+                continue;
+            }
+            let parent = ancestor.parents().into_iter().find_map(|sha| {
+                versions.iter().find(|version| {
+                    version.sha == sha && comes_after(versions, *version, &base.sha)
+                })
+            });
+            if ancestor.by_person()
+                && parent.is_some_and(|parent| {
+                    ancestor.page.title != parent.page.title
+                        || ancestor.page.body != parent.page.body
+                })
+            {
+                return true;
+            }
+            queue.extend(ancestor.parents());
         }
     }
-    citations.sort_by_key(|citation| citation.marker);
-    Together::Merged(Merged {
-        title,
-        body,
-        citations,
-    })
+    false
 }
 
 /// Whether the page is locked after `mine` and `winner`, made at the same

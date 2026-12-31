@@ -1761,6 +1761,115 @@ pub(super) async fn lib_settle(a: &Member, b: &Member, folder: &Path) {
 }
 
 #[tokio::test]
+async fn person_line_under_a_later_ai_edit_is_not_lost() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(folder.path()).await;
+    let id = a
+        .write(
+            "Menu",
+            "Menu\n\nFish.\nRice.\nCake.",
+            SPACE.to_string().into(),
+        )
+        .await;
+    lib_settle(&a, &b, folder.path()).await;
+
+    a.edit(&id, "Menu\n\nFish.\nRice.\nCake.\nPerson line.")
+        .await;
+    a.ai_edit(&id, "Menu\n\nFish.\nRice.\nCake.\nPerson line.\nAI line.")
+        .await;
+    b.edit(&id, "Menu\n\nFish.\nRice with herbs.\nCake.").await;
+    let me = a.library_member_id();
+    b.lib_sync(folder.path(), Some(&me)).await.unwrap();
+    a.lib_sync(folder.path(), None).await.unwrap();
+    lib_settle(&a, &b, folder.path()).await;
+
+    let expected = "Menu\n\nFish.\nRice with herbs.\nCake.\nPerson line.\nAI line.";
+    assert_eq!(a.content(&id).await, expected);
+    assert_eq!(b.content(&id).await, expected);
+}
+
+#[tokio::test]
+async fn person_line_under_a_clashing_ai_edit_is_not_lost() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(folder.path()).await;
+    let id = crate::post_write::create_page(
+        &a.db,
+        CreateConceptRequest {
+            title: "Menu".to_string(),
+            content: "Menu\n\nFish.\nRice.\nCake.".to_string(),
+            summary: None,
+            entity_id: None,
+            space: SPACE.to_string().into(),
+            source_memory_ids: Vec::new(),
+            creation_kind: Some("authored".to_string()),
+            workspace: None,
+        },
+        "claude-code",
+        None,
+    )
+    .await
+    .unwrap()
+    .id;
+    lib_settle(&a, &b, folder.path()).await;
+
+    a.edit(&id, "Menu\n\nFish.\nRice.\nCake.\nPerson line.")
+        .await;
+    a.ai_edit(&id, "Menu\n\nFish with lemon.\nRice.\nCake.\nPerson line.")
+        .await;
+    assert!(a.content(&id).await.contains("Fish with lemon."));
+    b.edit(&id, "Menu\n\nFish with sauce.\nRice.\nCake.").await;
+    let me = a.library_member_id();
+    b.lib_sync(folder.path(), Some(&me)).await.unwrap();
+    a.lib_sync(folder.path(), None).await.unwrap();
+    lib_settle(&a, &b, folder.path()).await;
+
+    for member in [&a, &b] {
+        let pages = member
+            .db
+            .list_pages_by_space("active", None, 1_000_000, 0)
+            .await
+            .unwrap();
+        assert!(
+            pages
+                .iter()
+                .any(|page| page.content.contains("Person line.")),
+            "{pages:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn ai_only_clash_on_an_ai_written_base_makes_no_second_page() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(folder.path()).await;
+    let id = a
+        .write("Menu", "Person line.", SPACE.to_string().into())
+        .await;
+    lib_settle(&a, &b, folder.path()).await;
+    a.ai_edit(&id, "Person line.\nFish.").await;
+    lib_settle(&a, &b, folder.path()).await;
+
+    a.ai_edit(&id, "Person line.\nFish with lemon.").await;
+    tick().await;
+    b.ai_edit(&id, "Person line.\nFish with sauce.").await;
+    assert!(a.content(&id).await.contains("Fish with lemon."));
+    assert!(b.content(&id).await.contains("Fish with sauce."));
+    let me = a.library_member_id();
+    b.lib_sync(folder.path(), Some(&me)).await.unwrap();
+    a.lib_sync(folder.path(), None).await.unwrap();
+    lib_settle(&a, &b, folder.path()).await;
+
+    for member in [&a, &b] {
+        let pages = member
+            .db
+            .list_pages_by_space("active", None, 1_000_000, 0)
+            .await
+            .unwrap();
+        assert_eq!(pages.len(), 1, "{pages:?}");
+    }
+}
+
+#[tokio::test]
 async fn ux_quiet_1_a_warm_or_full_computer_takes_a_large_library_in_turns() {
     let folder = tempfile::tempdir().unwrap();
     let (a, b) = library_pair(folder.path()).await;
