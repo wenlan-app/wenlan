@@ -37,7 +37,7 @@
 .app-tile-name { font: 500 18px/1.3 var(--mem-font-heading); }
 .app-tile-state { color: var(--mem-text-secondary); }
 .app-tile-do { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; font-size: 13px; color: var(--mem-accent-indigo); }
-@media (max-width: 560px) { .app-tiles { grid-template-columns: 1fr; } .app-tile { min-height: 0; grid-template: "n d" "s d" / 1fr auto; } .app-tile-name { grid-area: n; } .app-tile-state { grid-area: s; } .app-tile-do { grid-area: d; align-self: center; } .app-tile-state br { display: none; } }
+@media (max-width: 560px) { .app-tiles { grid-template-columns: 1fr; } .app-tile { min-height: 0; grid-template: "n d" "s d" / 1fr auto; } .app-tile-name { grid-area: n; } .app-tile-state { grid-area: s; } .app-tile-do { grid-area: d; align-self: center; } }
 
 .guide-links { display: flex; gap: 18px; flex-wrap: wrap; }
 

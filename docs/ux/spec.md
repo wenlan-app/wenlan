@@ -6848,9 +6848,14 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
 - **UX-CLOUD-11** `planned` The screen where a person connects AI apps on the web
   and phone reads at a glance: a name that says what it is for, no "Experimental"
   tag, and one card per app that shows whether it is connected. Every app gets the
-  same short numbered steps, "Using Claude at work?" among them: one action a step,
-  the button to press shown as a button, and the copy or open button inside the step
-  that needs it. "Add Wenlan to Claude" shows one way, the plugin from Claude's
+  same short numbered steps, "Using Claude at work?" among them. A sequence of
+  button presses is one step, shown as a path with small arrows; copy or open buttons
+  are inside the step that needs them. Connected Claude and ChatGPT cards show their
+  widest active access and most recent use on two lines; Other apps shows the active
+  connection count. Card actions read "Manage" or "+ Add" with the app in the
+  accessible name. The approved guide steps are checked by
+  `ux_cloud_11_every_app_gets_the_same_short_steps`. "Add Wenlan to Claude" shows
+  one way, the plugin from Claude's
   directory, and asks no choice between plugin and connector. A small "Can't find
   it?" opens the steps for adding Wenlan by its link, so a person whose Claude has
   no plugin directory is not stuck. Proposed by the agents, not yet confirmed by

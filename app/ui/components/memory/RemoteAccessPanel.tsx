@@ -19,6 +19,7 @@ import { RemoteScopeChooser } from "./RemoteScopeChooser";
 import { scopeLabel, wholeLibrary, type RemoteScope } from "./remoteScope";
 import { useRemoteAccess } from "./useRemoteAccess";
 import { clientIdentity } from "../../lib/remoteClient";
+import { relativeTime } from "../../lib/relativeTime";
 
 /** The key is offered a renewal this long before it ends. */
 const EXPIRY_WARNING_MS = 14 * 24 * 60 * 60 * 1000;
@@ -248,15 +249,19 @@ export function RemoteAccessPanel({ currentSpace }: { currentSpace?: string }) {
                   const identity = clientIdentity({ knownClient: grant.knownClient, redirectHost: grant.redirectHost });
                   return id === "other" ? identity.kind !== "known" || (identity.name !== "Claude" && identity.name !== "ChatGPT") : identity.kind === "known" && identity.name.toLowerCase() === id;
                 }) ?? [];
-                const active = matches.some((grant) => grant.status === "active");
+                const activeGrants = matches.filter((grant) => grant.status === "active");
+                const active = activeGrants.length > 0;
+                const lastUsed = activeGrants.reduce<number | null>((latest, grant) =>
+                  typeof grant.lastUsedAt === "number" && (latest === null || grant.lastUsedAt > latest) ? grant.lastUsedAt : latest, null);
                 const unknown = !grants.data || Boolean(grants.data.cursor);
+                const canManage = matches.length > 0 || unknown;
                 return <div key={id} className="app-tile" data-on={active ? "true" : undefined}>
                   <span className="app-tile-name">{name}</span>
-                  <span className="app-tile-state">{active ? t("remoteAccess.connectedCard") : grants.error ? t("remoteAccess.connectionFailed") : unknown ? t("remoteAccess.checkConnections") : t("remoteAccess.notConnected")}</span>
-                  <button type="button" className="app-tile-do" aria-label={active || matches.length || unknown ? t("remoteAccess.manage", { app: name }) : t("remoteAccess.addApp", { app: name })} onClick={(event) => {
-                    if (active || matches.length || unknown) setManaged(managed === id ? null : id);
+                  <span className="app-tile-state">{active ? id === "other" ? t("remoteAccess.connectedCount", { count: activeGrants.length }) : <>{t(activeGrants.some((grant) => grant.access === "write") ? "remoteAccess.accessTagWrite" : "remoteAccess.accessTagQuery")}<br />{lastUsed === null ? t("remoteAccess.notUsed") : t("remoteAccess.cardUsed", { when: relativeTime(lastUsed / 1000, t, language) })}</> : grants.error ? t("remoteAccess.connectionFailed") : unknown ? t("remoteAccess.checkConnections") : t("remoteAccess.notConnected")}</span>
+                  <button type="button" className="app-tile-do" aria-label={canManage ? t("remoteAccess.manage", { app: name }) : t("remoteAccess.addApp", { app: name })} onClick={(event) => {
+                    if (canManage) setManaged(managed === id ? null : id);
                     else { guideOpener.current = event.currentTarget; setGuide(id); }
-                  }}>{active || matches.length || unknown ? t("remoteAccess.manage", { app: name }) : <><Plus size={13} weight="bold" aria-hidden="true" />{t("remoteAccess.addApp", { app: name })}</>}</button>
+                  }}>{canManage ? t("remoteAccess.manageShort") : <><Plus size={13} weight="bold" aria-hidden="true" />{t("remoteAccess.addShort")}</>}</button>
                 </div>;
               })}
             </div>

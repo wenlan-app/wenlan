@@ -512,6 +512,9 @@ const PLUGIN_WORD_ALLOWLIST = new Set([
   "connectMatrix.claudePluginStep1",
   "connectMatrix.claudePluginStep2",
   "connectMatrix.claudePluginStep3",
+  // ChatGPT’s button and Claude’s directory name refer to their own products.
+  "remoteAccess.pathCreate",
+  "remoteAccess.directoryHint",
 ]);
 const BANNED_PLUGIN_WORDS = ["plugin", "插件", "外掛"];
 
