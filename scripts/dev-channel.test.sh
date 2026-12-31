@@ -924,6 +924,36 @@ for _ in $(seq 40); do [ "$(cat "$log" 2>/dev/null | wc -l)" -eq 2 ] && break; /
 check "the nightly check compares main's build with the last release" \
   'head -1 "$log" | grep -q -- "--bin .*/last --embed-cache .*fastembed_cache$" \
    && tail -1 "$log" | grep -Eq -- "--bin $(dev "$root")/builds/[0-9a-f]+ .*--publish --sha .* --since v0.0.9 $root/state/results\\.[^ ]+ "'
+# While merges are held for a release, the same check starts by itself at any hour, once
+# for main's last build: nobody has to open a file or wait for 2 AM.
+hold() { printf '{"description": "%s"}' "$1" >"$root/state/hold.json"; }
+cp "$root/fake-bin/gh" "$root/state/plain-gh"
+printf '#!/usr/bin/env bash\ncase "$*" in *labels/merge-hold*) cat "%s/state/hold.json" ;; *) tar -czf - -C "%s/state/published" . ;; esac\n' "$root" "$root" >"$root/fake-bin/gh"
+day_check() {
+  rm -rf "$log" "$(dev "$root")/product-check"
+  NIGHTLY_HOUR=${1:-15} run "$root" nightly >/dev/null 2>&1 || true
+  for _ in $(seq "${2:-4}"); do [ "$(cat "$log" 2>/dev/null | wc -l)" -eq 2 ] && break; /bin/sleep 0.5; done
+}
+hold "Merging is open"; day_check
+check "without a release hold the check waits for the night" '[ ! -e "$log" ]'
+hold "Held until 2020-01-01T00:00Z for v0.1.0"; day_check
+check "a release hold that is over starts nothing" '[ ! -e "$log" ]'
+hold "Held until 2999-01-01T00:00Z for v0.1.0"; touch "$src/behind"; day_check
+check "a build that is behind main is not compared for a release" '[ ! -e "$log" ]'
+rm -f "$src/behind"; day_check 01
+check "just before the nightly check a release waits for it" '[ ! -e "$log" ]'
+day_check 15 40
+check "during a release hold the comparison starts by itself in the day" \
+  '[ "$(wc -l <"$log")" -eq 2 ] && tail -1 "$log" | grep -Eq -- "--publish --sha .* --since v0.0.9 "'
+NIGHTLY_HOUR=16 run "$root" nightly >/dev/null 2>&1 || true
+NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
+/bin/sleep 1
+check "a check for a release starts once, and the night's waits while it may still run" '[ "$(wc -l <"$log")" -eq 2 ]'
+touch -t 202001010000 "$(dev "$root")"/product-check/release-*/started
+NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
+for _ in $(seq 40); do [ "$(wc -l <"$log")" -eq 4 ] && break; /bin/sleep 0.5; done
+check "the night's check runs again later" '[ "$(wc -l <"$log")" -eq 4 ]'
+mv "$root/state/plain-gh" "$root/fake-bin/gh"
 # A check of the last release that did not finish is no comparison; main is still checked.
 rm -rf "$log" "$(dev "$root")/product-check"
 echo 'case "$*" in *"--publish"*) ;; *) exit 1 ;; esac' >>"$src/scripts/product-check.sh"

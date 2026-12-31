@@ -24,7 +24,9 @@
 #                                       build folders now
 #   scripts/dev-channel.sh nightly      once a night (2-5 AM): run the product
 #                                       check on the last release and on main's
-#                                       build, in the background
+#                                       build, in the background; at any other hour
+#                                       once merges are held for a release and its
+#                                       last change is live
 #   scripts/dev-channel.sh release-check  before a release: compare main's build
 #                                       with the last release (about an hour and a half;
 #                                       not from midnight until the nightly one ends);
@@ -1591,16 +1593,48 @@ cmd_nightly_check() {
     ${web[@]+"${web[@]}"} ${since[@]+"${since[@]}"}
 }
 
+# Whether merges are held for a release now: the `merge-hold` label says "Held until
+# <UTC time> for v<version>" (docs/RELEASING.md). No answer is no.
+release_held() {
+  local slug query gh text=""
+  slug=$(printf '%s\n' "$REPO_URL" | sed -e 's|.*github\.com[:/]||' -e 's|\.git$||')
+  query="repos/$slug/labels/merge-hold"
+  gh=$(find_gh)
+  [[ -z $gh ]] || text=$(limited 20 "$gh" api "$query" 2>/dev/null) || text=""
+  [[ -n $text ]] || text=$(curl -fsS -m 20 "https://api.github.com/$query" 2>/dev/null) || return 1
+  printf '%s' "$text" | /usr/bin/python3 -c '
+import datetime, json, re, sys
+found = re.fullmatch(r"Held until (\d{4}-\d\d-\d\dT\d\d:\d\d)Z for v\d+\.\d+\.\d+", json.load(sys.stdin)["description"])
+now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M")
+sys.exit(not (found and now < found[1]))' 2>/dev/null
+}
+
+# Whether the build of commit $1 holds what main holds now.
+is_main_now() {
+  git -C "$SRC" fetch --quiet origin main || return 1
+  (cd "$SRC" && git show "origin/main:scripts/release_stop.py" | python3 - --base origin/main --is-current "$1") 2>/dev/null
+}
+
 # Starts tonight's product check once, between 2 and 5 AM, in a session of its
-# own so it outlives the watcher's run. WENLAN_DEV_NIGHTLY_HOUR (for tests)
-# replaces the clock's hour.
+# own so it outlives the watcher's run. A release does not wait for the night: while
+# merges are held for one, the same check starts at any hour, once for main's last
+# build. WENLAN_DEV_NIGHTLY_HOUR (for tests) replaces the clock's hour.
 cmd_nightly() {
   local hour day out bin build sha tries _ missing
   [[ -f $DEV_ROOT/product-check.off ]] && return 0
   hour="${WENLAN_DEV_NIGHTLY_HOUR:-$(date +%H)}"
   hour=$((10#$hour))
-  ((hour >= 2 && hour < 5)) || return 0
-  day=$(date +%Y-%m-%d)
+  # The build itself, not the link: main may be updated while the check runs.
+  build=$(link_name current)
+  if ((hour >= 2 && hour < 5)); then
+    # A check started for a release in the last four hours may still hold the ports.
+    [[ -z $(find "$DEV_ROOT/product-check" -maxdepth 2 -path '*/release-*/started' -mmin -240 2>/dev/null) ]] || return 0
+    day=$(date +%Y-%m-%d)
+  else
+    # After midnight the nightly check is close enough.
+    ((hour >= 5)) && release_held || return 0
+    day="release-$build"
+  fi
   out="$DEV_ROOT/product-check/$day"
   # Done for tonight once a check has really started (it writes `started` itself,
   # in its own session). A start that died with the watcher's run is tried
@@ -1608,14 +1642,14 @@ cmd_nightly() {
   [[ -e $out/started ]] && return 0
   tries=$(cat "$out/tries" 2>/dev/null || echo 0)
   ((tries < 3)) || return 0
-  # The build itself, not the link: main may be updated while the check runs.
-  build=$(link_name current)
   bin="$BUILDS/$build"
   [[ -x $bin/wenlan-server && -f $SRC/scripts/product-check.sh ]] || { say "nightly: no main build or check script yet"; return 0; }
   # The commit of the build being checked: the source tree may already be on a
   # newer main that did not build.
   sha=$(git -C "$SRC" rev-parse --verify --quiet "$build^{commit}" 2>/dev/null || true)
   [[ -n $sha ]] || { say "nightly: cannot tell which commit $build is"; return 0; }
+  # For a release only main's last change counts; `swap` puts it live.
+  [[ $day != release-* ]] || is_main_now "$sha" || return 0
   mkdir -p "$out/check/scripts"
   echo $((tries + 1)) >"$out/tries"
   if ! check_scripts "$sha" "$out/check/scripts"; then
