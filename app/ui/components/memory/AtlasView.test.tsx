@@ -3108,8 +3108,12 @@ describe("AtlasView", () => {
     const [newX, newY] = at("e6");
     expect(Math.hypot(newX - hubX, newY - hubY)).toBeLessThan(40);
 
-    // Nothing on the map rearranges it by hand.
-    expect(screen.queryByRole("button", { name: /rearrange/i })).toBeNull();
+    // Nothing on the map rearranges it by hand: these are all its buttons, so
+    // a new one, under any name, is looked at before it is added here.
+    fireEvent.click(screen.getByRole("button", { name: "Display" }));
+    expect(screen.getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual([
+      "Display", "Pages", "Topics", "Memories", "Regions", "Zoom out", "Zoom in", "Reset view", "Fit entire graph",
+    ]);
   });
 
   /** A star of `count` entities around e0, linked so every one is drawn. */
@@ -3163,6 +3167,7 @@ describe("AtlasView", () => {
     expect(atlasLayout()?.kept).toBe(false);
     first.unmount();
     cleanup();
+    const kept = JSON.parse(window.localStorage.getItem("atlas.positions.*")!) as Record<string, [number, number]>;
 
     // Two new points (within the allowance): the kept layout is put back.
     mockStar(42);
@@ -3170,6 +3175,9 @@ describe("AtlasView", () => {
     await waitFor(() => expect(capturedSigmaInstances).toHaveLength(2));
     expect(atlasLayout()?.kept).toBe(true);
     expect(latestGraph().hasNode("e41")).toBe(true);
+    for (const id of ids) {
+      expect([latestGraph().getNodeAttribute(id, "x"), latestGraph().getNodeAttribute(id, "y")], id).toEqual(kept[id]);
+    }
     second.unmount();
     cleanup();
 
@@ -3178,7 +3186,6 @@ describe("AtlasView", () => {
     renderWithQuery(<AtlasView />);
     await waitFor(() => expect(capturedSigmaInstances).toHaveLength(3));
     expect(atlasLayout()?.kept).toBe(false);
-    expect(ids).toHaveLength(40);
   });
 
   it("UX-GRAPH-1: Put back to a layout from before regions brings it back without regions", async () => {

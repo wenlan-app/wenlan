@@ -331,7 +331,7 @@ describe("Settings › Account", () => {
     show();
     expect(await screen.findByText("Couldn't read this just now. Wenlan keeps trying.")).toBeVisible();
     expect(screen.queryByRole("button", { name: /Keep it in GitHub/ })).toBeNull();
-    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByRole("button", { pressed: false })).toBeNull();
     expect(screen.queryByText("Next steps")).toBeNull();
   });
 
