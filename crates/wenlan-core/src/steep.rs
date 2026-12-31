@@ -755,9 +755,10 @@ async fn cut_from_sources(
             && !only_a_mark(&text)
             && cites.iter().all(|cite| readable(&cite.locator, &text))
             && cites.iter().any(|cite| said.contains(&cite.occurrence))
-            && (cites.iter().any(may_have_changed) || not_backed(cites, &page.citations))
-            && !supports(&text, &|id| cites.iter().any(|cite| cite.locator == id))
-            && !supports(&text, &|_| true)
+            && (cites.iter().any(|cite| cite.disproven)
+                || ((cites.iter().any(may_have_changed) || not_backed(cites, &page.citations))
+                    && !supports(&text, &|id| cites.iter().any(|cite| cite.locator == id))
+                    && !supports(&text, &|_| true)))
     });
     let text = |sentence: &wenlan_types::authorship::PageSentence| sentence.text.clone();
     let gone: Vec<String> = gone.map(text).collect();

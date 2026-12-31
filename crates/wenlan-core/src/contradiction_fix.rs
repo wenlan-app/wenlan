@@ -3301,7 +3301,7 @@ fn lines_of(body: &str) -> Lines {
         if !matches!(event, Event::Start(Tag::Table(_) | Tag::CodeBlock(_))) {
             continue;
         }
-        let first = units.partition_point(|u| u.start < range.start);
+        let first = units.partition_point(|u| u.end <= range.start);
         let end = units.partition_point(|u| u.start < range.end);
         let intro = first.checked_sub(1).filter(|&i| {
             let unit = &units[i];
@@ -3312,7 +3312,9 @@ fn lines_of(body: &str) -> Lines {
                 .trim_start();
             !blocks.contains_key(&(i as u32))
                 && !line.starts_with(['#', '>', '|'])
-                && body[unit.end..range.start].trim().is_empty()
+                && body
+                    .get(unit.end..range.start)
+                    .is_some_and(|gap| gap.trim().is_empty())
         });
         for idx in first..end {
             blocks.insert(idx as u32, intro);

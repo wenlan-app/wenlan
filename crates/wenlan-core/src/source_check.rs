@@ -334,7 +334,7 @@ fn settle(
             ("unevaluated", UNSETTLED)
         };
         citation.status = status.into();
-        citation.disproven &= status == "unverified";
+        citation.disproven &= status != "verified";
         citation.checked_by = Some(by.to_string());
         // It was judged alone, so it stands while its own text does.
         citation.scope = "sentence".into();

@@ -989,7 +989,19 @@ pub(crate) fn replace_sentence_in_context(
     }
     // `[n]` is the n-th source. Where the text uses that number for another
     // one, or nothing says which one it means, the sentence cites nothing.
-    let inline = !in_block && !own.is_empty() && !after.ends_with('|');
+    let table_row = in_block
+        && introduction.is_none()
+        && !own.is_empty()
+        && pulldown_cmark::Parser::new_ext(&page.content, pulldown_cmark::Options::ENABLE_TABLES)
+            .into_offset_iter()
+            .any(|(event, range)| {
+                matches!(
+                    event,
+                    pulldown_cmark::Event::Start(pulldown_cmark::Tag::Table(_))
+                ) && range.start <= unit.start
+                    && unit.start < range.end
+            });
+    let inline = (!in_block || table_row) && !own.is_empty() && !after.ends_with('|');
     let marker = crate::citations::source_ids_in_marker_order(sources, &kept)
         .iter()
         .position(|id| id == backed_by)
@@ -2057,7 +2069,7 @@ pub async fn recheck_sentence(
                 citation.status = if verified { "verified" } else { "unverified" }.to_string();
                 citation.checked_by = None;
                 citation.words = None;
-                citation.disproven = !verified && was_verified;
+                citation.disproven |= !verified && was_verified;
                 citation.scope = scope.to_string();
             }
             citation.historical = false;
