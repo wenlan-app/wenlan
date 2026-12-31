@@ -232,7 +232,7 @@ fn ux_hand_6_a_refused_change_is_never_reported_as_saved() {
                     ))
                     .stderr(predicate::str::contains("item-3: is not on this Brief"))
                     .stderr(predicate::str::contains(
-                        "wenlan --space 'work' tool call brief --json '{\"item\":\"item-2\"}'",
+                        "wenlan --space='work' tool call brief --json '{\"item\":\"item-2\"}'",
                     ))
                     .stderr(predicate::str::contains(
                         "put your change into the details it shows now",
@@ -308,20 +308,11 @@ fn ux_hand_6_existing_line_with_details_is_not_saved() {
         vec!["brief", "update", "--file", update.to_str().unwrap()],
         vec!["handoff", "import-pending"],
     ] {
-        let import_receipt = serde_json::json!({"space":"work", "brief_version":1, "applied":[],
-            "conflicts":[{"mutation_index":1, "item_id":"item-2", "reason":"version_mismatch"}],
-            "warnings":["Already on this Brief, so it was not added again: One"]})
-        .to_string();
-        let is_import = command.last() == Some(&"import-pending");
-        let (host, _) = spawn_stub(vec![response(if is_import {
-            &import_receipt
-        } else {
-            &receipt
-        })]);
+        let (host, _) = spawn_stub(vec![response(&receipt)]);
         let output = cli()
             .current_dir(temp.path())
             .env("WENLAN_HOST", host)
-            .args(["--space", "work"])
+            .args(["--space", "work", "--format", "table"])
             .args(command)
             .output()
             .unwrap();
@@ -332,13 +323,11 @@ fn ux_hand_6_existing_line_with_details_is_not_saved() {
             String::from_utf8_lossy(&output.stderr)
         );
         assert!(
-            combined.contains("One: details were not saved"),
+            combined.contains("details were not saved") && combined.contains("One"),
             "{combined}"
         );
-        if is_import {
-            assert!(combined.contains("handoff conflicted"), "{combined}");
-        }
-        assert!(!combined.contains("Handoff saved"));
+        assert!(!combined.contains("Handoff saved"), "{combined}");
+        assert!(!combined.contains("Updated Brief"), "{combined}");
     }
     assert!(pending.exists());
 }

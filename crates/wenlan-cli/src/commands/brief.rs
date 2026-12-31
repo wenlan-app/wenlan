@@ -415,12 +415,20 @@ pub(super) fn refuse_unsaved(
         0 => format!("The {what} was not saved"),
         applied => format!("The {what} was saved only in part ({applied} saved, {refused} not)"),
     };
+    let quoted = |text: &str| format!("'{}'", text.replace('\'', "'\\''"));
+    let space = quoted(&receipt.space);
+    let read_all = format!("`wenlan --space={space} --format json brief`");
+    let read_one = |id: &str| {
+        let argument = quoted(&serde_json::json!({"item": id}).to_string());
+        format!("`wenlan --space={space} tool call brief --json {argument}` and put your change into the details it shows now")
+    };
     let mut lines = String::new();
     for text in details {
         lines.push_str(&format!(
-            "\n  - {text}: details were not saved because the line was already on this Brief"
+            "\n  - {text}: details were not saved because the line was already on this Brief\
+             \n    Find its id with {read_all}, then read {}.",
+            read_one("ID")
         ));
-        lines.push_str("\n    Read `wenlan --format json brief` for that Space to find its id, then use `wenlan tool call brief --json '{\"item\":\"ID\"}'` for that Space and put your change into the details it shows now.");
     }
     for conflict in &receipt.conflicts {
         let change = conflict
@@ -434,19 +442,14 @@ pub(super) fn refuse_unsaved(
         };
         lines.push_str(&format!("\n  - {change}{on}: {why}"));
         if conflict.reason == BriefConflictReason::ItemNotFound {
-            lines.push_str(
-                "\n    Read `wenlan --format json brief` for that Space to find the current lines.",
-            );
+            lines.push_str(&format!("\n    Find the current lines with {read_all}."));
         } else if let Some(id) = &conflict.item_id {
-            let argument = serde_json::json!({"item": id})
-                .to_string()
-                .replace('\'', "'\\''");
-            lines.push_str(&format!("\n    Read `wenlan --space '{}' tool call brief --json '{}'` and put your change into the details it shows now.", receipt.space.replace('\'', "'\\''"), argument));
+            lines.push_str(&format!("\n    Read {}.", read_one(id)));
         }
     }
     bail!(
         "{saved} on the Brief for Space '{space}'. Not saved:{lines}\nFor a refused summary, read \
-         `wenlan --format json brief` for that Space. Then send only what was not saved, \
+         {read_all}. Then send only what was not saved, \
          with a new operation_id.",
         space = receipt.space
     )

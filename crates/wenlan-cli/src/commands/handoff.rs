@@ -285,9 +285,9 @@ where
                     reasons.push("handoff conflicted".to_string());
                 }
                 reasons.extend(details.iter().map(|text| {
-                    format!(
-                        "{text}: details were not saved because the line was already on this Brief"
-                    )
+                    // The chat's start shows only the first part of all this.
+                    let line: String = text.chars().take(80).collect();
+                    format!("details were not saved, the line was already on this Brief: {line}")
                 }));
                 let reason = reasons.join("; ");
                 notes.push(restore_claimed(&claimed, &path, &reason));

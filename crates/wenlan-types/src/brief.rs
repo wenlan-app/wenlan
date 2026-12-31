@@ -272,7 +272,8 @@ pub struct BriefUpdateReceipt {
 }
 
 impl BriefUpdateReceipt {
-    /// Adds omitted as already present can carry details that were not saved.
+    /// The adds with details that were neither saved nor refused: the line was
+    /// already on the Brief, so its new details were left out.
     pub fn unsaved_add_details<'a>(&self, request: &'a BriefUpdateRequest) -> Vec<&'a str> {
         request
             .mutations
@@ -287,19 +288,13 @@ impl BriefUpdateReceipt {
                 else {
                     return None;
                 };
-                if details.trim().is_empty()
-                    || self.applied.iter().any(|a| a.mutation_index == Some(index))
-                {
-                    return None;
-                }
-                let warning = format!(
-                    "Already on this Brief, so it was not added again: {}",
-                    text.trim()
-                );
-                self.warnings
+                let answered = self
+                    .applied
                     .iter()
-                    .any(|w| w == &warning)
-                    .then_some(text.trim())
+                    .map(|applied| applied.mutation_index)
+                    .chain(self.conflicts.iter().map(|refused| refused.mutation_index))
+                    .any(|answered| answered == Some(index));
+                (!details.trim().is_empty() && !answered).then_some(text.trim())
             })
             .collect()
     }
