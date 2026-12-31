@@ -6959,7 +6959,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **Settled 2026-12-31:** saving from a web AI tool while the computer is off is part
   of 0.25 too, with reading (to "Do you want saving in the plan for 0.25, or reading
   first?": 「Yes both」, 2026-12-31 18:27Z). The service still never changes the library
-  itself: a save waits beside the library until a computer has checked it.
+  itself.
   Settled about a save: it can be read at once (UX-ANYWHERE-5). **Still open,
   waiting for Qi-Xuan:** where it waits, what the tool answers and how a computer
   takes it in. Those are not built before their yes.
@@ -7006,7 +7006,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   to reach another computer.
   Test to write:
   `ux_anywhere_4_a_copy_that_may_be_behind_says_so`.
-- **UX-ANYWHERE-5** `planned` With the switch on, a save made from a web AI tool
+- **UX-ANYWHERE-5** `planned` For a person who has switched on reading and saving
+  while computers are off, a save made from a web AI tool
   while every computer is off can be read by the person's AI tools at once,
   without a computer coming on. A waiting place nobody can read until a computer is on is not acceptable.
   Proposed by the agents, not yet confirmed by Qi-Xuan: the save waits in the
@@ -7021,8 +7022,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   edit by the person. One saved item, none of the person's writing lost, the save
   processed once, and the service has changed nothing in the library itself.
   原文：「think that would be bad experiences. People would still expect to see those without their computers on.」（2026-12-31 21:39Z）
-- **UX-ANYWHERE-6** `planned` For a person who switched reading and saving while
-  computers are off on, their AI tools can reach pages and saves then, and the
+- **UX-ANYWHERE-6** `planned` For a person who has switched on reading and saving
+  while computers are off, their AI tools can reach pages and saves then, and the
   person gives up some privacy for it. That is acceptable to Qi-Xuan as long as
   what sits in Wenlan's cloud is encrypted there. End-to-end encryption is a
   setting for people who want it. Wenlan tells them its limit, and turning it off
