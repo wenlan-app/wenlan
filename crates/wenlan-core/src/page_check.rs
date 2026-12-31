@@ -425,7 +425,11 @@ pub(crate) fn cut_off_parts(body: &str) -> (bool, Vec<String>, Option<String>) {
         == 1;
     let mut links = Vec::new();
     let mut in_code = false;
-    for line in bare.lines() {
+    let last = bare
+        .lines()
+        .enumerate()
+        .rfind(|(_, line)| !line.trim().is_empty());
+    for (index, line) in bare.lines().enumerate() {
         if line.starts_with("    ") || line.starts_with('\t') {
             continue;
         }
@@ -437,18 +441,22 @@ pub(crate) fn cut_off_parts(body: &str) -> (bool, Vec<String>, Option<String>) {
             continue;
         }
         let mut rest = line;
-        while let Some(link) = crate::retrieval::integrity::tool_half_link(rest) {
+        let is_last = last.is_some_and(|(last, _)| index == last);
+        while let Some(link) = crate::retrieval::integrity::tool_half_link(rest, is_last) {
             links.push(link.to_string());
             let end = rest.find(link).unwrap() + link.len();
             rest = &rest[end..];
         }
     }
-    let ending = bare
-        .lines()
-        .rfind(|line| !line.trim().is_empty())
+    let ending = last
+        .map(|(_, line)| line)
         .filter(|line| !line.starts_with("    ") && !line.starts_with('\t'))
         .map(str::trim)
         .filter(|line| !is_fence(line) && !line.starts_with('$'))
+        .filter(|line| {
+            prose_can_be_cut_off(&bare, &text_lines(&bare))
+                && crate::retrieval::integrity::looks_cut_off(line)
+        })
         .map(str::to_string);
     (open_block, links, ending)
 }

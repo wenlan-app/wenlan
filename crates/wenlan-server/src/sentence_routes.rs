@@ -142,7 +142,14 @@ pub async fn handle_propose_sentence(
     )
     .await?;
     let agent = extract_agent_name(&headers, None);
-    let proposal = wenlan_core::sentences::propose_sentence(&db, &id, &req, &agent).await?;
+    let proposal = wenlan_core::sentences::propose_sentence_with_cut_off_check(
+        &db,
+        &id,
+        &req,
+        &agent,
+        crate::agent_presence::check_tool_cut_off(&headers),
+    )
+    .await?;
     Ok(Json(SentenceProposalResponse { proposal }))
 }
 

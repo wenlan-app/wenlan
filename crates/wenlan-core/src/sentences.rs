@@ -663,7 +663,7 @@ fn flagged_since(entries: &[HistoryEntry], hash: &str, since_version: i64) -> bo
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ProposalGrant {
     /// The default: only when its facts changed (a current `reason`).
-    FactsChanged,
+    FactsChanged { check_cut_off: bool },
     /// The person flagged the sentence and asked the AI to fix it. While that
     /// flag stands, the fix may reach the sentence without a reason. Only
     /// [`ask_ai_to_fix`] uses this; the HTTP propose route never does.
@@ -817,13 +817,30 @@ pub async fn propose_sentence(
     req: &wenlan_types::authorship::SentenceProposeRequest,
     agent: &str,
 ) -> Result<SentenceProposal, WenlanError> {
+    propose_sentence_with_cut_off_check(db, page_id, req, agent, true).await
+}
+
+pub async fn propose_sentence_with_cut_off_check(
+    db: &MemoryDB,
+    page_id: &str,
+    req: &wenlan_types::authorship::SentenceProposeRequest,
+    agent: &str,
+    check_cut_off: bool,
+) -> Result<SentenceProposal, WenlanError> {
     let actor = HistoryActor {
         kind: ActorKind::Ai,
         name: agent.to_string(),
         agent: Some(agent.to_string()),
         session: None,
     };
-    propose_as(db, page_id, req, &actor, ProposalGrant::FactsChanged).await
+    propose_as(
+        db,
+        page_id,
+        req,
+        &actor,
+        ProposalGrant::FactsChanged { check_cut_off },
+    )
+    .await
 }
 
 async fn propose_as(
@@ -850,7 +867,11 @@ async fn propose_as(
             "the proposed text is the sentence as it already reads".into(),
         ));
     }
-    if grant == ProposalGrant::FactsChanged {
+    if grant
+        == (ProposalGrant::FactsChanged {
+            check_cut_off: true,
+        })
+    {
         // The page as it would read, then the sentence alone, whose end no
         // longer shows in the middle of a page.
         let refuse = crate::retrieval::integrity::tool_cut_off_refusal;

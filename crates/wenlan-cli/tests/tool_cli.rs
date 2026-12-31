@@ -67,6 +67,13 @@ fn cli(mcp: &Path) -> Command {
         .env("WENLAN_NO_AUTOSTART", "1")
         .env("WENLAN_HOST", "http://127.0.0.1:9")
         .env_remove("WENLAN_AGENT_NAME")
+        .env_remove("WENLAN_SESSION")
+        .env_remove("CODEX_THREAD_ID")
+        .env_remove("CLAUDECODE")
+        .env_remove("CODEX_SANDBOX")
+        .env_remove("CODEX_CI")
+        .env_remove("CURSOR_AGENT")
+        .env_remove("GEMINI_CLI")
         .env_remove("WENLAN_SPACE")
         .env_remove("WENLAN_DEFAULT_SPACE");
     cmd
@@ -291,13 +298,13 @@ fn pages_write_without_a_page_creates_one_in_the_named_space() {
         .args([
             "--format", "table", "--space", "Product", "pages", "write", "--title", "Roadmap",
         ])
-        .write_stdin("Body.\n")
+        .write_stdin("The page ends and\n")
         .assert()
         .success()
         .stdout("Created the page.\n");
     assert_eq!(
         calls(dir.path())[0]["arguments"],
-        json!({ "content": "Body.\n", "title": "Roadmap", "space": "Product" })
+        json!({ "content": "The page ends and\n", "title": "Roadmap", "space": "Product" })
     );
 
     let empty = tempfile::tempdir().unwrap();

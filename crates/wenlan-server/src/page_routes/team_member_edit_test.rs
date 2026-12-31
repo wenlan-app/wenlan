@@ -350,6 +350,7 @@ async fn a_member_save_guarded_to_a_space_the_page_left_writes_nothing() {
             edited_by: "shared_person:m-amy",
             knowledge_path: None,
             basis: wenlan_core::db::BasisWrite {
+                skip_tool_cut_off_check: false,
                 member_write: true,
                 member_projected_body: false,
                 preserve_source_links: false,

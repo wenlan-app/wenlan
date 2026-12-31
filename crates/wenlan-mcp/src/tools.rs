@@ -13546,22 +13546,31 @@ mod tests {
 
     #[test]
     fn ux_who_8_mcp_reply_tells_the_cut_off_part() {
-        let reason =
-            "Page refused, nothing was saved: it leaves half a link ‘[[part’. Send the full text.";
-        let body = serde_json::json!({"error": reason}).to_string();
-        let result = tool_error(
-            WenlanError::Api {
-                status: 422,
-                reason: crate::client::parse_api_error_reason(body.as_bytes()),
-            },
-            "write_page",
-        );
-        assert_eq!(result.is_error, Some(true));
-        match &result.content[0] {
-            rmcp::model::ContentBlock::Text(text) => {
-                assert!(text.text.contains(reason), "{}", text.text)
+        for content in [
+            "A line ends and",
+            "A line with [[half",
+            "A line.\n\n```rust\nlet x = 1;",
+        ] {
+            let reason = wenlan_core::tool_cut_off_refusal("", content).unwrap();
+            assert_eq!(
+                wenlan_types::save_refusal::for_tools(&reason).as_deref(),
+                Some(reason.as_str())
+            );
+            let body = serde_json::json!({"error": reason}).to_string();
+            let result = tool_error(
+                WenlanError::Api {
+                    status: 422,
+                    reason: crate::client::parse_api_error_reason(body.as_bytes()),
+                },
+                "write_page",
+            );
+            assert_eq!(result.is_error, Some(true));
+            match &result.content[0] {
+                rmcp::model::ContentBlock::Text(text) => {
+                    assert!(text.text.contains(&reason), "{}", text.text)
+                }
+                other => panic!("unexpected tool error content: {other:?}"),
             }
-            other => panic!("unexpected tool error content: {other:?}"),
         }
     }
 

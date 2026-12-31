@@ -383,6 +383,7 @@ pub(super) async fn fix_with(
         Path(id.to_string()),
         None,
         Some(tool_id),
+        true,
         Json(refresh),
         None,
         true,

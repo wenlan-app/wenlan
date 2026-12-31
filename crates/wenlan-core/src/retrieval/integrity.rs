@@ -227,10 +227,55 @@ fn stops_inside_a_sentence(line: &str) -> bool {
 
 /// Tool writes accept balanced nested Markdown such as `[[text](address)]`.
 /// Background checks keep their existing, stricter wiki-link rule.
-pub(crate) fn tool_half_link(line: &str) -> Option<&str> {
+pub(crate) fn tool_half_link(line: &str, is_last: bool) -> Option<&str> {
     for part in outside_inline_code(line) {
+        let escaped = |at: usize| {
+            part.as_bytes()[..at]
+                .iter()
+                .rev()
+                .take_while(|&&b| b == b'\\')
+                .count()
+                % 2
+                == 1
+        };
+        for (start, _) in part.match_indices("[[") {
+            if escaped(start) || escaped(start + 1) {
+                continue;
+            }
+            let after = &part[start + 2..];
+            let next_open = after
+                .match_indices("[[")
+                .find(|(at, _)| !escaped(start + 2 + at))
+                .map_or(after.len(), |(at, _)| at);
+            let wiki_closed = after.match_indices("]]").any(|(at, _)| {
+                at < next_open && !escaped(start + 2 + at) && !escaped(start + 3 + at)
+            });
+            let nested_closed = after.match_indices("](").any(|(at, _)| {
+                at < next_open
+                    && !after[..at].contains(['[', ']'])
+                    && !escaped(start + 2 + at)
+                    && after[at + 2..].match_indices(")]").any(|(end, _)| {
+                        at + 2 + end < next_open && !escaped(start + 2 + at + 2 + end + 1)
+                    })
+            });
+            if !wiki_closed && !nested_closed {
+                return Some(&part[start..]);
+            }
+        }
+        for (at, _) in part.match_indices("](") {
+            if !escaped(at) && !part[at + 2..].contains(')') {
+                let start = part[..at].rfind('[').unwrap_or(at);
+                return Some(&part[start..]);
+            }
+        }
+        if !is_last {
+            continue;
+        }
         let mut opens = Vec::new();
         for (at, ch) in part.char_indices() {
+            if escaped(at) {
+                continue;
+            }
             match ch {
                 '[' => opens.push(at),
                 ']' => {
@@ -239,14 +284,8 @@ pub(crate) fn tool_half_link(line: &str) -> Option<&str> {
                 _ => {}
             }
         }
-        if let Some(&start) = opens.first() {
+        if let Some(&start) = opens.iter().find(|&&start| !part[start..].contains(')')) {
             return Some(&part[start..]);
-        }
-        if let Some(at) = part.find("](") {
-            if !part[at + 2..].contains(')') {
-                let start = part[..at].rfind('[').unwrap_or(at);
-                return Some(&part[start..]);
-            }
         }
     }
     None
@@ -726,8 +765,15 @@ mod tests {
             "完整的搜尋結果",
             "検索結果",
             "- A list item\n  wrapped completely",
+            "- A list item\n  wrapped and",
+            "- pears and",
+            "- apples,",
+            "## Search and",
+            "| Search and",
+            "> Search and",
             "Visit https://example.org/path",
             "## Details for AI\nRun this command on the machine that holds the library",
+            "## Details for AI\nRun this command and",
             "The text ends in ]",
             "A long complete line of ordinary words that ends without punctuation",
             "The formula is\n\n$$ E = mc^2 $$",
@@ -737,6 +783,18 @@ mod tests {
             "這是一個完整而且沒有標點的中文句子",
             "これは句点のない完全な日本語の文章です",
             "[[text](address)]",
+            "Before\n[[guide](https://example.org)]\nAfter.",
+            "[[guide](https://example.org)]",
+            "Before\n\\[[guide](https://example.org)\\]\nAfter.",
+            "\\[[guide](https://example.org)\\]",
+            "- [[guide](https://example.org)]\n\nAfter.",
+            "- [[guide](https://example.org)]",
+            "Requires node 1.2.8",
+            "A complete sentence without its final stop",
+            "The value lies in [0, 1)",
+            "The value lies in [0, 1)\nAfter.",
+            "See [a long link\ntext](https://example.org) for more.",
+            "A bracket [spans\ntwo lines] here.",
             "A full word, even resul",
         ] {
             assert_eq!(tool_cut_off_refusal("", body), None, "{body}");

@@ -1634,7 +1634,9 @@ async fn handle_create_page_inner(
         citation_targets,
         organize_run_id,
     } = wire;
-    if crate::agent_presence::calling_tool(&headers, None).is_some() {
+    if crate::agent_presence::calling_tool(&headers, None).is_some()
+        && crate::agent_presence::check_tool_cut_off(&headers)
+    {
         if let Some(reason) = wenlan_core::tool_cut_off_refusal("", &req.content) {
             return Err(ServerError::ValidationError(reason));
         }
@@ -2938,6 +2940,7 @@ pub async fn handle_update_page(
             edited_by: &edited_by,
             knowledge_path: page_root.as_deref(),
             basis: wenlan_core::db::BasisWrite {
+                skip_tool_cut_off_check: false,
                 preserve_source_links: false,
                 research_write: None,
                 citation_snapshots: Vec::new(),
@@ -3111,6 +3114,7 @@ pub async fn handle_refresh_page(
         Path(id),
         header_space.as_deref(),
         proposer.as_deref(),
+        crate::agent_presence::check_tool_cut_off(&headers),
         Json(req),
         None,
         private,
@@ -3272,6 +3276,7 @@ async fn handle_refresh_page_inner(
     Path(id): Path<String>,
     header_space: Option<&str>,
     proposer: Option<&str>,
+    check_tool_cut_off: bool,
     Json(req): Json<wenlan_types::requests::RefreshPageRequest>,
     restored_from: Option<i64>,
     private: bool,
@@ -3607,7 +3612,7 @@ async fn handle_refresh_page_inner(
         )
         .await?;
     if private && requires_review && !lock_proposes {
-        if restored_from.is_none() {
+        if restored_from.is_none() && check_tool_cut_off {
             if let Some(reason) = wenlan_core::tool_cut_off_refusal(&existing.content, &req.content)
             {
                 return Err(ServerError::ValidationError(reason));
@@ -3692,6 +3697,7 @@ async fn handle_refresh_page_inner(
         &db,
         wenlan_core::post_write::PageWrite::AgentUpdate {
             basis: wenlan_core::db::BasisWrite {
+                skip_tool_cut_off_check: !check_tool_cut_off,
                 preserve_source_links: !private,
                 member_write: !private,
                 member_projected_body: !private,
@@ -4027,6 +4033,7 @@ pub async fn handle_restore_page_version(
         Path(id.clone()),
         header_space.as_deref(),
         proposer.as_deref(),
+        crate::agent_presence::check_tool_cut_off(&headers),
         Json(refresh),
         Some(req.version),
         true,
@@ -5338,6 +5345,48 @@ pub(crate) mod create_page_endpoint_tests {
     }
 
     #[tokio::test]
+    async fn ux_who_8_cli_write_without_session_is_saved_with_session_is_refused() {
+        let _lock = crate::TEST_DATA_DIR_LOCK
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        let _env = DataDirGuard::new();
+        let (db, app, _tmp) = state_db_app().await;
+        let content = "A page about search that ends with and";
+        for session in [true, false] {
+            let mut request = Request::builder()
+                .method("POST")
+                .uri("/api/pages")
+                .header("content-type", "application/json")
+                .header("x-agent-name", "wenlan-cli");
+            if session {
+                request = request.header("x-wenlan-session", "codex:cut-off-test");
+            }
+            let response = app
+                .clone()
+                .oneshot(
+                    request
+                        .body(Body::from(
+                            json!({"title": "Terminal page", "content": content, "creation_kind": "authored"}).to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            if session {
+                assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+                assert!(db.list_pages("active", 10, 0).await.unwrap().is_empty());
+            } else {
+                assert!(response.status().is_success(), "{}", response.status());
+                let pages = db.list_pages("active", 10, 0).await.unwrap();
+                assert_eq!(pages.len(), 1);
+                let page = db.get_page(&pages[0].id).await.unwrap().unwrap();
+                assert_eq!(page.content, content);
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn ux_who_8_locked_restore_can_offer_the_earlier_text() {
         let _lock = crate::TEST_DATA_DIR_LOCK
             .get_or_init(|| tokio::sync::Mutex::new(()))
@@ -5369,6 +5418,7 @@ pub(crate) mod create_page_endpoint_tests {
             axum::extract::Path(id.clone()),
             None,
             Some("codex"),
+            true,
             axum::Json(request),
             Some(1),
             true,

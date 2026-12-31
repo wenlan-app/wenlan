@@ -1434,14 +1434,16 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   half a link, broken characters, or a background pass losing the Chinese
   text. Such a write is refused and the page stays as it was; damage already
   there is reported each night, and nothing is repaired until you approve it.
-  Page text sent by an AI tool is refused only when clearly cut off, and the
-  tool is told what is cut off. When unsure, accept it. A person's own text and
-  an earlier version being restored are not refused by this check (Qi-Xuan,
-  2026-12-31, through the Duet chat; refined 2026-12-30).
+  Page text sent by an AI tool that stops mid-sentence, leaves half a link or
+  an open code block is refused, the page stays, and the tool is told (Qi-Xuan,
+  2026-12-31, through the Duet chat). Refuse only clear cuts; when unsure,
+  accept. A person's own text and an earlier version being restored are not
+  refused by this check.
   Tests: `ux_who_8_tool_update_refuses_mid_sentence`,
   `ux_who_8_tool_update_refuses_half_link`,
   `ux_who_8_tool_update_refuses_open_code_block`,
   `ux_who_8_tool_create_refuses_each_kind_before_saving`,
+  `ux_who_8_cli_write_without_session_is_saved_with_session_is_refused`,
   `ux_who_8_tool_sentence_correction_refuses_cut_off_text`,
   `ux_who_8_tool_accepts_complete_endings`,
   `ux_who_8_tool_only_refuses_new_damage`,

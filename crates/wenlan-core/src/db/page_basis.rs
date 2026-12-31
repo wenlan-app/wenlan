@@ -891,6 +891,8 @@ pub(super) async fn confirm_page_basis_on_conn(
 /// edit) is what every writer that predates the page basis passes.
 #[derive(Debug, Clone, Default)]
 pub struct BasisWrite {
+    /// The server identified a terminal CLI write without an AI session.
+    pub skip_tool_cut_off_check: bool,
     /// Server-owned links survive a hosted refresh or acceptance of its card.
     /// The writer supplies no replacement sources or citation records.
     pub preserve_source_links: bool,

@@ -219,6 +219,11 @@ pub(crate) fn agent_name_header(headers: &axum::http::HeaderMap) -> Option<&str>
         .and_then(|value| std::str::from_utf8(value.as_bytes()).ok())
 }
 
+/// The CLI's MCP client names itself even when a person types the write.
+pub(crate) fn check_tool_cut_off(headers: &axum::http::HeaderMap) -> bool {
+    agent_name_header(headers) != Some("wenlan-cli") || headers.contains_key("x-wenlan-session")
+}
+
 /// The AI tool a write is credited to and trusted as: its `x-agent-name`,
 /// else the tool of the `x-wenlan-session` it writes for, else `body_agent`,
 /// the `source_agent` a few older requests still carry in their body.
