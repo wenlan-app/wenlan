@@ -10510,9 +10510,21 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "wenlan-core",
+ "wenlan-reader",
  "wenlan-server",
  "wenlan-types",
  "wiremock",
+]
+
+[[package]]
+name = "wenlan-reader"
+version = "0.24.8"
+dependencies = [
+ "serde",
+ "serde_json",
+ "wenlan-core",
+ "wenlan-format",
+ "wenlan-types",
 ]
 
 [[package]]

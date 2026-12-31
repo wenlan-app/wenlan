@@ -3511,6 +3511,100 @@ fn add_page_window_totals(
     }
 }
 
+/// The common read_page reply before optional details and the final trim.
+fn page_read_base(
+    page: &wenlan_types::responses::PageReadResponse,
+    visible: &[&PageSourceWithMemory],
+    transport: &TransportMode,
+) -> Result<serde_json::Value, McpError> {
+    let review_required = page.page.page.review_required;
+    let source_count = page.page.page.source_memory_ids.len();
+    let mut page_value = serde_json::to_value(&page.page)
+        .map_err(|error| McpError::internal_error(format!("read_page encode: {error}"), None))?;
+    // The Page wire omits an unset review lock; an agent deciding how to
+    // write needs the explicit answer either way.
+    if let Some(object) = page_value.as_object_mut() {
+        object.insert("review_required".into(), review_required.into());
+        object.insert("source_count".into(), source_count.into());
+        // Notes this page relies on, counted beside (not inside)
+        // `source_count`, which stays memory-only.
+        object.insert("basis_count".into(), page.basis.len().into());
+        if let Some(hint) = steep_page_hint(page.page.page.stale_reason.as_deref(), transport) {
+            object.insert("steep".into(), hint.into());
+        }
+    }
+    Ok(serde_json::json!({
+        "page": page_value,
+        "okf": page.okf,
+        "sources": visible,
+    }))
+}
+
+fn list_pages_output(
+    resp: &PageInventoryResponse,
+    limit: usize,
+    offset: usize,
+) -> serde_json::Value {
+    let pages: Vec<serde_json::Value> = resp
+        .pages
+        .iter()
+        .map(|entry| {
+            let mut row = serde_json::json!({
+                "page_id": entry.page.id,
+                "title": entry.page.title,
+                "summary": entry.page.summary,
+                "space": entry.page.space,
+                "status": entry.page.status,
+                "last_modified": entry.page.last_modified,
+                "stale_reason": entry.page.stale_reason,
+                "storage_path": entry.storage_path,
+                "creation_kind": entry.page.creation_kind,
+                "source_count": entry.page.source_memory_ids.len(),
+                "review_required": entry.page.review_required,
+            });
+            // Only the code bases that need a look (changed, moved, missing).
+            if !entry.code_basis.is_empty() {
+                if let Some(object) = row.as_object_mut() {
+                    // Counted the way the Brief counts: a moved row is
+                    // listed below but is not waiting on anyone.
+                    let waiting = entry
+                        .code_basis
+                        .iter()
+                        .filter(|row| matches!(row.state.as_str(), "pending" | "unavailable"))
+                        .count();
+                    if waiting > 0 {
+                        object.insert("code_basis_pending".into(), waiting.into());
+                    }
+                    object.insert(
+                        "code_basis".into(),
+                        serde_json::to_value(&entry.code_basis).unwrap_or_default(),
+                    );
+                }
+            }
+            // Only the bases that need a look; most notes have none.
+            if !entry.basis.is_empty() {
+                if let Some(object) = row.as_object_mut() {
+                    object.insert("basis_pending".into(), entry.basis.len().into());
+                    object.insert(
+                        "basis".into(),
+                        serde_json::to_value(&entry.basis).unwrap_or_default(),
+                    );
+                }
+            }
+            row
+        })
+        .collect();
+    let count = pages.len();
+    let mut listing = serde_json::json!({
+        "count": count,
+        "pages": pages,
+    });
+    if let Some(object) = listing.as_object_mut() {
+        add_page_window_totals(object, count, limit, offset);
+    }
+    listing
+}
+
 /// The line an ordinary tool reply carries when pages are waiting for steep,
 /// so the AI tool at work hears of them without being asked. A remote
 /// connection cannot steep, so it is only told who will.
@@ -8299,30 +8393,7 @@ impl WenlanMcpServer {
                 .page
                 .retain_readable_source_refs(&sources, &page.page.detached_memory_ids);
         }
-        let review_required = page.page.page.review_required;
-        let source_count = page.page.page.source_memory_ids.len();
-        let mut page_value = serde_json::to_value(&page.page).map_err(|error| {
-            McpError::internal_error(format!("read_page encode: {error}"), None)
-        })?;
-        // The Page wire omits an unset review lock; an agent deciding how to
-        // write needs the explicit answer either way.
-        if let Some(object) = page_value.as_object_mut() {
-            object.insert("review_required".into(), review_required.into());
-            object.insert("source_count".into(), source_count.into());
-            // Notes this page relies on, counted beside (not inside)
-            // `source_count`, which stays memory-only.
-            object.insert("basis_count".into(), page.basis.len().into());
-            if let Some(hint) =
-                steep_page_hint(page.page.page.stale_reason.as_deref(), &self.transport)
-            {
-                object.insert("steep".into(), hint.into());
-            }
-        }
-        let mut value = serde_json::json!({
-            "page": page_value,
-            "okf": page.okf,
-            "sources": visible,
-        });
+        let mut value = page_read_base(&page, &visible, &self.transport)?;
         if let Some(object) = value.as_object_mut() {
             // Absent when empty, like the daemon wire: most notes have neither.
             if !page.basis.is_empty() {
@@ -8641,65 +8712,11 @@ impl WenlanMcpServer {
                         .await)
                 }
             };
-        let pages: Vec<serde_json::Value> = resp
-            .pages
-            .iter()
-            .map(|entry| {
-                let mut row = serde_json::json!({
-                    "page_id": entry.page.id,
-                    "title": entry.page.title,
-                    "summary": entry.page.summary,
-                    "space": entry.page.space,
-                    "status": entry.page.status,
-                    "last_modified": entry.page.last_modified,
-                    "stale_reason": entry.page.stale_reason,
-                    "storage_path": entry.storage_path,
-                    "creation_kind": entry.page.creation_kind,
-                    "source_count": entry.page.source_memory_ids.len(),
-                    "review_required": entry.page.review_required,
-                });
-                // Only the code bases that need a look (changed, moved, missing).
-                if !entry.code_basis.is_empty() {
-                    if let Some(object) = row.as_object_mut() {
-                        // Counted the way the Brief counts: a moved row is
-                        // listed below but is not waiting on anyone.
-                        let waiting = entry
-                            .code_basis
-                            .iter()
-                            .filter(|row| matches!(row.state.as_str(), "pending" | "unavailable"))
-                            .count();
-                        if waiting > 0 {
-                            object.insert("code_basis_pending".into(), waiting.into());
-                        }
-                        object.insert(
-                            "code_basis".into(),
-                            serde_json::to_value(&entry.code_basis).unwrap_or_default(),
-                        );
-                    }
-                }
-                // Only the bases that need a look; most notes have none.
-                if !entry.basis.is_empty() {
-                    if let Some(object) = row.as_object_mut() {
-                        object.insert("basis_pending".into(), entry.basis.len().into());
-                        object.insert(
-                            "basis".into(),
-                            serde_json::to_value(&entry.basis).unwrap_or_default(),
-                        );
-                    }
-                }
-                row
-            })
-            .collect();
-        let count = pages.len();
-        let offset = params_offset;
-        let mut listing = serde_json::json!({
-            "count": count,
-            "pages": pages,
-        });
-        if let Some(object) = listing.as_object_mut() {
-            add_page_window_totals(object, count, limit, offset);
-        }
-        Ok(CallToolResult::structured(listing))
+        Ok(CallToolResult::structured(list_pages_output(
+            &resp,
+            limit,
+            params_offset,
+        )))
     }
 
     pub async fn list_folders_impl(
@@ -17889,6 +17906,166 @@ mod tests {
             page["review_required"] = serde_json::Value::Bool(true);
         }
         page
+    }
+
+    #[test]
+    fn online_reader_matches_mcp_replies() {
+        use crate::query_output::{QueryPageSourcesOutput, QueryRecallOutput};
+        use serde_json::{json, Value};
+        use wenlan_core::shared_space::version::{self, Author, AuthorKind, MemMeta, VersionMeta};
+        use wenlan_core::store::format::memory::MemoryFile;
+        use wenlan_core::store::format::page::{Citation, Locator, PageFile};
+        use wenlan_types::responses::PageReadResponse;
+
+        let ts = "2026-10-01T00:00:00Z";
+        let author = Author {
+            member: "member".into(),
+            kind: AuthorKind::Person,
+            agent: None,
+        };
+        let mut library = wenlan_reader::Library::new();
+        library
+            .add(
+                "wenlan-online.json",
+                br#"{"link":"link","connections":[{"id":"writer","space":"work","kind":"write"}]}"#,
+            )
+            .unwrap();
+        let mut add = |kind: &str, id: &str, text: String| {
+            let name = version::version_file_name(&version::sha256_hex(text.as_bytes()));
+            library
+                .add(
+                    &format!("members/member/{kind}/{id}/{name}"),
+                    text.as_bytes(),
+                )
+                .unwrap();
+        };
+        let mut memory = MemoryFile::new("mem_available", "Supporting fact");
+        memory.title = Some("Evidence".into());
+        memory.space = Some("work".into());
+        memory.confirmed = true;
+        add(
+            "memories",
+            &memory.id,
+            version::render_memory(
+                &memory,
+                &MemMeta {
+                    parent: None,
+                    merged: vec![],
+                    author: author.clone(),
+                    ts: ts.into(),
+                    deleted: false,
+                },
+            ),
+        );
+        let mut page = PageFile::new("Conversation notes", "body [1]");
+        page.id = Some("page1".into());
+        page.other.insert("space".into(), "work".into());
+        page.citations.push(Citation {
+            marker: 1,
+            label: "Evidence".into(),
+            locator: Locator::Wenlan {
+                id: memory.id.clone(),
+                version: 1,
+            },
+        });
+        add(
+            "pages",
+            "page1",
+            version::render(
+                &page,
+                &VersionMeta {
+                    parent: None,
+                    merged: vec![],
+                    author,
+                    ts: ts.into(),
+                    body_digest: version::body_digest(&page.body),
+                    archived: false,
+                    locked: true,
+                    proposal: false,
+                    decides: None,
+                    device: None,
+                    stay: None,
+                },
+            ),
+        );
+        library.finish().unwrap();
+        let answer = |tool, args| library.answer("link", "writer", tool, args, "yesterday");
+        let by_id = r#"{"page_id":"page1"}"#;
+
+        // Use the computer's own projections and compare the entire JSON,
+        // including which optional keys are omitted.
+        let mut sources = page_sources_fixture();
+        sources.truncate(1);
+        sources[0].source.linked_at = 0;
+        let saved = sources[0].memory.as_mut().unwrap();
+        saved.space = Some("work".into());
+        let modified = chrono::DateTime::parse_from_rfc3339(ts)
+            .unwrap()
+            .timestamp();
+        saved.last_modified = modified;
+        saved.source_text = None;
+        saved.structured_fields = None;
+        let source_reply = answer("get_page_sources", by_id);
+        let parsed: QueryPageSourcesOutput = serde_json::from_value(source_reply.clone()).unwrap();
+        assert_eq!(
+            parsed,
+            query_output::project_page_sources("page1", &sources)
+        );
+        assert_eq!(source_reply, json!(parsed));
+
+        let recall = answer("recall", r#"{"query":"notes fact"}"#);
+        let parsed: QueryRecallOutput = serde_json::from_value(recall.clone()).unwrap();
+        assert_eq!(recall, json!(parsed));
+        let hit = |id: &str, source: &str, title: &str, content: &str| SearchResult {
+            source_id: id.into(),
+            source: source.into(),
+            title: title.into(),
+            content: content.into(),
+            last_modified: modified,
+            ..Default::default()
+        };
+        let search = SearchMemoryResponse {
+            results: vec![hit(
+                "mem_available",
+                "memory",
+                "Evidence",
+                "Supporting fact",
+            )],
+            supplemental_pages: Some(vec![hit("page1", "page", "Conversation notes", "body [1]")]),
+            took_ms: 0.0,
+            linked_pages: None,
+            words_only: true,
+        };
+        let mut expected = query_output::project_recall(&search, "notes fact", "web-ai");
+        // The computer displays its local day. The copy has only UTC.
+        let day = Some("2026-10-01".to_string());
+        expected.results[0].updated = day.clone();
+        expected.supplemental_pages[0].updated = day;
+        expected.note =
+            Some("From your online copy, sent yesterday. Matched by words only.".into());
+        assert_eq!(parsed, expected);
+
+        let mut wire = page_wire_json("page1", 1, true);
+        wire["space"] = json!("work");
+        wire["content"] = json!("body [1]");
+        wire["source_memory_ids"] = json!(["mem_available"]);
+        wire["review_status"] = json!("unconfirmed");
+        wire["citations"] = json!([{
+            "occurrence": 1, "marker": 1, "source_kind": "memory",
+            "locator": "mem_available", "status": "unevaluated", "score": 0.0,
+            "scope": "sentence", "cited_version": 1
+        }]);
+        let read: PageReadResponse = serde_json::from_value(json!({"page": wire})).unwrap();
+        let visible = visible_page_sources_for_standard(&sources, true);
+        let mut expected = page_read_base(&read, &visible, &TransportMode::Http).unwrap();
+        query_output::trim_page_read(&mut expected);
+        assert_eq!(answer("read_page", by_id), expected);
+
+        let inventory = PageInventoryResponse {
+            pages: vec![read.page],
+        };
+        let listing: Value = answer("list_pages", r#"{"limit":1}"#);
+        assert_eq!(listing, list_pages_output(&inventory, 1, 0));
     }
 
     /// The MCP side no longer requires sources on refresh: an authored page

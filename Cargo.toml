@@ -5,6 +5,7 @@ members = [
     "crates/wenlan-types",
     "crates/wenlan-core",
     "crates/wenlan-format",
+    "crates/wenlan-reader",
     "crates/wenlan-server",
     "crates/wenlan-mcp",
     "crates/wenlan-tray",
@@ -20,6 +21,7 @@ default-members = [
     "crates/wenlan-types",
     "crates/wenlan-core",
     "crates/wenlan-format",
+    "crates/wenlan-reader",
     "crates/wenlan-server",
     "crates/wenlan-mcp",
     "crates/wenlan-remote-link",
@@ -36,6 +38,7 @@ repository = "https://github.com/wenlan-app/wenlan"
 wenlan-types = { path = "crates/wenlan-types", version = "0.24.8" }
 wenlan-core  = { path = "crates/wenlan-core",  version = "0.24.8" }
 wenlan-format = { path = "crates/wenlan-format" } # unpublished; version follows the workspace
+wenlan-reader = { path = "crates/wenlan-reader" } # unpublished; version follows the workspace
 wenlan-remote-link = { path = "crates/wenlan-remote-link" } # unpublished; version follows the workspace
 
 # Serialization

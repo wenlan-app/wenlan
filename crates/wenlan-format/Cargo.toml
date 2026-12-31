@@ -9,11 +9,13 @@ publish = false
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["std"] }
-log = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 serde_yaml = { workspace = true }
 sha2 = { workspace = true }
-tempfile = { workspace = true }
 thiserror = { workspace = true }
 unicode-normalization = "0.1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+log = { workspace = true }
+tempfile = { workspace = true }

@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use crate::error::WenlanError;
+pub use wenlan_format::memory_version::{render as render_memory, MemMeta};
 pub use wenlan_format::version::{
     body_digest, delete_marker, file_kind, head, head_of, is_safe_id, read_folder, render,
     sha256_hex, stay_token, version_file_exists, version_file_name, version_key, version_sha,

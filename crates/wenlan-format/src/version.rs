@@ -42,7 +42,10 @@
 //! still arriving, or was changed, does not match its name and is skipped
 //! until it is whole.
 
-use std::collections::{HashMap, HashSet};
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::HashMap;
+use std::collections::HashSet;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -221,6 +224,7 @@ pub fn delete_marker(page: &PageFile) -> PageFile {
 /// Removes `member`'s versions `shas` of `id` from `kind`, also from the
 /// second folder Google Drive makes ([`sub_dirs`]). One that is already gone
 /// is fine.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn remove_versions(
     folder: &Path,
     member: &str,
@@ -305,6 +309,7 @@ pub fn version_file_name(sha: &str) -> String {
 }
 
 /// Whether the version file at `path`, under either extension, is there.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn version_file_exists(path: &Path) -> bool {
     path.exists()
         || [VERSION_EXT, OLD_VERSION_EXT]
@@ -605,6 +610,7 @@ pub fn head_of<T: Versioned>(versions: &[T]) -> Option<Head<'_, T>> {
 
 /// Every whole version in the folder, by page id.
 #[derive(Debug, Default)]
+#[cfg(not(target_arch = "wasm32"))]
 pub struct FolderRead {
     pub pages: HashMap<String, Vec<PageVersion>>,
     /// Proposals by page (see [`PROPOSALS_DIR`]).
@@ -626,6 +632,13 @@ fn drive_copy_of(name: &str) -> Option<&str> {
     (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())).then_some(base)
 }
 
+/// The item or member id as written by sync, including a Drive folder copy.
+pub fn folder_id(name: &str) -> Option<&str> {
+    let id = drive_copy_of(name).unwrap_or(name);
+    is_safe_id(id).then_some(id)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn sub_dirs(dir: &Path) -> Vec<(String, PathBuf)> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -634,8 +647,7 @@ pub fn sub_dirs(dir: &Path) -> Vec<(String, PathBuf)> {
         .flatten()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
         .filter_map(|entry| Some((entry.file_name().into_string().ok()?, entry.path())))
-        .map(|(name, path)| (drive_copy_of(&name).unwrap_or(&name).to_string(), path))
-        .filter(|(name, _)| is_safe_id(name))
+        .filter_map(|(name, path)| Some((folder_id(&name)?.to_string(), path)))
         .collect();
     out.sort();
     out
@@ -645,15 +657,18 @@ pub fn sub_dirs(dir: &Path) -> Vec<(String, PathBuf)> {
 /// counted; reading goes on.
 /// Proposals and decisions that cannot be read yet are not counted: only
 /// a version not read yet holds back writing over a page.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn read_folder(folder: &Path) -> FolderRead {
     read_folder_pages(folder, None)
 }
 
 /// The versions, proposals and decisions of a single page in the folder.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn read_page(folder: &Path, page_id: &str) -> FolderRead {
     read_folder_pages(folder, Some(page_id))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn read_folder_pages(folder: &Path, page_id: Option<&str>) -> FolderRead {
     let mut read = FolderRead::default();
     let mut seen = HashSet::new();
@@ -667,6 +682,7 @@ fn read_folder_pages(folder: &Path, page_id: Option<&str>) -> FolderRead {
 
 /// A file read from `kind` is taken only when it is that kind of file: a
 /// proposal or decision filed under `pages/` must never become a page's head.
+#[cfg(not(target_arch = "wasm32"))]
 fn read_kind(
     read: &mut FolderRead,
     seen: &mut HashSet<String>,
@@ -746,6 +762,7 @@ pub fn file_kind(meta: &VersionMeta) -> &'static str {
 /// a temp file in the same folder, then renamed, and never over a file that
 /// is already there (a file with this name has these bytes). Returns the
 /// version's sha and whether a file was written.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn write_version(
     folder: &Path,
     member: &str,
@@ -756,6 +773,7 @@ pub fn write_version(
 }
 
 /// [`write_version`] for the versions of `kind` (`pages`, `memories`).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn write_version_under(
     folder: &Path,
     kind: &str,
@@ -769,6 +787,7 @@ pub fn write_version_under(
 /// `dir`, which exists, spelled so that a temp file in it can be renamed.
 /// A team's version files pass the 260 characters Windows allows in a plain
 /// path; std's own calls lift that limit, and `tempfile`'s rename does not.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn long_path_folder(dir: &Path) -> PathBuf {
     if cfg!(windows) {
         std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
@@ -779,6 +798,7 @@ pub fn long_path_folder(dir: &Path) -> PathBuf {
 
 /// [`write_version`] into `kind` (one of [`KIND_DIRS`], or the library's
 /// [`MEMORIES_DIR`], [`RULES_DIR`], [`SKILLS_DIR`] and [`ORDER_DIR`]).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn write_file(
     folder: &Path,
     member: &str,
@@ -817,6 +837,6 @@ pub fn write_file(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "version_test.rs"]
 mod tests;

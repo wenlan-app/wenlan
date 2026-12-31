@@ -50,6 +50,10 @@ name = "wenlan-format"
 version = "0.5.0"
 
 [[package]]
+name = "wenlan-reader"
+version = "0.5.0"
+
+[[package]]
 name = "wenlan-remote-link"
 version = "0.5.0"
 

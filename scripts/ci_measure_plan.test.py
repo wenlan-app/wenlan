@@ -173,6 +173,7 @@ class MeasurementPlanTests(unittest.TestCase):
         for path in (
             "crates/wenlan-core/src/lib.rs",
             "crates/wenlan-format/src/version.rs",
+            "crates/wenlan-reader/src/lib.rs",
             "crates/wenlan-types/src/lib.rs",
             "app/eval/fixtures/case.json",
         ):

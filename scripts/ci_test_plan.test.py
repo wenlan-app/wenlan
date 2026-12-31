@@ -101,6 +101,7 @@ def cargo_metadata() -> dict:
             "wenlan",
             "wenlan-core",
             "wenlan-format",
+            "wenlan-reader",
             "wenlan-remote-link",
             "wenlan-types",
             "wenlan-server",
@@ -122,6 +123,11 @@ def cargo_metadata() -> dict:
                 ("eval_harness", "folder_ingest_e2e", "read_scope"),
             ),
             package("wenlan-format", "crates/wenlan-format", ()),
+            package(
+                "wenlan-reader",
+                "crates/wenlan-reader",
+                ("wenlan-core", "wenlan-format", "wenlan-types"),
+            ),
             package("wenlan-remote-link", "crates/wenlan-remote-link", ()),
             package(
                 "wenlan-types",
@@ -138,7 +144,7 @@ def cargo_metadata() -> dict:
             package(
                 "wenlan-mcp",
                 "crates/wenlan-mcp",
-                ("wenlan-core", "wenlan-server", "wenlan-types"),
+                ("wenlan-core", "wenlan-reader", "wenlan-server", "wenlan-types"),
                 ("real_router",),
             ),
             package(
@@ -634,6 +640,7 @@ class PackageClosureTests(unittest.TestCase):
                 "wenlan",
                 "wenlan-core",
                 "wenlan-mcp",
+                "wenlan-reader",
                 "wenlan-server",
                 "wenlan-types",
             ],
@@ -659,7 +666,7 @@ class PackageClosureTests(unittest.TestCase):
         self.assertEqual(plan["workspace_lib"]["mode"], "packages")
         self.assertEqual(
             plan["workspace_lib"]["packages"],
-            ["wenlan", "wenlan-core", "wenlan-mcp", "wenlan-server"],
+            ["wenlan", "wenlan-core", "wenlan-mcp", "wenlan-reader", "wenlan-server"],
         )
         self.assertNotIn("filterset", plan["workspace_lib"])
 
@@ -962,7 +969,7 @@ class PlatformPlanTests(unittest.TestCase):
 
         self.assertEqual(
             plan["workspace_lib"]["packages"],
-            ["wenlan", "wenlan-core", "wenlan-server"],
+            ["wenlan", "wenlan-core", "wenlan-reader", "wenlan-server"],
         )
         self.assertNotIn("wenlan-mcp", plan["workspace_lib"]["packages"])
         self.assertNotIn("wenlan-types", plan["workspace_lib"]["packages"])

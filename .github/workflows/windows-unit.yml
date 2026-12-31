@@ -34,7 +34,7 @@ jobs:
       matrix:
         include:
           - group: core
-            packages: -p wenlan-core -p wenlan-format
+            packages: -p wenlan-core -p wenlan-format -p wenlan-reader
           - group: server
             packages: -p wenlan-server
           - group: CLI, MCP

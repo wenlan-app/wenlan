@@ -40,6 +40,7 @@ or queuing a save while the daemon is down. None of them touch the database.
 |---|---|---|
 | `crates/wenlan-types` | The request and response shapes the daemon, core, CLI, MCP server and app share | Take on heavy dependencies |
 | `crates/wenlan-format` | Reads and writes library files and shared page versions | Depend on the database, network or async runtime |
+| `crates/wenlan-reader` | Answers AI tools from a synced library copy in WebAssembly | Access the host, change the copy or read outside a connection's grant |
 | `crates/wenlan-core` | Storage, search, pages, checks, rule and skill sync, team sharing | Depend on Tauri or Axum |
 | `crates/wenlan-server` | The daemon: HTTP routes, who may call them, background work, applying rule and skill files | Take on new logic that could live in core |
 | `crates/wenlan-cli` | The `wenlan` command | Open the library's database |
@@ -58,7 +59,7 @@ both, unless it is about a native feature such as the updater.
 
 Dependencies point one way: `wenlan-types` and `wenlan-format`, then `wenlan-core`, then the daemon,
 the CLI and the desktop app. The daemon also builds in `wenlan-mcp`, for a team server's own MCP
-address, and `wenlan-remote-link`.
+address, and `wenlan-remote-link`. The online reader uses only the formats and types from Wenlan.
 
 Module maps: [core](crates/wenlan-core/REFERENCE.md),
 [daemon](crates/wenlan-server/REFERENCE.md).

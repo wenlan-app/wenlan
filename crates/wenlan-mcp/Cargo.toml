@@ -54,6 +54,7 @@ wenlan-types = { workspace = true }
 in-process-test = []
 
 [dev-dependencies]
+wenlan-reader = { workspace = true }
 tempfile = "3"
 portpicker = "0.1"
 wiremock = "0.6"

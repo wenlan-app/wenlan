@@ -6858,6 +6858,18 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   to reach another computer.
   Test to write:
   `ux_anywhere_4_a_copy_that_may_be_behind_says_so`.
+- **UX-ANYWHERE-5** `planned` Reading from the synced copy while the computer is
+  off. “It keeps each item's newest version with wenlan-format's rule, across
+  ALL Spaces first. Only then is a connection's Space applied, so a page moved
+  out of a Space never shows under the old one.” Only the copy's
+  `wenlan-online.json` grants access. All listed connections can use `recall`
+  and `get_page_sources`. A write connection can also use `read_page` and
+  `list_pages`. Recall says “From your online copy, sent <sent_at_text>.
+  Matched by words only.” A save gets “Your computer is off. Nothing was saved.
+  Try again when it is on.”
+  The check: `crates/wenlan-reader/src/tests.rs` exercises the connection,
+  Space, version and size limits. `online_reader_matches_mcp_replies` in
+  `wenlan-mcp` checks all four replies against the computer's tool outputs.
 
 ## From the terminal
 
