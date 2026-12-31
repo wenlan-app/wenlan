@@ -27,7 +27,7 @@ interface MemoryAutosaveOptions {
   delayMs?: number;
 }
 
-/** Serial, read-before-write autosaving for memory source text. */
+/** Serial autosaving for memory source text. */
 export class MemoryAutosave {
   private baseline: MemoryAutosaveBaseline | null = null;
   private source = "";
@@ -38,6 +38,7 @@ export class MemoryAutosave {
   private composing = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running: Promise<boolean> | null = null;
+  private readingBeforeWrite = false;
   private generation = 0;
   private disposed = false;
 
@@ -64,6 +65,7 @@ export class MemoryAutosave {
     this.cancelTimer();
     this.generation += 1;
     this.running = null;
+    this.readingBeforeWrite = false;
     this.disposed = false;
     this.baseline = record ? { id: record.source_id, content: record.content } : null;
     this.source = record?.content ?? "";
@@ -130,12 +132,19 @@ export class MemoryAutosave {
     this.markConflict(record);
   }
 
-  flush(): Promise<boolean> {
+  flush(leaving = false): Promise<boolean> {
     this.cancelTimer();
     if (this.disposed || this.composing) return Promise.resolve(false);
-    if (this.running) return this.running;
+    if (this.running) {
+      if (!leaving || !this.readingBeforeWrite) return this.running;
+      // Retire the read so a late answer cannot send the draft twice.
+      this.generation += 1;
+      this.readingBeforeWrite = false;
+      this.phase = "idle";
+      this.emit();
+    }
     if (this.phase !== "idle") return Promise.resolve(false);
-    return this.start((generation) => this.drain(generation));
+    return this.start((generation) => this.drain(generation, leaving));
   }
 
   retry(): Promise<boolean> {
@@ -157,7 +166,7 @@ export class MemoryAutosave {
     return run;
   }
 
-  private async drain(generation: number): Promise<boolean> {
+  private async drain(generation: number, leaving = false): Promise<boolean> {
     while (generation === this.generation && this.baseline) {
       if (this.composing || this.phase !== "idle") return false;
       if (this.source === this.baseline.content) return true;
@@ -172,21 +181,27 @@ export class MemoryAutosave {
       this.validation = null;
       this.emit();
 
-      let before: MemoryAutosaveRecord | null;
-      try {
-        before = await this.options.read(baseline.id);
-      } catch {
-        return this.fail(generation, baseline.id, submitted);
+      // On leaving, expectedContent guards the write even if the tab closes now.
+      if (!leaving) {
+        this.readingBeforeWrite = true;
+        let before: MemoryAutosaveRecord | null;
+        try {
+          before = await this.options.read(baseline.id);
+        } catch {
+          return this.fail(generation, baseline.id, submitted);
+        }
+        if (generation !== this.generation) return false;
+        this.readingBeforeWrite = false;
+        if (!before || before.source_id !== baseline.id) {
+          this.markConflict(before && before.source_id === baseline.id ? before : null);
+          return false;
+        }
+        if (before.content !== baseline.content) {
+          this.markConflict(before);
+          return false;
+        }
       }
-      if (generation !== this.generation) return false;
-      if (!before || before.source_id !== baseline.id) {
-        this.markConflict(before && before.source_id === baseline.id ? before : null);
-        return false;
-      }
-      if (before.content !== baseline.content) {
-        this.markConflict(before);
-        return false;
-      }
+      leaving = false;
       if (this.composing) {
         this.phase = "idle";
         this.emit();
@@ -318,6 +333,7 @@ export class MemoryAutosave {
 
   private fail(generation: number, id: string, content: string): false {
     if (generation !== this.generation) return false;
+    this.readingBeforeWrite = false;
     this.phase = "error";
     this.uncertain = { id, content };
     this.emit();
