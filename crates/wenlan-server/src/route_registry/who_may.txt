@@ -11,6 +11,7 @@ put|/api/about-you|handler
 post|/api/about-you/change|handler
 post|/api/about-you/undo|handler
 delete|/api/account|handler
+post|/api/account|handler
 delete|/api/account/computers/{id}|handler
 post|/api/agents|free
 delete|/api/agents/{name}|handler
