@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { teamJoinedPage, type JoinedTeamPage, type TeamPageMemoryCitation, type TeamPrivateCitation } from "../../../lib/tauri";
+import { recentTeamPageId, recordRecentPageVisit } from "../../../lib/recentPages";
 import { withoutLeadingTitleH1 } from "../editor/pageEditorPresentation";
 import ContentRenderer from "../ContentRenderer";
 import { DetailReadingFrame } from "../DetailLayout";
@@ -38,6 +40,10 @@ export function TeamJoinedPage({
   const unreachable = query.isError || joinedPage?.state === "unreachable";
   const result: Extract<JoinedTeamPage, { state: "ready" }> | null =
     joinedPage?.state === "ready" ? joinedPage : null;
+  const opened = result?.page.title;
+  useEffect(() => {
+    if (opened) recordRecentPageVisit({ id: recentTeamPageId(teamId, pageId), title: opened, status: "active" });
+  }, [teamId, pageId, opened]);
 
   return (
     <DetailReadingFrame className="page-detail-document team-joined-page">

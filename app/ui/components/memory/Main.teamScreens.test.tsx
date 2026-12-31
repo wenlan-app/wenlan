@@ -3,14 +3,14 @@
 // showing nothing, or the person's own things, one screen at a time (#1915,
 // #1944, #1971, #2002, #2306), so this one table covers all of them. A new
 // screen does not compile until it says here what a team sees on it.
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createOwnerRulesFixture, OWNER_SKILLS } from "../../../../tooling/preview/rulesOwnerFixture";
 import { i18n } from "../../i18n";
-import { recordRecentPageVisit } from "../../lib/recentPages";
+import { recentTeamPageId, recordRecentPageVisit } from "../../lib/recentPages";
 import { recordRecentSpaceVisit } from "../../lib/recentSpaces";
 import { pinPage, unpinPage } from "./navigation/pinnedPages";
 import type { View } from "./navigation/viewState";
@@ -180,6 +180,34 @@ describe("UX-FIND-4: every screen with a team chosen shows that team's things an
     open({ kind: "activity" }, side, hosted);
     await waitFor(() => { for (const heading of ["Starred", "Recent"]) expect(under(heading)).toContain(there); }, { timeout: 5000 });
     for (const heading of ["Starred", "Recent"]) expect(under(heading)).not.toContain(elsewhere);
+  }, 20_000);
+
+  // It lives on the team's server and is in no list of this library, so both left it out.
+  it.each([["hosted", true], ["team:crew", false]])("a page published to the team, opened before, is in Recent and in Search on the %s side", async (side, hosted) => {
+    const taken = { id: recentTeamPageId("crew", "gone"), title: "Crew taken back", status: "active" as const };
+    recordRecentPageVisit(taken);
+    recordRecentPageVisit({ ...taken, id: recentTeamPageId("others", "t1"), title: "Secret team page" });
+    open({ kind: "team-page", teamId: "crew", pageId: "t1" }, side, hosted);
+    await waitFor(() => expect(under("Recent")).toContain("Crew published"), { timeout: 5000 });
+    expect(under("Recent")).not.toMatch(/taken back|Secret/);
+    // This library keeps no history of it to ask for.
+    expect(vi.mocked(invoke).mock.calls.filter(([command, args]) => command === "get_page_revisions" && JSON.stringify(args).includes("team-page"))).toEqual([]);
+    await userEvent.click(screen.getByRole("button", { name: "Activity" }));
+    await waitFor(() => expect(document.querySelector("main")).not.toHaveTextContent("Crew words."));
+    await userEvent.click(within(screen.getByRole("group", { name: "Recent" })).getByRole("button", { name: "Crew published" }));
+    await waitFor(() => expect(document.querySelector("main")).toHaveTextContent("Crew words."));
+    await userEvent.click(screen.getByRole("button", { name: "Activity" }));
+    await userEvent.click(screen.getByRole("button", { name: /^Search/ }));
+    const search = await screen.findByRole("region", { name: "Recently opened" });
+    await userEvent.click(await within(search).findByRole("button", { name: /Crew published/ }));
+    await waitFor(() => expect(document.querySelector("main")).toHaveTextContent("Crew words."));
+  }, 20_000);
+
+  it("a team's page opened before is not in Recent on Private", async () => {
+    recordRecentPageVisit({ id: recentTeamPageId("crew", "t1"), title: "Crew published", status: "active" });
+    open({ kind: "activity" }, "private", true);
+    await waitFor(() => expect(under("Recent")).toContain("Secret list"), { timeout: 5000 });
+    expect(text()).not.toContain("Crew published");
   }, 20_000);
 
   // Without this, a renamed fixture would make the checks above pass on nothing.
