@@ -76,7 +76,8 @@ class Findings(unittest.TestCase):
         url = "https://github.com/wenlan-app/wenlan/pull/2311"
         self.assertEqual(said(**{**done, "fix": url, "tried": f"Linux at {url} preserved edits"}), "")
         self.assertEqual(findings.text({"held_by": "never sends a fixture"}, "held_by"), "never sends a fixture")
-        self.assertEqual(said(**{**done, "tried": "Linux #2311 0 duplicates"}), "")
+        for result in ("Linux #2311 0 duplicates", "Linux #2311 重複頁面為零"):
+            self.assertEqual(said(**{**done, "tried": result}), "")
         self.assertEqual(said(**{**done, "weight": "small", "tried": "", "held_by": "none: typo only"}), "")
         self.assertEqual(said(**{**done, "fix": "outside the repository: /etc/hosts was corrected"}), "")
         self.assertEqual(said(**{**done, "weight": "small", "tried": "", "held_by": "none: only wording changed on that page"}), "")
@@ -121,6 +122,8 @@ class Findings(unittest.TestCase):
 
     def test_a_half_written_row_and_a_repeated_id_are_named(self):
         self.assertIn("needs id", said(weight="big"))
+        self.assertIn("found is in the future", said(found="9999-12-31"))
+        self.assertIn("fixed_on is in the future", said(stage="fixed", fix="#1", fixed_on="2072-12-30"))
         self.assertEqual(findings.report([row(), row()], TODAY, lambda n: True)[1], 1)
         self.assertEqual(findings.report([row(id=" ")], TODAY, lambda n: True)[1], 1)
         for wrong in (dict(fix=2311), dict(held_by=["keys"]), dict(id=["D1"]), dict(lines=3), dict(owner=7)):

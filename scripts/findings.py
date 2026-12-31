@@ -65,6 +65,10 @@ def stuck(row, today, holds):
     stage, weight = row.get("stage"), row.get("weight")
     if stage not in STAGES or weight not in ("serious", "small") or row.get("by") not in FOUND_BY or not day(row, "found") or not text(row, "title"):
         return ["needs id, title, found (YYYY-MM-DD), by, weight (serious or small) and stage"]
+    # A day's room, because the cloud is ahead of the maintainer's computer.
+    ahead = [k for k in ("found", "fixed_on", "closed_on") if (day(row, k) or today) > today + timedelta(days=1)]
+    if ahead:
+        return [f"{', '.join(ahead)} is in the future"]
     out = []
     if stage in ("open", "fixed"):
         if not text(row, "owner") or NOBODY.search(text(row, "owner")):
@@ -95,7 +99,7 @@ def stuck(row, today, holds):
             out.append("closed, but no test or check is named that would catch it coming back")
         elif not holds(held):
             out.append(f"closed, but nothing called {held} exists")
-        if weight == "serious" and (UNTRIED.match(tried) or not BUILD.search(tried) or len(re.findall(r"\w+", re.sub(r"https?://\S+", "", BUILD.sub("", tried)))) < 3):
+        if weight == "serious" and (UNTRIED.match(tried) or not BUILD.search(tried) or len(re.findall(r"\w", re.sub(r"https?://\S+", "", BUILD.sub("", tried)))) < 8):
             out.append("serious, closed without a real try (tried: where, which version or PR, what came back)")
     else:
         again = day(row, "look_again")

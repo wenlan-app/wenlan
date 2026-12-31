@@ -56,7 +56,7 @@ def review_problem(body, head):
     text = section(body, "Independent review") or ""
     how = ('Independent review needs, as its last line, "- Reviewed by: <who, not the builder>, at '
            f'{head[:9]}: nothing open" (docs/how-we-check.md).')
-    last = re.fullmatch(r"\W*Reviewed by\W*:\W*([^\n]*?),\s*at\W*([0-9a-f]{7,40})\b[^\n:]*:(.*)", (text.splitlines() or [""])[-1], re.I)
+    last = re.fullmatch(r"\W*Reviewed by\W*:\W*([^\n]*?),\s*at\W*([0-9a-f]{7,40})\b(?![\^~@])[^\n:]*:(.*)", (text.splitlines() or [""])[-1], re.I)
     if not last or len(re.findall(r"^\s*##\s+Independent review\b", body, re.M | re.I)) > 1:
         return how
     who, sha, said = last.groups()
