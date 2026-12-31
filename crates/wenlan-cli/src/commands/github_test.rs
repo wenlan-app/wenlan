@@ -100,6 +100,7 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
     let coming = |problem| library::Coming {
         repository: "alex/notes".into(),
         problem,
+        tries_again: false,
     };
     let starting = Standing {
         library_coming: Some(coming(None)),
@@ -107,9 +108,22 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
     };
     let text = for_a_person(&starting, 0);
     assert!(text.ends_with("\nYour library and github.com/alex/notes\n  On its way there.\n"));
+    let unanswered = Standing {
+        library_coming: Some(library::Coming {
+            tries_again: true,
+            ..coming(Some(FolderSyncProblem::KeepsFailing {
+                said: "no answer".into(),
+            }))
+        }),
+        ..starting
+    };
+    let text = for_a_person(&unanswered, 0);
+    assert!(
+        text.contains("Not there yet. GitHub could not be reached. Wenlan tries again by itself.")
+    );
     let failed = Standing {
         library_coming: Some(coming(Some(FolderSyncProblem::NotAllowed))),
-        ..starting
+        ..unanswered
     };
     let text = for_a_person(&failed, 0);
     assert!(text.contains("Not there yet. Wenlan may not use"), "{text}");

@@ -26,7 +26,9 @@ pub(super) async fn keep(client: &WenlanClient, repository: Option<String>) -> R
         return look(client).await;
     }
     if let Some(under_way) = now.suggested.as_deref().filter(|_| now.starting) {
-        let other = repository.filter(|asked| !asked.eq_ignore_ascii_case(under_way));
+        let other = repository
+            .as_ref()
+            .filter(|asked| !asked.eq_ignore_ascii_case(under_way));
         if other.is_some() {
             bail!(
                 "your library is on its way to github.com/{}. Stop that first: `wenlan github \
@@ -34,8 +36,11 @@ pub(super) async fn keep(client: &WenlanClient, repository: Option<String>) -> R
                 one_line(under_way)
             );
         }
-        println!("{}", on_its_way(under_way));
-        return Ok(());
+        // One that waits for GitHub is tried now.
+        if now.problem.is_none() {
+            println!("{}", on_its_way(under_way));
+            return Ok(());
+        }
     }
     let repository = repository
         .or_else(|| now.suggested.clone())
@@ -110,6 +115,7 @@ pub(super) async fn say_if_it_comes_back(client: &WenlanClient) {
     } else if let Some(Coming {
         repository,
         problem,
+        tries_again,
     }) = Coming::of(now)
     {
         match problem {
@@ -117,7 +123,11 @@ pub(super) async fn say_if_it_comes_back(client: &WenlanClient) {
             Some(problem) => println!(
                 "Your library is not back in github.com/{} yet. {}",
                 one_line(&repository),
-                why_not_there(&problem, &repository)
+                if tries_again {
+                    TRIES_AGAIN.into()
+                } else {
+                    why_not_there(&problem, &repository)
+                }
             ),
         }
     }
@@ -149,14 +159,20 @@ pub(super) struct Coming {
     pub(super) repository: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) problem: Option<FolderSyncProblem>,
+    /// GitHub did not answer, and Wenlan goes on trying.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) tries_again: bool,
 }
+
+pub(super) const TRIES_AGAIN: &str = "GitHub could not be reached. Wenlan tries again by itself.";
 
 impl Coming {
     pub(super) fn of(now: LibraryOnGithub) -> Option<Self> {
         let coming = now.library.is_none() && (now.starting || now.problem.is_some());
         Some(Self {
             repository: now.suggested.filter(|_| coming)?,
-            problem: now.problem.filter(|_| !now.starting),
+            tries_again: now.starting && now.problem.is_some(),
+            problem: now.problem,
         })
     }
 }

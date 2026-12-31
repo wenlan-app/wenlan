@@ -130,7 +130,7 @@ async fn ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_s
         send("DELETE", shared, Value::Null, None).await.0,
         StatusCode::NOT_FOUND
     );
-    let starting = Starting::now("alex/other");
+    let starting = Starting::now("alex/other", By::ThePerson);
     let since = STOPS.load(Ordering::SeqCst);
     let (status, _) = send("DELETE", shared, Value::Null, Some("claude-code")).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -145,11 +145,11 @@ async fn ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_s
     let problem =
         || async { send("GET", LIBRARY, Value::Null, None).await.1["problem"]["why"].clone() };
     let ended = |ended: Result<Option<FolderSyncProblem>, ServerError>| {
-        Starting::now("alex/other").ended(worth_saying(&ended, By::ThePerson));
+        Starting::now("alex/other", By::ThePerson).ended(worth_saying(&ended, By::ThePerson));
     };
     ended(Ok(Some(FolderSyncProblem::NotPrivate)));
     assert_eq!(problem().await, "not_private");
-    let starting = Starting::now("alex/other");
+    let starting = Starting::now("alex/other", By::ThePerson);
     assert_eq!(problem().await, Value::Null, "it is being tried again");
     drop(starting);
     stop().unwrap();
@@ -244,7 +244,7 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
     sign_in(&alex).await;
     remember(Some(remembered.clone()));
     let offline = Err(ServerError::Upstream("no answer".into()));
-    let unanswered = Starting::now("alex/notes");
+    let unanswered = Starting::now("alex/notes", By::SigningIn);
     unanswered.ended(worth_saying(&offline, By::SigningIn));
     unanswered.try_again();
     come_back(&alex).await;
@@ -253,6 +253,14 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
         "keeps_failing",
         "not yet"
     );
+    let waiting = settled().await;
+    assert_eq!(waiting["starting"], true, "it can be stopped: {waiting}");
+    assert_eq!(waiting["suggested"], "alex/notes");
+    // The person tries it themselves while GitHub still does not answer.
+    let theirs = Starting::now("alex/notes", By::ThePerson);
+    theirs.ended(worth_saying(&offline, By::ThePerson));
+    theirs.try_again();
+    assert_eq!(settled().await["starting"], true, "it still comes back");
     let due = Instant::now();
     first_time().as_mut().unwrap().again.as_mut().unwrap().at = due;
     come_back(&alex).await;
@@ -292,7 +300,7 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
     // What is said is said of the repository that was tried, also while it is
     // under way, and one that holds other files is not suggested again.
     let now = || async { ask(&alex, ("GET", LIBRARY), true, true, None).await.1 };
-    let other = Starting::now("alex/other");
+    let other = Starting::now("alex/other", By::ThePerson);
     let answer = now().await;
     assert_eq!(answer["suggested"], "alex/other");
     assert_eq!(answer["starting"], true);
@@ -300,7 +308,7 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
     let answer = now().await;
     assert_eq!(answer["suggested"], "alex/other");
     assert_eq!(answer["problem"]["why"], "not_private");
-    let other = Starting::now("alex/other");
+    let other = Starting::now("alex/other", By::ThePerson);
     other.ended(Some(FolderSyncProblem::HoldsOtherFiles));
     let answer = now().await;
     assert_eq!(answer["suggested"], "Alex/wenlan");
@@ -310,7 +318,7 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
     // has noticed: it still comes back.
     syncs_through(&copy);
     sign_out(&alex).await;
-    let old = Starting::now("alex/notes");
+    let old = Starting::now("alex/notes", By::ThePerson);
     sign_out(&alex).await;
     assert!(!starting(), "it was stopped");
     let answer = sign_in(&alex).await;
@@ -330,6 +338,40 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
         .await
         .unwrap();
     assert!(!tried(&sign_in(&alex).await));
+}
+
+#[tokio::test]
+async fn ux_sign_9_stopping_or_picking_another_repository_ends_one_that_waits_for_its_turn() {
+    let scratch = tempfile::tempdir().unwrap();
+    if !crate::person_key::person_key_test::in_isolated_child(
+        "github_library_routes::github_library_routes_test::ux_sign_9_stopping_or_picking_another_repository_ends_one_that_waits_for_its_turn",
+        &[("WENLAN_NO_AUTOSTART", "1")],
+        scratch.path(),
+    ) {
+        return;
+    }
+    let alex = daemon_of(scratch.path(), "alex").await;
+    sign_in(&alex).await;
+    let come_back = || start(&alex, "alex/notes".into(), By::SigningIn);
+    // This GitHub opens no repository, so one that is looked at says so.
+    let looked = |ended: Result<Option<FolderSyncProblem>, ServerError>| ended.unwrap().is_some();
+    assert!(looked(come_back().await.unwrap()));
+
+    let folders = turn().await;
+    let waits = come_back();
+    stop().unwrap();
+    drop(folders);
+    assert!(!looked(waits.await.unwrap()), "stopped");
+
+    let folders = turn().await;
+    let waits = come_back();
+    not_the_other_one("Alex/Notes");
+    assert!(starting(), "the same one goes on");
+    not_the_other_one("alex/other");
+    let theirs = start(&alex, "alex/other".into(), By::ThePerson);
+    drop(folders);
+    assert!(!looked(waits.await.unwrap()), "they picked another");
+    assert!(looked(theirs.await.unwrap()));
 }
 
 #[test]

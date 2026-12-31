@@ -6482,7 +6482,8 @@ export interface LibraryOnGithub {
   /** GitHub's page where the person lets Wenlan use it. */
   allow: string;
   library?: GithubFolderStatus;
-  /** Bringing both sides together the first time, which can take minutes. */
+  /** Bringing both sides together the first time, which can take minutes.
+   *  With a `problem`, GitHub did not answer and it is tried again by itself. */
   starting?: boolean;
   /** The folder the library syncs through instead. */
   other_folder?: string;

@@ -257,6 +257,7 @@ fn for_a_person(standing: &Standing, now: i64) -> String {
     if let Some(coming) = &standing.library_coming {
         let stands = match &coming.problem {
             None => "On its way there.".into(),
+            Some(_) if coming.tries_again => format!("Not there yet. {}", library::TRIES_AGAIN),
             Some(problem) => format!(
                 "Not there yet. {}",
                 library::why_not_there(problem, &coming.repository)

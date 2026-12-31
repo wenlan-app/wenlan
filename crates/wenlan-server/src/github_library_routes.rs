@@ -66,8 +66,11 @@ struct FirstTime {
     /// `None` while it is under way: sharing is not on yet, and can still be
     /// stopped.
     ended_with: Option<FolderSyncProblem>,
-    /// When [`come_back`] tries it again by itself: only one that signing in
-    /// started and that GitHub did not answer.
+    /// Signing in brings it back, also after the person tried it themselves
+    /// meanwhile.
+    comes_back: bool,
+    /// When [`come_back`] tries it again by itself: only one that comes back
+    /// and that GitHub did not answer.
     again: Option<Again>,
 }
 
@@ -98,6 +101,13 @@ fn starting() -> bool {
     first_time()
         .as_ref()
         .is_some_and(|first| first.ended_with.is_none())
+}
+
+/// Whether it is under way, or is tried again by itself.
+fn on_its_way() -> bool {
+    first_time()
+        .as_ref()
+        .is_some_and(|first| first.ended_with.is_none() || first.again.is_some())
 }
 
 /// What is worth saying later. While the person connects it themselves, the
@@ -141,19 +151,22 @@ struct Starting {
 }
 
 impl Starting {
-    fn now(repository: &str) -> Self {
+    fn now(repository: &str, by: By) -> Self {
         static NUMBER: AtomicU64 = AtomicU64::new(0);
         let number = NUMBER.fetch_add(1, Ordering::SeqCst);
-        let before = first_time().replace(FirstTime {
+        let mut first = first_time();
+        let before = first
+            .take()
+            .filter(|before| before.repository.eq_ignore_ascii_case(repository));
+        let again = before.as_ref().and_then(|before| before.again);
+        *first = Some(FirstTime {
             repository: repository.to_owned(),
             number,
             ended_with: None,
+            comes_back: by == By::SigningIn || before.is_some_and(|before| before.comes_back),
             again: None,
         });
-        let tries = before
-            .filter(|before| before.repository == repository)
-            .and_then(|before| before.again)
-            .map_or(0, |again| again.tries);
+        let tries = again.map_or(0, |again| again.tries);
         Self { number, tries }
     }
 
@@ -168,11 +181,12 @@ impl Starting {
         }
     }
 
-    /// After [`Self::ended`]: [`come_back`] tries it once more later.
+    /// After [`Self::ended`]: [`come_back`] tries it once more later, if it
+    /// is one that comes back.
     fn try_again(&self) {
         if let Some(mine) = first_time()
             .as_mut()
-            .filter(|first| first.number == self.number)
+            .filter(|first| first.number == self.number && first.comes_back)
         {
             mine.again = Some(Again::after(self.tries));
         }
@@ -235,7 +249,7 @@ pub(crate) fn not_a_way_in(folder: &str) -> Result<(), ServerError> {
 
 /// Whether the library is kept on GitHub, or is on its way there.
 pub(crate) fn on_or_starting() -> bool {
-    starting() || connected().is_some()
+    on_its_way() || connected().is_some()
 }
 
 /// Stop keeping the library on GitHub: the person stopped it, or this
@@ -311,7 +325,7 @@ pub(crate) async fn signed_in(state: &SharedState) {
     let Some(repository) = before else {
         return;
     };
-    if library_folder().is_none() && !on_or_starting() {
+    if library_folder().is_none() && !starting() {
         start(state, repository, By::SigningIn);
     }
 }
@@ -360,6 +374,7 @@ async fn answer(
                 .or(before)
                 .unwrap_or_else(|| format!("{login}/{}", library::REPOSITORY))
         });
+        let waits = asked.is_none() && on_its_way();
         let (tried, problem) = match asked {
             Some((repository, problem)) => (repository, Some(problem)),
             None => first_time()
@@ -376,7 +391,7 @@ async fn answer(
                     (Some(repository), problem)
                 }),
         };
-        let starting = tried.is_some() && problem.is_none();
+        let starting = tried.is_some() && waits;
         let suggested = usual.map(|usual| tried.unwrap_or(usual));
         Json(LibraryOnGithub {
             create: create_at(suggested.as_deref(), login.as_deref()),
@@ -420,11 +435,24 @@ pub async fn connect(
         if !same {
             return Err(ServerError::ValidationError(LIBRARY_SYNCS_ELSEWHERE.into()));
         }
+    } else {
+        not_the_other_one(&repository);
     }
     let problem = start(&state, repository.clone(), By::ThePerson)
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))??;
     answer(&state, problem.map(|problem| (Some(repository), problem))).await
+}
+
+/// What the person picks now takes the place of a first time under way with
+/// another repository.
+fn not_the_other_one(repository: &str) {
+    let other = first_time()
+        .take_if(|first| !first.repository.eq_ignore_ascii_case(repository))
+        .is_some();
+    if other {
+        STOPS.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 /// A first time, on its own, so that a page closed meanwhile does not end it
@@ -435,7 +463,7 @@ fn start(
     by: By,
 ) -> JoinHandle<Result<Option<FolderSyncProblem>, ServerError>> {
     let since = STOPS.load(Ordering::SeqCst);
-    let starting = Starting::now(&repository);
+    let starting = Starting::now(&repository, by);
     let state = state.clone();
     tokio::spawn(async move {
         let ended = first(&state, &repository, by, since).await;
@@ -445,7 +473,7 @@ fn start(
             crate::account_routes::library_is(&state, &repository).await;
         }
         starting.ended(worth_saying(&ended, by));
-        if by == By::SigningIn && matches!(ended, Err(ServerError::Upstream(_))) {
+        if matches!(ended, Err(ServerError::Upstream(_))) {
             starting.try_again();
         }
         ended
@@ -465,6 +493,11 @@ async fn first(
         return Ok(Some(FolderSyncProblem::SignInAgain));
     };
     let _turn = turn().await;
+    // A linked folder can hold the turn for long, and nothing may leave this
+    // computer after a stop.
+    if STOPS.load(Ordering::SeqCst) != since {
+        return Ok(None);
+    }
     let root = wenlan_core::config::data_root();
     let sync = |which| library::sync(&root, repository, MayDelete::default(), which, &sign_in);
     let mut pass = sync(Which::Here).await;
