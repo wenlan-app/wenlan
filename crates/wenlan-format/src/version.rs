@@ -228,7 +228,14 @@ pub fn remove_versions(
     id: &str,
     shas: &[String],
 ) -> std::io::Result<()> {
-    if !is_safe_id(member) || !is_safe_id(id) {
+    if !is_safe_id(member)
+        || !is_safe_id(id)
+        || matches!(kind, "" | "." | "..")
+        || kind.contains(['/', '\\'])
+        || shas
+            .iter()
+            .any(|sha| sha.is_empty() || !sha.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
         return Ok(());
     }
     let named = |dir: &Path, name: &str| -> Vec<PathBuf> {

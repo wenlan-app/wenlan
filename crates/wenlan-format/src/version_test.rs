@@ -275,6 +275,20 @@ fn read_folder_skips_placeholders_and_partial_files() {
 }
 
 #[test]
+fn remove_versions_skips_the_whole_request_for_invalid_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let (sha, _) = version::write_version(dir.path(), "m1", "p", "text").unwrap();
+    let path = dir
+        .path()
+        .join("members/m1/pages/p")
+        .join(version::version_file_name(&sha));
+
+    version::remove_versions(dir.path(), "m1", "./pages", "p", std::slice::from_ref(&sha)).unwrap();
+    version::remove_versions(dir.path(), "m1", "pages", "p", &[sha, "g".into()]).unwrap();
+    assert!(path.is_file());
+}
+
+#[test]
 fn a_drive_copy_of_a_folder_is_read_as_the_folder() {
     let folder = tempfile::tempdir().unwrap();
     let text = version::render(
