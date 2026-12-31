@@ -96,7 +96,7 @@ case "$out" in *"lists the oldest"*) got="$out" ;; *) got=yes ;; esac
 check "a short list needs no word on where the oldest are" yes "$got"
 printf '{"items": [{"last_modified": %s}], "total": 300, "held": 0}' "$(($(date +%s) - 7 * 86400))" >"$tmpbase/new.json"
 out="$(run)"
-case "$out" in *"Some have waited 7 days"*'cursor="280"'*"lists the oldest"*) got=yes ;; *) got="$out" ;; esac
+case "$out" in *"Some have waited 7 days"*'cursor="280"'*"which lists the oldest"*) got=yes ;; *) got="$out" ;; esac
 check "a long list says where the oldest are" yes "$got"
 for from in resume compact; do
     check "silent when a conversation goes on ($from)" "" "$(printf '{"session_id":"abc-123", "source": "%s"}' "$from" | WENLAN_HOST="$host" bash "$HOOK")"

@@ -82,7 +82,10 @@ try:
         )
         # The workflow lists only the newest ones.
         if total > 110:
-            overdue += f" `steep(action=\"new\", limit=20, cursor=\"{total - 20}\")` lists the oldest."
+            overdue += (
+                " The workflow lists only the newest: for this one page, also call "
+                f"`steep(action=\"new\", limit=20, cursor=\"{total - 20}\")`, which lists the oldest."
+            )
 except Exception:
     pass
 
