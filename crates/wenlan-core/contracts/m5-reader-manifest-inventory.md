@@ -2166,7 +2166,7 @@ carrying the authority of agreement.
 | `server/main.rs::daemon_main` | `private` | no | no | `server/main.rs::main` | `server/main.rs::run_daemon` |
 | `server/memory_routes.rs::handle_search_memory` | `pub` | no | no | — | `server/memory_routes.rs::handle_search_memory_inner` |
 | `server/memory_routes.rs::handle_store_memory_with_marker` | `pub(crate)` | no | no | `server/memory_routes.rs::handle_store_memory`, `server/things_intake.rs::write#2` | `server/memory_routes.rs::handle_store_memory_inner` |
-| `server/online_snapshot.rs::page_entries` | `pub(crate)` | no | no | `server/online_snapshot.rs::run_jobs` | `server/page_routes.rs::handle_get_page` |
+| `server/online_snapshot.rs::page_entries` | `private` | no | no | `server/online_snapshot.rs::run_jobs` | `server/page_routes.rs::handle_get_page` |
 | `server/original_routes.rs::handle_keep_original` | `pub` | no | no | — | `core/chat_import/originals.rs::keep_session_original`, `core/chat_import/originals.rs::original_to_replace`, `core/db.rs::get_page` |
 | `server/page_basis_routes.rs::basis_refs` | `pub(crate)` | no | no | `server/page_basis_routes.rs::pair_ref`, `server/page_basis_routes.rs::written_basis`, `server/page_routes.rs::page_related_notes` | `server/page_basis_routes.rs::refs_for_visible_pages` |
 | `server/page_basis_routes.rs::handle_confirm_basis` | `pub` | no | no | — | `core/db/page_basis.rs::confirm_page_basis` |

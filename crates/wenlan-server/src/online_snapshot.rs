@@ -122,7 +122,11 @@ async fn run_jobs(
                 if !setting.enabled() || current.load(Ordering::SeqCst) != expected {
                     return Ok(());
                 }
-                publish_if_main(&folder, &device, entries)
+                if named_main(&folder, &device) {
+                    publish_selected(&folder, entries, || Ok(()))
+                } else {
+                    Ok(())
+                }
             })
             .await
         } else {
@@ -156,27 +160,34 @@ async fn run_jobs(
     }
 }
 
-/// Read the same browse and detail handlers as the owner's web AI tool. The
-/// receipt must come from the completed library pass, and pairs each page id
-/// with the version that pass left in step with the folder.
-pub(crate) async fn page_entries(
-    state: crate::state::SharedState,
-    synced: &HashMap<String, i64>,
-) -> Result<Vec<Result<serde_json::Value, String>>, String> {
-    use crate::member_view::PageResponse;
-    use crate::page_routes::{handle_get_page, handle_list_pages, ToolReadQuery};
-    use axum::{
-        extract::{Path as AxumPath, Query, State},
-        http::HeaderMap,
-    };
-
-    let mut headers = HeaderMap::new();
+// The relay's query connection sets remote-mcp in
+// wenlan-remote-link/src/remote_relay/runtime.rs; the MCP client sends it
+// as x-agent-name in wenlan-mcp/src/client.rs.
+fn web_caller_headers() -> axum::http::HeaderMap {
+    let mut headers = axum::http::HeaderMap::new();
     headers.insert(
         "x-agent-name",
-        "web-ai"
-            .parse()
-            .map_err(|e: axum::http::header::InvalidHeaderValue| e.to_string())?,
+        axum::http::HeaderValue::from_static("remote-mcp"),
     );
+    headers
+}
+
+struct SelectedPages {
+    pages: Vec<Result<serde_json::Value, String>>,
+    held_back: usize,
+}
+
+// Read the web AI tool's browse and detail handlers at the versions the pass left in step.
+async fn page_entries(
+    state: crate::state::SharedState,
+    synced: &HashMap<String, i64>,
+) -> Result<SelectedPages, String> {
+    use crate::member_view::PageResponse;
+    use crate::page_routes::{handle_get_page, handle_list_pages, ToolReadQuery};
+    use axum::extract::{Path as AxumPath, Query, State};
+
+    let headers = web_caller_headers();
+    let mut held_back = 0;
     let mut offset = 0;
     let mut ids = Vec::new();
     loop {
@@ -199,12 +210,13 @@ pub(crate) async fn page_entries(
             return Err("page list returned a member view".into());
         };
         let count = response.pages.len();
-        ids.extend(response.pages.into_iter().filter_map(|entry| {
-            synced
-                .get(&entry.page.id)
-                .filter(|version| **version == entry.page.version)
-                .map(|_| entry.page.id)
-        }));
+        for entry in response.pages {
+            if synced.get(&entry.page.id) == Some(&entry.page.version) {
+                ids.push(entry.page.id);
+            } else {
+                held_back += 1;
+            }
+        }
         if count < 200 {
             break;
         }
@@ -231,7 +243,10 @@ pub(crate) async fn page_entries(
             Err(error) => Err(error.to_string()),
         });
     }
-    Ok(entries)
+    Ok(SelectedPages {
+        pages: entries,
+        held_back,
+    })
 }
 
 const PART_LIMIT: usize = 1_000_000;
@@ -249,6 +264,8 @@ struct Manifest {
     made_at: String,
     pages: usize,
     left_out: usize,
+    #[serde(default)]
+    held_back: usize,
     parts: Vec<Part>,
 }
 
@@ -312,6 +329,7 @@ fn remove_if_main(chosen: &Path, device_id: &str) -> io::Result<()> {
     }
 }
 
+#[cfg(test)]
 fn publish_if_main(
     chosen: &Path,
     device_id: &str,
@@ -332,7 +350,26 @@ fn encode<T: Serialize>(value: &T) -> io::Result<Vec<u8>> {
     serde_json::to_vec(value).map_err(io::Error::other)
 }
 
-// A nonempty directory without a format-1 pointer belongs to somebody else.
+// A pointerless root is ours only if every entry has our generation shape.
+fn generation_shape(dir: &Path) -> io::Result<bool> {
+    if !plain_dir(dir) {
+        return Ok(false);
+    }
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            return Ok(false);
+        };
+        if !(name == "manifest.json" || (name.starts_with("part-") && name.ends_with(".json")))
+            || !plain_file(&entry.path())
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn pointer(root: &Path) -> io::Result<Option<Pointer>> {
     match fs::symlink_metadata(root) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -344,10 +381,16 @@ fn pointer(root: &Path) -> io::Result<Option<Pointer>> {
     }
     let path = root.join("current.json");
     if !plain_file(&path) {
-        if fs::read_dir(root)?.next().is_none() {
-            return Ok(None);
+        for entry in fs::read_dir(root)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if !name.to_str().is_some_and(generation_name) || !generation_shape(&entry.path())? {
+                return Err(invalid(
+                    "online folder has no valid pointer and contains foreign files",
+                ));
+            }
         }
-        return Err(invalid("nonempty online folder has no format-1 pointer"));
+        return Ok(None);
     }
     let p: Pointer = parse(&fs::read(path)?)?;
     if p.format != 1 || !generation_name(&p.generation) {
@@ -373,11 +416,25 @@ fn manifest(root: &Path, generation: &str) -> io::Result<(Manifest, Vec<u8>)> {
     Ok((m, bytes))
 }
 
-fn current_matches(root: &Path, p: &Pointer, parts: &[Vec<u8>]) -> bool {
+fn current_matches(
+    root: &Path,
+    p: &Pointer,
+    parts: &[Vec<u8>],
+    pages: usize,
+    left_out: usize,
+    held_back: usize,
+) -> bool {
     let Ok((m, bytes)) = manifest(root, &p.generation) else {
         return false;
     };
-    if digest(&bytes) != p.manifest_sha256 || m.parts.len() != parts.len() {
+    if digest(&bytes) != p.manifest_sha256
+        || m.parts.len() != parts.len()
+        || m.pages != pages
+        || m.left_out != left_out
+        || m.held_back != held_back
+        || !serde_json::from_slice::<serde_json::Value>(&bytes)
+            .is_ok_and(|value| value.get("held_back").is_some())
+    {
         return false;
     }
     m.parts.iter().zip(parts).all(|(part, bytes)| {
@@ -389,8 +446,8 @@ fn current_matches(root: &Path, p: &Pointer, parts: &[Vec<u8>]) -> bool {
     })
 }
 
-// Only manifests authorize removals. Unknown files, directories and symlinks
-// remain in place, even when this prevents the directory from being removed.
+// A generation with only our file shapes can be removed in full. Otherwise
+// a valid manifest authorizes only its listed files, leaving unknown files.
 fn clean_generations(root: &Path, keep: Option<&str>) -> io::Result<()> {
     for entry in fs::read_dir(root)? {
         let entry = entry?;
@@ -399,17 +456,22 @@ fn clean_generations(root: &Path, keep: Option<&str>) -> io::Result<()> {
         if !generation_name(name) || Some(name) == keep || !plain_dir(&entry.path()) {
             continue;
         }
-        let Ok((m, _)) = manifest(root, name) else {
-            continue;
-        };
         let dir = entry.path();
-        for part in m.parts {
-            let path = dir.join(part.name);
-            if plain_file(&path) {
-                fs::remove_file(path)?;
+        if generation_shape(&dir)? {
+            for file in fs::read_dir(&dir)? {
+                fs::remove_file(file?.path())?;
             }
+        } else if let Ok((m, _)) = manifest(root, name) {
+            for part in m.parts {
+                let path = dir.join(part.name);
+                if plain_file(&path) {
+                    fs::remove_file(path)?;
+                }
+            }
+            fs::remove_file(dir.join("manifest.json"))?;
+        } else {
+            continue;
         }
-        fs::remove_file(dir.join("manifest.json"))?;
         match fs::remove_dir(dir) {
             Ok(()) => (),
             Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => (),
@@ -423,37 +485,71 @@ fn clean_generations(root: &Path, keep: Option<&str>) -> io::Result<()> {
 /// is the named main computer and run this blocking work off the async runtime.
 fn remove(chosen: &Path) -> io::Result<()> {
     let root = chosen.join("wenlan-online");
-    let Some(_) = pointer(&root)? else {
+    let old = pointer(&root)?;
+    if !plain_dir(&root) {
         return Ok(());
-    };
-    clean_generations(&root, None)?;
-    fs::remove_file(root.join("current.json"))?;
-    match fs::remove_dir(root) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
-        Err(e) => Err(e),
     }
+    clean_generations(&root, None)?;
+    // If foreign files remain, publish an empty generation and pointer to keep
+    // ownership recognizable while exposing none of the removed page data.
+    let has_other = fs::read_dir(&root)?
+        .any(|entry| entry.map_or(true, |entry| entry.file_name() != "current.json"));
+    if has_other && old.is_some() {
+        return publish_selected(
+            chosen,
+            SelectedPages {
+                pages: Vec::new(),
+                held_back: 0,
+            },
+            || Ok(()),
+        );
+    }
+    if !has_other {
+        if old.is_some() {
+            fs::remove_file(root.join("current.json"))?;
+        }
+        fs::remove_dir(root)?;
+    }
+    Ok(())
 }
 
 /// Publish already-authorized page read responses. An error in one entry or an
 /// entry larger than a part is counted, without stopping the other entries.
 /// Caller must establish main-device ownership, pass eligibility and ordering.
+#[cfg(test)]
 fn publish(chosen: &Path, entries: Vec<Result<serde_json::Value, String>>) -> io::Result<()> {
     publish_with_checkpoint(chosen, entries, || Ok(()))
 }
 
+#[cfg(test)]
 fn publish_with_checkpoint(
     chosen: &Path,
     entries: Vec<Result<serde_json::Value, String>>,
     before_pointer: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
+    publish_selected(
+        chosen,
+        SelectedPages {
+            pages: entries,
+            held_back: 0,
+        },
+        before_pointer,
+    )
+}
+
+fn publish_selected(
+    chosen: &Path,
+    selected: SelectedPages,
+    before_pointer: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
     let root = chosen.join("wenlan-online");
     let old = pointer(&root)?;
+    let held_back = selected.held_back;
     let mut parts = Vec::<Vec<u8>>::new();
     let mut part = vec![b'['];
     let mut pages = 0;
     let mut left_out = 0;
-    for entry in entries {
+    for entry in selected.pages {
         let bytes = match entry.and_then(|v| serde_json::to_vec(&v).map_err(|e| e.to_string())) {
             Ok(bytes) if bytes.len() + 2 <= PART_LIMIT => bytes,
             _ => {
@@ -479,7 +575,7 @@ fn publish_with_checkpoint(
     }
     if old
         .as_ref()
-        .is_some_and(|p| current_matches(&root, p, &parts))
+        .is_some_and(|p| current_matches(&root, p, &parts, pages, left_out, held_back))
     {
         clean_generations(&root, old.as_ref().map(|p| p.generation.as_str()))?;
         return Ok(());
@@ -503,6 +599,7 @@ fn publish_with_checkpoint(
         made_at: chrono::Utc::now().to_rfc3339(),
         pages,
         left_out,
+        held_back,
         parts: listed,
     };
     let bytes = encode(&m)?;
@@ -571,19 +668,61 @@ mod tests {
         let live = make(&db, "page_00000000-0000-4000-8000-000000000001", "Live").await;
         let archived = make(&db, "page_00000000-0000-4000-8000-000000000002", "Archived").await;
         let changed = make(&db, "page_00000000-0000-4000-8000-000000000003", "Changed").await;
+        let pending = make(&db, "page_00000000-0000-4000-8000-000000000004", "Pending").await;
+        let source_revision = db.get_page_source_revision(&pending.id).await.unwrap();
+        let card = wenlan_core::post_write::stage_page_revision_card(
+            &db,
+            &pending,
+            "A change waiting for the person's yes",
+            &[],
+            source_revision,
+            "agent_refresh",
+            None,
+        )
+        .await
+        .unwrap()
+        .revision_card_id
+        .unwrap();
+        assert!(db
+            .list_pending_revisions(10)
+            .await
+            .unwrap()
+            .iter()
+            .any(|revision| revision.revision_source_id == card));
         db.archive_page(&archived.id).await.unwrap();
+        wenlan_core::post_write::update_page_preserving_sources(
+            &db,
+            &changed.id,
+            wenlan_types::requests::UpdatePageRequest {
+                content: "A page still being typed".into(),
+                source_memory_ids: Vec::new(),
+                expected_version: Some(changed.version),
+                caller_id: None,
+                operation_id: None,
+            },
+            "manual_edit",
+            None,
+        )
+        .await
+        .unwrap();
+        // A pass receipt can omit a page with a real pending revision.
         let receipt = HashMap::from([
             (live.id.clone(), live.version),
             (archived.id.clone(), archived.version),
-            (changed.id.clone(), changed.version + 1),
+            (changed.id.clone(), changed.version),
         ]);
         let state = Arc::new(RwLock::new(crate::state::ServerState {
             db: Some(db),
             ..crate::state::ServerState::default().with_page_root(tmp.path().to_path_buf())
         }));
         let result = page_entries(state, &receipt).await.unwrap();
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0].as_ref().unwrap()["page"]["id"], live.id);
+        assert_eq!(result.held_back, 2);
+        assert_eq!(result.pages.len(), 1);
+        assert_eq!(result.pages[0].as_ref().unwrap()["page"]["id"], live.id);
+        publish_selected(tmp.path(), result, || Ok(())).unwrap();
+        let root = tmp.path().join("wenlan-online");
+        let (m, _) = manifest(&root, &current(tmp.path()).generation).unwrap();
+        assert_eq!((m.pages, m.held_back, m.left_out), (1, 2, 0));
     }
 
     #[tokio::test]
@@ -633,6 +772,7 @@ mod tests {
         }
         let normal = make(&db, "Normal", None).await;
         let editing = make(&db, "Editing", None).await;
+        let pending = make(&db, "Pending approval", None).await;
         let archived = make(&db, "Archived", None).await;
         let separately_shared = make(&db, "Separate page", Some("Separate")).await;
         db.archive_page(&archived).await.unwrap();
@@ -681,22 +821,45 @@ mod tests {
             .expect("snapshot was not written")
         }
         let old = wait_for(&library, None).await;
-        let page = db.get_page(&editing).await.unwrap().unwrap();
-        wenlan_core::post_write::update_page_preserving_sources(
+        for id in [&editing, &pending] {
+            let page = db.get_page(id).await.unwrap().unwrap();
+            wenlan_core::post_write::update_page_preserving_sources(
+                &db,
+                id,
+                UpdatePageRequest {
+                    content: "A new edit still being typed".into(),
+                    source_memory_ids: Vec::new(),
+                    expected_version: Some(page.version),
+                    caller_id: None,
+                    operation_id: None,
+                },
+                "manual_edit",
+                None,
+            )
+            .await
+            .unwrap();
+        }
+        let page = db.get_page(&pending).await.unwrap().unwrap();
+        let revision = db.get_page_source_revision(&pending).await.unwrap();
+        let card = wenlan_core::post_write::stage_page_revision_card(
             &db,
-            &editing,
-            UpdatePageRequest {
-                content: "A new edit still being typed".into(),
-                source_memory_ids: Vec::new(),
-                expected_version: Some(page.version),
-                caller_id: None,
-                operation_id: None,
-            },
-            "manual_edit",
+            &page,
+            "A proposed edit waiting for the person's yes",
+            &[],
+            revision,
+            "agent_refresh",
             None,
         )
         .await
+        .unwrap()
+        .revision_card_id
         .unwrap();
+        assert!(db
+            .list_pending_revisions(10)
+            .await
+            .unwrap()
+            .iter()
+            .any(|item| item.revision_source_id == card));
         let runs = shared_space::sync_shared_spaces(&db, &settings, None, None, &[], None).await;
         assert!(runs
             .iter()
@@ -704,6 +867,7 @@ mod tests {
         let now = wait_for(&library, Some(&old.generation)).await;
         let root = library.join("wenlan-online");
         let (m, _) = manifest(&root, &now.generation).unwrap();
+        assert_eq!((m.pages, m.held_back, m.left_out), (1, 3, 0));
         let mut ids = Vec::new();
         for part in m.parts {
             let values: Vec<serde_json::Value> =
@@ -717,7 +881,7 @@ mod tests {
         assert_eq!(ids, vec![normal.clone()]);
         let listed = crate::page_routes::handle_list_pages(
             axum::extract::State(state.clone()),
-            axum::http::HeaderMap::new(),
+            web_caller_headers(),
             crate::space_header::SpaceHeader(None),
             crate::truth_guard::TruthView::automatic(),
             axum::extract::Query(HashMap::from([("knowledge_only".into(), "true".into())])),
@@ -732,6 +896,7 @@ mod tests {
         assert!(
             listed.contains(&normal)
                 && listed.contains(&editing)
+                && listed.contains(&pending)
                 && listed.contains(&separately_shared)
         );
         assert!(!listed.contains(&archived));
@@ -741,12 +906,20 @@ mod tests {
         state.read().await.set_online_snapshot_for_test(false);
         sync(&db, &Scope::Library, &library, &settings).await;
         tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            while root.join("current.json").exists() {
+            while root.join(&now.generation).exists() {
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
         })
         .await
         .expect("disabled snapshot was not removed");
+        assert_eq!(fs::read(root.join("stray")).unwrap(), b"keep");
+        let disabled = wait_for(&library, Some(&now.generation)).await;
+        let (empty, _) = manifest(&root, &disabled.generation).unwrap();
+        assert_eq!(empty.pages, 0);
+        state.read().await.set_online_snapshot_for_test(true);
+        sync(&db, &Scope::Library, &library, &settings).await;
+        let resumed = wait_for(&library, Some(&disabled.generation)).await;
+        assert!(root.join(resumed.generation).join("manifest.json").exists());
         assert_eq!(fs::read(root.join("stray")).unwrap(), b"keep");
     }
 
@@ -874,7 +1047,12 @@ mod tests {
         remove(tmp.path()).unwrap();
         assert_eq!(fs::read(root.join("stray")).unwrap(), b"keep");
         assert!(!root.join(old.generation).exists());
-        assert!(!root.join("current.json").exists());
+        let disabled = current(tmp.path());
+        let (empty, _) = manifest(&root, &disabled.generation).unwrap();
+        assert_eq!((empty.pages, empty.parts.len()), (0, 0));
+        publish(tmp.path(), entries()).unwrap();
+        assert!(root.join(current(tmp.path()).generation).exists());
+        assert_eq!(fs::read(root.join("stray")).unwrap(), b"keep");
     }
 
     #[test]
@@ -891,6 +1069,43 @@ mod tests {
         let new = current(tmp.path());
         assert_ne!(new.generation, old.generation);
         assert!(root.join(new.generation).join("part-00001.json").is_file());
+    }
+
+    #[test]
+    fn first_write_crash_is_recovered() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(publish_with_checkpoint(tmp.path(), entries(), || {
+            Err(io::Error::other("crash before first pointer"))
+        })
+        .is_err());
+        let root = tmp.path().join("wenlan-online");
+        assert!(!root.join("current.json").exists());
+        publish(tmp.path(), entries()).unwrap();
+        assert_eq!(
+            fs::read_dir(&root)
+                .unwrap()
+                .filter_map(Result::ok)
+                .filter(|entry| generation_name(&entry.file_name().to_string_lossy()))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn unfinished_generations_without_manifest_are_removed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("wenlan-online");
+        fs::create_dir_all(root.join("gen-empty")).unwrap();
+        fs::create_dir(root.join("gen-parts")).unwrap();
+        fs::write(root.join("gen-parts/part-draft.json"), b"[]").unwrap();
+        publish(tmp.path(), entries()).unwrap();
+        assert!(!root.join("gen-empty").exists());
+        assert!(!root.join("gen-parts").exists());
+        fs::create_dir(root.join("gen-empty")).unwrap();
+        fs::create_dir(root.join("gen-parts")).unwrap();
+        fs::write(root.join("gen-parts/part-00001.json"), b"[]").unwrap();
+        remove(tmp.path()).unwrap();
+        assert!(!root.exists());
     }
 
     #[test]
@@ -962,5 +1177,23 @@ mod tests {
         assert_eq!(m.pages, 1);
         assert_eq!(m.left_out, 2);
         assert_eq!(m.parts.len(), 1);
+        let old = current(tmp.path());
+        publish_selected(
+            tmp.path(),
+            SelectedPages {
+                pages: vec![
+                    Ok(json!({"id": "good"})),
+                    Err("unreadable".into()),
+                    Ok(json!({"content": "x".repeat(PART_LIMIT)})),
+                ],
+                held_back: 1,
+            },
+            || Ok(()),
+        )
+        .unwrap();
+        let new = current(tmp.path());
+        assert_ne!(old.generation, new.generation);
+        let (m, _) = manifest(&root, &new.generation).unwrap();
+        assert_eq!(m.held_back, 1);
     }
 }
