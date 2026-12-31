@@ -6,7 +6,8 @@ Every check (nightly, daily, weekly, an outside review, the maintainer) puts wha
 it finds in one list, kept outside this public repository
 (docs/how-we-check.md, "From a finding to a closed one"). This reads that list
 and names each finding with no owner, past its time, or closed without the test
-that holds it. It cannot tell whether a line is true: the weekly review reads the closed ones.
+that holds it. It checks that the lines are filled in, not that they are true: the weekly review
+reads the closed ones.
 
   python3 scripts/findings.py findings.json             exit 1 while anything is stuck
   python3 scripts/findings.py findings.json --nightly   also: each line the last night
@@ -29,7 +30,7 @@ DAYS = {("open", "serious"): 3, ("open", "small"): 14, ("fixed", "serious"): 7, 
 # Passing it on through the coordinator is how findings lost their owner in December.
 NOBODY = re.compile(r"^\W*$|^(via|unowned|nobody|none|tbd)\b|coordinator\W*\w|\w\W*coordinator", re.I)
 WAIT = 31  # days a finding may wait before someone looks again; a guess too
-BUILD = re.compile(r"\bv?\d+\.\d+\.\d+\b|#\d+")
+BUILD = re.compile(r"(?<![\d.])v?\d+\.\d+\.\d+(?!\.?\d)|#[1-9]\d*")
 
 
 def words(text):
@@ -66,8 +67,8 @@ def stuck(row, today, holds):
             late = (today - since).days
             out.append(f"open for {late} days with no fix" if stage == "open" else f"fixed {late} days ago and never closed")
     elif stage == "closed":
-        held = row.get("held_by") or ""
-        if not re.search(r"#\d+|^outside the repository: \w", row.get("fix") or ""):
+        held = (row.get("held_by") or "").strip()
+        if not re.search(r"#[1-9]\d*|^outside the repository: *\S", row.get("fix") or ""):
             out.append("closed without a fix (the PR, or outside the repository: what changed)")
         if held.lower().startswith("none:"):
             if weight == "serious":
@@ -114,12 +115,13 @@ def broken(description, at=None, now=None):
     now = now or datetime.now(timezone.utc)
     if at and now - datetime.fromisoformat(at.replace("Z", "+00:00")) > timedelta(hours=36):
         raise RuntimeError(f"the last nightly result is from {at}")
-    if not description:
-        raise RuntimeError("the nightly result is empty")
     # A status holds 140 characters, so a longer list was cut off.
+    description = description or ""
     if len(description) >= 140:
         raise RuntimeError("the nightly result was cut off: read the Nightly product check page")
     m = re.search(r"\bbroken:\s*([a-z][\w, -]*)", description)
+    if not m and "nothing broken" not in description:
+        raise RuntimeError(f"cannot read the nightly result: {description!r}")
     return [x.strip() for x in m[1].split(",") if x.strip()] if m else []
 
 

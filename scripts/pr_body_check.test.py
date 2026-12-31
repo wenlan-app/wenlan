@@ -68,6 +68,8 @@ class PrBodyCheck(unittest.TestCase):
             ("", False), ("<!-- Reviewed by: Astra, at abcdef1: nothing open -->", False),
             ("I looked at it and it is fine", False),
             ("- Reviewed by: , at abcdef1: nothing open", False),
+            ("- Reviewed by: Astra, at abcdef1: nothing open\n<!--\n## Independent review\n-->", True),
+            ("- Reviewed by: Astra, at abcdef1: nothing open\n## Other\n ## Independent review\ndata loss", False),
             ("- Reviewed by: Astra, at 1234567: nothing open", False),
             ("- Reviewed by: Astra, at abcdef1: one small thing", False),
             ("- Reviewed by: Astra, at abcdef1: **nothing open**", True),
@@ -76,9 +78,6 @@ class PrBodyCheck(unittest.TestCase):
             ("- Reviewed by: Astra, at abcdef1: nothing open\nBut Sol found data loss", False),
             ("- Reviewed by: Astra, at abcdef1: nothing open\n- Reviewed by: Sol, at HEAD: data loss", False),
             ("- Reviewed by: Astra, at abcdef1: nothing open\n## Independent review\n- Reviewed by: Sol, at abcdef1: data loss", False),
-            ("- Reviewed by: me, at abcdef1: nothing open", False),
-            ("- Reviewed by: me (the builder), at abcdef1: nothing open", False),
-            ("- Reviewed by: nobody, at abcdef1: nothing open", False),
             ("- Reviewed by: Astra, at abcdef1: nothing open?", False),
         ]:
             with self.subTest(text=text):

@@ -53,15 +53,17 @@ class Findings(unittest.TestCase):
         done = dict(stage="closed", fix="#7", held_by="a_real_test", tried=tried)
         self.assertEqual(said(**done), "")
         for change, says in [
-            ({"fix": ""}, "without a fix"), ({"fix": "No fix has been made"}, "without a fix"), ({"held_by": ""}, "no test or check is named"),
+            ({"fix": ""}, "without a fix"), ({"fix": "No fix has been made"}, "without a fix"), ({"held_by": " "}, "no test or check is named"), ({"fix": "#0"}, "without a fix"),
             ({"held_by": "gone"}, "nothing called gone exists"), ({"tried": ""}, "without a real try"),
             ({"tried": "Nobody has tried this yet at all"}, "without a real try"),
             ({"tried": "Read the log on 20261230"}, "without a real try"),
+            ({"tried": "ran the tests on 127.0.0.1 today"}, "without a real try"),
             ({"held_by": "none: no check has been written"}, "serious, closed with no test"),
             ({"held_by": "none: hard", "weight": "small"}, "not why"),
         ]:
             with self.subTest(change=change):
                 self.assertIn(says, said(**{**done, **change}))
+        self.assertEqual(said(**{**done, "fix": "outside the repository: /etc/hosts was corrected"}), "")
         self.assertEqual(said(**{**done, "weight": "small", "tried": "", "held_by": "none: only wording changed on that page"}), "")
 
     def test_accepted_comes_back(self):
@@ -77,7 +79,7 @@ class Findings(unittest.TestCase):
         self.assertEqual(findings.broken("worse: keys; broken: web_back_once, web_counts_once"), ["web_back_once", "web_counts_once"])
         now = datetime(2026, 12, 30, 12, tzinfo=timezone.utc)
         self.assertEqual(findings.broken("broken: keys", "2026-12-30T10:40:00Z", now), ["keys"])
-        for text, at in [("broken: keys", "2026-12-27T10:40:00Z"), ("", "2026-12-30T10:40:00Z"), (("broken: " + "keys, " * 40)[:140], "2026-12-30T10:40:00Z")]:
+        for text, at in [("broken: keys", "2026-12-27T10:40:00Z"), ("", "2026-12-30T10:40:00Z"), (None, "2026-12-30T10:40:00Z"), ("broken:", "2026-12-30T10:40:00Z"), (("broken: " + "keys, " * 40)[:140], "2026-12-30T10:40:00Z")]:
             with self.assertRaises(RuntimeError):
                 findings.broken(text, at, now)
         rows = [row(lines=["asks-rarely"]), row(id="D3", lines=None), row(id="D2", lines=["layer-who"], stage="closed", held_by="none: it was only seen that one night", weight="small", fix="#7")]
