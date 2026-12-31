@@ -119,6 +119,7 @@ pub mod repo_wiki_ci;
 pub mod repo_wiki_github;
 pub mod reranker;
 pub(crate) mod retrieval;
+pub use retrieval::integrity::tool_cut_off_refusal;
 pub mod router;
 pub mod rule_auto;
 pub mod rule_evidence;

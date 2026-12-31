@@ -149,8 +149,8 @@ pub fn looks_cut_off(body: &str) -> bool {
 /// every AI writer. `background` is true for a background machine pass
 /// (distill, re-distill, page growth, refinery merge): it is also refused
 /// when it stops mid-sentence, leaves half a `[[link]]`, or loses most of the
-/// page's Chinese, Japanese or Korean text. An agent writing for the person
-/// may end a page without punctuation or translate it on request (UX-WHO-8).
+/// page's Chinese, Japanese or Korean text. Tool writes also use
+/// `tool_cut_off_refusal`; an agent may translate the page (UX-WHO-8).
 pub fn rewrite_damage(old: &str, new: &str, background: bool) -> Option<&'static str> {
     if broken_char_count(new) > broken_char_count(old) {
         return Some("it contains broken characters");
@@ -174,6 +174,52 @@ pub fn rewrite_damage(old: &str, new: &str, background: bool) -> Option<&'static
         return Some("it drops most of the page's Chinese, Japanese or Korean text");
     }
     None
+}
+
+/// Why a page text an AI tool sent must not land, told to the tool, or `None`
+/// when it may (UX-WHO-8). Only what this write brings in counts.
+pub fn tool_cut_off_refusal(old: &str, new: &str) -> Option<String> {
+    let (old_open, old_links, old_end) = crate::page_check::cut_off_parts(old);
+    let (open, links, end) = crate::page_check::cut_off_parts(new);
+    let new = new.trim_end();
+    let from = new.char_indices().rev().nth(59).map_or(0, |(at, _)| at);
+    let tail = &new[from..];
+    if open && !old_open {
+        return Some(format!(
+            "Page refused, nothing was saved: a code block is left open near \u{2018}{tail}\u{2019}. Send the full text."
+        ));
+    }
+    let count = |all: &[String], link: &String| all.iter().filter(|one| *one == link).count();
+    if let Some(link) = links
+        .iter()
+        .find(|link| count(&links, link) > count(&old_links, link))
+    {
+        return Some(format!(
+            "Page refused, nothing was saved: it leaves half a link \u{2018}{}\u{2019}. Send the full text.",
+            link_fragment(link)
+        ));
+    }
+    let end = end.filter(|end| stops_inside_a_sentence(end))?;
+    if old_end.is_some_and(|old| old == end) {
+        return None;
+    }
+    Some(format!(
+        "Page refused, nothing was saved: it ends mid-sentence near \u{2018}{tail}\u{2019}. Send the full text. If that is the whole text, end it with a full stop."
+    ))
+}
+
+/// Of the last lines `looks_cut_off` finds, those a tool may not send: one
+/// that stops at a comma, or at a word when it is too long for a title, a name
+/// or a label, or follows a finished sentence on the same line.
+fn stops_inside_a_sentence(line: &str) -> bool {
+    if line.ends_with([',', '\u{ff0c}', '\u{3001}']) {
+        return true;
+    }
+    line.ends_with(char::is_alphanumeric)
+        && (line.split_whitespace().count() >= 8
+            || cjk_count(line) >= 20
+            || line.contains(['\u{3002}', '\u{ff01}', '\u{ff1f}'])
+            || [". ", "! ", "? "].iter().any(|stop| line.contains(stop)))
 }
 
 /// Pages with fewer CJK characters than this are too short to judge a loss.
@@ -226,6 +272,10 @@ pub fn drops_most_cjk(old: &str, new: &str) -> bool {
 /// lines, so a `[[` with no `]]` before the next `[[` or the line end is cut.
 /// A `[[` inside inline code (`` `[[` to link a note ``) is text, not a link.
 pub fn half_wiki_link(body: &str) -> Option<&str> {
+    half_wiki_link_full(body).map(link_fragment)
+}
+
+pub(crate) fn half_wiki_link_full(body: &str) -> Option<&str> {
     body.lines()
         .flat_map(outside_inline_code)
         .find_map(half_link_in)
@@ -239,10 +289,10 @@ fn half_link_in(text: &str) -> Option<&str> {
         let next_open = after.find("[[");
         match (close, next_open) {
             (Some(c), Some(n)) if n < c => {
-                return Some(link_fragment(&rest[open..open + 2 + n]));
+                return Some(&rest[open..open + 2 + n]);
             }
             (Some(c), _) => rest = &after[c + 2..],
-            (None, _) => return Some(link_fragment(&rest[open..])),
+            (None, _) => return Some(&rest[open..]),
         }
     }
     None
@@ -629,5 +679,56 @@ mod tests {
         ];
         let result = substitute_terms("FOO and BAR", &subs);
         assert_eq!(result, "BAZ and BAZ");
+    }
+
+    #[test]
+    fn ux_who_8_tool_accepts_complete_endings() {
+        for body in [
+            "# Heading",
+            "| One | Two |",
+            "> A quotation",
+            "A title",
+            "Log in",
+            "A happy ending 😀",
+            "括弧（完成）",
+            "括弧「完成」",
+            "Finished with a rocket at the very end of the page 🚀",
+            "完整的搜尋結果",
+            "検索結果",
+            "- A list item\n  wrapped and",
+            "Visit https://example.org/path",
+            "## Details for AI\nRun this command on the machine that holds the library and",
+            "The text ends in ]",
+        ] {
+            assert_eq!(tool_cut_off_refusal("", body), None, "{body}");
+        }
+        for body in [
+            "Hybrid search fuses results. Then the rerank",
+            "The two lists are merged by rank and then the first ten resul",
+            "Hybrid search fuses results,",
+            "混合搜尋先融合結果。再依分數",
+        ] {
+            assert!(tool_cut_off_refusal("", body).is_some(), "{body}");
+        }
+    }
+
+    #[test]
+    fn ux_who_8_tool_only_refuses_new_damage() {
+        for (old, new) in [
+            (
+                "Old intro.\n\nIt merges both lists. The search",
+                "New intro.\n\nIt merges both lists. The search",
+            ),
+            ("Old intro.\n\nSee [[one", "New intro.\n\nSee [[one"),
+            (
+                "Old intro.\n\n```rust\nlet x = 1;",
+                "New intro.\n\n```rust\nlet x = 1;",
+            ),
+        ] {
+            assert_eq!(tool_cut_off_refusal(old, new), None, "{new}");
+        }
+        assert!(tool_cut_off_refusal("See [[one", "See [[one\nAlso [[two")
+            .unwrap()
+            .contains("[[two"));
     }
 }

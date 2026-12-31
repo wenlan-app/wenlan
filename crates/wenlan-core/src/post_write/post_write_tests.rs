@@ -7336,6 +7336,102 @@ async fn resolve_entity_bulk_minhash_mirrors_create_entity() {
 
 // Integration tests: update_page shrink-guard
 
+async fn ux_who_8_refuses_tool_update(content: &str, reason: &str) {
+    let (db, _dir) = test_db().await;
+    let old = "A complete page about hybrid search.";
+    let mem_id = "mem-cut-off-guard";
+    seed_memory(&db, mem_id, old).await;
+    let page_id = seed_page(&db, mem_id, old).await;
+    let before = db.get_page(&page_id).await.unwrap().unwrap();
+    let history_before = db.list_page_history(&page_id, 100).await.unwrap();
+    let result = update_page(
+        &db,
+        &page_id,
+        UpdatePageRequest {
+            content: content.to_string(),
+            source_memory_ids: vec![mem_id.to_string()],
+            expected_version: Some(before.version),
+            caller_id: None,
+            operation_id: None,
+        },
+        "agent_refresh",
+        false,
+        None,
+        None,
+    )
+    .await;
+    assert!(
+        matches!(&result, Err(WenlanError::Validation(message)) if message.contains(reason) && message.contains("Send the full text")),
+        "{result:?}"
+    );
+    let after = db.get_page(&page_id).await.unwrap().unwrap();
+    assert_eq!(after.content, before.content);
+    assert_eq!(after.version, before.version);
+    assert_eq!(after.source_memory_ids, before.source_memory_ids);
+    assert_eq!(
+        db.list_page_history(&page_id, 100).await.unwrap().len(),
+        history_before.len()
+    );
+}
+
+#[tokio::test]
+async fn ux_who_8_tool_update_refuses_mid_sentence() {
+    ux_who_8_refuses_tool_update(
+        "A complete page about hybrid search. It merges",
+        "ends mid-sentence",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn ux_who_8_tool_update_refuses_half_link() {
+    ux_who_8_refuses_tool_update("A complete page about [[hybrid", "half a link").await;
+}
+
+#[tokio::test]
+async fn ux_who_8_tool_update_refuses_open_code_block() {
+    ux_who_8_refuses_tool_update(
+        "A complete page.\n\n```rust\nlet x = 1;",
+        "code block is left open",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn ux_who_8_a_persons_cut_off_edit_is_saved() {
+    let (db, _dir) = test_db().await;
+    let old = "A complete page about hybrid search.";
+    seed_memory(&db, "mem-person", old).await;
+    let page_id = seed_page(&db, "mem-person", old).await;
+    for (writer, content) in [
+        (
+            "manual_edit",
+            "A complete page about hybrid search. It merges",
+        ),
+        ("fs_edit", "A complete page about hybrid search. See [[one"),
+    ] {
+        update_page(
+            &db,
+            &page_id,
+            UpdatePageRequest {
+                content: content.to_string(),
+                source_memory_ids: vec!["mem-person".to_string()],
+                expected_version: None,
+                caller_id: None,
+                operation_id: None,
+            },
+            writer,
+            false,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let page = db.get_page(&page_id).await.unwrap().unwrap();
+        assert_eq!(page.content, content);
+    }
+}
+
 #[tokio::test]
 async fn update_page_shrink_guard_rejects_truncation() {
     let _lock = env_lock().await;

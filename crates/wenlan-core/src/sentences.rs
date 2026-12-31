@@ -850,6 +850,17 @@ async fn propose_as(
             "the proposed text is the sentence as it already reads".into(),
         ));
     }
+    if grant == ProposalGrant::FactsChanged {
+        // The page as it would read, then the sentence alone, whose end no
+        // longer shows in the middle of a page.
+        let refuse = crate::retrieval::integrity::tool_cut_off_refusal;
+        let body = body_with(&page.content, unit, after);
+        let alone = || refuse(&unit.text, after);
+        let ended = !crate::retrieval::integrity::looks_cut_off(&unit.text);
+        if let Some(reason) = refuse(&page.content, &body).or_else(|| ended.then(alone).flatten()) {
+            return Err(WenlanError::Validation(reason));
+        }
+    }
     // A protected sentence (the person's, imported, or any on a locked page)
     // gets a proposal only when its facts changed, and the reason must be
     // one it has now. The one exception: the person flagged it and asked the

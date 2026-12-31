@@ -393,6 +393,11 @@ fn is_cut_off(body: &str) -> bool {
     {
         return true;
     }
+    prose_can_be_cut_off(&bare, &text) && crate::retrieval::integrity::looks_cut_off(&bare)
+}
+
+// Shared with the write guard: these endings are normal even without punctuation.
+pub(crate) fn prose_can_be_cut_off(bare: &str, text: &[&str]) -> bool {
     let ends_for_ai = text
         .iter()
         .rev()
@@ -404,7 +409,34 @@ fn is_cut_off(body: &str) -> bool {
         .split_whitespace()
         .next_back()
         .is_some_and(|word| word.contains('/'));
-    !ends_for_ai && !listed && !ends_in_address && crate::retrieval::integrity::looks_cut_off(&bare)
+    !ends_for_ai && !listed && !ends_in_address
+}
+
+/// What a text leaves unfinished: an open code block, each half link, and a
+/// last line that stops inside a sentence.
+pub(crate) fn cut_off_parts(body: &str) -> (bool, Vec<String>, Option<String>) {
+    let bare = crate::citations::strip_markers(body);
+    let open_block = bare.lines().filter(|line| is_fence(line.trim())).count() % 2 == 1;
+    let text = text_lines(&bare);
+    let mut links = Vec::new();
+    for line in &text {
+        let mut rest = *line;
+        while let Some(link) = crate::retrieval::integrity::half_wiki_link_full(rest) {
+            links.push(link.to_string());
+            let end = rest.find(link).unwrap() + link.len();
+            rest = &rest[end..];
+        }
+    }
+    let ending = (prose_can_be_cut_off(&bare, &text)
+        && crate::retrieval::integrity::looks_cut_off(&bare))
+    .then(|| {
+        bare.lines()
+            .map(str::trim)
+            .rfind(|line| !line.is_empty())
+            .map(str::to_string)
+    })
+    .flatten();
+    (open_block, links, ending)
 }
 
 #[cfg(test)]

@@ -1634,6 +1634,11 @@ async fn handle_create_page_inner(
         citation_targets,
         organize_run_id,
     } = wire;
+    if crate::agent_presence::calling_tool(&headers, None).is_some() {
+        if let Some(reason) = wenlan_core::tool_cut_off_refusal("", &req.content) {
+            return Err(ServerError::ValidationError(reason));
+        }
+    }
     let agent = extract_agent_name(&headers, None);
     let private = crate::team_actor::can_read_private_memories(&headers);
     let (db, page_root, page_min_cluster_size, page_match_threshold) = {
@@ -3602,6 +3607,9 @@ async fn handle_refresh_page_inner(
         )
         .await?;
     if private && requires_review && !lock_proposes {
+        if let Some(reason) = wenlan_core::tool_cut_off_refusal(&existing.content, &req.content) {
+            return Err(ServerError::ValidationError(reason));
+        }
         let uncited_note = if restored_from.is_none() {
             uncited_links_note(
                 &db,
@@ -5279,6 +5287,51 @@ pub(crate) mod create_page_endpoint_tests {
         let (state, tmp) = build_state_with_db(3).await;
         let db = { state.read().await.db.as_ref().cloned().unwrap() };
         (db, crate::router::build_router(state), tmp)
+    }
+
+    #[tokio::test]
+    async fn ux_who_8_tool_create_refuses_each_kind_before_saving() {
+        let _lock = crate::TEST_DATA_DIR_LOCK
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        let _env = DataDirGuard::new();
+        let (db, app, _tmp) = state_db_app().await;
+        for (content, reason) in [
+            (
+                "This page is about search. It ends with the",
+                "ends mid-sentence",
+            ),
+            ("A page with [[half", "half a link"),
+            ("A page.\n\n```rust\nlet x = 1;", "code block is left open"),
+        ] {
+            let body =
+                json!({"title": "Cut page", "content": content, "creation_kind": "authored"});
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/pages")
+                        .header("content-type", "application/json")
+                        .header("x-agent-name", "test-tool")
+                        .body(Body::from(body.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+            let bytes = axum::body::to_bytes(response.into_body(), 1_048_576)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let error = body["error"].as_str().unwrap();
+            assert!(
+                error.contains(reason) && error.contains("Send the full text"),
+                "{error}"
+            );
+            assert!(db.list_pages("active", 10, 0).await.unwrap().is_empty());
+        }
     }
 
     #[tokio::test]

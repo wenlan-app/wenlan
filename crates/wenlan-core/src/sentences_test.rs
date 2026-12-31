@@ -227,6 +227,35 @@ async fn a_version_checked_agent_write_lands_only_on_the_ais_sentences() {
 }
 
 #[tokio::test]
+async fn ux_who_8_tool_sentence_correction_refuses_cut_off_text() {
+    let (db, _dir) = test_db().await;
+    let page = page_with_my_unsupported_line(&db, "p").await;
+    let hash = page_sentences(&db, "p").await.unwrap().sentences[2]
+        .hash
+        .clone();
+    for (text, reason) in [
+        ("I like both. The second one is", "ends mid-sentence"),
+        ("I like both, see [[runtimes.", "half a link"),
+    ] {
+        let ask = SentenceProposeRequest {
+            sentence_hash: hash.clone(),
+            text: text.into(),
+            why: None,
+            reason: Some(WeakReason::Unsupported),
+            expected_version: Some(page.version),
+        };
+        let refused = propose_sentence(&db, "p", &ask, "codex").await.unwrap_err();
+        assert!(refused.to_string().contains(reason), "{refused}");
+    }
+    let view = page_sentences(&db, "p").await.unwrap();
+    assert!(view.proposals.is_empty());
+    assert_eq!(
+        db.get_page("p").await.unwrap().unwrap().content,
+        page.content
+    );
+}
+
+#[tokio::test]
 async fn ux_who_16_a_suggestion_the_person_said_no_to_is_told_until_the_sentence_changes() {
     let (db, _dir) = test_db().await;
     let page = page_with_my_unsupported_line(&db, "p").await;

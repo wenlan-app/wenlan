@@ -1587,6 +1587,16 @@ async fn update_page_db_impl(
                 }
             }
 
+            // Refuse before an ownership gate can save a revision card.
+            if matches!(writer, Writer::Agent(_)) {
+                if let Some(reason) = crate::retrieval::integrity::tool_cut_off_refusal(
+                    &current.content,
+                    &req.content,
+                ) {
+                    return Err(WenlanError::Validation(reason));
+                }
+            }
+
             // A rule save is the one change it says it is, checked against
             // the very row this write lands on.
             if rule_save_write
@@ -2022,8 +2032,7 @@ async fn update_page_db_impl(
             // broken characters, a chat preamble or a repeated paragraph does
             // not land. A background pass is also refused when it stops
             // mid-sentence, leaves half a link or loses most of the page's
-            // CJK text; an agent's write (a translation the person asked for)
-            // is not. Only what this write introduced counts.
+            // CJK text. A tool is refused for newly cut-off text above.
             if writer.is_llm_rewrite() || matches!(writer, Writer::Agent(_)) {
                 if let Some(reason) = crate::retrieval::integrity::rewrite_damage(
                     &current.content,
