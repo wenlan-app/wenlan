@@ -261,6 +261,19 @@ describe("UX-FIND-4: every screen with a team chosen shows that team's things an
     await waitFor(() => expect(document.querySelector("main")).toHaveTextContent("Secret list text."), { timeout: 5000 });
   }, 20_000);
 
+  it("Private does not reopen a synced team page before the pages are listed", async () => {
+    localStorage.setItem("wenlan-home-retired", "1");
+    localStorage.setItem("wenlan-scope", "private");
+    const answer = library(false);
+    vi.mocked(invoke).mockImplementation((async (command: string, args?: unknown) =>
+      command.startsWith("list_pages") ? new Promise(() => {}) : answer(command, args)) as typeof invoke);
+    recordRecentPageVisit(OPENED[0]);
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Main /></QueryClientProvider>);
+    const main = document.querySelector("main");
+    await waitFor(() => expect(main).toHaveTextContent(/Loading pages…|Crew list text\./), { timeout: 5000 });
+    expect(main).not.toHaveTextContent("Crew list text.");
+  }, 20_000);
+
   it("a team's page opened before is not in Recent on Private", async () => {
     recordRecentPageVisit({ id: recentTeamPageId("crew", "t1"), title: "Crew published", status: "active" });
     open({ kind: "activity" }, "private", true);
