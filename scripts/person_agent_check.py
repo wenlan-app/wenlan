@@ -119,7 +119,7 @@ def added_lines(files, only=None):
 
 
 def proves(check, ids, known, listed, nightly):
-    """The named check exists: a nightly line, or a test the rule lists, or one in the docs or this PR that is not another rule's."""
+    """The named check exists: a nightly line, or a test the requirement lists, or one in the docs or this PR that is not another requirement's."""
     check = " ".join(check.split())
     for name in [check, *re.findall(r"\w+(?:_\w+){2,}", check)]:
         rule = re.match(r"ux_([a-z_]+)_(\d+)_", name)
@@ -132,7 +132,7 @@ def proves(check, ids, known, listed, nightly):
 
 
 def spec_problems(body, files, spec, product=""):
-    """A visible change names a rule in the spec and a check that proves it."""
+    """A visible change names a requirement in the spec and a check that proves it."""
     copy = {f["filename"] for f in files if COPY.search(f["filename"]) and not NOT_SHIPPED.search(f["filename"])}
     seen = [f for f in files if (f["filename"] in copy or kind(f["filename"]))
             and not (f.get("status") == "renamed" and not f.get("changes"))]

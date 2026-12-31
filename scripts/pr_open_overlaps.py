@@ -43,7 +43,7 @@ def overlaps(my_files, open_prs, my_number=None):
 
 
 def owners(lines):
-    """The spec rule each line belongs to, or None."""
+    """The spec requirement each line belongs to, or None."""
     result, current = [], None
     for line in lines:
         started = RULE.match(line)
@@ -54,7 +54,7 @@ def owners(lines):
 
 
 def rules_changed(patch, text):
-    """Ids of the spec rules whose lines `patch` adds or removes; `text` is the spec after it."""
+    """Ids of the spec requirements whose lines `patch` adds or removes; `text` is the spec after it."""
     new = text.split('\n')
     old, added, removed, at = [], [], [], 0
     for line in patch.split('\n'):
@@ -90,7 +90,7 @@ def old_lines(patch):
 
 
 def same_place(mine, other):
-    """What two PRs both change: rule ids, then files where a hunk of each covers the same lines."""
+    """What two PRs both change: requirement ids, then files where a hunk of each covers the same lines."""
     rules = sorted(mine['rules'] & other['rules'])
     files = [path for path in sorted(mine['patches'].keys() & other['patches'].keys())
              if path != UX_SPEC and not SHARED.search(path)
@@ -100,7 +100,7 @@ def same_place(mine, other):
 
 def spec_counts(mine, other):
     """Most changes a person sees touch the spec, so sharing it counts when both change the same
-    rule, or when GitHub shows no lines for one of them (too large, or renamed)."""
+    requirement, or when GitHub shows no lines for one of them (too large, or renamed)."""
     return UX_SPEC not in other['files'] or bool(mine['rules'] & other['rules']) or not (
         mine['patches'].get(UX_SPEC) and other['patches'].get(UX_SPEC))
 

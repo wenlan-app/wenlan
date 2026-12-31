@@ -5,7 +5,7 @@ Everything below exists to find a broken promise before a person does.
 
 | When | What runs | What it proves | Where the result is |
 |---|---|---|---|
-| Before the work | Name the story and what done looks like, as one to four lines of what the person will be able to do, in their own words where there are any ("Intent served" in the PR). A big feature gets a one-page [requirement](product/README.md) whose examples are written first | We agree on the target | The PR, `docs/product/` |
+| Before the work | Name the story and what done looks like, as one to four lines of what the person will be able to do, in their own words where there are any ("Intent served" in the PR). A big feature gets a one-page [product requirement](product/README.md) whose examples are written first | We agree on the target | The PR, `docs/product/` |
 | Every PR | Tests, and an AI reviewer that did not write the change ([layers](test-layers.md)). The merge queue turns away a PR whose "Independent review" does not say `- Reviewed by: <who>, at <commit>: nothing open` as its last line, in exactly that form (a full stop may follow) and with no other colon, for the commit that is landing. PRs before 2330, the Release PR and Dependabot are left out. It stops a forgotten, an old or an open review; it cannot tell who reviewed | The change does what it says | The PR |
 | Every PR | A step it leaves to a person has a reason only a person can fill ([person and agent](DESIGN.md#person-and-agent)): CI finds new questions, fields and buttons, the reviewer judges the reasons | Wenlan does the work, and asks only what is the person's | The PR |
 | Every PR | A change to a screen, the CLI, an AI tool or a skill names its requirement in the [spec](ux/spec.md) and the check that proves it, or changes the requirement in the same PR (`scripts/person_agent_check.py`); the reviewer judges whether they fit, and asks the same of a change in the daemon, the core or the native app, which CI can't tell | What the maintainer settled is in the spec before it is built | The PR |
@@ -25,7 +25,7 @@ yet checked in real use", in the thread, the project's notes and every report.
    release that has it, or a build of main, with a test library
    (`scripts/REFERENCE.md`, "Scratch runs"). A test, a script that calls the MCP
    server, or a chat that is not signed in is not the real tool.
-2. Have an agent that did not build it compare what came back with the rule in
+2. Have an agent that did not build it compare what came back with the requirement in
    the spec, with the goal in the person's own words, and with each line written
    before the work. Give it the results, not your verdict. It opens the raw log
    of the chat or terminal itself, or the screen, not a report about it, and
@@ -111,7 +111,7 @@ settled decisions with what Wenlan returns for them, and saves any that never
 got there.
 
 One about how the product behaves also goes into the [spec](ux/spec.md) in the
-same turn, before anything is built: the rule as `planned`, their words, and a
+same turn, before anything is built: the requirement as `planned`, their words, and a
 "Check:" that someone who did not build it can run. What they have not confirmed
 is marked as proposed.
 
