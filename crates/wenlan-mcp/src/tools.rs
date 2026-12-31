@@ -21615,6 +21615,40 @@ mod tests {
         }
     }
 
+    /// A page's history with an entry in it goes out as one line, and stays
+    /// one line once its file paths are shortened for another computer.
+    #[tokio::test]
+    async fn a_page_history_is_one_line_with_its_paths_shortened() {
+        let mock = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::path("/api/pages/page_1/revisions"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "page_id": "page_1", "current_version": 2, "user_edited": false,
+                    "entries": [{
+                        "version": 2, "at": 1, "edited_by": "agent_refresh",
+                        "delta_summary": "Added `~/Films/still.png`."
+                    }]
+                })),
+            )
+            .mount(&mock)
+            .await;
+        let server = WenlanMcpServer::new(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Stdio,
+            "claude".into(),
+            None,
+        );
+        let reply = server.get_page_revisions_impl("page_1").await.unwrap();
+        let reply = crate::short_paths::for_another_computer("get_page_revisions", reply);
+        assert_eq!(
+            text_of(&reply),
+            "version 2 (1 entries)\n{\"page_id\":\"page_1\",\"current_version\":2,\
+             \"user_edited\":false,\"entries\":[{\"version\":2,\"at\":1,\
+             \"edited_by\":\"agent_refresh\",\
+             \"delta_summary\":\"Added `\u{2026}/still.png`.\"}]}"
+        );
+    }
+
     #[tokio::test]
     async fn pending_imports_show_no_file_path_under_a_space_lock() {
         let _guard = crate::lock_state::ENV_LOCK.lock().await;
