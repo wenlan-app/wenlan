@@ -7022,13 +7022,18 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   computers are off (UX-ANYWHERE-6), a save made from a web AI tool
   while every computer is off can be read by the person's AI tools at once,
   without a computer coming on. A waiting place nobody can read until a computer is on is not acceptable.
-  Proposed by the agents, not yet confirmed by Qi-Xuan: the save goes into the
+  Deleting is not saving: while every computer is off nothing is deleted, the tool
+  says it waits for the person's yes on a computer (UX-CHAT-35), and nothing is
+  queued to delete itself later.
+  Proposed by the agents, not yet confirmed by Qi-Xuan: that a delete is not queued,
+  the save goes into the
   person's own storage, in the library itself, as one more version by an AI, the
   tool's reply says in one line that it is saved and that a computer checks it
   when it is next on, a computer runs each such save through the same checks as
   any AI save, once, whichever computer wakes first, and the check by hand below.
   Test to write:
   `ux_anywhere_5_a_save_made_with_every_computer_off_is_read_by_another_tool_at_once`,
+  `ux_anywhere_5_nothing_is_deleted_while_every_computer_is_off`,
   and by hand: all computers off, save from one web AI tool, lose the reply, save
   again, read from a second tool, wake two computers of which one holds a clashing
   edit by the person. One saved item, none of the person's writing lost, the save
