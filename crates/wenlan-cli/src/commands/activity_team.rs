@@ -111,12 +111,12 @@ fn entries(library: &JoinedTeamLibraries, me: &Me, since: i64) -> (Vec<Entry>, V
             pages.map(move |page| (page, Some(space.space.name.as_str())))
         });
         for (page, space) in everyone.chain(in_spaces) {
-            if !seen.insert(&page.id) {
-                continue;
-            }
             let Some(at) = published_at(page).filter(|at| *at >= since) else {
                 continue;
             };
+            if !seen.insert(&page.id) {
+                continue;
+            }
             let to = space.map_or_else(|| name.clone(), |space| format!("{name}, in {space}"));
             let by = who(page, me, hosted);
             found.push(Entry::published(&page.id, &page.title, at, by, to));
@@ -151,10 +151,11 @@ mod tests {
 
     #[test]
     fn a_page_joined_through_two_addresses_is_listed_once() {
+        let old = page("Tide times", json!(null), "2026-12-01T10:00:00Z");
         let tide = page("Tide times", json!(null), "2026-12-30T10:00:00Z");
         let library: JoinedTeamLibraries = serde_json::from_value(json!({"teams": [
             {"team": {"id": "crew", "name": "Harbour crew"}, "library": {
-                "state": "ready", "team_pages": [tide], "spaces": [], "truncated": false
+                "state": "ready", "team_pages": [old], "spaces": [], "truncated": false
             }},
             {"team": {"id": "crew", "name": "Crew"}, "library": {
                 "state": "ready", "team_pages": [tide], "spaces": [], "truncated": false
@@ -174,6 +175,10 @@ mod tests {
         let rows = serde_json::to_value(found).unwrap();
         assert_eq!(rows[0]["published_to"], "Harbour crew");
         assert_eq!(rows.as_array().unwrap().len(), 1, "{rows}");
+
+        let since = published_at(&serde_json::from_value(tide).unwrap()).unwrap();
+        let (found, _) = entries(&library, &Me::default(), since);
+        assert_eq!(found.len(), 1);
     }
 
     #[test]
