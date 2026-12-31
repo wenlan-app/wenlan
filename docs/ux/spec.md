@@ -6972,12 +6972,12 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   (to "Wenlan holds a key that can only read": 「you saw me saying write should be
   there?」, 2026-12-31 22:19Z). The person picks between two ways: AI tools work
   with the computer on or off, or end-to-end encryption (UX-ANYWHERE-6).
-  Read from their words by the agents, not yet confirmed by Qi-Xuan: the service
-  reads and saves in the person's own GitHub or Google Drive, one place, and Wenlan
-  keeps no copy (「the maintaining to pop is introduce more complexity. Will be like
-  the simple design that work and it's flexible enough.」, 2026-12-31 21:13Z).
-  A copy kept by Wenlan, encrypted where it sits, was put to them the same hour and
-  is not settled either way. Nothing here is built.
+  For now the service reads and saves in the person's own GitHub or Google Drive,
+  and Wenlan keeps no copy. An encrypted copy kept by Wenlan may come later, for
+  speed and for finding by meaning (to "OK with the copy?": 「OK later, now still on
+  github, gdrive I gues?」, 2026-12-31 23:18Z). GitHub comes first: a Google Drive
+  library is today a synced folder on the computer, whose files an online service
+  cannot see. Nothing here is built.
 - **Open:** how good search is without the computer, and whether iCloud can be
   used at all while the computer is asleep.
 

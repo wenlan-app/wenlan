@@ -92,9 +92,10 @@ through our own relay" (2026-09-23).
 - **Decided 2026-12-31, later the same day:** for people who turn on reach for web AI
   tools, the service reads and saves while the computer is off. This replaces "never
   change it" above for those people. The person picks between that and end-to-end
-  encryption, under which web AI tools cannot read. Whether the service works in the
-  person's own storage alone or Wenlan also keeps an encrypted copy is not settled.
-  Not built.
+  encryption, under which web AI tools cannot read. For now the service works in
+  the person's own GitHub or Google Drive and Wenlan keeps no copy. An encrypted copy
+  kept by Wenlan may come later. Upkeep is done by the person's own AI, in chats or on
+  a schedule. Not built.
 - **Source:** [UX spec](ux/spec.md#your-library-from-anywhere), UX-ANYWHERE-1 to 8.
 
 ## 2026-12-28: About you is one file, not a page of the library
