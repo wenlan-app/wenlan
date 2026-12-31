@@ -95,6 +95,7 @@ mod linked_notes;
 mod member_import;
 mod memories;
 pub mod merge;
+pub mod online_index;
 pub mod order;
 pub(crate) mod pictures;
 mod received_rules;
@@ -295,6 +296,8 @@ pub struct HostLink {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct SettingsStore {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    online_reading: bool,
     #[serde(default)]
     spaces: BTreeMap<String, ShareSettings>,
     /// Pages shared alone, by page id.
@@ -2269,7 +2272,10 @@ async fn run_pass(
         .as_ref()
         .map(|(_, listed)| listed.deleted_pages.as_slice())
         .unwrap_or_default();
-    let counts = pass(
+    if matches!(scope, Scope::Library) {
+        online_index::remove_if_off(settings_path, &settings).await;
+    }
+    let result = pass(
         db,
         scope,
         &settings,
@@ -2278,8 +2284,18 @@ async fn run_pass(
         pace,
         deleted_pages,
     )
-    .await?;
+    .await;
+    let (counts, online_pages) = match result {
+        Ok(result) => result,
+        Err(error) => {
+            if matches!(scope, Scope::Library) {
+                online_index::after_failed_pass(db, settings_path, &settings).await;
+            }
+            return Err(error);
+        }
+    };
     if matches!(scope, Scope::Library) {
+        online_index::after_pass(db, settings_path, &settings, online_pages).await;
         library::main_jobs(db, settings_path, &settings, &counts).await;
     }
     if let Some((host, listed)) = listed {
@@ -2767,7 +2783,7 @@ async fn pass(
     knowledge_path: Option<&Path>,
     pace: Pace,
     deleted_pages: &[String],
-) -> Result<SharedSyncCounts, WenlanError> {
+) -> Result<(SharedSyncCounts, BTreeMap<String, (String, i64)>), WenlanError> {
     let (edit_settle, turn) = match pace {
         Pace::Asked => (0, None),
         Pace::ByItself { turn } => (EDIT_SETTLE_SECS, turn),
@@ -2994,6 +3010,7 @@ async fn pass(
     let empty = Vec::new();
     let mut unsaved = false;
     let mut failed: Option<WenlanError> = None;
+    let mut online_pages = BTreeMap::new();
     // Applying the folder must not archive most of the library at once (a
     // damaged database or an emptied folder on the other computer): then
     // none of those pages is archived this pass.
@@ -3083,6 +3100,22 @@ async fn pass(
                 None
             }
         };
+        if ctx.library {
+            // A held-back edit still has its last in-step version. Hand it
+            // back too so the index can count the now-newer local page.
+            let indexed = now.as_ref().or_else(|| {
+                before.as_ref().filter(|held| {
+                    local
+                        .get(id)
+                        .is_some_and(|page| held.version.is_some_and(|v| v != page.version))
+                })
+            });
+            if let Some(now) = indexed {
+                if let Some(version) = now.version {
+                    online_pages.insert(id.to_string(), (now.sha.clone(), version));
+                }
+            }
+        }
         if let Some(now) = now.filter(|now| before.as_ref() != Some(now)) {
             held.insert(id.to_string(), now);
             unsaved = true;
@@ -3237,7 +3270,7 @@ async fn pass(
     }
     match failed {
         Some(error) => Err(error),
-        None => Ok(counts),
+        None => Ok((counts, online_pages)),
     }
 }
 
