@@ -3893,7 +3893,7 @@ fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
         WenlanError::Deserialize => String::from(
             "Wenlan's answer could not be read. Run `wenlan status`: it says whether another \
              program is using Wenlan's address. If Wenlan is running there, its parts may be of \
-             different versions; `npx -y wenlan setup` updates them.",
+             different versions.",
         ),
         WenlanError::SourceScopeNotConfirmed => String::from(
             "The daemon did not confirm the requested source Space scope. No source text was returned; update/restart the daemon before retrying.",

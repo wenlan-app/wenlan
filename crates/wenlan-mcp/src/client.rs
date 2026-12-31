@@ -403,20 +403,8 @@ impl WenlanClient {
         }
         if let Some(error) = last_err {
             tracing::debug!(error = %error, "daemon unreachable");
-            // Of another computer the cause is all a person has to go by.
-            if self.in_terminal && !self.is_local() {
-                let mut cause: &dyn std::error::Error = &error;
-                while let Some(under) = cause.source() {
-                    cause = under;
-                }
-                return Err(WenlanError::Unreachable(format!(
-                    "{} ({cause})",
-                    self.base_url
-                )));
-            }
+            return Err(self.unreachable(&error));
         }
-        // The address tried, not the transport's wording: it is what a person
-        // compares with `wenlan status`.
         Err(WenlanError::Unreachable(self.base_url.clone()))
     }
 
@@ -467,6 +455,18 @@ impl WenlanClient {
         Ok(answer)
     }
 
+    /// Of another computer the cause is all a person has to go by.
+    fn unreachable(&self, error: &reqwest::Error) -> WenlanError {
+        if !self.in_terminal || self.is_local() {
+            return WenlanError::Unreachable(self.base_url.clone());
+        }
+        let mut cause: &dyn std::error::Error = error;
+        while let Some(under) = cause.source() {
+            cause = under;
+        }
+        WenlanError::Unreachable(format!("{} ({cause})", self.base_url))
+    }
+
     async fn another_program_has_the_port(&self) -> bool {
         // A proxy's own answer says nothing about this computer.
         let Ok(client) = Client::builder()
@@ -481,12 +481,23 @@ impl WenlanClient {
             .get(format!("{}/api/health", self.base_url))
             .send()
             .await;
-        let Ok(health) = health else {
+        let Ok(mut health) = health else {
             return false;
         };
-        health.bytes().await.is_ok_and(|body| {
-            !body.is_empty() && !wenlan_types::responses::health_is_wenlans(&body)
-        })
+        let mut body = Vec::new();
+        loop {
+            let part = match health.chunk().await {
+                Ok(Some(part)) => part,
+                Ok(None) => break,
+                Err(_) => return false,
+            };
+            body.extend_from_slice(&part);
+            // Wenlan's own answer is a few lines.
+            if body.len() > MAX_ERROR_RESPONSE_BYTES {
+                return true;
+            }
+        }
+        !body.is_empty() && !wenlan_types::responses::health_is_wenlans(&body)
     }
 
     pub(crate) fn is_local(&self) -> bool {
@@ -1265,14 +1276,18 @@ mod tests {
 
     #[tokio::test]
     async fn ux_cli_4_the_terminal_hears_why_another_computer_did_not_answer() {
-        let there = "http://wenlan.invalid:7878";
-        for (in_terminal, bare) in [(true, false), (false, true)] {
-            let client = WenlanClient::new(there.into()).with_in_terminal(in_terminal);
-            let refused = client.get::<serde_json::Value>("/api/spaces").await;
-            let Err(WenlanError::Unreachable(said)) = refused else {
-                panic!("{refused:?}");
+        let direct = reqwest::Client::builder().no_proxy().build().unwrap();
+        let error = direct.get("http://127.0.0.1:1").send().await.unwrap_err();
+        for (address, in_terminal, bare) in [
+            ("http://192.0.2.9:7878", true, false),
+            ("http://192.0.2.9:7878", false, true),
+            ("http://127.0.0.1:7878", true, true),
+        ] {
+            let client = WenlanClient::new(address.into()).with_in_terminal(in_terminal);
+            let WenlanError::Unreachable(said) = client.unreachable(&error) else {
+                unreachable!();
             };
-            assert_eq!(said == there, bare, "{said}");
+            assert_eq!(said == address, bare, "{said}");
         }
     }
 
