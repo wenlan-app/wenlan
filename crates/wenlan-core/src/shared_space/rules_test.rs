@@ -674,6 +674,11 @@ fn ux_sign_12_a_rule_added_beside_the_last_one_keeps_its_heading() {
             vec!["# Home", "- New"],
         ),
         (
+            "# Work\n- Ask first\n",
+            "# Work\n- Ask first\n# Home\n- Ask first\n",
+            vec!["# Home", "- Ask first"],
+        ),
+        (
             base,
             "# Job\n- Old\n\n## Mail\n- New\n",
             vec!["# Job", "## Mail", "- New"],

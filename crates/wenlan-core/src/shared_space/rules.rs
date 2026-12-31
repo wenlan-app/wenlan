@@ -25,7 +25,7 @@
 //! no tool left, each computer keeps its own until the person makes them the
 //! same.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -563,21 +563,35 @@ fn joined_by_blocks(base: &str, theirs: &str, mine: &str) -> String {
 /// remains under it.
 fn only_new(base: &str, text: &str) -> String {
     let words = |block: &str| block.split_whitespace().collect::<Vec<_>>().join(" ");
-    let gone: HashSet<String> = blocks(base)
-        .into_iter()
-        .filter(|block| is_item(block))
-        .map(words)
-        .collect();
+    let mut gone = HashMap::<String, usize>::new();
+    for block in blocks(base).into_iter().filter(|block| is_item(block)) {
+        *gone.entry(words(block)).or_default() += 1;
+    }
     let all = placed(text, false);
-    let is_new =
-        |block: &str| !is_heading(block) && (!is_item(block) || !gone.contains(&words(block)));
-    let new: Vec<_> = all.iter().filter(|(_, block)| is_new(block)).collect();
+    let new: Vec<_> = all
+        .iter()
+        .map(|(_, block)| {
+            if !is_item(block) {
+                return !is_heading(block);
+            }
+            let Some(count) = gone.get_mut(&words(block)) else {
+                return true;
+            };
+            if *count == 0 {
+                return true;
+            }
+            *count -= 1;
+            false
+        })
+        .collect();
     let (mut kept, mut at) = (String::new(), 0);
-    for (under, block) in &all {
+    for ((under, block), &is_new) in all.iter().zip(&new) {
         let stays = if is_heading(block) {
-            new.iter().any(|(above, _)| above.starts_with(under))
+            all.iter()
+                .zip(&new)
+                .any(|((above, _), &is_new)| is_new && above.starts_with(under))
         } else {
-            is_new(block)
+            is_new
         };
         if !stays {
             let from = block.as_ptr() as usize - text.as_ptr() as usize;
