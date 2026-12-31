@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { teamJoinedPage, type JoinedTeamPage, type TeamPageMemoryCitation, type TeamPrivateCitation } from "../../../lib/tauri";
-import { recentTeamPageId, recordRecentPageVisit } from "../../../lib/recentPages";
+import { forgetRecentPage, recentTeamPageId, recordRecentPageVisit } from "../../../lib/recentPages";
 import { withoutLeadingTitleH1 } from "../editor/pageEditorPresentation";
 import ContentRenderer from "../ContentRenderer";
 import { DetailReadingFrame } from "../DetailLayout";
@@ -42,8 +42,10 @@ export function TeamJoinedPage({
     joinedPage?.state === "ready" ? joinedPage : null;
   const opened = result?.page.title;
   useEffect(() => {
-    if (opened) recordRecentPageVisit({ id: recentTeamPageId(teamId, pageId), title: opened, status: "active" });
-  }, [teamId, pageId, opened]);
+    const id = recentTeamPageId(teamId, pageId);
+    if (joinedPage?.state === "not_shared") forgetRecentPage(id);
+    if (opened) recordRecentPageVisit({ id, title: opened, status: "active" });
+  }, [teamId, pageId, opened, joinedPage?.state]);
 
   return (
     <DetailReadingFrame className="page-detail-document team-joined-page">

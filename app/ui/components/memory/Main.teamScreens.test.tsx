@@ -203,6 +203,23 @@ describe("UX-FIND-4: every screen with a team chosen shows that team's things an
     await waitFor(() => expect(document.querySelector("main")).toHaveTextContent("Crew words."));
   }, 20_000);
 
+  it("Recent keeps an unreachable page until the team says it is no longer shared", async () => {
+    recordRecentPageVisit({ id: recentTeamPageId("crew", "t1"), title: "Crew published", status: "active" });
+    open({ kind: "activity" }, "team:crew", false);
+    const answer = library(false);
+    let state = "unreachable";
+    vi.mocked(invoke).mockImplementation((async (command: string, args?: unknown) =>
+      command === "team_joined_page" ? { state } : answer(command, args)) as typeof invoke);
+    const recent = within(await screen.findByRole("group", { name: "Recent" }));
+    await userEvent.click(await recent.findByRole("button", { name: "Crew published" }));
+    await screen.findByText("Can't reach the team server right now.");
+    expect(under("Recent")).toContain("Crew published");
+    state = "not_shared";
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByText("This page is no longer shared with you.");
+    expect(under("Recent")).not.toContain("Crew published");
+  }, 20_000);
+
   it("a row clicked in the team's Recent does not empty Private's", async () => {
     recordRecentPageVisit({ id: recentTeamPageId("crew", "t1"), title: "Crew published", status: "active" });
     open({ kind: "activity" }, "hosted", true);
