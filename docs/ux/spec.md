@@ -6960,13 +6960,24 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   of 0.25 too, with reading (to "Do you want saving in the plan for 0.25, or reading
   first?": 「Yes both」, 2026-12-31 18:27Z). The service still never changes the library
   itself.
-  Settled about a save: it can be read at once (UX-ANYWHERE-5). **Still open,
-  waiting for Qi-Xuan:** where it waits, what the tool answers and how a computer
-  takes it in. Those are not built before their yes.
+  Settled about a save: it can be read at once (UX-ANYWHERE-5). **Still open:**
+  what the tool answers and how a computer takes it in.
 - **Settled 2026-12-31:** two goals judge every design here: the library syncs
   everywhere quickly enough to stay reachable, and it is private by design (「I can
   have that update um, quickly enough, so it stays accessible […] First is sync
   everywhere. Um, Secondly, it's private by design.」, 2026-12-31 21:33Z).
+- **Settled 2026-12-31, later the same day, and it replaces "keeps no page" and
+  "never changes it" above for people who have this on:** Wenlan keeps an encrypted
+  copy of the library in its own storage, and AI tools on the web read from that
+  copy while the computer is off. Wenlan holds the key, so Wenlan could read the
+  copy. The library also stays in the person's own GitHub or Google Drive. Qi-Xuan
+  turned down the earlier plan, in which the service fetched pages from the
+  person's GitHub with a read-only key and kept nothing (「PLANNED not what my
+  intent」, 2026-12-31 22:06Z, then the card answer "Encrypted copy kept by
+  Wenlan"). The person picks between two ways: AI tools work with the computer on
+  or off, or end-to-end encryption (UX-ANYWHERE-6). Not settled and not built:
+  which storage holds the copy, how the copy keeps up with the library, and where
+  a save made while the computer is off goes.
 - **Open:** how good search is without the computer, and whether iCloud can be
   used at all while the computer is asleep.
 
@@ -6995,7 +7006,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **UX-ANYWHERE-3** `planned` In the first version the app and the web version run on
   the person's own computer, and the library is kept in local files, GitHub or
   Google Drive. The web version in the cloud, with storage Wenlan provides, comes
-  later.
+  later. The one thing Wenlan stores before that is the encrypted copy of
+  UX-ANYWHERE-6, for people who turn on reach for web AI tools.
   Test to write:
   `ux_anywhere_3_the_library_is_kept_in_local_files_github_or_google_drive`.
   原文：「If they want to have running on the cloud, then that the later support experiences, I believe. Because that's when we need to provide our own storage. For now, we only provide GitHub and G Drive, and saving locally in the file system.」（2026-12-29 05:43Z）
@@ -7010,8 +7022,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   while computers are off, a save made from a web AI tool
   while every computer is off can be read by the person's AI tools at once,
   without a computer coming on. A waiting place nobody can read until a computer is on is not acceptable.
-  Proposed by the agents, not yet confirmed by Qi-Xuan: the save waits in the
-  person's own storage beside the library and nothing is kept with Wenlan, the
+  Proposed by the agents, not yet confirmed by Qi-Xuan: the save goes into the
+  encrypted copy Wenlan keeps (UX-ANYWHERE-6), the
   tool's reply says in one line that it is saved and that a computer checks it
   when it is next on, a computer runs each such save through the same checks as
   any AI save, once, whichever computer wakes first, and the check by hand below.
@@ -7020,22 +7032,25 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   and by hand: all computers off, save from one web AI tool, lose the reply, save
   again, read from a second tool, wake two computers of which one holds a clashing
   edit by the person. One saved item, none of the person's writing lost, the save
-  processed once, and the service has changed nothing in the library itself.
+  processed once, and the service has changed nothing in the person's own GitHub or
+  Google Drive.
   原文：「think that would be bad experiences. People would still expect to see those without their computers on.」（2026-12-31 21:39Z）
-- **UX-ANYWHERE-6** `planned` For a person who has switched on reading and saving
-  while computers are off, their AI tools can reach pages and saves then, and the
-  person gives up some privacy for it. That is acceptable to Qi-Xuan as long as
-  what sits in Wenlan's cloud is encrypted there. End-to-end encryption is a
-  setting for people who want it. Wenlan tells them its limit, and turning it off
-  makes the library reachable again. Proposed by the agents, not yet confirmed by
-  Qi-Xuan: the limit named is that AI tools on the web cannot read while every
-  computer is off, the privacy given up is said plainly where the person switches
-  reach on, and the encrypted setting is not part of 0.25. Open: what "encrypted
-  in our cloud" has to cover, since the plan keeps no page with Wenlan. The
-  encrypted setting is not built.
-  Test to write:
+- **UX-ANYWHERE-6** `planned` The person picks one of two ways. In the first, AI
+  tools on the web reach pages and saves whether the computer is on or off: Wenlan
+  keeps an encrypted copy of the library in its own storage and holds the key, so
+  the person gives up some privacy for reach. In the second, the library is
+  end-to-end encrypted: only the person's devices can read it, Wenlan cannot, and
+  AI tools on the web cannot read it. Wenlan says that limit where the person
+  picks, and going back to the first way makes the library reachable again.
+  Proposed by the agents, not yet confirmed by Qi-Xuan: the first way is what a
+  person gets when they turn on reach for web AI tools, reach stays something the
+  person turns on, the privacy given up is said plainly there, Wenlan does not
+  open the copy for anything but a request from the person's own AI tools, and the
+  end-to-end encrypted way is not part of 0.25. Neither way is built.
+  Tests to write:
+  `ux_anywhere_6_the_copy_wenlan_keeps_is_encrypted_where_it_is_stored`,
   `ux_anywhere_6_the_encrypted_setting_says_its_limit_and_turning_it_off_restores_reach`.
-  原文：「It's more like the setting where people really want to, make it end-to-end encrypted. Then we'll tell them that's the limitation. If they turn it back on, then we can make them accessible while, losing some privacy.」（2026-12-31 21:40Z）；「I think that's, I don't know, good enough, private, and I don't think it's always safe to the place that we have. As long as we can have encrypted even in our cloud, and it should be fine.」（2026-12-31 21:37Z）
+  原文：「Accessible and privacy, E2EE is an option, then if they don't like it and want AI to work, then they can default on to allow it regardless of computer on/off」（2026-12-31 22:18Z）；選擇卡「Encrypted copy kept by Wenlan」，卡上說明「Wenlan keeps an encrypted copy of your pages in its own storage and AI apps read from it. Wenlan holds the key, so it could read them.」（2026-12-31 22:06Z）；「It's more like the setting where people really want to, make it end-to-end encrypted. Then we'll tell them that's the limitation. If they turn it back on, then we can make them accessible while, losing some privacy.」（2026-12-31 21:40Z）；「I think that's, I don't know, good enough, private, and I don't think it's always safe to the place that we have. As long as we can have encrypted even in our cloud, and it should be fine.」（2026-12-31 21:37Z）
 
 ## From the terminal
 
