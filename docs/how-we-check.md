@@ -6,7 +6,7 @@ Everything below exists to find a broken promise before a person does.
 | When | What runs | What it proves | Where the result is |
 |---|---|---|---|
 | Before the work | Name the story and what done looks like, as one to four lines of what the person will be able to do, in their own words where there are any ("Intent served" in the PR). A big feature gets a one-page [requirement](product/README.md) whose examples are written first | We agree on the target | The PR, `docs/product/` |
-| Every PR | Tests, and an AI reviewer that did not write the change ([layers](test-layers.md)). The merge queue turns away a PR whose "Independent review" does not say `- Reviewed by: <who>, at <commit>: nothing open` as its last line, in exactly that form, for the commit that is landing. PRs before 2330, the Release PR and Dependabot are left out. It stops a forgotten, an old or an open review; it cannot tell who reviewed | The change does what it says | The PR |
+| Every PR | Tests, and an AI reviewer that did not write the change ([layers](test-layers.md)). The merge queue turns away a PR whose "Independent review" does not say `- Reviewed by: <who>, at <commit>: nothing open` as its last line, in exactly that form and with no other colon, for the commit that is landing. PRs before 2330, the Release PR and Dependabot are left out. It stops a forgotten, an old or an open review; it cannot tell who reviewed | The change does what it says | The PR |
 | Every PR | A step it leaves to a person has a reason only a person can fill ([person and agent](DESIGN.md#person-and-agent)): CI finds new questions, fields and buttons, the reviewer judges the reasons | Wenlan does the work, and asks only what is the person's | The PR |
 | Every PR | A change to a screen, the CLI, an AI tool or a skill names its rule in the [spec](ux/spec.md) and the check that proves it, or changes the rule in the same PR (`scripts/person_agent_check.py`); the reviewer judges whether they fit, and asks the same of a change in the daemon, the core or the native app, which CI can't tell | What the maintainer settled is in the spec before it is built | The PR |
 | After the merge, before its thread closes | The change is tried in the real AI tools and screens, and someone who did not build it compares the result with the spec rule and the goal ([below](#after-the-merge)) | It works where a person meets it | The PR, "Real use" |
@@ -60,8 +60,9 @@ project's own files, because it holds what the maintainer found.
 
 - A finding has an owner, the thread that will fix it. "The coordinator will pass
   it on" is not an owner.
-- It closes when the fix is merged and a test or a nightly line that would catch it
-  is named. A small one may say why there is none. A serious one may not, and also
+- It closes when the fix is named (its PR, or "outside the repository:" and what
+  changed) and a test or a nightly line that would catch it is named, spelled as in
+  the file. A small one may say why there is none. A serious one may not, and also
   needs a real try, with the version or PR it was tried on. It does not wait for
   the same thing to happen again on the maintainer's computer.
   The script only sees that the lines are there. A blank, `todo`, `tbd`, `none`,

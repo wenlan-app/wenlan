@@ -53,7 +53,7 @@ def review_problem(body, head):
     review. It cannot tell who reviewed, or whether anyone did."""
     body = re.sub(r"<!--.*?-->", "", body, flags=re.S)
     text = re.split(r"^ {0,3}#\s", section(body, "Independent review") or "", flags=re.M)[0].strip()
-    how = ('Independent review needs, as its last line and in plain text, "- Reviewed by: <who, not the builder>, at '
+    how = ('Independent review needs, as its last line and in plain text, "- Reviewed by: <who, not the builder, no colon>, at '
            f'{head[:9]}: nothing open" (docs/how-we-check.md).')
     # One form only, in plain text: every looser one let an unreviewed commit through.
     last = re.fullmatch(r"- Reviewed by: (?!.*&#?\w+;)([^:<>]*\w[^:<>]*), at ([0-9a-f]{7,40}): (.*)", (text.splitlines() or [""])[-1].strip())
@@ -62,7 +62,7 @@ def review_problem(body, head):
     who, sha, said = last.groups()
     if not head.startswith(sha.lower()):
         return f"The last review was of {sha[:9]}, and {head[:9]} is about to land: have the newer commits looked at. " + how
-    if re.fullmatch(r"[\W_]*(todo|tbd|none|nobody|unknown|pending|unassigned|n/?a)?[\W_]*", who, re.I) or ", at " in who:
+    if re.fullmatch(r"[\W_]*(todo|tbd|none|nobody|unknown|pending|unassigned|n/a)?[\W_]*", who, re.I) or ", at " in who:
         return "The last review does not say who did it. " + how
     if said not in ("nothing open", "nothing open."):
         return "The last review does not end in nothing open. " + how

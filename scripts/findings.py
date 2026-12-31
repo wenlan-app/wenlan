@@ -36,7 +36,7 @@ FIX = re.compile(PR + r"|^outside the repository: *\S")
 
 
 # What people write in a field they mean to fill in later.
-LATER = re.compile(r"[\W_]*(todo|tbd|none|nobody|unknown|pending|unassigned|n/?a)?[\W_]*", re.I)
+LATER = re.compile(r"[\W_]*(todo|tbd|none|nobody|unknown|pending|unassigned|n/a)?[\W_]*", re.I)
 
 
 def text(row, key):
