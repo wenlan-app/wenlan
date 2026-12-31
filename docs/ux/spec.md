@@ -1423,7 +1423,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   conversation it came from: who said each one and when, at most three, each
   opening the whole conversation at that line. When no line says the same
   thing, it shows the lines the AI tool sent along with the save, which open
-  nothing, and says so only when there are none (#1234; fits UX-CLOUD-8). Finding the lines is not checking
+  nothing, and says so only when there are none (showing the sent lines came with the code in #1234 and fits UX-CLOUD-8; brought in line 2026-12-31, proposed by the agents, not yet confirmed by Qi-Xuan: the words below agree to showing the conversation's own lines, not these). Finding the lines is not checking
   them, so they never look verified. A chat Wenlan can't read itself
   (ChatGPT or Claude on the web) sends no lines (UX-CLOUD-8); a memory saved
   from one before that still shows the ones it came with, which open nothing
@@ -2091,8 +2091,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   tool's own question box when the whole change and its choices can be shown
   safely. The question names the tool and shows every changed line. The box has room
   for four rows, so it does not also say that only the person can answer; the
-  reply without a box still says it (#2147; Qi-Xuan 2026-12-28 18:25Z: a long
-  change shown whole is something no one reads). Lines show in place when every spot can be named;
+  reply without a box still says it (came with the code in #2147; brought in line 2026-12-31, proposed by the agents, not yet confirmed by Qi-Xuan: their words of 2026-12-28 18:25Z, that a long
+  change shown whole is something no one reads, are about length and do not decide this). Lines show in place when every spot can be named;
   otherwise (a new group with its heading, a kept line holding a path, a
   card older than the shared rules) only the lines taken out and put in show,
   with no spot claimed. A line naming a place on this computer is never shown. Its choices read as on the Rules screen, Use in all
@@ -3265,7 +3265,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   reaches the repository until the person merges. With tool sync off, at most 30 rules go in; with it on, all approved
   rules go in (as built in #1287; the number has no evidence behind it, so it is looked at
   again on 2027-01-13; named here 2026-12-31, proposed by the agents, not yet
-  confirmed by Qi-Xuan). `planned`: with tool sync off, the pull request says how many were left out.
+  confirmed by Qi-Xuan). `planned`, also proposed by the agents and not yet confirmed: with tool sync off, the pull request says how many were left out.
   The rules sit under the heading "Project rules", and the team section,
   when there is one, under "Team rules". The files in the repository name
   no Space, team or person; those names stay in Wenlan. This holds for the
