@@ -6850,12 +6850,14 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   tag, and one card per app that shows whether it is connected. Every app gets the
   same short numbered steps, "Using Claude at work?" among them: one action a step,
   the button to press shown as a button, and the copy or open button inside the step
-  that needs it. Claude can be added both ways, as the plugin from Claude's directory
-  or as the connector. Proposed by the agents, not yet confirmed by Qi-Xuan: the name
-  "Web and phone", the cards, and the plugin offered first.
+  that needs it. "Add Wenlan to Claude" shows one way, the plugin from Claude's
+  directory, and asks no choice between plugin and connector. A small "Can't find
+  it?" opens the steps for adding Wenlan by its link, so a person whose Claude has
+  no plugin directory is not stuck. Proposed by the agents, not yet confirmed by
+  Qi-Xuan: the name "Web and phone", the cards, and the "Can't find it?" link.
   Test to write:
   `ux_cloud_11_every_app_gets_the_same_short_steps`.
-  原文：「Things like step by step, should be more ux readable」（2026-12-31 03:00Z）；「not only under at work, but also add to claude, add to chatgpt...」（2026-12-31 03:00Z）；「Make sure the web access's uiux is more sleek and modern. and also claude's on plugin directory besides the current add to claude flow.」（2026-12-31 03:02Z）；「Maybe better name and remove experimental tag」（2026-12-31 03:04Z）
+  原文：「Things like step by step, should be more ux readable」（2026-12-31 03:00Z）；「not only under at work, but also add to claude, add to chatgpt...」（2026-12-31 03:00Z）；「Make sure the web access's uiux is more sleek and modern. and also claude's on plugin directory besides the current add to claude flow.」（2026-12-31 03:02Z）；「Maybe better name and remove experimental tag」（2026-12-31 03:04Z）；「Why plugin vs connector in Claude?」（2026-12-31 06:30Z），then「Yes」（06:30Z）to showing one way, the plugin
 
 ## Your library from anywhere
 
