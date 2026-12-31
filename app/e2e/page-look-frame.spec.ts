@@ -6,6 +6,7 @@ import {
   buildLookDocument,
   DEFAULT_LOOK_THEMES,
   escapeAttribute,
+  LOOK_SANDBOX,
   parseLookMessage,
   knownPageIds,
 } from "../ui/components/memory/page/look/lookDocument";
@@ -88,7 +89,8 @@ interface Seen { fromOuter: boolean; data: unknown }
 
 async function mountLook(page: Page, html: string, data: LookData = DATA, sites: string[] = []) {
   const outer = buildLookDocument({ data, html, theme: { mode: "dark", vars: DEFAULT_LOOK_THEMES.dark }, sites });
-  await page.setContent(`<!doctype html><body><iframe id="host" sandbox="allow-scripts" srcdoc="${escapeAttribute(outer)}"></iframe>
+  // The outer frame as LookFrame.tsx mounts it, with the product's own sandbox.
+  await page.setContent(`<!doctype html><body><iframe id="host" sandbox="${LOOK_SANDBOX}" srcdoc="${escapeAttribute(outer)}"></iframe>
 <script>
 window.__seen = [];
 // The app's commands live on its own window, as Tauri puts them there.
