@@ -454,6 +454,10 @@ fn citation_markers_are_removed_before_the_model_and_before_grounding() {
     let page_text = "Ship small changes [1]. Review every diff before merging [2].";
     let source = page("Site", page_text, 2, 1_700_000_000);
     assert!(!grow_prompt("Site", std::slice::from_ref(&source)).contains("[1]"));
+    let code = page("Code", "Keep `items[1]` nearby.[2]", 2, 1_700_000_000);
+    let prompt = grow_prompt("Site", &[code]);
+    assert!(prompt.contains("items[1]"));
+    assert!(!prompt.contains("[2]"));
     let kept = parse_grow(
         &candidate_json("rule", "", "Review every diff before merging."),
         &[source],

@@ -369,7 +369,7 @@ pub(super) async fn retain_refresh_citations_on(
     let Some(page) = page_on(conn, id).await? else {
         return Ok(None);
     };
-    let citations = match page.citations.as_deref() {
+    let mut citations = match page.citations.as_deref() {
         Some(json) => serde_json::from_str(json).unwrap_or_default(),
         None => match preserved_on(conn, id).await? {
             Some((_, saved)) => effective_map(
@@ -381,6 +381,7 @@ pub(super) async fn retain_refresh_citations_on(
             None => Vec::new(),
         },
     };
+    crate::citations::repair_code_citations(&page.content, &mut citations);
     let kept =
         crate::citations::retain_unchanged_sentence_references(&page.content, content, &citations);
     if kept.is_empty() {
@@ -405,7 +406,7 @@ pub(super) async fn restore_member_projection_on(
     if crate::citations::marker_spans(&page.content).is_empty() {
         return Ok(None);
     }
-    let citations: Vec<PageCitation> = match page.citations.as_deref() {
+    let mut citations: Vec<PageCitation> = match page.citations.as_deref() {
         Some(json) => match serde_json::from_str(json) {
             Ok(citations) => citations,
             Err(_) => return Ok(None),
@@ -426,6 +427,7 @@ pub(super) async fn restore_member_projection_on(
             _ => return Ok(None),
         },
     };
+    crate::citations::repair_code_citations(&page.content, &mut citations);
     let Some((restored, citations)) = crate::citations::restore_unchanged_member_sentence_markers(
         &page.content,
         projected_content,

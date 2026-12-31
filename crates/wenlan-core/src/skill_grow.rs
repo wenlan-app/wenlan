@@ -83,7 +83,7 @@ pub fn grow_prompt(space: &str, pages: &[SkillPageInput]) -> String {
             if remaining == 0 {
                 return None;
             }
-            let redacted = citation_free(&redact_for_model(&page.text));
+            let redacted = citation_free_text(&redact_for_model(&page.text), false);
             let text: String = redacted
                 .chars()
                 .take(remaining.min(MAX_PAGE_CHARS))
@@ -184,12 +184,16 @@ pub fn sentences_quoted(quote: &str, sentences: &[&str]) -> Vec<usize> {
 /// quote as a clean sentence; the model sees, and grounding checks against,
 /// this same marker-free text.
 pub fn citation_free(text: &str) -> String {
+    citation_free_text(text, !text.contains('\n'))
+}
+
+fn citation_free_text(text: &str, single_line_key: bool) -> String {
     let mut out = String::new();
     let mut end = 0;
-    let markers = if text.contains('\n') {
-        crate::citations::marker_spans(text)
-    } else {
+    let markers = if single_line_key {
         crate::citations::raw_marker_spans(text)
+    } else {
+        crate::citations::marker_spans(text)
     };
     for (start, stop) in markers {
         out.push_str(text[end..start].trim_end_matches(' '));
@@ -351,8 +355,8 @@ pub fn parse_grow(raw: &str, pages: &[SkillPageInput]) -> Vec<SkillLine> {
         // an instruction (it would also fail `meaning_is_consistent`).
         let quote = one_line(&candidate.quote, 500);
         let text = quote.clone();
-        let source = citation_free(&page.text);
-        let redacted = citation_free(&redact_for_model(&page.text));
+        let source = citation_free_text(&page.text, false);
+        let redacted = citation_free_text(&redact_for_model(&page.text), false);
         if text.len() < 8
             || quote.len() < 8
             || candidate.quote.contains(['\n', '\r'])

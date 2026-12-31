@@ -52,7 +52,7 @@ async fn old_code_citation_records_are_repaired_before_sentence_use() {
         body,
         None,
         None,
-        &[],
+        &["source-1", "source-2"],
         &chrono::Utc::now().to_rfc3339(),
         "distilled",
         "confirmed",
@@ -82,9 +82,12 @@ async fn old_code_citation_records_are_repaired_before_sentence_use() {
     crate::citations::repair_code_citations(body, &mut mismatched);
     assert_eq!(mismatched.len(), 3);
     assert_eq!(mismatched[2].marker, 7);
-    db.set_page_citations("old-code", Some(&json))
-        .await
-        .unwrap();
+    // Seed the exact pre-rule state without running today's write-time checks.
+    db.execute_batch_for_test(&format!(
+        "UPDATE pages SET citations = '{}' WHERE id = 'old-code'",
+        json.replace('\'', "''")
+    ))
+    .await;
     assert_eq!(
         db.scalar_for_test("SELECT json_array_length(citations) FROM pages WHERE id='old-code'")
             .await,
@@ -140,6 +143,11 @@ async fn old_code_citation_records_are_repaired_before_sentence_use() {
         .await
         .unwrap();
     let saved = db.get_page("old-code").await.unwrap().unwrap();
+    assert_eq!(
+        db.scalar_for_test("SELECT json_array_length(citations) FROM pages WHERE id='old-code'")
+            .await,
+        2
+    );
     assert_eq!(
         saved
             .citations
