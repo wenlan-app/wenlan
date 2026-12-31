@@ -2520,7 +2520,7 @@ pub async fn delete_file_chunks(
 ) -> Result<(), String> {
     let client = daemon_client(&state).await;
     let _resp: responses::DeleteResponse = client
-        .delete_path(&format!(
+        .delete_path_as_person(&format!(
             "/api/documents/{}/{}",
             percent_encode_path_segment(&source),
             percent_encode_path_segment(&source_id)
@@ -3134,7 +3134,7 @@ pub async fn delete_observation_cmd(
 ) -> Result<(), String> {
     let client = daemon_client(&state).await;
     let _resp: responses::SuccessResponse = client
-        .delete_path(&format!(
+        .delete_path_as_person(&format!(
             "/api/memory/observations/{}",
             percent_encode_path_segment(&observation_id)
         ))
@@ -3149,7 +3149,7 @@ pub async fn delete_entity_cmd(
 ) -> Result<(), String> {
     let client = daemon_client(&state).await;
     let _resp: responses::SuccessResponse = client
-        .delete_path(&format!(
+        .delete_path_as_person(&format!(
             "/api/memory/entities/{}/delete",
             percent_encode_path_segment(&entity_id)
         ))
@@ -5849,7 +5849,7 @@ pub async fn delete_snapshot(
 ) -> Result<(), String> {
     let client = daemon_client(&state).await;
     let _resp: responses::SuccessResponse = client
-        .post_empty(&format!(
+        .post_empty_as_person(&format!(
             "/api/snapshots/{}/delete",
             percent_encode_path_segment(&snapshot_id)
         ))

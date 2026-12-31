@@ -24,11 +24,40 @@ async fn call(
     path: &str,
     body: Value,
 ) -> (u16, Value) {
-    let mut request = Request::builder()
+    let request = Request::builder().header("x-agent-name", "limit-test");
+    send(app, request, space, method, path, body).await
+}
+
+/// The same request from the person's own app.
+async fn call_as_the_person(
+    app: &AppRouter,
+    space: Option<&str>,
+    method: &str,
+    path: &str,
+    body: Value,
+) -> (u16, Value) {
+    let key = crate::person_key::test_key();
+    let request = Request::builder()
+        .header(
+            wenlan_types::requests::CALLER_HEADER,
+            wenlan_types::requests::PERSON_CALLER_VALUE,
+        )
+        .header(wenlan_types::requests::PERSON_KEY_HEADER, key);
+    send(app, request, space, method, path, body).await
+}
+
+async fn send(
+    app: &AppRouter,
+    request: axum::http::request::Builder,
+    space: Option<&str>,
+    method: &str,
+    path: &str,
+    body: Value,
+) -> (u16, Value) {
+    let mut request = request
         .method(method)
         .uri(path)
-        .header("content-type", "application/json")
-        .header("x-agent-name", "limit-test");
+        .header("content-type", "application/json");
     if let Some(space) = space {
         request = request.header(crate::space_header::HEADER_NAME, space);
     }
@@ -293,7 +322,7 @@ async fn a_memory_is_changed_by_id_only_from_its_space() {
     let merge = "/api/spaces/clinic/move-to/work";
     for (method, path, refused) in [("DELETE", delete, 404), ("POST", merge, 422)] {
         for (space, wanted) in [(WORK, refused), (None, 200)] {
-            let (status, reply) = call(&app, space, method, path, json!({})).await;
+            let (status, reply) = call_as_the_person(&app, space, method, path, json!({})).await;
             assert_eq!(status, wanted, "{space:?} {path}: {reply}");
         }
     }
@@ -378,7 +407,8 @@ async fn saving_a_link_never_takes_it_from_another_space() {
     assert_eq!(save.0, 422, "{}", save.1);
     for source in ["webpage", "memory"] {
         let path = format!("/api/documents/{source}/mem_clinic_0");
-        assert_eq!(call(&app, WORK, "DELETE", &path, json!({})).await.0, 404);
+        let deleted = call_as_the_person(&app, WORK, "DELETE", &path, json!({})).await;
+        assert_eq!(deleted.0, 404);
     }
 }
 

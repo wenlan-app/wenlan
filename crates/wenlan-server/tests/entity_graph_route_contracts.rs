@@ -54,10 +54,15 @@ async fn request_bytes(
     body: Body,
     marked: bool,
 ) -> (StatusCode, Vec<u8>) {
-    let mut request = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header("content-type", "application/json");
+    // Deleting for good is the person's own.
+    let mut request = if uri.ends_with("/delete") {
+        common::person_request()
+    } else {
+        Request::builder()
+    }
+    .method(method)
+    .uri(uri)
+    .header("content-type", "application/json");
     if marked {
         request = request
             .header(INTENT_HEADER, "explicit")

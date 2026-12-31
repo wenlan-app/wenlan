@@ -667,6 +667,9 @@ pub async fn handle_delete_document(
             }
         }
     } else {
+        // This deletes for good; an AI tool forgets a memory or archives a
+        // page instead (UX-WHO-7). A saved link can be saved again.
+        crate::who_may::only_the_person(&headers)?;
         crate::memory_routes::refuse_memory_outside_space(&state, &headers, &source_id).await?;
     }
     db.delete_by_source_id(&source, &source_id)

@@ -15,6 +15,24 @@ use wenlan_core::truth_manifest::{self, Builder, ReaderMethod};
 mod app;
 #[path = "route_registry/handler_manifest.rs"]
 mod handler_manifest;
+
+/// Every request that changes something, as it is registered.
+#[cfg(test)]
+pub(crate) fn changes() -> BTreeSet<(&'static str, &'static str)> {
+    handler_manifest::bindings()
+        .into_iter()
+        .filter_map(|row| {
+            let method = match row.method {
+                ReaderMethod::Get => return None,
+                ReaderMethod::Post => "post",
+                ReaderMethod::Put => "put",
+                ReaderMethod::Delete => "delete",
+                ReaderMethod::Patch => "patch",
+            };
+            Some((method, row.path))
+        })
+        .collect()
+}
 pub use app::AppRouter;
 
 pub(crate) struct TrackedRouter<S = ()> {

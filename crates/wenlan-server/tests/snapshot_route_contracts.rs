@@ -26,7 +26,7 @@ async fn request_bytes(
     marked: bool,
     space: Option<&str>,
 ) -> (StatusCode, Vec<u8>) {
-    let mut request = Request::builder().method(method).uri(uri);
+    let mut request = common::person_request().method(method).uri(uri);
     if let Some(space) = space {
         request = request.header("x-wenlan-space", space);
     }

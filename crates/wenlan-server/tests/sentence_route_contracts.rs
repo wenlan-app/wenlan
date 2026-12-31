@@ -779,3 +779,23 @@ async fn a_flag_that_asks_the_ai_with_no_model_is_just_a_flag() {
     );
     assert!(view.proposals.is_empty());
 }
+
+/// UX-WHO-17: the older delete by document id takes any memory for good, so it
+/// is the person's; an AI tool still takes away a saved link.
+#[tokio::test]
+async fn ux_who_17_an_ai_tool_does_not_delete_for_good() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let (router, _tmp, _db) = common::test_app_no_gate().await;
+    let delete = |uri: &'static str, caller| call(&router, Method::DELETE, uri, None, caller);
+    for caller in [Caller::Agent("codex"), Caller::Unmarked] {
+        let (status, body) = delete("/api/documents/memory/mem_harbour", caller).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert!(body.to_string().contains("needs_the_person"), "{body}");
+    }
+    let (status, body) = delete("/api/documents/memory/mem_harbour", Caller::Person).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let link = "/api/documents/webpage/https%3A%2F%2Fexample.com";
+    let (status, body) = delete(link, Caller::Agent("codex")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
