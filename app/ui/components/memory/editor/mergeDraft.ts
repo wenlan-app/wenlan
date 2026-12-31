@@ -79,21 +79,34 @@ export function mergeEdits(base: string, theirs: string, mine: string): TextEdit
   if (mine === theirs) return [];
   const baseLines = linesOf(base);
   const mineLines = linesOf(mine);
-  const their = hunks(baseLines, linesOf(theirs));
+  const theirLines = linesOf(theirs);
+  const their = hunks(baseLines, theirLines);
   const own = hunks(baseLines, mineLines);
   if (!their || !own) return null;
   const between = boundaries(baseLines);
-  const whole = ({ from, to }: Hunk) => {
-    while (!between[from]) from -= 1;
-    while (!between[to]) to += 1;
-    return { from, to };
+  const whole = (changes: Hunk[], changed: string[]) => {
+    const edges = boundaries(changed);
+    let shift = 0;
+    return changes.map(({ from, to, lines }) => {
+      const at = from + shift;
+      shift += lines.length - (to - from);
+      // An insertion can join a paragraph across a former boundary.
+      if (from === to) {
+        if (!edges[at]) from -= 1;
+        if (!edges[at + lines.length]) to += 1;
+      }
+      while (!between[from]) from -= 1;
+      while (!between[to]) to += 1;
+      return { from, to };
+    });
   };
-  const ownWhole = own.map(whole);
+  const ownWhole = whole(own, mineLines);
+  const theirWhole = whole(their, theirLines);
   const offsets = [0];
   for (const line of mineLines) offsets.push(offsets[offsets.length - 1] + line.length);
   const edits: TextEdit[] = [];
-  for (const hunk of their) {
-    const piece = whole(hunk);
+  for (const [index, hunk] of their.entries()) {
+    const piece = theirWhole[index];
     if (ownWhole.some((other) => other.from <= piece.to && piece.from <= other.to)) return null;
     const shift = own.reduce((sum, other) =>
       other.to < hunk.from ? sum + other.lines.length - (other.to - other.from) : sum, 0);
