@@ -1071,7 +1071,11 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   Wenlan reads the conversations itself, from the transcripts Claude Code and
   Codex keep on this computer, so nobody has to remember to tell it. Quick
   questions, small chores (confirming a merge, sending a file), tests and runs
-  a program started are left out. Wenlan's everyday model reads each
+  a program started are left out. A single typed request after which the AI
+  changed a file in that conversation's folder is work, not a quick question
+  (proposed by the agents, not yet confirmed by Qi-Xuan; an edit made through
+  the shell or in a separate worktree is not seen yet; test
+  `ux_thing_1_one_request_that_changed_a_file_is_kept`). Wenlan's everyday model reads each
   conversation; grouping them into things takes a stronger model, which sees
   only one-line labels and the names of the files each conversation changed
   and the rule ids it named, never the conversations themselves: the cloud
