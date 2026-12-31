@@ -6300,7 +6300,16 @@ impl WenlanMcpServer {
             // without `updated`, which defaults to `true` so that response
             // still reads as success (mirrors forget_impl's flag branch).
             Ok(resp) => Ok(CallToolResult::success(vec![ContentBlock::text(
-                if resp.updated {
+                if let Some(plan) = resp.rule_plan {
+                    // Wenlan before 0.24.9 answers this way.
+                    format!(
+                        "Memory {memory_id} is not confirmed: a preference is the person's to \
+                         confirm. It was proposed as a rule instead (plan {plan}), which waits \
+                         for the person. They confirm it in the Wenlan app's Rules screen, or \
+                         in a terminal with `wenlan rules shared apply {plan}` and a typed yes. \
+                         The plan waits for about a day; confirming the memory again makes a new one."
+                    )
+                } else if resp.updated {
                     format!("Memory {} confirmed.", memory_id)
                 } else {
                     format!("Memory {} not found.", memory_id)
@@ -10690,7 +10699,14 @@ impl WenlanMcpServer {
                 } else if words == rule_answer_tool::MAY_HAVE_CHANGED {
                     change_card::may_have_happened(&mut item);
                 }
+                let replaced = response
+                    .message
+                    .contains(wenlan_types::rulesync::REPLACED_OLDER);
                 response.message = words.to_string();
+                if replaced {
+                    response.message =
+                        format!("{words} {}", wenlan_types::rulesync::REPLACED_OLDER);
+                }
                 result = query_success(response)?;
             }
             self.show_receipt(&mut result, vec![item])?;

@@ -2344,8 +2344,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_chat_35_a_title_the_box_cannot_show_is_not_asked`,
   `ux_chat_35_only_a_whole_yes_is_a_yes`,
   `ux_chat_35_a_yes_in_the_box_archives_only_the_page_it_named` and
-  `ux_chat_35_what_the_spec_promises_in_the_chat_has_its_everyday_tool`, which holds
-  the same for every promise made for the chat.
+  `ux_chat_35_what_the_spec_promises_in_the_chat_has_its_everyday_tool`, which lists
+  the promises made for the chat with their tools; a new promise adds its row.
   原文：Qi-Xuan 2026-12-28（"And that includes the skills rule and everything,
   should be able to be approved here, making our life easier."）、2026-12-29（"If if they
   wanted to delete it, they should ask me always. But under my approval, they should be
@@ -4471,10 +4471,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   the person's own dictated words only. The rule must be in the words the
   person said, word for word; capital letters are not compared, so a tool
   that starts the sentence with a capital is not refused, and the rule is
-  listed as the tool submitted it. The words that only ask for the save, such
-  as "also add a rule:", "please remember to" or ", and save that as a rule",
-  are no part of the rule and may stay out, whatever else the message asks for;
-  a "don't", an "only" or a "when" never may (test
+  listed as the tool submitted it. The words that only ask for the save and
+  end in a colon, such as "also add a rule:", are no part of the rule and may stay
+  out, whatever the message asks for before them. The rule is then the last thing
+  said, so a "don't", an "only" or a "when" is never lost (test
   `ux_skill_14_an_everyday_request_holds_the_rule_it_asks_for`). An AI-proposed personal rule or change
   counts as authored by the person once the person confirms that exact change.
   Record the proposing tool and the person who confirmed it separately.

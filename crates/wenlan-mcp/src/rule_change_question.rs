@@ -622,6 +622,10 @@ fn title(
     };
     match only {
         None => format!("{what}?"),
+        // Where a new rule holds is part of what a yes says.
+        Some(PersonalRuleLayer::Shared) if removed + reworded == 0 => {
+            format!("{what} for {}, in every Space?", who_gets_it(plan))
+        }
         Some(PersonalRuleLayer::Shared) => format!("{what} for {}?", who_gets_it(plan)),
         Some(PersonalRuleLayer::Tool { tool }) => {
             format!("{what} {to} {}?", rule_tool_name(tool))

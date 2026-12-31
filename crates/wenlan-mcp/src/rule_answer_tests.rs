@@ -1940,7 +1940,7 @@ fn ux_chat_19_a_proposed_change_names_a_skipped_tool() {
     let question = copy::change_question(&plan).unwrap();
     assert_eq!(
         question.whole(),
-        "Add 1 rule for all your AI tools except Codex?\n\nAdd, after “Keep answers short.”:\n“Cite sources.”\n\n\
+        "Add 1 rule for all your AI tools except Codex, in every Space?\n\nAdd, after “Keep answers short.”:\n“Cite sources.”\n\n\
          Codex is not changed by this: it has something to review. Your other tools get the change.\n\n\
          Yes adds it. Decline adds nothing for now."
     );

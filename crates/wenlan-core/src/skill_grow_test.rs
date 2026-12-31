@@ -1677,20 +1677,13 @@ fn ux_skill_14_an_everyday_request_holds_the_rule_it_asks_for() {
         "Also add a rule: use metric units.",
         "also, add this as a rule: use metric units",
         "New rule: use metric units.",
-        "Please remember to use metric units.",
         "Can you save this as a rule for all my AI tools: use metric units?",
-        "Could you add a rule to use metric units?",
-        "I'd like you to make a rule to use metric units.",
-        "Use metric units, and save that as a rule.",
+        "I'd like you to make a rule: use metric units.",
         "Use metric units. Save that as a rule.",
     ] {
         assert!(asked_in_words(&asked.to_lowercase(), rule), "{asked}");
     }
-    for asked in [
-        "幫我加一條規則：用公制單位。",
-        "請記住：用公制單位",
-        "用公制單位，存成規則。",
-    ] {
+    for asked in ["幫我加一條規則：用公制單位。", "規則：用公制單位"] {
         assert!(asked_in_words(asked, "用公制單位"), "{asked}");
     }
     for asked in [
@@ -1706,6 +1699,15 @@ fn ux_skill_14_an_everyday_request_holds_the_rule_it_asks_for() {
         "Add a rule: use metric units, but only in recipes.",
         "Add a rule: use metric units?",
         "Do not use metric units, and save that as a rule.",
+        "Use metric units, and save that as a rule?",
+        "Don't use metric units and make it a rule.",
+        "Add a rule: use metric units. Actually, don't.",
+        "Add a rule: use metric units. Only when I travel.",
+        "Can you add a rule: deploy on Fridays? Use metric units?",
+        "Remember to use metric units.",
+        "Note that use metric units.",
+        "用公制單位，存成規則？",
+        "加規則：用公制單位。算了。",
         "不要加規則：用公制單位。",
     ] {
         assert!(!asked_in_words(&asked.to_lowercase(), rule), "{asked}");

@@ -330,7 +330,7 @@ pub(super) async fn save_rule_in(
             "the rule must be one whole sentence of the person's quoted words (capital letters \
              aside), so no condition or \"never\" is lost. If that sentence says only the rule, \
              send all of it. Only the words that ask for the save, such as \"add a rule:\", may \
-             stay out. If it says anything else too, ask them to say the rule as a sentence of its own and quote that",
+             stay out, and then the rule is the last thing said. If it says anything else too, ask them to say the rule as a sentence of its own and quote that",
         )));
     }
     let (db, page_root) = db_and_page_root(state).await?;
@@ -344,7 +344,7 @@ pub(super) async fn save_rule_in(
     let asks_for_every_space = !named(locked.as_deref())
         && !named(req.space.as_deref())
         && kind == SkillLineKind::Rule
-        && crate::rulesync_routes::require_local_person(headers).is_err()
+        && headers.contains_key("x-agent-name")
         && crate::rulesync_routes::personal_rules::page_rules_merged()?;
     let scope = decide::save_scope(
         locked.as_deref(),

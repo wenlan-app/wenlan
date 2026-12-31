@@ -160,9 +160,8 @@ pub fn whole_sentence_matches(words: &str, text: &str) -> bool {
 }
 
 /// What an everyday request puts before the rule: "Also add a rule: …",
-/// "Can you save this as a rule: …", "Please remember to …", "幫我加一條規則：…".
-/// A closed list: "don't", "only" and "when …" are not on it, so a word that
-/// carries the rule's meaning is never taken off.
+/// "Can you save this as a rule: …", "幫我加一條規則：…". A closed list that
+/// ends in a colon, so "don't", "only" and "when …" are never taken off.
 static REQUEST_OPENING: LazyLock<Regex> = LazyLock::new(|| {
     let filler = "(?:(?:also|and|then|please|now|next|ok|okay|so|plus|by the way),? )*";
     let asks = "(?:(?P<asks>(?:can|could|would|will) you (?:also |please )*)|i want you to |i'd like you to )?";
@@ -171,53 +170,37 @@ static REQUEST_OPENING: LazyLock<Regex> = LazyLock::new(|| {
                 (?: for all (?:of )?my (?:ai )?tools| for every space| everywhere)?";
     let save =
         "(?:add|make|save|create|set|set up|write|write down|store|note) (?:this |it |that )?";
-    let remember = "(?:remember|note|keep in mind)(?: this)?(?: ?:| that| to)";
     let zh_filler = "(?:(?:另外|也|還有|还有|順便|顺便|再|請|请|幫我|帮我|麻煩|麻烦|你)[，,]? ?)*";
-    let zh = "(?:(?:加|存|記|记|新增|設|设|寫|写)(?:上|下|成|為|为)?一?(?:條|条|個|个)?(?:新的?)?\
-              (?:規則|规则)|記住|记住|規則|规则)[:：，,]";
+    let zh =
+        "(?:(?:加|存|記|记|新增|設|设|寫|写)(?:上|下|成|為|为)?)?一?(?:條|条|個|个)?(?:新的?)?\
+              (?:規則|规则)[:：]";
     Regex::new(&format!(
-        "(?is)^(?:{filler}(?:{asks}(?:{save}{rule}(?: ?:| that says| saying| that| to|,| -)|{remember})\
-         |{rule} ?:)|{zh_filler}{zh}) ?(?P<rest>\\S.*)$"
+        "(?is)^(?:{filler}(?:{asks}{save})?{rule} ?:|{zh_filler}{zh}) ?(?P<rest>\\S.*)$"
     ))
     .expect("request opening")
 });
 
-/// What an everyday request puts after it: "…, and save that as a rule".
-static REQUEST_ENDING: LazyLock<Regex> = LazyLock::new(|| {
-    let en = "(?:,? and |, |; )(?:please )?(?:add|save|make|keep|remember|store|set) \
-              (?:that|this|it) (?:as |in |to )?(?:an? |my |the )?(?:rules?|preferences?)";
-    let zh = "[，,；](?:請|请|幫我|帮我|把它|把這個|把这个|並|并)*(?:存|加|記|记|設|设)\
-              (?:成|為|为|進|进|到)(?:我的)?(?:規則|规则)";
-    Regex::new(&format!("(?i)(?:{en}|{zh})$")).expect("request ending")
-});
-
 /// Whether the person, asking for something in their own words, said `text` as
 /// a whole sentence. Only for what the person said to an AI tool: the words
-/// that ask for the save are no part of the rule. Text on a page is compared
-/// with [`whole_sentence_matches`].
+/// that ask for the save are no part of the rule. The rule must then be the
+/// last thing said, so a "but only …" or "actually, don't" after it is never
+/// lost.
 pub fn asked_in_words(words: &str, text: &str) -> bool {
-    const MARKS: [char; 6] = ['.', '!', '?', '。', '！', '？'];
-    let without_the_request = |said: &str| {
-        let said = said.trim();
-        let mut asked = said;
-        if let Some(found) = REQUEST_OPENING.captures(said) {
-            asked = found.name("rest").map_or(said, |rest| rest.as_str());
+    use crate::authorship::sentence_units;
+    whole_sentence_matches(words, text)
+        || sentence_units(words).iter().any(|unit| {
+            let Some(found) = REQUEST_OPENING.captures(words[unit.start..].trim()) else {
+                return false;
+            };
+            let mut rest = found.name("rest").map_or("", |rest| rest.as_str());
+            if sentence_units(rest).len() != 1 {
+                return false;
+            }
             if found.name("asks").is_some() {
                 // The question was whether the tool would save it.
-                asked = asked.trim_end_matches(['?', '？']);
+                rest = rest.trim_end_matches(['?', '？']);
             }
-        }
-        let body = asked.trim_end_matches(MARKS);
-        if let Some(found) = REQUEST_ENDING.find(body) {
-            asked = &body[..found.start()];
-        }
-        asked != said && whole_sentence_matches(asked, text)
-    };
-    whole_sentence_matches(words, text)
-        || without_the_request(words)
-        || crate::authorship::sentence_units(words).iter().any(|unit| {
-            let end = words.len() - words[unit.end..].trim_start_matches(MARKS).len();
-            without_the_request(&words[unit.start..end])
+            whole_sentence_matches(rest, text)
         })
 }
 
