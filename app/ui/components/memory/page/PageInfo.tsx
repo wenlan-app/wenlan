@@ -180,9 +180,10 @@ export default function PageInfo({
   const visibleHistory = showAllRevisions
     ? historyDesc
     : historyDesc.slice(0, REVISIONS_SHOWN);
+  // A version asked for by number opens even when the list leaves it out (a rename).
   const versionToOpen = openVersion == null
     ? undefined
-    : historyDesc.find((item) => item.kind !== "source_update" && item.version != null
+    : [...historyDesc, ...historyRows(history, revisions, () => true)].find((item) => item.kind !== "source_update" && item.version != null
       && (item.first_version ?? item.version) <= openVersion && openVersion <= item.version);
   useEffect(() => {
     if (!versionToOpen) return;

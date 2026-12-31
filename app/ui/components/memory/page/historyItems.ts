@@ -101,11 +101,12 @@ export function isListedVersion(version: { readonly edited_by?: string | null })
 export function historyRows(
   history: readonly PageHistoryItem[] | undefined,
   entries: readonly PageChangelogEntry[],
+  listed: (version: { readonly edited_by?: string | null }) => boolean = isListedVersion,
 ): PageHistoryItem[] {
   if (history && history.length > 0) {
-    return history.filter(isListedVersion).sort((a, b) => b.at - a.at || (b.version ?? 0) - (a.version ?? 0));
+    return history.filter(listed).sort((a, b) => b.at - a.at || (b.version ?? 0) - (a.version ?? 0));
   }
-  return entries.filter(isListedVersion)
+  return entries.filter(listed)
     .sort((a, b) => b.version - a.version)
     .map((entry) => ({
       kind: PERSON_WRITERS.has(entry.edited_by) ? "person_edit" as const : "ai_edit" as const,
@@ -117,6 +118,24 @@ export function historyRows(
       person_asked: entry.person_asked ?? null,
       restored_from: entry.restored_from ?? null,
     }));
+}
+
+/**
+ * The version a put-back names as restored: `version`, or the last listed one
+ * before it when `version` is a rename or a move, which the list does not show
+ * and which left the text as that one had it.
+ */
+export function listedVersionAtOrBefore(
+  history: readonly Pick<PageHistoryItem, "kind" | "version" | "edited_by">[],
+  version: number,
+): number {
+  let found = version;
+  for (;;) {
+    const at = found;
+    const row = history.find((item) => item.kind !== "source_update" && item.version === at);
+    if (!row || isListedVersion(row) || found <= 1) return found;
+    found -= 1;
+  }
 }
 
 /**
