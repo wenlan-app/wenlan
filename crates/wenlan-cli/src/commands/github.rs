@@ -98,7 +98,12 @@ pub async fn run(
             if !stop {
                 open_first(client).await?;
             }
-            only_the_person(client, THE_PERSONS, "wenlan github library")?;
+            let command = if stop {
+                "wenlan github library --stop"
+            } else {
+                "wenlan github library"
+            };
+            only_the_person(client, THE_PERSONS, command)?;
             if stop {
                 library::stop(client).await
             } else {
