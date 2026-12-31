@@ -126,6 +126,11 @@ pub async fn run(
                     ResolvedFormat::Table => {
                         if receipt.unsaved_add_details(&request).is_empty() {
                             print!("{}", format_update_receipt(&receipt));
+                        } else {
+                            // The refusal below names only the first lines.
+                            for warning in &receipt.warnings {
+                                println!("Warning: {warning}");
+                            }
                         }
                     }
                 }

@@ -9312,7 +9312,7 @@ impl WenlanMcpServer {
         let details_step = receipt
             .unsaved_add_details_message(&request)
             .map(|message| {
-                format!("{message} Call brief to find the item, then read it with `item`.")
+                format!("{message} To find each one, call brief, then read it with `item`.")
             });
         let mut value = serde_json::to_value(receipt)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
