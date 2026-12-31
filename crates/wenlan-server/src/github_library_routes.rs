@@ -182,12 +182,18 @@ impl Starting {
 
     /// After [`Self::ended`]: [`come_back`] tries it once more later, if it
     /// is the one that was kept here before.
-    fn try_again(&self) {
-        let before = library_before_at(&settings_path()).ok().flatten();
-        let kept = |it: &str| before.is_some_and(|b| b.repository.eq_ignore_ascii_case(it));
+    fn try_again(&self, login: &str) {
+        let before = library_before_at(&settings_path());
         let mut first = first_time();
         let mine = first.as_mut().filter(|first| first.number == self.number);
-        if let Some(mine) = mine.filter(|mine| kept(&mine.repository)) {
+        if let Some(mine) = mine.filter(|mine| match &before {
+            Err(_) => true,
+            Ok(None) => false,
+            Ok(Some(before)) => {
+                before.login.eq_ignore_ascii_case(login)
+                    && before.repository.eq_ignore_ascii_case(&mine.repository)
+            }
+        }) {
             mine.again = Some(Again::after(self.tries));
         }
     }
@@ -486,7 +492,10 @@ fn start(
         }
         starting.ended(worth_saying(&ended, by));
         if matches!(ended, Err(ServerError::Upstream(_))) {
-            starting.try_again();
+            let sign_in = state.read().await.github_sign_in.clone();
+            if let Some(login) = sign_in.and_then(|sign_in| sign_in.status().login) {
+                starting.try_again(&login);
+            }
         }
         ended
     })

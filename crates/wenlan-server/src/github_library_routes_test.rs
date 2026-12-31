@@ -247,7 +247,7 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
     let offline = Err(ServerError::Upstream("no answer".into()));
     let unanswered = Starting::now("alex/notes");
     unanswered.ended(worth_saying(&offline, By::SigningIn));
-    unanswered.try_again();
+    unanswered.try_again("alex");
     come_back(&alex).await;
     assert_eq!(
         settled().await["problem"]["why"],
@@ -260,7 +260,7 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
     // The person tries it themselves while GitHub still does not answer.
     let theirs = Starting::now("alex/notes");
     theirs.ended(worth_saying(&offline, By::ThePerson));
-    theirs.try_again();
+    theirs.try_again("alex");
     assert_eq!(settled().await["starting"], true, "it still comes back");
     let due = Instant::now();
     first_time().as_mut().unwrap().again.as_mut().unwrap().at = due;
@@ -286,7 +286,7 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
     // They pick the old one again themselves, and GitHub is away: it comes back.
     let old = Starting::now("alex/notes");
     old.ended(worth_saying(&offline, By::ThePerson));
-    old.try_again();
+    old.try_again("alex");
     assert_eq!(
         settled().await["starting"],
         true,
@@ -404,6 +404,32 @@ async fn ux_sign_9_one_that_waits_can_be_stopped_and_another_repository_waits_fo
 
     stop().unwrap();
     assert!(not_beside_another("alex/other").is_ok() && !remembered());
+}
+
+#[test]
+fn ux_sign_9_a_failed_read_waits_but_another_persons_library_does_not() {
+    let scratch = tempfile::tempdir().unwrap();
+    if !crate::person_key::person_key_test::in_isolated_child(
+        "github_library_routes::github_library_routes_test::ux_sign_9_a_failed_read_waits_but_another_persons_library_does_not",
+        &[("WENLAN_NO_AUTOSTART", "1")],
+        scratch.path(),
+    ) {
+        return;
+    }
+    remember(Some(LibraryBefore {
+        login: "alex".into(),
+        repository: "alex/notes".into(),
+    }));
+    let offline = Err(ServerError::Upstream("no answer".into()));
+    let picked = Starting::now("Alex/Notes");
+    picked.ended(worth_saying(&offline, By::ThePerson));
+    picked.try_again("sam");
+    assert!(!on_its_way());
+
+    std::fs::write(settings_path(), "{").unwrap();
+    assert!(library_before_at(&settings_path()).is_err());
+    picked.try_again("alex");
+    assert!(on_its_way());
 }
 
 #[test]
