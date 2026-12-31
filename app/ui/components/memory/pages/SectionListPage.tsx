@@ -628,7 +628,7 @@ export function SectionListPage({
           ) : <PluginDirectory key={tab} rows={heldSkills.data.pluginSkills ?? []} connectors={heldSkills.data.connectors ?? []}
             kind={tab} query={directoryQuery} onOpen={showPlugin} />
       ) : <>
-      {(rulesSetup || rulesOffer) && !teamSide && <RulesSetupSettings onSkills={section === "skills"} skillSearch={skillSearch} menuSlot={menuSlot} onOpenPageId={onOpenPageId}
+      {(rulesSetup || rulesOffer) && ownSide && <RulesSetupSettings onSkills={section === "skills"} skillSearch={skillSearch} menuSlot={menuSlot} onOpenPageId={onOpenPageId}
         onOpenSkills={onOpenSkills} openChange={openChange} onChangeOpened={onChangeOpened} />}
       {section === "rules" && !rulesRead.refused && <RulesReadState health={rulesRead.health} retry={rulesRead.retry} className="section-list-state"
         failed={t(rulesRead.hasData ? "rulesSetup.statusStale" : "rulesSetup.statusReadFailed")} />}

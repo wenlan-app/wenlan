@@ -2493,9 +2493,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   the example, that screen lists the folders as cards and then the pages in no folder instead. The Skills tab under Plugins and the
   Rules page still list their pages. On a team's side, Rules lists that
   team's rules and Skills its skills, for the owner and for a teammate, and none
-  of the person's own; "No rules yet" shows only once the team was read. What
-  Wenlan asks about the person's own library (new rules from their pages,
-  folders by Space) waits on the private side only. Test
+  of the person's own; "No rules yet" shows only once the team was read. Two
+  questions about the person's whole library, the new rules their pages in every
+  Space hold and whether to arrange folders by Space, wait on the private side.
+  A Space's own screen still asks about that Space's new rules. Test
   `UX-FIND-4: every screen with a team chosen shows that team's things and none
   of the person's own` opens every screen that has a team's side. An
   empty section's list says so in a few words. A person's own folders live

@@ -70,6 +70,9 @@ const page = (id: string, title: string, space: string | null) => ({
   status: "active", created_at: at, last_compiled: at, last_modified: at, storage_path: `${title}.md`,
 });
 const PAGES = [page("p-team", "Crew plan", "Harbour"), page("p-mine", "Secret diary", "Secret Home"), page("p-loose", "Secret note", null)];
+/** Opened lately and not starred, so they stand under Recent. */
+const OPENED = [page("p-team-2", "Crew list", "Harbour"), page("p-mine-2", "Secret list", null)];
+const ALL = [...PAGES, ...OPENED];
 const SPACES = ["Harbour", "Secret Home"].map((name) => ({
   id: `s-${name}`, name, description: null, suggested: false, starred: false, sort_order: 0, memory_count: 1, entity_count: 0, created_at: 1, updated_at: 1,
 }));
@@ -90,7 +93,7 @@ const OWN = {
 const EMPTY = /No (rules|skills|pages|activity) yet|is no longer here/;
 
 /** A library with the person's own things and one team's, which this computer hosts or joined. */
-function library(hosted: boolean) {
+function library(hosted: boolean, setUp = true) {
   const own = createOwnerRulesFixture();
   const person = { id: "ana", name: "Ana", owner: hosted };
   const published = { id: "t1", title: "Crew published", space: null, published_by: person, published_at: at };
@@ -107,13 +110,14 @@ function library(hosted: boolean) {
       case "get_space": return SPACES.find((space) => space.name === args?.name) ?? null;
       case "list_pages":
       case "list_pages_explicit_browse":
-        return args?.offset || (args?.status ?? "active") !== "active" ? [] : PAGES.filter((one) => !args?.domain || one.space === args.domain);
+        return args?.offset || (args?.status ?? "active") !== "active" ? [] : ALL.filter((one) => !args?.domain || one.space === args.domain);
       case "get_page":
-      case "get_page_explicit_browse": return PAGES.find((one) => one.id === args?.id) ?? null;
+      case "get_page_explicit_browse": return ALL.find((one) => one.id === args?.id) ?? null;
       case "list_agent_activity": {
         const spaces = args?.spaces as string[] | null;
         return [["Harbour", wrote(1, "Crew wrote")] as const, ["Secret Home", wrote(2, "Secret wrote")] as const].filter(([space]) => !spaces || spaces.includes(space)).map(([, row]) => row);
       }
+      case "rules_setup_status": return setUp ? own(command, args, false) : { enabled: false, adopted: false, can_adopt: false, can_restore: false, in_sync: false, sync_needed: false, proposals: [], tools: [] };
       case "list_agents": return [];
       case "get_space_folders": return null;
       case "get_activity": return { state: "idle", last_activity_at: null, assets: [], everyday: { state: "ready" }, synthesis: { state: "ready" } };
@@ -136,14 +140,15 @@ const theTeamsAlone = () => {
   for (const own of Object.values(OWN)) expect(text()).not.toMatch(own);
   expect(text()).not.toMatch(EMPTY);
 };
-/** What stands between the sidebar's Starred heading and the next one. */
-const starred = () => screen.getByRole("button", { name: "Starred" }).parentElement?.textContent ?? "";
-function open(view: View, side: string, hosted: boolean) {
+/** What stands between the sidebar's headings Starred or Recent and the next one. */
+const under = (heading: string) => screen.getByRole("button", { name: heading }).parentElement?.textContent ?? "";
+function open(view: View, side: string, hosted: boolean, setUp = true) {
   localStorage.setItem("wenlan-scope", side);
   // Starred and Recent hold both sides' things on this computer.
-  for (const one of PAGES) { pinPage(one); recordRecentPageVisit(one); }
+  for (const one of PAGES) pinPage(one);
+  for (const one of ALL) recordRecentPageVisit(one);
   for (const one of SPACES) recordRecentSpaceVisit(one);
-  vi.mocked(invoke).mockImplementation(library(hosted) as typeof invoke);
+  vi.mocked(invoke).mockImplementation(library(hosted, setUp) as typeof invoke);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><Main initialView={view} /></QueryClientProvider>);
   return client;
@@ -171,10 +176,10 @@ describe("UX-FIND-4: every screen with a team chosen shows that team's things an
     }, 20_000);
   });
 
-  it.each([["hosted", true, "Crew plan", "Secret diary"], ["private", true, "Secret diary", "Crew plan"]])("Starred, on the %s side", async (side, hosted, there, elsewhere) => {
+  it.each([["hosted", true, "Crew", "Secret"], ["team:crew", false, "Crew", "Secret"], ["private", true, "Secret", "Crew"]])("Starred and Recent, on the %s side", async (side, hosted, there, elsewhere) => {
     open({ kind: "activity" }, side, hosted);
-    await waitFor(() => expect(starred()).toContain(there), { timeout: 5000 });
-    expect(starred()).not.toContain(elsewhere);
+    await waitFor(() => { for (const heading of ["Starred", "Recent"]) expect(under(heading)).toContain(there); }, { timeout: 5000 });
+    for (const heading of ["Starred", "Recent"]) expect(under(heading)).not.toContain(elsewhere);
   }, 20_000);
 
   // Without this, a renamed fixture would make the checks above pass on nothing.
@@ -183,10 +188,11 @@ describe("UX-FIND-4: every screen with a team chosen shows that team's things an
     [{ kind: "pages" }, OWN.askedFolders],
     [{ kind: "activity" }, OWN.secret],
     [{ kind: "pages", section: "rules" }, OWN.askedRules],
+    [{ kind: "pages", section: "rules" }, OWN.askedRules, false],
     [{ kind: "pages", section: "rules" }, OWN.rules],
     [{ kind: "pages", section: "skills" }, OWN.skills],
-  ] as const)("on Private the person's own things are there: %o", async (view, own) => {
-    open(view, "private", true);
+  ] as [View, RegExp, boolean?][])("on Private the person's own things are there: %o", async (view: View, own: RegExp, setUp = true) => {
+    open(view, "private", true, setUp);
     await waitFor(() => expect(text()).toMatch(own), { timeout: 5000 });
   }, 20_000);
 });
