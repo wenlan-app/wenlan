@@ -74,7 +74,7 @@ import { SectionListPage, type DirectoryTab } from "./pages/SectionListPage";
 import { RuleTabView, SkillTabView } from "./skills/TileTabView";
 import { sideTileListMemory, TileListMemoryContext, type TileListMemory } from "./skills/tileListMemory";
 import { useHomeRetired } from "./pages/homeRetired";
-import { forgetParkedSides, NO_KEPT_SIDES, pruneStalePages, readBack, readCurrentView, readOpenTabs, readParkedSides, rememberBack, rememberCurrentView, rememberOpenTabs, rememberParkedSides, type KeptSide, type KeptSides, type KeptTab } from "../../lib/currentView";
+import { forgetParkedSides, NO_KEPT_SIDES, pruneStalePages, pruneStaleRightGroup, readBack, readCurrentView, readOpenTabs, readParkedSides, readRightGroup, rememberBack, rememberCurrentView, rememberOpenTabs, rememberParkedSides, rememberRightGroup, type KeptRightGroup, type KeptSide, type KeptSides, type KeptTab } from "../../lib/currentView";
 import { ActivityAsks, useActivityNeedsYou } from "./activity/ActivityAsks";
 import { LinkedVaultKept } from "./sources/LinkedVaultKept";
 import { folderSection, pageSection, spaceLayout, type PageSection } from "./pages/pageSections";
@@ -275,6 +275,28 @@ function noteTabsFrom(kept: readonly KeptTab[]): NoteTab[] {
   return tabs;
 }
 
+/** The right-hand group a refresh kept. A page the main group holds now (a
+ * link opened it there) does not come back as a second editor. */
+function rightGroupFrom(kept: KeptRightGroup | undefined, primary: readonly NoteTab[]): ParkedNoteGroup | undefined {
+  if (!kept?.tabs.length) return undefined;
+  const tabs = (noteTabsFrom(kept.tabs) as PageTab[]).filter(tab => !primary.some(open => matchesNote(open, tab.view)));
+  if (!tabs.length) return undefined;
+  const showing = kept.view;
+  return { tabs, view: (showing && tabs.find(tab => matchesNote(tab, showing))?.view) ?? tabs[0].view, drafts: new Map() };
+}
+
+/** The right-hand group as a refresh keeps it: a new page saved meanwhile is
+ * kept by the draft its save made, as in the main group. */
+function rightToKeep(right: ParkedNoteGroup | undefined): KeptRightGroup {
+  if (!right) return { tabs: [], view: null };
+  const tabs = right.tabs.map(tab => {
+    const draftId = tab.view.kind === "page-draft" && !tab.view.draftId ? right.drafts.get(tab.key) : undefined;
+    return draftId && tab.view.kind === "page-draft" ? { ...tab, view: { ...tab.view, draftId } } : tab;
+  });
+  const showing = right.view;
+  return { tabs, view: (showing && tabs.find(tab => matchesNote(tab, showing))?.view) ?? showing };
+}
+
 /** A side set aside, as a refresh keeps it: a new page saved meanwhile is
  *  kept by the draft its save made. */
 function keptSide(parked: ParkedSide): KeptSide {
@@ -284,7 +306,7 @@ function keptSide(parked: ParkedSide): KeptSide {
   };
   const screen = parked.view;
   const screenTab = isTabView(screen) ? parked.tabs.find(tab => matchesNote(tab, screen)) : undefined;
-  return { view: withDraft(parked.view, screenTab?.key), tabs: parked.tabs.map(tab => ({ ...tab, view: withDraft(tab.view, tab.key) })), tab: parked.tab };
+  return { view: withDraft(parked.view, screenTab?.key), tabs: parked.tabs.map(tab => ({ ...tab, view: withDraft(tab.view, tab.key) })), right: rightToKeep(parked.right), tab: parked.tab };
 }
 
 export default function Main({
@@ -422,8 +444,12 @@ export default function Main({
   // With it off nothing of this is kept (and what was kept is dropped), so a
   // side chosen meanwhile in the old sidebar never gets another side's tabs.
   const [startSides] = useState<KeptSides>(() => !newSidebarOn || exampleWikiActive() ? NO_KEPT_SIDES : readParkedSides());
-  const [startParked] = useState(() => new Map([...startSides.sides].map(([key, kept]): [string, ParkedSide] =>
-    [key, { view: kept.view, tabs: noteTabsFrom(kept.tabs), drafts: new Map(), past: [], forward: [], tab: kept.tab }])));
+  // The pages open beside them, with the same one showing.
+  const [startRight] = useState(() => exampleWikiActive() ? undefined : rightGroupFrom(readRightGroup(), noteTabs));
+  const [startParked] = useState(() => new Map([...startSides.sides].map(([key, kept]): [string, ParkedSide] => {
+    const tabs = noteTabsFrom(kept.tabs);
+    return [key, { view: kept.view, tabs, drafts: new Map(), past: [], forward: [], right: rightGroupFrom(kept.right, tabs), tab: kept.tab }];
+  })));
   const workspaceSide = useRef<string | null>(null);
   const parkedSides = useRef(startParked);
   const keepParkedSides = () => {
@@ -433,8 +459,9 @@ export default function Main({
   };
   const noteTabsRef = useRef(noteTabs);
   const primaryDraftIdentityByTab = useRef(new Map<string, string>());
-  // Written on every change of screen or tabs, and when a new page gets its
-  // saved identity, so no screen leaves the refresh to fall back elsewhere.
+  // Written on every change of screen or tabs in either group, and when a new
+  // page gets its saved identity, so no screen leaves the refresh to fall
+  // back elsewhere. The right-hand group is only copied here, never flushed.
   const keepTabState = () => {
     if (exampleWikiActive()) return;
     const savedDraftId = (tab: NoteTab | undefined) => tab ? primaryDraftIdentityByTab.current.get(tab.key) : undefined;
@@ -446,6 +473,9 @@ export default function Main({
     const currentTab = isTabView(current) ? noteTabsRef.current.find(tab => matchesNote(tab, current)) : undefined;
     rememberCurrentView(current, undefined, savedDraftId(currentTab));
     rememberOpenTabs(noteTabsRef.current.map(withDraftId));
+    // No group mounted yet: what was kept stays, not an empty group over it.
+    const right = secondaryGroupRef.current?.park();
+    if (right) rememberRightGroup(rightToKeep(right));
     rememberBack(viewHistoryRef.current);
     keepParkedSides();
   };
@@ -1359,7 +1389,8 @@ export default function Main({
   const { data: shellPages, isSuccess: shellPagesLoaded, isPending: shellPagesPending, refetch: listShellPages } = useQuery({ queryKey: SHELL_PAGES_QUERY_KEY, queryFn: listAllActivePages, staleTime: 30_000 });
   // Once, on the first good page list: a page deleted since the refresh leaves no tab behind.
   const restoredPageIds = useRef<Set<string> | null>(null);
-  restoredPageIds.current ??= new Set([...noteTabs, ...(restoredView ? [view, ...viewHistory].map(shown => ({ view: shown })) : []), ...[...startParked.values()].flatMap(side => [side, ...side.tabs])]
+  const restoredRightTabs = [startRight, ...[...startParked.values()].map(side => side.right)].flatMap(right => right?.tabs ?? []);
+  restoredPageIds.current ??= new Set([...noteTabs, ...restoredRightTabs, ...(restoredView ? [view, ...viewHistory].map(shown => ({ view: shown })) : []), ...[...startParked.values()].flatMap(side => [side, ...side.tabs])]
     .flatMap(item => item.view.kind === "page" ? [item.view.pageId] : []));
   const prunedRestored = useRef(false);
   useEffect(() => {
@@ -1371,11 +1402,18 @@ export default function Main({
     if (pruned.view !== viewRef.current) setView(pruned.view);
     const past = viewHistoryRef.current.filter(entry => pruneStalePages([], entry, restoredPageIds.current!, live).view === entry);
     if (past.length !== viewHistoryRef.current.length) updateHistory(past, viewForwardRef.current);
-    // The sides set aside before the refresh lose them too.
+    secondaryGroupRef.current?.pruneRestoredPages(restoredPageIds.current!, live);
+    // The sides set aside before the refresh lose them too, right-hand group and all.
     for (const [key, parked] of parkedSides.current) {
       const left = pruneStalePages(parked.tabs, parked.view, restoredPageIds.current!, live);
-      if (left.tabs.length === parked.tabs.length && left.view === parked.view) continue;
-      parkedSides.current.set(key, { ...parked, tabs: left.tabs, view: left.view === parked.view ? parked.view : left.tabs[0]?.view ?? { kind: "home" } });
+      const parkedRight = parked.right;
+      const right = parkedRight ? pruneStaleRightGroup(parkedRight.tabs, parkedRight.view, restoredPageIds.current!, live) : undefined;
+      if (left.tabs.length === parked.tabs.length && left.view === parked.view
+        && (!right || !parkedRight || (right.tabs.length === parkedRight.tabs.length && right.view === parkedRight.view))) continue;
+      parkedSides.current.set(key, {
+        ...parked, tabs: left.tabs, view: left.view === parked.view ? parked.view : left.tabs[0]?.view ?? { kind: "home" },
+        right: right && parkedRight ? { ...parkedRight, tabs: right.tabs, view: right.view } : parkedRight,
+      });
     }
     keepParkedSides();
   }, [shellPages, shellPagesLoaded]);
@@ -2865,6 +2903,8 @@ export default function Main({
         <button className="note-owner-notice-dismiss" type="button" aria-label={t("pages.groups.dismiss")} onClick={() => setOwnershipNotice(null)}><X size={16} aria-hidden="true" /></button>
       </div>}
       <SecondaryNoteGroup key={exampleWorkspaceEpoch} readingPositions={readingPositions} selections={pageSelectionsRef.current} ref={secondaryGroupRef} host={isWikiWorkspaceView ? secondaryHost : null}
+        initial={exampleWorkspaceEpoch === 0 ? startRight : undefined}
+        onTabStateChange={() => keepTabStateRef.current()}
         movingNote={movingNote}
         onPageDeleted={handlePageDeleted}
         onPresenceChange={setSecondaryPresence} onFocus={focusSecondaryGroup}
