@@ -17,8 +17,8 @@ use wenlan_types::rulesync_skill::{
     SkillReviewRequest,
 };
 
-const CLAUDE: &str = ".claude/skills/eli5/SKILL.md";
-const CODEX: &str = ".agents/skills/eli5/SKILL.md";
+pub(super) const CLAUDE: &str = ".claude/skills/eli5/SKILL.md";
+pub(super) const CODEX: &str = ".agents/skills/eli5/SKILL.md";
 
 fn two_tools(claude: &str, codex: &str) -> Fixture {
     let f = Fixture::new();
@@ -240,7 +240,7 @@ fn ux_skill_53_the_newest_copy_is_used_everywhere_with_undo() {
 
 /// The 2026-12-29 setup: Wenlan took eli5 in while the tools held different
 /// texts, and some copies were edited since. `edits` are the later texts.
-fn taken_in(edits: &[(&str, &str)]) -> Fixture {
+pub(super) fn taken_in(edits: &[(&str, &str)]) -> Fixture {
     let f = Fixture::new();
     fs::create_dir_all(f.setup.home.join(".config/opencode")).unwrap();
     f.write(".config/opencode/AGENTS.md", "Be brief.\n");
@@ -270,8 +270,8 @@ fn taken_in(edits: &[(&str, &str)]) -> Fixture {
 }
 
 const ANTIGRAVITY: &str = ".gemini/config/skills/eli5/SKILL.md";
-const OPENCODE: &str = ".config/opencode/skills/eli5/SKILL.md";
-const HOLDERS: [&str; 4] = [CLAUDE, ANTIGRAVITY, CODEX, OPENCODE];
+pub(super) const OPENCODE: &str = ".config/opencode/skills/eli5/SKILL.md";
+pub(super) const HOLDERS: [&str; 4] = [CLAUDE, ANTIGRAVITY, CODEX, OPENCODE];
 
 fn text(body: &str) -> String {
     format!("---\nname: eli5\ndescription: Explain it simply\n---\n{body}\n")
@@ -347,11 +347,11 @@ fn ux_skill_53_the_person_picks_either_wording_and_can_undo() {
     assert_eq!(back, own);
 }
 
-fn asked_in_chat(f: &Fixture) -> Vec<AiToolWaitingSkill> {
+pub(super) fn asked_in_chat(f: &Fixture) -> Vec<AiToolWaitingSkill> {
     ai_tool::skills_that_differ(&f.setup, |_| Ok(()), fixture_skill_renderer).unwrap()
 }
 
-fn answer_in_chat(
+pub(super) fn answer_in_chat(
     f: &Fixture,
     asked: &AiToolWaitingSkill,
     pick: SkillPick,
@@ -366,7 +366,7 @@ fn answer_in_chat(
     ai_tool::answer_wording(&f.setup, &request, pick, |_| Ok(()), fixture_skill_renderer)
 }
 
-const USE_CODEX: SkillPick = SkillPick::Use {
+pub(super) const USE_CODEX: SkillPick = SkillPick::Use {
     tool: SavedSkillTool::Codex,
 };
 
@@ -775,30 +775,6 @@ fn ux_skill_53_two_different_edits_of_a_shared_skill_are_one_question() {
     answer(&f, &card.id, SkillReviewAction::Accept);
     assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
     assert_eq!(f.text(CLAUDE), f.text(CODEX));
-}
-
-/// A folder Wenlan made is closed to other users of the computer, the
-/// person's own is not. That is no reason to leave the question to Wenlan's
-/// page, and the pick opens no folder.
-#[cfg(unix)]
-#[test]
-fn ux_skill_53_a_pick_in_the_chat_leaves_folder_permissions_alone() {
-    use std::os::unix::fs::PermissionsExt;
-    let f = taken_in(&[
-        (CLAUDE, "Newer body."),
-        (OPENCODE, "Older body."),
-        (CODEX, "Another body."),
-    ]);
-    let folder = f.setup.home.join(OPENCODE);
-    let folder = folder.parent().unwrap();
-    let mode = || fs::metadata(folder).unwrap().permissions().mode() & 0o777;
-    fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
-    f.sync_with("");
-    let asked = asked_in_chat(&f).remove(0);
-    assert_eq!(asked.wordings.len(), 2, "{asked:?}");
-    answer_in_chat(&f, &asked, USE_CODEX, AiToolAnswerSource::HostPrompt).unwrap();
-    assert!(HOLDERS.iter().all(|at| f.text(at).contains("Another body")));
-    assert_eq!(mode(), 0o700);
 }
 
 /// Two tools changed it differently: one question, and nothing is written.
