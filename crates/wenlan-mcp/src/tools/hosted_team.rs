@@ -328,9 +328,7 @@ struct MemberBasisReceipt {
 struct MemberRemovalReceipt {
     status: wenlan_types::responses::PageRemovalStatus,
     restorable: bool,
-    #[allow(dead_code)]
     version: Option<i64>,
-    #[allow(dead_code)]
     projection_status: Option<wenlan_types::responses::PageProjectionStatus>,
 }
 
@@ -357,7 +355,7 @@ enum MemberOutput {
         page_id: String,
         expected_version: i64,
     },
-    Rename(MemberRenamePageResponse),
+    Rename(MemberRenamePageResponse, i64),
     Archive(MemberRemovalReceipt),
     Error(&'static str),
 }
@@ -386,7 +384,7 @@ impl MemberOutput {
                  changed since, make your change in the text it returns; if it did not, tell the \
                  person it was refused."
             ))),
-            Self::Rename(receipt) => Ok(member_success(render_rename(&receipt))),
+            Self::Rename(receipt, expected) => Ok(member_success(render_rename(&receipt, expected))),
             Self::Archive(receipt) => Ok(member_success(render_archive(&receipt))),
             Self::Error(message) => Ok(member_error(message)),
             Self::Refused(why) => Ok(member_error_owned(why)),
@@ -523,7 +521,13 @@ fn append_member_bases(text: &mut String, bases: &[MemberBasisReceipt]) {
     text.push_str(&format!(" Bases: {details}."));
 }
 
-fn render_rename(receipt: &MemberRenamePageResponse) -> String {
+fn render_rename(receipt: &MemberRenamePageResponse, expected: i64) -> String {
+    if receipt.version == expected {
+        return format!(
+            "Page already has the name \"{}\". Nothing changed.",
+            receipt.title
+        );
+    }
     let mut text = format!(
         "Renamed page {} to \"{}\" (version {}).",
         receipt.id, receipt.title, receipt.version
@@ -544,16 +548,23 @@ fn render_rename(receipt: &MemberRenamePageResponse) -> String {
 }
 
 fn render_archive(receipt: &MemberRemovalReceipt) -> String {
-    match (receipt.status, receipt.restorable) {
-        (wenlan_types::responses::PageRemovalStatus::Archived, true) => {
+    let mut text = match (receipt.status, receipt.restorable, receipt.version) {
+        (wenlan_types::responses::PageRemovalStatus::Archived, true, None) => {
+            "Page is already archived.".to_owned()
+        }
+        (wenlan_types::responses::PageRemovalStatus::Archived, true, Some(_)) => {
             "Page archived. Its history is kept, and the person can restore it from the archive."
                 .to_owned()
         }
-        (wenlan_types::responses::PageRemovalStatus::Archived, false) => {
+        (wenlan_types::responses::PageRemovalStatus::Archived, false, _) => {
             "Page is not active; nothing was archived.".to_owned()
         }
-        (wenlan_types::responses::PageRemovalStatus::Deleted, _) => "Page deleted.".to_owned(),
+        (wenlan_types::responses::PageRemovalStatus::Deleted, _, _) => "Page deleted.".to_owned(),
+    };
+    if receipt.projection_status == Some(wenlan_types::responses::PageProjectionStatus::Pending) {
+        text.push_str("\nwarning: The page's file could not be updated.");
     }
+    text
 }
 
 /// A connection without the write profile is read-only (a link-only member's);
@@ -882,7 +893,7 @@ async fn member_rename_page(
         Ok(receipt) => receipt,
         Err(error) => return Ok(MemberOutput::Error(closed_error(&error, server))),
     };
-    Ok(MemberOutput::Rename(receipt))
+    Ok(MemberOutput::Rename(receipt, request.expected_version))
 }
 
 async fn member_archive_page(
@@ -909,6 +920,28 @@ async fn member_archive_page(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn team_rename_and_archive_report_the_result() {
+        let rename = MemberRenamePageResponse {
+            id: "page_1".into(),
+            title: "Notes".into(),
+            version: 3,
+            ..Default::default()
+        };
+        assert_eq!(
+            render_rename(&rename, 3),
+            "Page already has the name \"Notes\". Nothing changed."
+        );
+        let pending: MemberRemovalReceipt = serde_json::from_value(serde_json::json!({"status":"archived", "restorable":true, "version":4, "projection_status":"pending"})).unwrap();
+        assert!(
+            render_archive(&pending).contains("\nwarning: The page's file could not be updated.")
+        );
+        let again: MemberRemovalReceipt =
+            serde_json::from_value(serde_json::json!({"status":"archived", "restorable":true}))
+                .unwrap();
+        assert_eq!(render_archive(&again), "Page is already archived.");
+    }
 
     #[test]
     fn a_refused_team_page_write_sends_the_ai_back_to_read() {
