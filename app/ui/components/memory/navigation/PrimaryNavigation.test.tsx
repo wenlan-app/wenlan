@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { Pulse } from "@phosphor-icons/react";
@@ -194,6 +194,32 @@ describe("PrimaryNavigation", () => {
     expect(open).toHaveBeenCalledWith("p1");
     await user.click(screen.getByRole("button", { name: "Unpin Agents" }));
     expect(unpin).toHaveBeenCalledWith("p2");
+  });
+
+  it("UX-FIND-6: a starred page dragged down lands below the row it is dropped on, dragged up above it", () => {
+    const move = vi.fn();
+    render(<PrimaryNavigation
+      active={null} labels={{ ...labels, pinned: "Pinned" }}
+      onNavigateHome={vi.fn()} {...SECTIONS} onNavigateSpaces={vi.fn()}
+      pinnedPages={[{ id: "p1", title: "One" }, { id: "p2", title: "Two" }, { id: "p3", title: "Three" }]}
+      onOpenPinnedPage={vi.fn()} onMovePinnedPage={move}
+    />);
+    const row = (title: string) => screen.getByRole("button", { name: title }).closest(".notes-pinned-page") as HTMLElement;
+    const drag = (from: string, to: string) => {
+      const dataTransfer = { effectAllowed: "" };
+      fireEvent.dragStart(row(from), { dataTransfer });
+      fireEvent.dragOver(row(to), { dataTransfer });
+      fireEvent.drop(row(to), { dataTransfer });
+    };
+    // One row down: before the row after the target.
+    drag("One", "Two");
+    expect(move).toHaveBeenLastCalledWith("p1", "p3");
+    // Onto the last row: the last place.
+    drag("One", "Three");
+    expect(move).toHaveBeenLastCalledWith("p1", null);
+    // Up: above the row it is dropped on, as before.
+    drag("Three", "One");
+    expect(move).toHaveBeenLastCalledWith("p3", "p1");
   });
 
   it("UX-FIND-6: with nothing pinned the left side has no pinned group", () => {
