@@ -96,10 +96,27 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action, tit
     return () => previous?.focus?.();
   }, []);
 
-  const texts = useMemo(() => {
+  const listed = useMemo(() => {
     if (exact) return versionsQuery.data ?? null;
     return historyQuery.data ? historyTexts(historyQuery.data.history ?? [], item) : null;
   }, [exact, versionsQuery.data, historyQuery.data, item]);
+  // The list drops older entries, but every version is kept: when the one
+  // exactly before this change is not listed, its text is read by its number.
+  const changedPageId = item.kind === "source_update" ? item.source?.page_id : pageId;
+  const versionBefore = (item.kind === "source_update" ? item.source?.version ?? 0 : firstVersion) - 1;
+  const unlistedQuery = useQuery({
+    queryKey: ["page-version-text", changedPageId, versionBefore],
+    queryFn: () => getPageVersion(changedPageId!, versionBefore),
+    staleTime: 30_000,
+    retry: false,
+    // Wenlan is on this computer: no network is needed.
+    networkMode: "always",
+    enabled: !exact && !!changedPageId && versionBefore > 0 && listed?.after != null && listed.before == null,
+  });
+  // A version that is gone reads as unavailable; any other failure can be tried again.
+  const unlistedFailed = !exact && listed?.before == null && unlistedQuery.isError
+    && !/page version not found|returned 404\b/u.test(String(unlistedQuery.error));
+  const texts = listed && { before: listed.before ?? unlistedQuery.data ?? null, after: listed.after };
 
   // A long page opens at the start of its first change, not at its top; when that change is taller than the view,
   // its first changed word comes into view too. Struck-through text the change left alone is also a <del>, so the
@@ -115,14 +132,14 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action, tit
   }, [item.version, before, after]);
 
   let body;
-  if (textsQuery.isPending) {
+  if (textsQuery.isPending || unlistedQuery.isLoading) {
     body = <p className="basis-diff__status" role="status">{t("pageHistory.loading")}</p>;
-  } else if (textsQuery.isError) {
+  } else if (textsQuery.isError || unlistedFailed) {
     // Asks again: the query runs its reads anew. The dialog keeps the focus,
     // since the button leaves once the change shows, so Escape still closes it.
     body = <p className="basis-diff__status" role="alert">
       {t("pageHistory.error")}{" "}
-      <Button variant="secondary" onClick={() => { panelRef.current?.focus(); void textsQuery.refetch(); }}>{t("pageHistory.retry")}</Button>
+      <Button variant="secondary" onClick={() => { panelRef.current?.focus(); void (textsQuery.isError ? textsQuery : unlistedQuery).refetch(); }}>{t("pageHistory.retry")}</Button>
     </p>;
   } else if (texts?.after == null) {
     body = <p className="basis-diff__status" role="status">{t("pageHistory.notKept")}</p>;

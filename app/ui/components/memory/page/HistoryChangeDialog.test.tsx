@@ -35,9 +35,18 @@ const getPageRevisions = vi.fn(async () => ({
   history,
 }));
 
+/** Texts the page still has stored but its history no longer lists. */
+const stored: Record<string, string> = {};
+const getPageVersion = vi.fn(async (pageId: string, version: number) => {
+  const text = stored[`${pageId}@${version}`];
+  if (text == null) throw new Error("HTTP GET /api/pages/x/revisions returned 404 Not Found");
+  return text;
+});
+
 vi.mock("../../../lib/tauri", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../lib/tauri")>()),
   getPageRevisions: (...args: unknown[]) => getPageRevisions(...(args as [])),
+  getPageVersion: (pageId: string, version: number) => getPageVersion(pageId, version),
   updatePage: vi.fn(async () => ({ outcome: "conflict", message: "version moved" })),
 }));
 
@@ -242,6 +251,31 @@ describe("page history", () => {
     const dialog = await screen.findByRole("dialog", { name: "You created this page" });
     expect(await within(dialog).findByText("The page as it was first written.")).toBeTruthy();
     expect(within(dialog).getByTestId("history-change-text").textContent).toBe("Tram 28.");
+  });
+
+  it.each([
+    ["an edit", "page-1@4", saved(5, "kept new")],
+    ["a run of saves", "page-1@2", saved(5, "kept new", 3)],
+    ["a source's new version", "page-src@5", { ...history[1], source: { ...history[1].source!, version: 6, text: "kept new" } }],
+  ])("UX-HIST-2: %s whose earlier version the list dropped still shows what changed, from the stored version", async (_, before, item) => {
+    stored[before] = "kept old";
+    try {
+      const dialog = await openWithPutBack(item, [saved(9, "Nine."), item, saved(1, "One.")]);
+      const text = await within(dialog).findByTestId("history-change-text");
+      expect(text.querySelector("del")).toHaveTextContent("old");
+      expect(text.querySelector("ins")).toHaveTextContent("new");
+      expect(within(dialog).queryByText(/Earlier text is unavailable/)).toBeNull();
+    } finally {
+      delete stored[before];
+    }
+  });
+
+  it("UX-HIST-2: a stored version that could not be read can be asked for again", async () => {
+    getPageVersion.mockRejectedValueOnce(new Error("connection refused")).mockResolvedValueOnce("kept old");
+    const dialog = await openWithPutBack(saved(5, "kept new"), [saved(5, "kept new"), saved(1, "One.")]);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Couldn’t load this change.");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
+    expect((await within(dialog).findByTestId("history-change-text")).querySelector("del")).toHaveTextContent("old");
   });
 
   it.each([
