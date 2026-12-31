@@ -182,7 +182,7 @@ describe("AiMemoryDialog", () => {
     expect(await screen.findByText("Codex: 12 not read yet")).toBeInTheDocument();
     expect(screen.queryByText("Codex: read, nothing kept")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Take back from Claude Code" })).toBeInTheDocument();
-    expect(screen.getByTestId("ai-memory-no-model")).toHaveTextContent("Your next longer Claude Code or Codex conversation starts on the 12 new memories. You can also ask one to read them now.");
+    expect(screen.getByTestId("ai-memory-no-model")).toHaveTextContent("Your next Claude Code or Codex conversation starts on the 12 new memories. You can also ask one to read them now.");
     expect(screen.getByRole("button", { name: "Stop following Codex" })).toBeInTheDocument();
   });
 
