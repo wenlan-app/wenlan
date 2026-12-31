@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Unit tests for scripts/pr_body_check.py against the shipped PR template."""
+import contextlib
 import importlib.util
+import io
 import sys
 import unittest
 from pathlib import Path
@@ -53,7 +55,7 @@ class PrBodyCheck(unittest.TestCase):
         for text, numbers, count in [
             ("#1997", ["1997"], 0), ("none", ["1997"], 1),
             ("#1997", ["199"], 1), ("<!-- #1997 -->", ["1997"], 1),
-            ("other/repo#1997", ["1997"], 1), ("(#1997)", ["1997"], 0),
+            ("other/repo#1997", ["1997"], 1), ("(#1997)", ["1997"], 0), ("#1997ff", ["1997"], 1),
             ("none", [], 0),
         ]:
             with self.subTest(text=text, numbers=numbers):
@@ -61,14 +63,21 @@ class PrBodyCheck(unittest.TestCase):
 
     def test_a_fix_says_where_else_its_cause_was_looked_for(self):
         good = "Same cause: searched `open(`; also in a.rs and b.rs; both fixed here."
-        for text, count in [(good, 0), ("- " + good, 0), ("1. " + good, 0), (good.replace("Same cause:", "**Same cause**:"), 0),
+        for text, count in [(good, 0), ("- " + good, 0), ("1. " + good, 0), ("+ " + good, 0), (good.replace("Same cause:", "**Same cause**:"), 0),
                             ("- **Same cause:** searched every caller of `save`; also in none", 0),
+                            ("Same cause: searched save callers; also in cache.rs; <fixed here, or why not>", 1),
                             ("None", 1), ("Same cause:\n- None", 1), ("Same cause:\nsearched x; also in y", 1), ("Same cause: x", 1),
                             ("Same cause: searched <what>; also in <each place, or none>", 1), (f"<!-- {good} -->", 1)]:
             with self.subTest(text=text):
                 body = filled("none", "ran it").replace("## Overlaps checked", "## Overlaps checked\n" + text)
                 self.assertEqual(len(check.problems(body, IDS, fix=True)), count)
                 self.assertEqual(check.problems(body, IDS), [])
+
+    def test_the_review_check_takes_no_other_check(self):
+        for other in (["--fix"], ["--must-name", "1997"]):
+            with self.subTest(other=other), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stop:
+                check.main(["x", str(ROOT / ".github/pull_request_template.md"), "--reviewed", "abcdef1", *other])
+            self.assertEqual(stop.exception.code, 2)
 
     def test_the_commit_that_lands_was_reviewed(self):
         head = "abcdef1234567890abcdef1234567890abcdef12"

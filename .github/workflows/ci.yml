@@ -3653,7 +3653,7 @@ jobs:
           fix=()
           if [ "$PR" -ge 2330 ]; then
             title="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq .title)"
-            case "$title" in fix:* | fix!* | fix\(*) fix=(--fix) ;; esac
+            case "${title,,}" in fix:* | fix!* | fix\(*) fix=(--fix) ;; esac
           fi
           # PRs opened before this check (#2007) keep their descriptions.
           older=""
