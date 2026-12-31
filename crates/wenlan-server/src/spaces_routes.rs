@@ -174,6 +174,7 @@ pub async fn handle_create_space(
 }
 
 pub async fn handle_update_space(
+    view: crate::truth_guard::TruthView,
     headers: axum::http::HeaderMap,
     State(state): State<Arc<RwLock<ServerState>>>,
     Path(name): Path<String>,
@@ -182,6 +183,9 @@ pub async fn handle_update_space(
     let new_name = req.new_name.as_deref().unwrap_or(&name);
     if new_name.trim() != name {
         crate::team_routes::team_space_person(&headers, &name, true).await?;
+        // A new name rewrites every page and its file.
+        let db = { state.read().await.db.clone() }.ok_or(ServerError::DbNotInitialized)?;
+        db.require_space_pages(&view.grant, &name).await?;
     }
     let space =
         crate::team_routes::rename_space(&state, &name, new_name, req.description.as_deref())

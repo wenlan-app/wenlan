@@ -1478,7 +1478,7 @@ carrying the authority of agreement.
 | `core/db/trust_scan.rs::trust_scan_previous_versions` | `pub` | no | no | — | — |
 | `core/db/truth_exposure.rs::conflict_identity_snapshot` | `pub` | no | **yes** | `server/page_routes.rs::visible_conflict_identity` | — |
 | `core/db/truth_exposure.rs::page_truth_states_on_conn` | `pub(super)` | no | no | — | — |
-| `core/db/truth_exposure.rs::require_space_pages` | `pub` | no | **yes** | `server/repo_wiki_routes.rs::handle_publish`, `server/spaces_routes.rs::handle_delete_space`, `server/spaces_routes.rs::handle_move_space` | — |
+| `core/db/truth_exposure.rs::require_space_pages` | `pub` | no | **yes** | `server/repo_wiki_routes.rs::handle_publish`, `server/repo_wiki_routes.rs::handle_run_now`, `server/spaces_routes.rs::handle_delete_space`, `server/spaces_routes.rs::handle_move_space`, `server/spaces_routes.rs::handle_update_space` | — |
 | `core/db/truth_exposure.rs::stopped_activity_titles` | `pub(crate)` | no | no | — | — |
 | `core/db/truth_exposure.rs::stopped_page_count` | `pub` | no | **yes** | `server/activity_tag_routes.rs::handle_list_activities`, `server/memory_routes.rs::handle_search_memory_inner`, `server/memory_routes.rs::pages_citing_top_memories`, `server/page_look_routes.rs::handle_get_page_look_data`, `server/page_look_routes.rs::home_look_data`, `server/page_routes.rs::handle_export_pages`, `server/page_routes.rs::handle_search_pages`, `server/page_routes.rs::hosted_page_candidates`, `server/routes.rs::handle_recent_page_changes`, `server/routes.rs::handle_recent_pages`, `server/untold_routes.rs::handle_untold` | — |
 | `core/db/truth_exposure.rs::stopped_pages` | `pub` | no | **yes** | `server/page_look_routes.rs::handle_get_page_look_data`, `server/page_look_routes.rs::home_look_data`, `server/page_map_routes.rs::build_map_response`, `server/sentence_check.rs::handle_waiting`, `server/skill_grow/saved_rules.rs::save_rule_in`, `server/spaces_routes.rs::handle_shared_list`, `server/truth_guard.rs::keep_open`, `server/truth_guard.rs::require_pages` | — |
@@ -1727,6 +1727,7 @@ carrying the authority of agreement.
 | `server/page_routes.rs::visible_conflict_identity` | `private` | no | no | `server/page_routes.rs::handle_publish_page_draft` | `core/db/truth_exposure.rs::conflict_identity_snapshot` |
 | `server/refinery_routes.rs::handle_list_refinements` | `pub` | no | no | — | `core/db.rs::page_titles_by_id` |
 | `server/repo_wiki_routes.rs::handle_publish` | `private` | no | no | — | `core/db/truth_exposure.rs::require_space_pages` |
+| `server/repo_wiki_routes.rs::handle_run_now` | `private` | no | no | — | `core/db/truth_exposure.rs::require_space_pages` |
 | `server/routes.rs::handle_distill_inner` | `private` | no | no | `server/routes.rs::handle_distill` | `core/db.rs::list_stale_pages_for`, `core/db.rs::load_page_source_index` |
 | `server/routes.rs::handle_recent_page_changes` | `pub` | no | no | — | `core/db/scoped_pages.rs::list_recent_version_changes_scoped`, `core/db/truth_exposure.rs::stopped_page_count` |
 | `server/routes.rs::handle_recent_pages` | `pub` | no | no | — | `core/db/truth_exposure.rs::stopped_page_count` |
@@ -1739,6 +1740,7 @@ carrying the authority of agreement.
 | `server/spaces_routes.rs::handle_delete_space` | `pub` | no | no | — | `core/db.rs::list_pages_by_space`, `core/db/truth_exposure.rs::require_space_pages` |
 | `server/spaces_routes.rs::handle_move_space` | `pub` | no | no | — | `core/db/truth_exposure.rs::require_space_pages` |
 | `server/spaces_routes.rs::handle_shared_list` | `pub` | no | no | — | `core/db/truth_exposure.rs::stopped_pages` |
+| `server/spaces_routes.rs::handle_update_space` | `pub` | no | no | — | `core/db/truth_exposure.rs::require_space_pages` |
 | `server/team_library_routes.rs::migrate` | `pub(super)` | yes | no | — | `core/db/scoped_pages.rs::shared_folder_pages` |
 | `server/team_routes.rs::hosted_folder_pages` | `private` | no | no | `server/team_routes.rs::team_file`, `server/team_routes.rs::team_files` | `core/db/scoped_pages.rs::shared_folder_pages` |
 | `server/truth_guard.rs::keep_open` | `pub` | no | **yes** | `server/indexed_files_routes.rs::handle_list_indexed_files`, `server/memory_revision_routes.rs::handle_list_pending_revisions`, `server/memory_routes.rs::handle_get_nurture_cards`, `server/memory_routes.rs::handle_list_unconfirmed_memories`, `server/memory_routes.rs::handle_recent_memories`, `server/refinery_routes.rs::handle_list_refinements`, `server/trust_scan_routes.rs::handle_trust_scan` | `core/db/truth_exposure.rs::stopped_pages` |
@@ -2284,7 +2286,6 @@ carrying the authority of agreement.
 | `server/source_lifecycle_routes.rs::write` | `private` | yes | no | — | `core/db/citation_provenance.rs::set_source_lifecycle` |
 | `server/source_routes.rs::sync_directory_source` | `pub(crate)` | no | no | `server/scheduler.rs::sync_directory_sources_in_scope`, `server/source_routes.rs::sync_and_prepare_folder` | `core/db.rs::rebind_source_id_with_source_page` |
 | `server/source_routes/okf_sync.rs::sync_okf_source_in_batches` | `pub(super)` | no | no | `server/source_routes/okf_sync.rs::sync_okf_source` | `core/db.rs::rebind_source_id_with_source_page` |
-| `server/spaces_routes.rs::handle_update_space` | `pub` | no | no | — | `server/team_routes.rs::rename_space` |
 | `server/steep_new_routes.rs::handle_steep_new_claim` | `pub` | no | no | — | `core/steep_new.rs::claim_new_on_for` |
 | `server/steep_new_routes.rs::handle_steep_new_commit` | `pub` | no | no | — | `server/steep_new_routes.rs::handle_steep_new_commit_inner` |
 | `server/team_library_routes.rs::build_draft` | `pub(super)` | no | no | `server/team_library_routes.rs::draft` | `core/db.rs::get_page` |

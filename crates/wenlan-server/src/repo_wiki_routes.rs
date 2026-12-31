@@ -795,11 +795,13 @@ async fn handle_github_setup(
 
 /// POST /api/spaces/{name}/wiki/run
 async fn handle_run_now(
+    view: crate::truth_guard::TruthView,
     State(state): State<Arc<RwLock<ServerState>>>,
     Path(space): Path<String>,
 ) -> Result<Json<serde_json::Value>, ServerError> {
     let db = db_of(&state).await?;
     let space = registered_space(&db, &space).await?;
+    db.require_space_pages(&view.grant, &space).await?;
     let lookup = space.clone();
     let binding = blocking(move || repo_wiki::binding_at(&repo_wiki::store_path(), &lookup))
         .await?

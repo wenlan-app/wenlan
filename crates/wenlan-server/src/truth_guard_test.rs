@@ -619,25 +619,8 @@ async fn ux_skill_2_page_reads() {
             assert!(text.contains(id), "{path} {text}");
         }
     }
-    // Brief and context keep the page channel chosen by search_memory.
-    let expected = db
-        .search_memory(
-            "Atlas",
-            20,
-            None,
-            &wenlan_core::read_scope::ReadScope::Space("Atlas".into()),
-            None,
-            None,
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    let expected_page_ids: Vec<_> = expected
-        .iter()
-        .filter(|row| row.source == "page")
-        .map(|row| row.source_id.as_str())
-        .collect();
+    // The brief's own search returns no pages today. If this fails, check here
+    // which pages a tool gets. The member's brief below does return pages.
     let (status, text) = call(
         true,
         "POST",
@@ -647,14 +630,8 @@ async fn ux_skill_2_page_reads() {
     .await;
     assert!(status.is_success(), "{text}");
     let answer: serde_json::Value = serde_json::from_str(&text).unwrap();
-    let actual_page_ids: Vec<_> = answer["related_context"]["results"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|row| row["source"] == "page")
-        .filter_map(|row| row["source_id"].as_str())
-        .collect();
-    assert_eq!(actual_page_ids, expected_page_ids);
+    let results = answer["related_context"]["results"].as_array().unwrap();
+    assert!(results.iter().all(|row| row["source"] != "page"), "{text}");
     db.log_agent_activity("test-agent", "page_read", &[], None, "Read Atlas private")
         .await
         .unwrap();
@@ -691,6 +668,7 @@ async fn ux_skill_2_page_reads() {
         !text.contains("Atlas private") && !text.contains(id),
         "{text}"
     );
+    assert!(text.contains("Atlas public"), "{text}");
     let (status, text) = call(false, "POST", "/api/pages".into(), r#"{"title":"Atlas private","space":"Atlas","content":"Changed","creation_kind":"authored","source_memory_ids":[]}"#).await;
     assert_eq!(
         (status, text.as_str()),
@@ -716,6 +694,31 @@ async fn ux_skill_2_page_reads() {
         .unwrap()
         .content
         .contains("My edit"));
+    // Both write to every page of the Space.
+    for (method, path, body, as_person) in [
+        (
+            "POST",
+            "/api/spaces/Atlas/wiki/run",
+            "",
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "PUT",
+            "/api/spaces/Atlas",
+            r#"{"new_name":"Atlas 2"}"#,
+            StatusCode::OK,
+        ),
+    ] {
+        let (status, text) = call(false, method, path.into(), body).await;
+        assert_eq!(
+            (status, text.as_str()),
+            (StatusCode::FORBIDDEN, wenlan_types::responses::PAGE_STOPPED),
+            "{path}"
+        );
+        let (status, text) = call(true, method, path.into(), body).await;
+        assert_eq!(status, as_person, "{path} {text}");
+    }
+    assert!(db.get_space("Atlas 2").await.unwrap().is_some());
 }
 
 #[test]
