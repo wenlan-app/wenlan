@@ -60,9 +60,9 @@ project's own files, because it holds what the maintainer found.
 
 - A finding has an owner, the thread that will fix it. "The coordinator will pass
   it on" is not an owner.
-- It closes when the fix is named (its PR, or "outside the repository:" and what
+- It closes when the merged fix is named (its PR, or "outside the repository:" and what
   changed) and a test or a nightly line that would catch it is named, spelled as in
-  the file. A small one may say why there is none. A serious one may not, and also
+  the file. A small one may say "none:" and why. A serious one may not, and also
   needs a real try, with the version or PR it was tried on. It does not wait for
   the same thing to happen again on the maintainer's computer.
   The script only sees that the lines are there. A blank, `todo`, `tbd`, `none`,
