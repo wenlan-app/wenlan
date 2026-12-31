@@ -530,7 +530,13 @@ async fn memory_core_routes_preserve_typed_contracts() {
             case.uri
         );
         let refusal: ErrorEnvelope = serde_json::from_slice(&bytes).unwrap();
-        assert!(refusal.error.contains("reader-intent marker"));
+        // A person's row is refused to a named tool before its marker is read.
+        let expected = if case.uri.ends_with("/correct") {
+            "needs_the_person"
+        } else {
+            "reader-intent marker"
+        };
+        assert!(refusal.error.contains(expected), "{}", refusal.error);
     }
 
     let no_db = build_router(Arc::new(RwLock::new(ServerState::default())));
