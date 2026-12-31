@@ -2684,12 +2684,10 @@ impl SkillState<Vec<u8>> {
                 .map(|target| target.id.to_owned())
                 .collect();
         }
-        // A check that cannot be read shows that the send failed.
+        // A check that cannot be read shows no reason; the send refuses it.
         if !from_tool {
             proposal.hold = sent::waiting_hold(setup, self, id, draft, files)
-                .unwrap_or(Some(
-                    wenlan_types::rulesync_skill::SkillHold::DeliveryFailed,
-                ))
+                .unwrap_or(None)
                 .or_else(|| sent::delivery_hold(id));
         } else {
             proposal.hold = sent::delivery_hold(id);
@@ -3548,6 +3546,9 @@ pub(crate) fn catch_up_is_plain(
         let held = current.modes();
         let same = current.files.len() == before.len()
             && before.keys().all(|path| shared.contains_key(path))
+            && shared
+                .keys()
+                .all(|path| before.contains_key(path) || sent::is_document(path))
             && !crate::rulesync_routes::skill_text_adds_a_command(&before, shared)
             && crate::rulesync_routes::web_suggestions::plain_skill_files(name, &before, shared)
                 .is_ok()

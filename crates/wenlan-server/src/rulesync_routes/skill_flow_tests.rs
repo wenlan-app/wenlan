@@ -199,7 +199,7 @@ fn ux_skill_50_one_tool_yes_with_gone_folder_is_refused() {
 #[test]
 fn ux_skill_50_a_copy_that_cannot_be_made_is_told_and_retried() {
     let f = held();
-    save(&f, "codex", "Hand one job to a helper.\n");
+    save(&f, "codex", "Hand one job to a helper, by copy.\n");
     let broken =
         |_: &str, _: &super::SkillPackages| Err(anyhow::anyhow!("the copy could not be made"));
     skills::send_tool_edits(&f.setup, broken).unwrap();
@@ -486,7 +486,7 @@ fn ux_skill_50_a_gone_tool_that_gets_no_skills_does_not_stop_an_edit() {
 #[test]
 fn ux_skill_50_failed_delivery_retries_at_next_sync() {
     let f = held();
-    save(&f, "codex", "Hand one job to a helper.\n");
+    save(&f, "codex", "Hand one job to a helper, once more.\n");
     let failed =
         skills::send_tool_edits(&f.setup, |_, _| anyhow::bail!("test delivery failure")).unwrap();
     assert!(!failed.answered);
@@ -570,6 +570,32 @@ fn ux_skill_50_yes_leaves_out_gone_tool_and_checks_when_it_returns() {
             tool: wenlan_types::rulesync_skill::SavedSkillTool::ClaudeCode
         }
     )));
+}
+
+/// A tool that is back and has not caught up yet gets no command line by
+/// another tool's save before the next sync.
+#[test]
+fn ux_skill_50_a_save_before_the_next_sync_asks_for_a_returned_tool() {
+    let f = held();
+    save(&f, "codex", "Run ./scripts/check.sh first.\n");
+    let card = pending(&f).remove(0);
+    move_claude(&f, true);
+    review(
+        &f,
+        &card.id,
+        wenlan_types::rulesync_skill::SkillReviewAction::Accept,
+    );
+    move_claude(&f, false);
+    save(
+        &f,
+        "codex",
+        "Run ./scripts/check.sh first.\nThen hand one job to a helper.\n",
+    );
+    assert!(!flow(&f));
+    assert!(f
+        .text(&format!(".claude/skills/{NAME}/SKILL.md"))
+        .contains(FIRST));
+    assert_eq!(pending(&f)[0].hold, Some(SkillHold::ToolNeverHadIt));
 }
 
 #[test]

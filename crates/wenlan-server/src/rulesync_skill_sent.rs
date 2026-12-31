@@ -424,6 +424,9 @@ pub(super) fn remember_hold(card: &str) {
         }
         held.insert(card.to_owned());
     }
+    if let Ok(mut refused) = REFUSED.lock() {
+        refused.remove(card);
+    }
 }
 
 #[derive(Debug)]
@@ -2365,6 +2368,17 @@ pub(super) fn save_hold(
         if !given {
             return Ok(Some(SkillHold::ToolNeverHadIt));
         }
+        // A tool that is back and has not caught up yet is given this text
+        // unasked only as a plain change to the copy it holds.
+        if skill.missed_tools.iter().any(|tool| !gone.contains(tool)) {
+            let home = SkillHome::open(&setup.home)?;
+            if skill.missed_tools.iter().any(|&tool| {
+                !gone.contains(&tool)
+                    && super::catch_up_is_plain(&home, tool, name, files, None) != Some(true)
+            }) {
+                return Ok(Some(SkillHold::ToolNeverHadIt));
+            }
+        }
     }
     let note = state.saved.get(id);
     // Several AI tools saved different versions of a skill the person holds:
@@ -2421,7 +2435,7 @@ fn added_files(before: &SkillFiles, after: &SkillFiles) -> BTreeSet<PathBuf> {
 }
 
 /// A file people and AI tools only read, by its name.
-fn is_document(path: &Path) -> bool {
+pub(super) fn is_document(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| matches!(extension, "md" | "txt"))
