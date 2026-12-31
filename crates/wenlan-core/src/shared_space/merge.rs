@@ -368,7 +368,7 @@ fn fences_close(text: &str) -> bool {
 
 /// The code fence that is open after `line`, as its mark and how many of it,
 /// given the one open before.
-pub(super) fn in_code(open: Option<(char, usize)>, line: &str) -> Option<(char, usize)> {
+fn in_code(open: Option<(char, usize)>, line: &str) -> Option<(char, usize)> {
     let line = line.trim();
     let Some(mark) = line.chars().next().filter(|mark| matches!(mark, '`' | '~')) else {
         return open;

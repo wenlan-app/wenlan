@@ -25,7 +25,7 @@
 //! no tool left, each computer keeps its own until the person makes them the
 //! same.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -355,12 +355,6 @@ pub(super) fn that_joins(leaves: &[&RuleVersion], text: String) -> Written {
 
 // ===== Putting two texts together =====
 
-fn is_item(line: &str) -> bool {
-    let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
-    ["- ", "* ", "+ "].iter().any(|mark| line.starts_with(mark))
-        || (rest.len() < line.len() && rest.starts_with(". "))
-}
-
 /// The text in blocks that stand by themselves: a list item with the lines
 /// that belong to it, a paragraph, a fenced block, or a heading.
 fn blocks(text: &str) -> Vec<&str> {
@@ -377,7 +371,11 @@ fn blocks(text: &str) -> Vec<&str> {
             }
             continue;
         }
-        if words.is_empty() || is_item(bare) || is_heading(bare) {
+        let item = ["- ", "* ", "+ "].iter().any(|mark| bare.starts_with(mark))
+            || bare
+                .trim_start_matches(|c: char| c.is_ascii_digit())
+                .starts_with(". ");
+        if words.is_empty() || item || is_heading(bare) {
             if let Some(from) = start.take() {
                 found.push(&text[from..here]);
             }
@@ -454,16 +452,12 @@ fn joined(part: &Part, base: &str, theirs: &str, mine: &str) -> Option<String> {
         let all: BTreeSet<&str> = theirs.lines().chain(mine.lines()).collect();
         return Some(all.into_iter().map(|line| format!("{line}\n")).collect());
     }
-    let one_is_empty = theirs.is_empty() || mine.is_empty();
-    // Taking out the last rule takes out that rule, not what was added beside
-    // it meanwhile.
-    if !(part.has_header() || one_is_empty && base.is_empty()) {
-        return Some(joined_texts(base, theirs, mine));
-    }
-    // A rule read when needed that one side removed and the other changed
-    // stays, as changed.
-    if one_is_empty {
+    // A part one side removed and the other changed stays, as changed.
+    if theirs.is_empty() || mine.is_empty() {
         return Some(format!("{theirs}{mine}"));
+    }
+    if !part.has_header() {
+        return Some(joined_texts(base, theirs, mine));
     }
     // When it applies is one answer: the one that changed, and the other
     // computer's when both did.
@@ -514,9 +508,6 @@ fn joined_tools(base: &str, one: &str, other: &str) -> Option<String> {
 }
 
 fn joined_texts(base: &str, theirs: &str, mine: &str) -> String {
-    if theirs.is_empty() || mine.is_empty() {
-        return only_new(base, &format!("{theirs}{mine}"));
-    }
     match merge_rule_text(base, theirs, mine) {
         Ok(text) if !base.is_empty() => text,
         _ => joined_by_blocks(base, theirs, mine),
@@ -554,56 +545,6 @@ fn joined_by_blocks(base: &str, theirs: &str, mine: &str) -> String {
         text = put_under(&text, &under, block, untitled);
     }
     text
-}
-
-/// Each original line and whether it is a standalone list item outside code.
-fn rule_lines(text: &str) -> impl Iterator<Item = (&str, bool)> {
-    let mut lines = text.split_inclusive('\n').peekable();
-    let mut fence = None;
-    std::iter::from_fn(move || {
-        let line = lines.next()?;
-        let outside = fence.is_none();
-        fence = super::merge::in_code(fence, line);
-        let continued = lines.peek().is_some_and(|next| {
-            let next = next.trim_end();
-            !next.is_empty() && !is_item(next) && !is_heading(next)
-        });
-        Some((line, outside && is_item(line) && !continued))
-    })
-}
-
-/// Remove the first matching standalone items, one per copy in `base`.
-/// Ignore trailing whitespace on items and keep every other line intact.
-/// Only clear the remaining headings and blanks if every line was already there.
-fn only_new(base: &str, text: &str) -> String {
-    let mut items = HashMap::<&str, usize>::new();
-    for (line, item) in rule_lines(base) {
-        if item {
-            *items.entry(line.trim_end()).or_default() += 1;
-        }
-    }
-
-    let mut kept = String::new();
-    for (line, item) in rule_lines(text) {
-        if item {
-            if let Some(count) = items.get_mut(line.trim_end()).filter(|count| **count > 0) {
-                *count -= 1;
-                continue;
-            }
-        }
-        kept.push_str(line);
-    }
-    if !kept.is_empty()
-        && kept
-            .lines()
-            .all(|line| line.trim().is_empty() || is_heading(line))
-    {
-        let before: HashSet<_> = base.lines().collect();
-        if kept.lines().all(|line| before.contains(line)) {
-            kept.clear();
-        }
-    }
-    kept
 }
 
 /// `block` after the last block that stands right under the headings `under`
