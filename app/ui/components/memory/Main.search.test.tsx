@@ -402,7 +402,12 @@ vi.mock("./pages/PageDraftEditor", async () => {
     }),
   };
 });
-vi.mock("./settings/SettingsSidebar", () => ({ default: () => <aside /> }));
+vi.mock("./settings/SettingsSidebar", () => ({
+  default: (props: { onSelect: (section: "general" | "memories") => void }) => <aside>
+    <button type="button" onClick={() => props.onSelect("general")}>Open General</button>
+    <button type="button" onClick={() => props.onSelect("memories")}>Open Memories</button>
+  </aside>,
+}));
 vi.mock("./navigation/ReviewEnvironmentBadge", () => ({
   ReviewEnvironmentBadge: (props: { compact?: boolean }) => (
     <div data-compact={props.compact ? "true" : "false"} data-testid="review-environment-badge" />
@@ -1251,6 +1256,25 @@ describe("Main search", () => {
     expect(await screen.findByRole("heading", { name: "shop" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: i18n.t("main.back") }));
     expect(await screen.findByRole("button", { name: /^garden/ })).toBeInTheDocument();
+  });
+
+  it("UX-HOME-8: Memories left and opened again by project is still by project for Back after a refresh, and All memories shows all", async () => {
+    const project = (named: string) => ({ project: { named }, count: 4, held: 0, both: 0, only: {}, tools: [], newest: [] });
+    vi.mocked(getAiMemorySources).mockResolvedValue({ tools: [], memories: {}, both: 0, held: 0, left_out: [], projects: [project("shop"), project("garden")] });
+    const first = renderMain({ initialView: { kind: "settings", section: "memories" } });
+    fireEvent.click(await screen.findByRole("button", { name: "By project" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open General" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Memories" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^shop/ }));
+    expect(await screen.findByRole("heading", { name: "shop" })).toBeInTheDocument();
+    first.unmount();
+    renderMain();
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("main.back") }));
+    fireEvent.click(await screen.findByRole("button", { name: /^shop/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "All memories" }));
+    expect(screen.getByRole("button", { name: "All memories" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: /^garden/ })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "shop" })).toBeNull();
   });
 
   it("UX-HOME-8: a link to a page wins over the screen a refresh would reopen", () => {
