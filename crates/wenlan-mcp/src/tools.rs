@@ -5256,7 +5256,7 @@ impl WenlanMcpServer {
         }
         let (shown, hit_budget_left) =
             fit_to_budget(&all_hits, crate::query_output::REPLY_BUDGET_TOKENS / 2)?;
-        let json = json_lines(&shown)?;
+        let json = json_lines(shown)?;
 
         let found_pages = resp
             .supplemental_pages
@@ -5298,7 +5298,7 @@ impl WenlanMcpServer {
         if let Some(pages) = resp.supplemental_pages.as_ref().filter(|p| !p.is_empty()) {
             let page_hits = recall_hits(pages, &req.query);
             let (shown_pages, _) = fit_to_budget(&page_hits, hit_budget_left)?;
-            let pages_json = json_lines(&shown_pages)?;
+            let pages_json = json_lines(shown_pages)?;
             output.push_str(&format!(
                 "\n\nCompiled pages:\n`confirmed: false` marks an AI-written page the user has \
                  not confirmed or edited. `content` is the part of the page that matched best, cut \
@@ -5343,7 +5343,7 @@ impl WenlanMcpServer {
                 hit.saved_from = query_output::saved_from(result, &caller);
             }
             let (shown, _) = fit_to_budget(&hits, crate::query_output::REPLY_BUDGET_TOKENS / 4)?;
-            let json = json_lines(&shown)?;
+            let json = json_lines(shown)?;
             output.push_str(&format!(
                 "\n\nAlso saved in no Space, so possibly about something else ({} shown):\n{json}",
                 shown.len()
