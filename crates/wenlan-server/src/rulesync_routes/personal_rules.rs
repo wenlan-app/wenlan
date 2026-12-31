@@ -364,7 +364,7 @@ impl std::fmt::Display for InvalidPlan {
 impl std::error::Error for InvalidPlan {}
 
 /// Waiting changes whose yes was refused as out of date since this started:
-/// the same text suggested again takes their place.
+/// the same text suggested again is made new and takes their place.
 static REFUSED_AS_OUT_OF_DATE: std::sync::Mutex<BTreeSet<String>> =
     std::sync::Mutex::new(BTreeSet::new());
 
@@ -1583,6 +1583,9 @@ pub(super) async fn propose(
                 } else {
                     drop_older(&setup, &plan.id)?;
                 }
+                if let Err(error) = drop_refused(&setup, &plan) {
+                    tracing::warn!(%error, "[rules] could not withdraw a refused change made again");
+                }
                 Ok((plan, shared))
             })
             .map_err(preview_error);
@@ -2620,6 +2623,7 @@ fn remember_plan(
     if !confirmed && pages.is_none() {
         if let Some(plan) = plans.values().find(|plan| {
             plan.pages.is_none()
+                && !refused_as_out_of_date(&plan.response.id)
                 && same_signature(&plan.signature, &prepared.signature)
                 && same_restore(&plan.restore)
         }) {
@@ -2700,6 +2704,32 @@ pub(super) fn drop_older(setup: &Setup, id: &str) -> Result<bool> {
         save_plans(setup, &plans, &seen)?;
     }
     Ok(dropped)
+}
+
+/// The same change made again takes the place of one whose yes was refused,
+/// also when the new one went on by itself.
+fn drop_refused(setup: &Setup, newer: &PersonalRulePlan) -> Result<()> {
+    let texts = |plan: &PersonalRulePlan| {
+        plan.changes
+            .iter()
+            .map(|change| (change.layer.clone(), change.after.clone()))
+            .collect::<Vec<_>>()
+    };
+    let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let (mut plans, seen) = load_plans(setup)?;
+    let before = plans.len();
+    plans.retain(|id, held| {
+        *id == newer.id
+            || !refused_as_out_of_date(id)
+            || held.pages.is_some()
+            || held.restore.is_some()
+            || held.response.proposer != newer.proposer
+            || texts(&held.response) != texts(newer)
+    });
+    if plans.len() != before {
+        save_plans(setup, &plans, &seen)?;
+    }
+    Ok(())
 }
 
 /// Puts how an AI tool's change ended on its reply. Only one that waits

@@ -421,14 +421,12 @@ function answeredWithPlan(plan: PersonalRulePlan, apply: boolean, item: RulesRev
     && item.card.files.every((file) => putsBackFile(plan, file, list.review_tools[file]?.id));
 }
 
-/** Who gets a plan and who it leaves out. */
-const planReach = (plan: PersonalRulePlan) => JSON.stringify([
-  plan.changes.map((change) => change.affected_tools), plan.skipped_tools, plan.blocked_tools,
-]);
+/** All a plan shows, without which one it is and who suggested it. */
+const planShown = (plan: PersonalRulePlan) => JSON.stringify({ ...plan, id: "", proposer: "", expires_at: 0 });
 
 /** `same`: other waiting plans that say exactly the same; they are left out
  *  with the answer. When the shown one is out of date, Apply takes one of
- *  them that reaches the same tools. */
+ *  them that shows exactly the same. */
 export function usePlanAnswer(plan: PersonalRulePlan, same: readonly PersonalRulePlan[] = []) {
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
@@ -439,7 +437,7 @@ export function usePlanAnswer(plan: PersonalRulePlan, same: readonly PersonalRul
     try {
       let answered = plan;
       if (apply) {
-        const twins = same.filter((twin) => planReach(twin) === planReach(plan));
+        const twins = same.filter((twin) => planShown(twin) === planShown(plan));
         const applyFirst = async (): Promise<Awaited<ReturnType<typeof applyPersonalRulePlan>>> => {
           try {
             return await applyPersonalRulePlan(answered, true);

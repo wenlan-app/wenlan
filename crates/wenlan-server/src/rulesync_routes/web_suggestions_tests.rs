@@ -339,6 +339,44 @@ fn ux_skill_36_an_outdated_rules_edit_can_be_suggested_again() {
     assert!(web.shared().text.contains("Check the source."));
 }
 
+/// Suggested again it goes on by itself, so the refused card leaves too.
+#[test]
+fn ux_skill_36_an_outdated_card_leaves_when_the_same_edit_goes_on() {
+    use super::super::tests::{pullback_file, review_file, CLAUDE};
+    let web = Web::new();
+    let f = &web.fixture;
+    f.write(CLAUDE, &format!("{}Hand edit.\n", f.text(CLAUDE)));
+    let card = pullback_file(&f.sync_with(""), CLAUDE);
+    let base = web.shared().version;
+    let block = web.rules_with("Check the source.");
+    web.rules(&block, &base).unwrap();
+    let plan = pending_page_plans(web.setup()).unwrap().remove(0);
+    review_file(
+        f,
+        &card,
+        wenlan_types::rulesync::PullbackAction::ToolOnly,
+        None,
+    )
+    .unwrap();
+    let error = apply_and_settle(
+        web.setup(),
+        &plan.id,
+        Some(&plan),
+        &crate::skill_grow::tfl(&[]),
+        None,
+        &fixture_rule_renderer,
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        wenlan_types::personal_rules::refusal::WAITING_PLAN_OUT_OF_DATE
+    );
+    let again = web.rules(&block, &base).unwrap();
+    assert_eq!(again.status, WebSuggestionStatus::Accepted, "{again:?}");
+    assert!(web.shared().text.contains("Check the source."));
+    assert!(pending_page_plans(web.setup()).unwrap().is_empty());
+}
+
 #[test]
 fn ux_skill_36_the_same_rules_edit_twice_files_one_card_and_a_newer_one_replaces_it() {
     let web = Web::new();

@@ -33,6 +33,13 @@ fn ux_skill_40_removed_file_returned_after_preview_refuses_apply() {
     refused_as_out_of_date(&f, &plan);
     assert_eq!(f.text(CLAUDE), claude);
     assert_eq!(f.text(CODEX), original);
+    // Suggested again, it is made new, takes the old one's place and applies.
+    let again = add_shared_line(&f, LINE);
+    assert_ne!(again.id, plan.id);
+    super::super::drop_refused(&f.setup, &again).unwrap();
+    assert!(super::super::find_plan(&f.setup, &plan.id, false).is_err());
+    apply(&f, &again).unwrap();
+    assert!(f.text(CLAUDE).contains(LINE));
 }
 
 #[test]
