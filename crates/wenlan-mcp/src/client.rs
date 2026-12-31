@@ -900,7 +900,8 @@ pub enum WenlanError {
 
 /// The reason this client gives when the refusal is not Wenlan's: another
 /// program took its port. No daemon sends it.
-pub(crate) const ANOTHER_PROGRAM: &str = "another_program_has_the_port";
+pub(crate) const ANOTHER_PROGRAM: &str =
+    "Another program on this computer is using Wenlan's address";
 
 /// The refusals of `/api/knowledge/folders/rename` and `/delete`.
 const FOLDER_REFUSALS: [&str; 15] = [

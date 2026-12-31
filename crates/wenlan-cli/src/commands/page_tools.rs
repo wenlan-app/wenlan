@@ -1826,10 +1826,7 @@ pub fn show_person_confirm(
 /// with no AI tool named and the Wenlan on this computer, but found no
 /// terminal to type yes in: what works instead.
 pub fn no_terminal_note(error: anyhow::Error) -> anyhow::Error {
-    if error
-        .to_string()
-        .contains("only the person can confirm this")
-    {
+    if error.to_string().contains("confirm_needs_person") {
         return anyhow!(
             "{error}\nThis command found no terminal to type yes in here, so it ran as an AI \
              tool would. Run it in a terminal window, or confirm the memory on its card in the \
@@ -2910,7 +2907,9 @@ pub(crate) mod tests {
     /// than sending them back to the same command.
     #[test]
     fn ux_chat_8_no_terminal_says_what_works_instead() {
-        let refused = anyhow!("only the person can confirm this: on its card in the Wenlan app.");
+        let refused = anyhow!(
+            "Wenlan daemon returned HTTP 403: confirm_needs_person: only the person can confirm this."
+        );
         let noted = no_terminal_note(refused).to_string();
         assert!(
             noted.contains("found no terminal to type yes in"),
