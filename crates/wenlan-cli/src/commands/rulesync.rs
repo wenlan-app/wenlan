@@ -1489,34 +1489,11 @@ async fn run_inner(
                 return show(format, quiet, &undone, shared_undone);
             }
             if let Some(line) = sent_line(&review, id).filter(|_| undo_asked) {
-                let tools = tool_names(&line.tools);
-                if let Some(answer) = line.answer.as_deref() {
-                    let name = one_line(&line.name);
-                    let question = match answer {
-                        "dismissed" => format!("Bring back the suggestion for {name}?"),
-                        "added" => format!("Remove {name} from {tools} and bring back the suggestion?"),
-                        _ => format!("Put {name} back to the text from before an AI tool changed it, in {tools}? Wenlan will ask again if the same text is saved."),
-                    };
-                    if !confirm(&question)? {
-                        return Ok(());
-                    }
-                    let undone = client.undo_rules_skill_update(&line.id).await?;
-                    return show(format, quiet, &undone, |undone| {
-                        let name = one_line(&undone.name);
-                        if answer == "accepted" {
-                            format!("{name} is back to the earlier text in {}. {name} is waiting again.\n", tool_names(&undone.tools))
-                        } else {
-                            format!("{name} is waiting again.\n")
-                        }
-                    });
-                }
                 if !confirm(&sent_undo_question(line))? {
                     return Ok(());
                 }
                 let undone = client.undo_rules_skill_update(&line.id).await?;
-                return show(format, quiet, &undone, |undone| {
-                    sent_undone(line.from_ai_tool, line.added, undone)
-                });
+                return show(format, quiet, &undone, |undone| sent_undone(line, undone));
             }
             if id == SPACES_ID && review.items.iter().all(|item| !item.id.starts_with(id)) {
                 return answer_spaces(&client, format, quiet, *answer).await;
@@ -2011,6 +1988,20 @@ pub(super) fn updated_undone(undone: &wenlan_types::rulesync::SkillUpdateTaken) 
 
 pub(super) fn sent_undo_question(line: &wenlan_types::rulesync::ToolChangeSentLine) -> String {
     let (name, tools) = (one_line(&line.name), tool_names(&line.tools));
+    match line.answer.as_deref() {
+        Some("dismissed") => return format!("Bring back the suggestion for {name}?"),
+        Some("added") => {
+            return format!("Remove {name} from {tools} and bring back the suggestion?")
+        }
+        // A tool that had no copy before the yes loses the one it got.
+        Some("accepted") => {
+            return format!(
+                "Put {name} back as it was before your yes, in {tools}, \
+                 and bring back the suggestion?"
+            )
+        }
+        _ => {}
+    }
     if line.from_ai_tool && line.added {
         let by = if line.from_library {
             "It came from your other computer and stays there."
@@ -2037,15 +2028,23 @@ pub(super) fn sent_undo_question(line: &wenlan_types::rulesync::ToolChangeSentLi
 }
 
 pub(super) fn sent_undone(
-    from_ai_tool: bool,
-    added: bool,
+    line: &wenlan_types::rulesync::ToolChangeSentLine,
     undone: &wenlan_types::rulesync::SkillUpdateTaken,
 ) -> String {
     let (name, tools) = (one_line(&undone.name), tool_names(&undone.tools));
-    if from_ai_tool && added {
+    match line.answer.as_deref() {
+        Some("accepted") => {
+            return format!(
+                "{name} is back as it was before your yes in {tools}. {name} is waiting again.\n"
+            )
+        }
+        Some(_) => return format!("{name} is waiting again.\n"),
+        None => {}
+    }
+    if line.from_ai_tool && line.added {
         return format!("{name} is removed from {tools} and from Wenlan.\n");
     }
-    if from_ai_tool {
+    if line.from_ai_tool {
         return format!("{name} is back to the earlier text in {tools}.\n");
     }
     format!(
@@ -6689,6 +6688,7 @@ mod tests {
             }],
             sent: vec![wenlan_types::rulesync::ToolChangeSentLine {
                 id: "sent:skill:xyz".into(),
+                undo_code: None,
                 name: "check".into(),
                 tool: "Codex".into(),
                 tools: vec!["Cursor".into()],
@@ -6752,6 +6752,7 @@ mod tests {
         };
         let line = ToolChangeSentLine {
             id: "sent:skill:abc".into(),
+            undo_code: None,
             name: "eli5".into(),
             tool: "Claude Code".into(),
             tools: vec!["Codex".into()],
@@ -6809,6 +6810,7 @@ mod tests {
         let review = RulesReviewList {
             sent: vec![wenlan_types::rulesync::ToolChangeSentLine {
                 id: "sent:abc".into(),
+                undo_code: None,
                 name: "standup".into(),
                 tool: "Claude Code".into(),
                 tools: vec!["Codex".into(), "Cursor".into(), "OpenCode".into()],
@@ -6837,6 +6839,7 @@ mod tests {
             0,
             wenlan_types::rulesync::ToolChangeSentLine {
                 id: "sent:abc-zh".into(),
+                undo_code: None,
                 name: "standup-zh".into(),
                 ..review.sent[0].clone()
             },
@@ -6864,7 +6867,7 @@ mod tests {
             waiting: vec![],
         };
         assert_eq!(
-            sent_undone(true, true, &undone),
+            sent_undone(line, &undone),
             "standup is removed from Codex, Cursor and OpenCode and from Wenlan.\n"
         );
         ai.sent[0].added = false;
@@ -6873,8 +6876,18 @@ mod tests {
         assert!(sent_undo_question(&ai.sent[0])
             .starts_with("Put standup back to the text from before an AI tool changed it"));
         assert_eq!(
-            sent_undone(true, false, &undone),
+            sent_undone(&ai.sent[0], &undone),
             "standup is back to the earlier text in Codex, Cursor and OpenCode.\n"
+        );
+        // One the person accepted: the same words here and in `wenlan undo`.
+        ai.sent[0].answer = Some("added".into());
+        assert_eq!(
+            sent_undo_question(&ai.sent[0]),
+            "Remove standup from Codex, Cursor and OpenCode and bring back the suggestion?"
+        );
+        assert_eq!(
+            sent_undone(&ai.sent[0], &undone),
+            "standup is waiting again.\n"
         );
         assert_eq!(tool_names(&["Codex".into()]), "Codex");
         let mut dismissed = review.clone();
@@ -6886,6 +6899,9 @@ mod tests {
             assert!(sent_for_a_person(&dismissed).contains(&format!(
                 "standup {words} Codex, Cursor and OpenCode.  Undo: wenlan rules review sent:abc"
             )));
+            assert!(
+                sent_undo_question(&dismissed.sent[0]).ends_with("and bring back the suggestion?")
+            );
         }
     }
 

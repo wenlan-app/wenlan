@@ -520,6 +520,7 @@ jobs:
               - 'scripts/findings.py'
               - 'scripts/findings.test.py'
               - '.github/pull_request_template.md'
+              - '.github/part-owners.txt'
               - 'scripts/person_agent_check.py'
               - 'scripts/person_agent_check.test.py'
               - 'scripts/pr_open_overlaps.py'
@@ -3489,7 +3490,7 @@ jobs:
         with:
           node-version: "24"
           cache: pnpm
-      - name: UX spec rules have tests
+      - name: UX spec requirements have tests
         if: needs.detect-changes.outputs.ux-spec == 'true' && needs.detect-changes.outputs.app != 'true'
         run: pnpm install && pnpm vitest run app/ui/uxSpec.test.ts
       - name: Script suites pass
@@ -3648,12 +3649,18 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: |
           gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq '.body // ""' > "$RUNNER_TEMP/pr-body.md"
+          # A fix also says where else its cause was looked for; older PRs keep their descriptions.
+          fix=()
+          if [ "$PR" -ge 2330 ]; then
+            title="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq .title)"
+            case "${title,,}" in fix:* | fix!* | fix\(*) fix=(--fix) ;; esac
+          fi
           # PRs opened before this check (#2007) keep their descriptions.
           older=""
           if [ "$PR" -ge 2007 ]; then
             older="$(python3 scripts/pr_open_overlaps.py --pr "$PR" --numbers)"
           fi
-          python3 scripts/pr_body_check.py "$RUNNER_TEMP/pr-body.md" --must-name "$older"
+          python3 scripts/pr_body_check.py "$RUNNER_TEMP/pr-body.md" --must-name "$older" "${fix[@]}"
       # Cloud project threads do not run .claude/settings.json hooks, so the
       # local release-please guard never fires for them; this is its CI half.
       - name: PR leaves release-please files alone
@@ -3671,7 +3678,7 @@ jobs:
         if: github.event_name == 'pull_request' && github.event.pull_request.number >= 2115 && !startsWith(github.head_ref, 'release-please--') && !startsWith(github.head_ref, 'dependabot/')
         # Older PRs keep their descriptions. Reads the two files the steps above saved.
         env:
-          # The spec rule and its check are asked for from this PR on.
+          # The spec requirement and its check are asked for from this PR on.
           DOCS: ${{ github.event.pull_request.number >= 2168 && 'docs' || '' }}
         run: python3 scripts/person_agent_check.py "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/pr-files.json" ${DOCS:+"$DOCS"}
       # Runs here, not in `docs`, because a stray root file matches no path filter.

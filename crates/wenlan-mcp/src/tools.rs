@@ -440,7 +440,10 @@ pub const DAILY_TOOL_NAMES: &[&str] = &[
     "handoff",
     "write_page",
     "rename_page",
+    "get_page_revisions",
+    "restore_page_version",
     "delete_page",
+    "delete_folder",
     "forget",
     "read_page_look",
     "set_page_look",
@@ -448,7 +451,7 @@ pub const DAILY_TOOL_NAMES: &[&str] = &[
     "distill",
 ];
 /// Tools the plugin skills name that `daily` does not list: curation, lint and
-/// its repair steps, entities, folders, page history and moves, and the
+/// its repair steps, entities, folders, page moves, and the
 /// pending-review reads. `accept_refinement` and `accept_revision` are not here
 /// (they always refuse; a person accepts in the Wenlan app), nor is
 /// `update_brief` or any tool no skill names. Guarded by
@@ -462,7 +465,6 @@ pub const PLUGIN_EXTRA_TOOL_NAMES: &[&str] = &[
     "doc_fix",
     "get_memory_revisions",
     "get_page_links",
-    "get_page_revisions",
     "lint",
     "lint_repair_apply",
     "lint_repair_prepare",
@@ -479,9 +481,7 @@ pub const PLUGIN_EXTRA_TOOL_NAMES: &[&str] = &[
     "page_code_basis",
     "read_entity",
     "reject_refinement",
-    "delete_folder",
     "rename_folder",
-    "restore_page_version",
     "set_page_space",
     "theme",
 ];
@@ -2297,7 +2297,7 @@ pub enum SavedRuleKind {
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 pub struct AddRuleParams {
     #[schemars(
-        description = "The rule: one whole sentence of person_asked that says only the rule. 300 characters at most."
+        description = "The rule: one whole sentence of person_asked, word for word. Only the words that ask for the save, such as \"add a rule:\", may stay out. 300 characters at most."
     )]
     pub text: String,
     #[schemars(
@@ -2305,7 +2305,7 @@ pub struct AddRuleParams {
     )]
     pub person_asked: String,
     #[schemars(
-        description = "Space the rule is for. If omitted, WENLAN_SPACE then the configured default is used; with none, the save is refused."
+        description = "Space the rule is for. If omitted, WENLAN_SPACE then the configured default is used; with none, the person is asked whether it holds in every Space."
     )]
     pub space: Option<String>,
     #[schemars(
@@ -6359,16 +6359,15 @@ impl WenlanMcpServer {
                 // payload, synthesizes each cluster in-session, and POSTs the
                 // resulting pages back to /api/pages. The MCP tool stays as a
                 // thin wrapper; the synthesis lives where the LLM is.
-                let pretty =
-                    serde_json::to_string_pretty(&resp).unwrap_or_else(|_| resp.to_string());
+                let json = resp.to_string();
                 let pending = resp
                     .get("pending")
                     .and_then(|v| v.as_array())
                     .map_or(0, Vec::len);
                 let text = if pending == 0 {
-                    pretty
+                    json
                 } else {
-                    format!("{}\n\n{}", distill_pending_guide(pending), pretty)
+                    format!("{}\n\n{}", distill_pending_guide(pending), json)
                 };
                 Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
             }
@@ -6393,7 +6392,7 @@ impl WenlanMcpServer {
         };
         let resp: ListMemoriesResponse =
             try_call!(self.client.post("/api/memory/list", &req), "list_pending");
-        let body = serde_json::to_string_pretty(&resp.memories)
+        let body = query_output::json_lines(&resp.memories)
             .unwrap_or_else(|e| format!("serialization error: {e}"));
         Ok(CallToolResult::success(vec![ContentBlock::text(body)]))
     }
@@ -6417,6 +6416,7 @@ impl WenlanMcpServer {
             // still reads as success (mirrors forget_impl's flag branch).
             Ok(resp) => Ok(CallToolResult::success(vec![ContentBlock::text(
                 if let Some(plan) = resp.rule_plan {
+                    // Wenlan before 0.24.9 answers this way.
                     format!(
                         "Memory {memory_id} is not confirmed: a preference is the person's to \
                          confirm. It was proposed as a rule instead (plan {plan}), which waits \
@@ -6480,7 +6480,7 @@ impl WenlanMcpServer {
         }
 
         let resp: ListRefinementsResponse = try_call!(self.client.get(&path), "list_refinements");
-        let pretty = serde_json::to_string_pretty(&resp.proposals)
+        let json = query_output::json_lines(&resp.proposals)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
         let count = resp.proposals.len();
         // Found, not applied = listed by the action filter but not in the default
@@ -6537,7 +6537,7 @@ impl WenlanMcpServer {
             format!("{count} pending review proposals")
         };
         Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-            "{header}\n{pretty}"
+            "{header}\n{json}"
         ))]))
     }
 
@@ -7721,6 +7721,12 @@ impl WenlanMcpServer {
         let client = self.session_client(None).await;
         let resp: wenlan_types::responses::RenamePageResponse =
             try_call!(client.post(&path, &req), "rename_page");
+        if resp.version == req.expected_version {
+            return Ok(CallToolResult::success(vec![ContentBlock::text(format!(
+                "Page already has the name \"{}\". Nothing changed.",
+                resp.title
+            ))]));
+        }
         crate::updated::note_change(crate::updated::CardNote::Renamed {
             title: resp.title.clone(),
             version: resp.version,
@@ -7816,14 +7822,18 @@ impl WenlanMcpServer {
                 held,
             });
         }
+        let wrote = !stayed && !resp.write.gated;
         let text = format_update_page_response(&page_id, resp.write);
         let text = match text.strip_prefix("Refreshed page ") {
             Some(rest) => format!("Restored version {restored_from} of page {rest}"),
             None => text,
         };
-        Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-            "{text}\nrestored_from: {restored_from} (put back as a new version; history lists it as restored)"
-        ))]))
+        let text = if wrote {
+            format!("{text}\nrestored_from: {restored_from} (put back as a new version; history lists it as restored)")
+        } else {
+            text
+        };
+        Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
     }
 
     pub async fn theme_impl(&self, params: ThemeParams) -> Result<CallToolResult, McpError> {
@@ -7873,7 +7883,7 @@ impl WenlanMcpServer {
                 "theme check"
             );
             if !check.ok {
-                let body = serde_json::to_string_pretty(&check.problems).unwrap_or_default();
+                let body = query_output::json_lines(&check.problems).unwrap_or_default();
                 return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
                     "Theme {id} was not saved: fix these and call save again.\n{body}"
                 ))]));
@@ -7904,7 +7914,7 @@ impl WenlanMcpServer {
                 ));
             }
             if matches!(params.action, ThemeAction::Save) {
-                let body = serde_json::to_string_pretty(&saved).unwrap_or_default();
+                let body = serde_json::to_string(&saved).unwrap_or_default();
                 return Ok(CallToolResult::success(vec![ContentBlock::text(format!(
                     "{saved_note} Call theme(action=\"apply\", id=\"{id}\") to use it.\n{body}"
                 ))]));
@@ -7921,7 +7931,7 @@ impl WenlanMcpServer {
                 };
                 return Ok(CallToolResult::success(vec![ContentBlock::text(format!(
                     "{intro}\n{}\n\nTo make one, save it and apply it, for example:\n{THEME_EXAMPLE}\nthen theme(action=\"apply\", id=\"purple\"). Or pass `theme` to apply to do both at once.",
-                    serde_json::to_string_pretty(&list).unwrap_or_default()
+                    serde_json::to_string(&list).unwrap_or_default()
                 ))]));
             }
             ThemeAction::Save => {
@@ -7939,7 +7949,7 @@ impl WenlanMcpServer {
                         .post("/api/themes/check", &CheckThemeRequest { id, theme: None }),
                     "theme check"
                 );
-                serde_json::to_string_pretty(&check)
+                serde_json::to_string(&check)
             }
             ThemeAction::Apply => {
                 let id = match need_id(&params.id) {
@@ -7957,7 +7967,7 @@ impl WenlanMcpServer {
                     "theme check"
                 );
                 if !check.ok {
-                    let body = serde_json::to_string_pretty(&check).unwrap_or_default();
+                    let body = serde_json::to_string(&check).unwrap_or_default();
                     return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
                         "Theme {id} was not applied because it fails these checks. Fix theme.json and try again.\n{body}"
                     ))]));
@@ -7973,7 +7983,7 @@ impl WenlanMcpServer {
                     "{saved_note}{}Theme {} is in use; the app switches within a few seconds.\n{}",
                     if saved_note.is_empty() { "" } else { " " },
                     active.id.as_deref().unwrap_or_default(),
-                    serde_json::to_string_pretty(&active).unwrap_or_default()
+                    serde_json::to_string(&active).unwrap_or_default()
                 ))]));
             }
             ThemeAction::Reset => {
@@ -7982,7 +7992,7 @@ impl WenlanMcpServer {
                         .put("/api/themes/active", &SetActiveThemeRequest { id: None }),
                     "theme reset"
                 );
-                serde_json::to_string_pretty(&active)
+                serde_json::to_string(&active)
             }
         };
         Ok(CallToolResult::success(vec![ContentBlock::text(
@@ -8051,19 +8061,22 @@ impl WenlanMcpServer {
                 }
             },
         };
-        let mut text = match (resp.status, resp.restorable) {
-            (PageRemovalStatus::Archived, true) => format!(
+        let mut text = match (resp.status, resp.restorable, resp.version) {
+            (PageRemovalStatus::Archived, true, None) => format!("{title} is already archived."),
+            (PageRemovalStatus::Archived, true, Some(_)) => format!(
                 "{title} archived. Its history is kept, and the person can restore it \
                  from the archive."
             ),
-            // A missing page is a 404 and arrives above as an error; an
-            // already archived one is still restorable and lands in the arm
-            // above. What is left exists but is neither active nor archived.
-            (PageRemovalStatus::Archived, false) => {
+            // A missing page is a 404. What remains exists but is neither
+            // active nor archived.
+            (PageRemovalStatus::Archived, false, _) => {
                 format!("{title} is not active; nothing was archived.")
             }
-            (PageRemovalStatus::Deleted, _) => format!("{title} deleted."),
+            (PageRemovalStatus::Deleted, _, _) => format!("{title} deleted."),
         };
+        if let Some(error) = &resp.projection_error {
+            text.push_str(&file_warning(error));
+        }
         // The version comes only when this call archived the page.
         if let (PageRemovalStatus::Archived, true, Some(version)) =
             (resp.status, resp.restorable, resp.version)
@@ -8213,12 +8226,11 @@ impl WenlanMcpServer {
         }
 
         let visible = visible_page_sources_for_standard(&resp, crate::lock_state::is_locked());
-        let pretty = serde_json::to_string_pretty(&visible)
-            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let json = json_lines(&visible)?;
         Ok(CallToolResult::success(vec![ContentBlock::text(format!(
             "{} sources\n{}",
             visible.len(),
-            pretty
+            json
         ))]))
     }
 
@@ -8813,11 +8825,18 @@ impl WenlanMcpServer {
             }
             Err(error) => return Ok(tool_error(error, "rename_folder")),
         };
-        crate::updated::note_change(crate::updated::CardNote::FolderRenamed {
-            path: response.path.clone(),
-        });
-        let value = serde_json::to_value(response)
+        let unchanged = response.path == request.path.trim_matches('/');
+        if !unchanged {
+            crate::updated::note_change(crate::updated::CardNote::FolderRenamed {
+                path: response.path.clone(),
+            });
+        }
+        let mut value = serde_json::to_value(response)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+        if unchanged {
+            value["message"] =
+                serde_json::json!("The folder already has that name. Nothing changed.");
+        }
         Ok(CallToolResult::structured(value))
     }
 
@@ -9024,8 +9043,12 @@ impl WenlanMcpServer {
                     .to_owned(),
             });
         }
-        let value = serde_json::to_value(response)
+        let unchanged = response.storage_path == was_at;
+        let mut value = serde_json::to_value(response)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+        if unchanged {
+            value["message"] = serde_json::json!("The page is already there. Nothing changed.");
+        }
         Ok(CallToolResult::structured(value))
     }
 
@@ -9096,6 +9119,13 @@ impl WenlanMcpServer {
             }
             Err(error) => return Ok(tool_error(error, "set_page_space")),
         };
+        if moved.version == request.expected_version {
+            let mut text = "The page is already in that Space. Nothing changed.".to_string();
+            if moved.projection_status != wenlan_types::responses::PageProjectionStatus::Synced {
+                text.push_str(" The page's Markdown file has not caught up yet.");
+            }
+            return Ok(CallToolResult::success(vec![ContentBlock::text(text)]));
+        }
         crate::updated::note_change(crate::updated::CardNote::MovedToSpace {
             space: moved.space.clone(),
             version: moved.version,
@@ -9295,11 +9325,11 @@ impl WenlanMcpServer {
         let path = format!("/api/memory/{}/revisions", memory_id);
         let resp: ListMemoryRevisionsResponse =
             try_call!(self.client.get(&path), "get_memory_revisions");
-        let pretty = serde_json::to_string_pretty(&resp)
+        let json = serde_json::to_string(&resp)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::success(vec![ContentBlock::text(format!(
             "chain depth {}\n{}",
-            resp.chain_depth, pretty
+            resp.chain_depth, json
         ))]))
     }
 
@@ -9317,13 +9347,13 @@ impl WenlanMcpServer {
             item.left_out.clear();
             item.decision = None;
         }
-        let pretty = serde_json::to_string_pretty(&resp)
+        let json = serde_json::to_string(&resp)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::success(vec![ContentBlock::text(format!(
             "version {} ({} entries)\n{}",
             resp.current_version,
             resp.entries.len(),
-            pretty
+            json
         ))]))
     }
 
@@ -9355,9 +9385,9 @@ impl WenlanMcpServer {
             self.client.post_empty::<RevisionDismissResponse>(&path),
             "dismiss_revision"
         );
-        let pretty = serde_json::to_string_pretty(&response)
+        let json = serde_json::to_string(&response)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
-        Ok(CallToolResult::success(vec![ContentBlock::text(pretty)]))
+        Ok(CallToolResult::success(vec![ContentBlock::text(json)]))
     }
 
     pub async fn list_pending_imports_impl(
@@ -9368,20 +9398,19 @@ impl WenlanMcpServer {
             try_call!(self.client.get("/api/import/state"), "list_pending_imports");
         // The file path is for the person's own tools, not for a remote one or
         // one limited to a Space: an import belongs to no Space.
-        let pretty = if self.transport == TransportMode::Http
+        let json = if self.transport == TransportMode::Http
             || crate::lock_state::locked_space().is_some()
         {
             let progress: Vec<PendingImportProgress> =
                 resp.iter().map(PendingImportProgress::from).collect();
-            serde_json::to_string_pretty(&progress)
+            json_lines(&progress)
         } else {
-            serde_json::to_string_pretty(&resp)
-        }
-        .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+            json_lines(&resp)
+        }?;
         Ok(CallToolResult::success(vec![ContentBlock::text(format!(
             "{} pending import(s)\n{}",
             resp.len(),
-            pretty
+            json
         ))]))
     }
 
@@ -9404,12 +9433,11 @@ impl WenlanMcpServer {
 
         let resp: Vec<wenlan_types::memory::RejectionRecord> =
             try_call!(self.client.get(&path), "list_rejections");
-        let pretty = serde_json::to_string_pretty(&resp)
-            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let json = json_lines(&resp)?;
         Ok(CallToolResult::success(vec![ContentBlock::text(format!(
             "{} rejection(s)\n{}",
             resp.len(),
-            pretty
+            json
         ))]))
     }
 
@@ -9423,12 +9451,11 @@ impl WenlanMcpServer {
         };
         let resp: Vec<wenlan_types::responses::PendingRevisionItem> =
             try_call!(self.client.get(&path), "list_pending_revisions");
-        let pretty = serde_json::to_string_pretty(&resp)
-            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let json = json_lines(&resp)?;
         Ok(CallToolResult::success(vec![ContentBlock::text(format!(
             "{} pending revision(s)\n{}",
             resp.len(),
-            pretty
+            json
         ))]))
     }
 }
@@ -9476,6 +9503,10 @@ fn restore_version_refusal(reason: &str, page_id: &str, version: i64) -> Option<
         return None;
     };
     Some(text)
+}
+
+pub(crate) fn file_warning(error: &str) -> String {
+    format!("\nwarning: The page's file could not be updated: {error}")
 }
 
 fn format_update_page_response(
@@ -9637,6 +9668,10 @@ fn format_create_page_response(resp: CreatePageResponse) -> String {
         ),
         (None, Some(wenlan_types::WriteOutcome::ResolvedExisting)) => format!(
             "Page {} already exists; no duplicate was created. Read that page before deciding whether to update it.",
+            resp.id
+        ),
+        (None, Some(wenlan_types::WriteOutcome::Unknown)) => format!(
+            "The page's save outcome is unknown. Read page {} to check it.",
             resp.id
         ),
         (None, _) => format!("Created page {}", resp.id),
@@ -10600,8 +10635,10 @@ impl WenlanMcpServer {
         let before = self.page_for_card(&id, None).await;
         let (result, note) = crate::updated::with_card_note(self.rename_page_impl(params)).await;
         let mut result = result?;
-        self.show_page_call(&peer, &mut result, &id, "renamed", before, note)
-            .await?;
+        if note.is_some() || result.is_error == Some(true) {
+            self.show_page_call(&peer, &mut result, &id, "renamed", before, note)
+                .await?;
+        }
         Ok(result)
     }
 
@@ -10795,7 +10832,7 @@ impl WenlanMcpServer {
     ) -> Result<CallToolResult, McpError> {
         let rule_text = params.text.trim().to_string();
         let mut result = self.add_rule_impl(params).await?;
-        if let Some(response) = typed_structured::<wenlan_types::SaveRuleResponse>(&result) {
+        if let Some(mut response) = typed_structured::<wenlan_types::SaveRuleResponse>(&result) {
             let mut item = wenlan_types::receipt::rule_saved(
                 &rule_text,
                 &response,
@@ -10804,7 +10841,41 @@ impl WenlanMcpServer {
             );
             item.undo = response
                 .rule_id
+                .clone()
                 .map(|id| wenlan_types::undo::UndoStep::SavedRule { id });
+            // A rule for every Space waits for the person: ask them right here
+            // (UX-SKILL-14).
+            let answer = match &response.waiting_plan {
+                Some(plan) => self.ask_about_proposed_change(&peer, plan).await,
+                None => None,
+            };
+            if let Some(answer) = answer {
+                let (words, made) = match answer {
+                    Ok(said) => said,
+                    Err(words) => (words, None),
+                };
+                if rule_answer_tool::CHANGE_APPLIED_WORDS.contains(&words) {
+                    response.status = wenlan_types::SavedRuleStatus::Saved;
+                    response.waiting_plan = None;
+                    (item.waiting, item.waits_as, item.open_line) = (false, None, None);
+                    if let Some(rule_answer_tool::Accepted::Rules(id)) = made {
+                        item.undo = Some(wenlan_types::undo::UndoStep::Rules(
+                            AiToolUndoRequest::RuleVersion { id },
+                        ));
+                    }
+                } else if words == rule_answer_tool::MAY_HAVE_CHANGED {
+                    change_card::may_have_happened(&mut item);
+                }
+                let replaced = response
+                    .message
+                    .contains(wenlan_types::rulesync::REPLACED_OLDER);
+                response.message = words.to_string();
+                if replaced {
+                    response.message =
+                        format!("{words} {}", wenlan_types::rulesync::REPLACED_OLDER);
+                }
+                result = query_success(response)?;
+            }
             self.show_receipt(&mut result, vec![item])?;
         }
         Ok(result)
@@ -10858,7 +10929,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Search skills.sh for a skill that could help with a task. Returns owner/repo, skill id, install count and safety verdict; skills that fail a check are never returned, and ones with warnings only with include_warnings. Read-only: you cannot install. Tell the person which one fits; they look at it and install it with `wenlan skills install <owner/repo/skill>` or in the Wenlan app. Local stdio only.",
+        description = "Search the public site skills.sh for a skill. Never send the name of one of the person's own skills: use list_skills. Returns ids and safety verdicts; ones that fail a check are never returned, ones with warnings only with include_warnings. You cannot install: tell the person which one fits; they install it with `wenlan skills install <owner/repo/skill>` or in the Wenlan app. Local stdio only.",
         annotations(
             title = "Search skills",
             read_only_hint = true,
@@ -11185,7 +11256,9 @@ impl WenlanMcpServer {
         let was = folder_name(&params.path).to_owned();
         let (result, note) = crate::updated::with_card_note(self.rename_folder_impl(params)).await;
         let mut result = result?;
-        self.show_folder(&peer, &mut result, &name, "renamed", Some(&was), note)?;
+        if note.is_some() || result.is_error == Some(true) {
+            self.show_folder(&peer, &mut result, &name, "renamed", Some(&was), note)?;
+        }
         Ok(result)
     }
 
@@ -11231,8 +11304,10 @@ impl WenlanMcpServer {
         let before = self.page_for_card(&id, None).await;
         let (result, note) = crate::updated::with_card_note(self.move_page_impl(params)).await;
         let mut result = result?;
-        self.show_page_call(&peer, &mut result, &id, "moved", before, note)
-            .await?;
+        if note.is_some() || result.is_error == Some(true) {
+            self.show_page_call(&peer, &mut result, &id, "moved", before, note)
+                .await?;
+        }
         Ok(result)
     }
 
@@ -11255,15 +11330,17 @@ impl WenlanMcpServer {
         let before = self.page_for_card(&id, None).await;
         let (result, note) = crate::updated::with_card_note(self.set_page_space_impl(params)).await;
         let mut result = result?;
-        self.show_page_call(
-            &peer,
-            &mut result,
-            &id,
-            "moved between Spaces",
-            before,
-            note,
-        )
-        .await?;
+        if note.is_some() || result.is_error == Some(true) {
+            self.show_page_call(
+                &peer,
+                &mut result,
+                &id,
+                "moved between Spaces",
+                before,
+                note,
+            )
+            .await?;
+        }
         Ok(result)
     }
 
@@ -12950,6 +13027,35 @@ mod tests {
         SearchMemoryRequest, SearchResult, StoreMemoryRequest, StoreMemoryResponse,
     };
 
+    /// What the spec lets the person ask for in a chat, with the tool that does
+    /// it. A normal setup lists only the everyday tools, so a promise whose
+    /// tool is missing there is one the AI tool can't keep. A new promise adds
+    /// a row.
+    #[test]
+    fn ux_chat_35_what_the_spec_promises_in_the_chat_has_its_everyday_tool() {
+        let spec = include_str!("../../../docs/ux/spec.md");
+        for (rule, tools) in [
+            // Restoring an earlier version of a page, and finding it.
+            (
+                "UX-WHO-2",
+                &["get_page_revisions", "restore_page_version"][..],
+            ),
+            // Deleting a page or a folder, after a question.
+            ("UX-CHAT-35", &["delete_page", "delete_folder"]),
+            ("UX-CHAT-17", &["ask_to_sync_rules"]),
+            ("UX-CHAT-18", &["add_rule", "remove_rule"]),
+            ("UX-CHAT-19", &["propose_personal_rules"]),
+            ("UX-CHAT-20", &["save_skill", "withdraw_skill"]),
+            ("UX-CHAT-23", &["ask_to_sync_rules"]),
+            ("UX-CHAT-33", &["ai_memory", "decide_held_memory"]),
+        ] {
+            assert!(spec.contains(&format!("**{rule}**")), "{rule} is gone");
+            for tool in tools {
+                assert!(DAILY_TOOL_NAMES.contains(tool), "{rule} needs {tool}");
+            }
+        }
+    }
+
     #[test]
     fn the_daily_profile_lists_exactly_the_everyday_tools() {
         let all: Vec<String> =
@@ -13953,7 +14059,7 @@ mod tests {
             .unwrap();
         let visible = visible_page_sources_for_standard(&sources, true);
         assert!(visible.is_empty());
-        assert_eq!(serde_json::to_string_pretty(&visible).unwrap(), "[]");
+        assert_eq!(json_lines(&visible).unwrap(), "[]");
     }
 
     #[test]
@@ -14925,10 +15031,9 @@ mod tests {
             .await;
         Mock::given(method("DELETE"))
             .and(path("/api/pages/page_work"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(serde_json::json!({"status": "archived", "restorable": true})),
-            )
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"status": "archived", "restorable": true, "version": 2}),
+            ))
             .expect(1)
             .mount(&mock)
             .await;
@@ -17216,33 +17321,6 @@ mod tests {
         resp.memory_type = "preference".into();
         resp.space = Some("work".into());
         assert!(!format_capture_success(&resp).contains("waiting_for_person"));
-    }
-
-    #[tokio::test]
-    async fn confirm_memory_of_a_preference_names_the_terminal_step() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-        let mock = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/api/memory/confirm/mem_pref"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "confirmed": false, "updated": true, "rule_plan": "plan_1"
-            })))
-            .mount(&mock)
-            .await;
-        let server = WenlanMcpServer::new(
-            WenlanClient::new(mock.uri()),
-            TransportMode::Stdio,
-            "claude".into(),
-            None,
-        );
-        let text = text_of(&server.confirm_memory_impl("mem_pref").await.unwrap());
-        assert!(
-            text.contains("`wenlan rules shared apply plan_1`"),
-            "{text}"
-        );
-        assert!(text.contains("Wenlan app's Rules screen"), "{text}");
-        assert!(!text.contains("confirms it in the Wenlan app."), "{text}");
     }
 
     #[tokio::test]
@@ -20985,6 +21063,136 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn page_writers_do_not_claim_a_write_that_did_not_happen() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        for outcome in ["unchanged", "refused", "contended"] {
+            let mock = MockServer::start().await;
+            let body = serde_json::json!({"ok": true, "write_outcome": outcome});
+            Mock::given(method("POST"))
+                .and(path("/api/pages/page_x/restore-version"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "restored_from": 2, "write": body.clone()
+                })))
+                .mount(&mock)
+                .await;
+            Mock::given(method("PUT"))
+                .and(path("/api/pages/page_x"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(&body))
+                .mount(&mock)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/api/pages"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "id": "page_x", "write_outcome": "unknown"
+                })))
+                .mount(&mock)
+                .await;
+            let server = stdio_server(mock.uri());
+            let mut params = write_params(Some("page_x"));
+            params.expected_version = Some(5);
+            let written = text_of(&server.write_page_impl(params).await.unwrap());
+            assert!(
+                written.starts_with(if outcome == "unchanged" {
+                    "Page unchanged"
+                } else {
+                    "Page not updated"
+                }),
+                "{outcome}: {written}"
+            );
+            assert!(!written.contains("Refreshed page"), "{outcome}: {written}");
+            if outcome == "unchanged" {
+                let created = text_of(&server.write_page_impl(write_params(None)).await.unwrap());
+                assert!(created.contains("outcome is unknown"), "{created}");
+            }
+            let restored = text_of(
+                &server
+                    .restore_page_version_impl(RestorePageVersionParams {
+                        page_id: "page_x".into(),
+                        version: 2,
+                        expected_version: 5,
+                        person_asked: None,
+                        session: None,
+                    })
+                    .await
+                    .unwrap(),
+            );
+            assert!(
+                restored.starts_with(if outcome == "unchanged" {
+                    "Page unchanged: page_x"
+                } else {
+                    "Page not updated: page_x"
+                }),
+                "{outcome}: {restored}"
+            );
+            assert!(
+                !restored.contains("put back as a new version"),
+                "{outcome}: {restored}"
+            );
+        }
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/pages/page_x/rename"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id":"page_x", "title":"Notes", "version":5
+            })))
+            .mount(&mock)
+            .await;
+        let renamed = text_of(
+            &stdio_server(mock.uri())
+                .rename_page_impl(RenamePageParams {
+                    page_id: "page_x".into(),
+                    title: "Notes".into(),
+                    expected_version: 5,
+                })
+                .await
+                .unwrap(),
+        );
+        assert!(renamed.contains("already has the name"), "{renamed}");
+        assert!(!renamed.contains("Renamed"), "{renamed}");
+        Mock::given(method("POST"))
+            .and(path("/api/knowledge/folders/rename"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"path":"guides"})),
+            )
+            .mount(&mock)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/pages/page_x/move"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"storage_path":"guides/notes.md"})),
+            )
+            .mount(&mock)
+            .await;
+        let server = stdio_server(mock.uri());
+        let (folder, note) =
+            crate::updated::with_card_note(server.rename_folder_impl(RenameFolderParams {
+                path: "guides".into(),
+                name: "guides".into(),
+            }))
+            .await;
+        assert!(note.is_none());
+        assert_eq!(
+            folder.unwrap().structured_content.unwrap()["message"],
+            "The folder already has that name. Nothing changed."
+        );
+        let (page, note) = crate::updated::with_card_note(server.move_page_impl(MovePageParams {
+            page_id: "page_x".into(),
+            expected_storage_path: "guides/notes.md".into(),
+            folder_path: "guides".into(),
+            operation_id: "test-move".into(),
+        }))
+        .await;
+        assert!(note.is_none());
+        assert_eq!(
+            page.unwrap().structured_content.unwrap()["message"],
+            "The page is already there. Nothing changed."
+        );
+    }
+
     #[test]
     fn write_page_refresh_says_when_the_persons_sentences_were_kept() {
         let text = format_update_page_response(
@@ -21620,6 +21828,40 @@ mod tests {
         }
     }
 
+    /// A page's history with an entry in it goes out as one line, and stays
+    /// one line once its file paths are shortened for another computer.
+    #[tokio::test]
+    async fn a_page_history_is_one_line_with_its_paths_shortened() {
+        let mock = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::path("/api/pages/page_1/revisions"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "page_id": "page_1", "current_version": 2, "user_edited": false,
+                    "entries": [{
+                        "version": 2, "at": 1, "edited_by": "agent_refresh",
+                        "delta_summary": "Added `~/Films/still.png`."
+                    }]
+                })),
+            )
+            .mount(&mock)
+            .await;
+        let server = WenlanMcpServer::new(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Stdio,
+            "claude".into(),
+            None,
+        );
+        let reply = server.get_page_revisions_impl("page_1").await.unwrap();
+        let reply = crate::short_paths::for_another_computer("get_page_revisions", reply);
+        assert_eq!(
+            text_of(&reply),
+            "version 2 (1 entries)\n{\"page_id\":\"page_1\",\"current_version\":2,\
+             \"user_edited\":false,\"entries\":[{\"version\":2,\"at\":1,\
+             \"edited_by\":\"agent_refresh\",\
+             \"delta_summary\":\"Added `\u{2026}/still.png`.\"}]}"
+        );
+    }
+
     #[tokio::test]
     async fn pending_imports_show_no_file_path_under_a_space_lock() {
         let _guard = crate::lock_state::ENV_LOCK.lock().await;
@@ -21647,9 +21889,10 @@ mod tests {
             let result = crate::lock_state::with_session_pin(lock.map(String::from), call)
                 .await
                 .unwrap();
-            let text = serde_json::to_string(&result).unwrap();
+            let text = text_of(&result);
             assert!(text.contains("imp_1"), "{text}");
             assert_eq!(text.contains("clinic-export"), path_shown, "{text}");
+            assert_eq!(text.lines().count(), 4, "{text}");
         }
     }
 
@@ -23083,6 +23326,9 @@ mod tests {
             "{found}"
         );
         assert!(found.contains("nothing to accept"), "{found}");
+        // One proposal on each line, without indenting its fields.
+        assert!(found.contains("\n[\n{\"id\":\"merge_x\","), "{found}");
+        assert!(found.ends_with("}\n]"), "{found}");
 
         let empty = text_of(
             server
@@ -23482,6 +23728,46 @@ mod tests {
             result.is_error.unwrap_or(false),
             "should fail with connection error, not transport block"
         );
+    }
+
+    #[tokio::test]
+    async fn archived_page_reports_a_file_update_failure() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let mock = MockServer::start().await;
+        Mock::given(method("DELETE"))
+            .and(path("/api/pages/page_x"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "status":"archived", "restorable":true, "version":2,
+                "projection_status":"pending", "projection_error":"file is locked"
+            })))
+            .up_to_n_times(1)
+            .mount(&mock)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path("/api/pages/page_x"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "status":"archived", "restorable":true
+            })))
+            .mount(&mock)
+            .await;
+        let text = text_of(
+            &stdio_server(mock.uri())
+                .delete_page_impl("page_x")
+                .await
+                .unwrap(),
+        );
+        assert!(
+            text.contains("warning: The page's file could not be updated: file is locked"),
+            "{text}"
+        );
+        let again = text_of(
+            &stdio_server(mock.uri())
+                .delete_page_impl("page_x")
+                .await
+                .unwrap(),
+        );
+        assert_eq!(again, "The page is already archived.");
     }
 
     // --- Tool registration ---

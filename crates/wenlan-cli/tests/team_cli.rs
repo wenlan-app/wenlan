@@ -2050,3 +2050,36 @@ fn ux_cli_20_what_a_team_published_is_only_for_the_persons_own_terminal() {
         );
     }
 }
+
+#[test]
+fn ux_cli_20_an_unread_team_prevents_a_claim_of_nothing_today() {
+    let data = scratch_person_key();
+    let team = json!({"id": "crew", "name": "Harbour crew"});
+    let run = |days, teams| {
+        let mut routes = vec![
+            ("GET /api/health", json!({"status":"ok","db_initialized":true,"version":"test","data_root":data.path()}).to_string()),
+            ("GET /api/team", json!({"members": [], "spaces": []}).to_string()),
+            ("GET /api/activities*", json!({"activities": []}).to_string()),
+            ("GET /api/team/membership", json!([{"url": SERVER, "team": team}]).to_string()),
+            ("GET /api/team/joined/library", json!({"teams": teams}).to_string()),
+        ];
+        routes.resize(40, ("GET /unused", String::new()));
+        let (host, _) = common::spawn_stub(routes);
+        let (ok, out, err) = run_with_data(&host, data.path(), &["activity", "--days", days]);
+        assert!(ok, "{err}");
+        out
+    };
+    let down = json!({"state": "unreachable", "reason": "timed out"});
+    let out = run("1", json!([{"team": team, "library": down}]));
+    assert!(
+        out.contains("Could not read the pages published to Harbour crew"),
+        "{out}"
+    );
+    assert!(!out.contains("Nothing"), "{out}");
+    let out = run("30", json!([]));
+    assert!(out.contains("Nothing"), "{out}");
+    assert!(
+        out.contains("every older change to rules and skills"),
+        "{out}"
+    );
+}

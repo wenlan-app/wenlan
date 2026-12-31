@@ -5197,6 +5197,76 @@ fn ux_quiet_1_import_page_writing_skips_idle_and_cpu_but_not_heat_or_memory() {
 }
 
 #[test]
+fn ux_quiet_1_a_stopped_steep_says_whether_it_was_heat_or_memory() {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let memory = |available: u64| ResourceSnapshot {
+        cpu_usage_percent: 0.0,
+        available_memory_bytes: available,
+        total_memory_bytes: 16 * GIB,
+    };
+    let cool = HostActivitySnapshot::Observed {
+        thermal_state: 0,
+        idle_for: Duration::ZERO,
+    };
+    let warm = HostActivitySnapshot::Observed {
+        thermal_state: 1,
+        idle_for: Duration::ZERO,
+    };
+    // Free and cool: asked-for work runs, also while the person is typing
+    // and the processor is busy.
+    assert_eq!(
+        requested_steep_stop_words(memory(8 * GIB), cool, true),
+        None
+    );
+    let busy = ResourceSnapshot {
+        cpu_usage_percent: 95.0,
+        ..memory(8 * GIB)
+    };
+    assert_eq!(requested_steep_stop_words(busy, cool, true), None);
+    assert_eq!(
+        requested_steep_stop_words(memory(8 * GIB), warm, false),
+        Some("this computer is running hot")
+    );
+    assert_eq!(
+        requested_steep_stop_words(memory(GIB), cool, false),
+        Some("this computer is low on memory")
+    );
+    // A model on this computer needs 2 GB more than a cloud model.
+    let between = memory(3 * GIB + GIB / 2);
+    assert_eq!(requested_steep_stop_words(between, cool, false), None);
+    assert_eq!(
+        requested_steep_stop_words(between, cool, true),
+        Some("this computer is low on memory")
+    );
+    // Linux and Windows report no heat; a Mac's reading can fail. Neither
+    // holds asked-for work back, and memory still counts.
+    for unread in [
+        HostActivitySnapshot::Unsupported,
+        HostActivitySnapshot::Unavailable,
+    ] {
+        assert_eq!(
+            requested_steep_stop_words(memory(8 * GIB), unread, true),
+            None
+        );
+        assert_eq!(
+            requested_steep_stop_words(memory(GIB), unread, true),
+            Some("this computer is low on memory")
+        );
+    }
+    // Memory that cannot be read holds nothing back; heat still counts.
+    let unread_memory = ResourceSnapshot {
+        cpu_usage_percent: 0.0,
+        available_memory_bytes: 0,
+        total_memory_bytes: 0,
+    };
+    assert_eq!(requested_steep_stop_words(unread_memory, cool, true), None);
+    assert_eq!(
+        requested_steep_stop_words(unread_memory, warm, true),
+        Some("this computer is running hot")
+    );
+}
+
+#[test]
 fn material_waiting_after_the_idle_batch_rearms_the_idle_trigger() {
     // The measured failure: the one Idle batch ran while the folder was still
     // being prepared; the documents the ambient lap prepared later never

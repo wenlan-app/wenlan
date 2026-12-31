@@ -215,6 +215,9 @@ fn ux_chat_29_the_card_undoes_the_skill_save_it_shows() {
     let first = save("Read the notes.\n");
     let second = save("Read all the notes.\n");
     assert_eq!((first.saves, second.saves), (1, 2));
+    // `wenlan undo` lists the change under the code the reply gave.
+    let listed = crate::rulesync_registry::sent_edit_lines(&fixture.setup.data).unwrap();
+    assert_eq!(listed[0].undo_code.as_ref(), Some(&second.code));
     // Each chat's card tells its own save, so the other's is still news.
     let untold = |shown: &[&String]| {
         let mut told = wenlan_types::untold::Told::default();

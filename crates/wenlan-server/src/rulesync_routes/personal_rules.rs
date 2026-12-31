@@ -2662,9 +2662,7 @@ fn remember_plan(
     Ok(response)
 }
 
-/// Said to the AI tool, so it can tell the person what left their list.
-pub(super) const REPLACED_OLDER: &str =
-    "It replaced an earlier suggestion that still waited; tell the person.";
+pub(super) use wenlan_types::rulesync::REPLACED_OLDER;
 
 /// Whether `held`, still waiting, is an older change from the same AI tool to
 /// the same rules as this newer one.

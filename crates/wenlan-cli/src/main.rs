@@ -780,6 +780,8 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                     cli.quiet,
                     id,
                     &result,
+                    &mut std::io::stdout(),
+                    &mut std::io::stderr(),
                 )?;
                 return Ok(if result.confirmed {
                     ExitCode::SUCCESS
