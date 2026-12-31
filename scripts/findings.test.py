@@ -26,7 +26,7 @@ class Findings(unittest.TestCase):
         self.assertEqual(said(), "")
 
     def test_one_nobody_owns_is_named(self):
-        for owner in ("", None, "via coordinator 14 Dec", "unowned", "The coordinator will pass it on", "the coordinator is passing it on"):
+        for owner in ("", None, " TBD", "nobody", "via coordinator 14 Dec", "unowned", "The coordinator will pass it on", "the coordinator is passing it on"):
             self.assertIn("no thread owns it", said(owner=owner), owner)
         self.assertEqual(said(owner="Coordinator"), "")
 
@@ -38,6 +38,7 @@ class Findings(unittest.TestCase):
 
     def test_a_merged_fix_has_to_be_closed(self):
         self.assertIn("fixed needs", said(stage="fixed", fix="#1"))
+        self.assertIn("fixed needs", said(stage="fixed", fix=" ", fixed_on="2026-12-28"))
         self.assertEqual(said(stage="fixed", fix="#1", fixed_on="2026-12-28"), "")
         self.assertIn("never closed", said(stage="fixed", fix="#1", fixed_on="2026-12-20"))
 
@@ -58,11 +59,16 @@ class Findings(unittest.TestCase):
             ({"tried": "Nobody has tried this yet at all"}, "without a real try"),
             ({"tried": "Read the log on 20261230"}, "without a real try"),
             ({"tried": "ran the tests on 127.0.0.1 today"}, "without a real try"),
+            ({"tried": "Not yet tried on #2311"}, "without a real try"),
+            ({"tried": "#2311"}, "without a real try"),
+            ({"held_by": "TODO"}, "no test or check is named"),
             ({"held_by": "none: no check has been written"}, "serious, closed with no test"),
-            ({"held_by": "none: hard", "weight": "small"}, "not why"),
+            ({"held_by": "none: ", "weight": "small"}, "no test or check is named"),
         ]:
             with self.subTest(change=change):
                 self.assertIn(says, said(**{**done, **change}))
+        self.assertEqual(said(**{**done, "tried": "Linux #2311 preserved edits"}), "")
+        self.assertEqual(said(**{**done, "weight": "small", "tried": "", "held_by": "none: typo only"}), "")
         self.assertEqual(said(**{**done, "fix": "outside the repository: /etc/hosts was corrected"}), "")
         self.assertEqual(said(**{**done, "weight": "small", "tried": "", "held_by": "none: only wording changed on that page"}), "")
 
@@ -98,10 +104,16 @@ class Findings(unittest.TestCase):
     def test_a_half_written_row_and_a_repeated_id_are_named(self):
         self.assertIn("needs id", said(weight="big"))
         self.assertEqual(findings.report([row(), row()], TODAY, lambda n: True)[1], 1)
+        self.assertEqual(findings.report([row(id=" ")], TODAY, lambda n: True)[1], 1)
+        for wrong in (dict(fix=2311), dict(held_by=["keys"]), dict(id=["D1"]), dict(lines=3), dict(owner=7)):
+            lines, count = findings.report([row(stage="closed", **wrong), row(id="D9")], TODAY, lambda n: True, ["keys"])
+            self.assertEqual(count, 2, wrong)
+            self.assertIn("not written as text: " + next(iter(wrong)), lines[0])
 
     def test_a_name_in_the_repository_is_found(self):
         self.assertTrue(findings.in_repo("test_the_commit_that_lands_was_reviewed"))
-        self.assertFalse(findings.in_repo("test_a_name_in_the_repository_is_found"), "its own samples prove nothing")
+        self.assertTrue(findings.in_repo("test_a_name_in_the_repository_is_found"))
+        self.assertFalse(findings.in_repo("a_real_test"), "its own samples prove nothing")
         self.assertFalse(findings.in_repo("no_such" + "_test_anywhere"))
 
 

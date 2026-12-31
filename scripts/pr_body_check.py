@@ -52,6 +52,7 @@ def review_problem(body, head):
     about to land. The author writes that line, so this stops a forgotten, an old or an open
     review. It cannot tell who reviewed, or whether anyone did."""
     body = re.sub(r"<!--.*?-->", "", body, flags=re.S)
+    body = re.sub(r"\[([^\]\n]*)\]\([^)\n]*\)", r"\1", body)  # a link reads as its words
     text = section(body, "Independent review") or ""
     how = ('Independent review needs, as its last line, "- Reviewed by: <who, not the builder>, at '
            f'{head[:9]}: nothing open" (docs/how-we-check.md).')

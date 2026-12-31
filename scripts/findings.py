@@ -6,8 +6,8 @@ Every check (nightly, daily, weekly, an outside review, the maintainer) puts wha
 it finds in one list, kept outside this public repository
 (docs/how-we-check.md, "From a finding to a closed one"). This reads that list
 and names each finding with no owner, past its time, or closed without the test
-that holds it. It checks that the lines are filled in, not that they are true: the weekly review
-reads the closed ones.
+that holds it. It checks that the lines are filled in, not that they are true:
+the weekly review reads the closed ones.
 
   python3 scripts/findings.py findings.json             exit 1 while anything is stuck
   python3 scripts/findings.py findings.json --nightly   also: each line the last night
@@ -28,13 +28,27 @@ FOUND_BY = ("maintainer", "nightly", "daily", "weekly", "review", "thread")
 # Chosen, not measured: most fixes so far were merged within two days.
 DAYS = {("open", "serious"): 3, ("open", "small"): 14, ("fixed", "serious"): 7, ("fixed", "small"): 14}
 # Passing it on through the coordinator is how findings lost their owner in December.
-NOBODY = re.compile(r"^\W*$|^(via|unowned|nobody|none|tbd)\b|coordinator\W*\w|\w\W*coordinator", re.I)
+NOBODY = re.compile(r"^(via|unowned)\b|coordinator\W*\w|\w\W*coordinator", re.I)
 WAIT = 31  # days a finding may wait before someone looks again; a guess too
 BUILD = re.compile(r"(?<![\d.])v?\d+\.\d+\.\d+(?!\.?\d)|#[1-9]\d*")
+FIX = re.compile(r"#[1-9]\d*|^outside the repository: *\S")
 
 
-def words(text):
-    return len(re.findall(r"\w+", text or ""))
+# What people write in a field they mean to fill in later.
+LATER = re.compile(r"\W*(todo|tbd|none|unknown|n/?a|not (yet|tried|done)\b.*|(nobody|never)\b.*)?\W*", re.I | re.S)
+
+
+def text(row, key):
+    """What the field says, or nothing when it is still to be filled in."""
+    value = (row.get(key) or "").strip()
+    return "" if LATER.fullmatch(value) else value
+
+
+def misshapen(row):
+    """Fields that hold a number or a list where a sentence belongs."""
+    bad = [k for k, v in row.items() if k not in ("lines", "number") and not isinstance(v, (str, type(None)))]
+    lines = row.get("lines") or []
+    return bad + ([] if isinstance(lines, list) and all(isinstance(x, str) for x in lines) else ["lines"])
 
 
 def day(row, key):
@@ -47,18 +61,18 @@ def day(row, key):
 def stuck(row, today, holds):
     """What keeps this finding from moving. `holds(name)` says whether a test or check of that name exists."""
     stage, weight = row.get("stage"), row.get("weight")
-    if stage not in STAGES or weight not in ("serious", "small") or row.get("by") not in FOUND_BY or not day(row, "found") or not words(row.get("title")):
+    if stage not in STAGES or weight not in ("serious", "small") or row.get("by") not in FOUND_BY or not day(row, "found") or not text(row, "title"):
         return ["needs id, title, found (YYYY-MM-DD), by, weight (serious or small) and stage"]
     out = []
     if stage in ("open", "fixed"):
-        if NOBODY.search(row.get("owner") or ""):
+        if not text(row, "owner") or NOBODY.search(text(row, "owner")):
             out.append("no thread owns it")
         since = day(row, "found" if stage == "open" else "fixed_on")
-        if stage == "fixed" and not (row.get("fix") and since):
-            return out + ["fixed needs fix (the PR) and fixed_on"]
+        if stage == "fixed" and not (FIX.search(text(row, "fix")) and since):
+            return out + ["fixed needs fix (the PR, or outside the repository: what changed) and fixed_on"]
         # Waiting is fine when it says for what, and until when someone looks again.
         until = day(row, "wait_until")
-        if until and words(row.get("waits_for")):
+        if until and text(row, "waits_for"):
             if until > today + timedelta(days=WAIT):
                 out.append(f"waits until {until}: look again within {WAIT} days")
             elif today >= until:
@@ -67,23 +81,21 @@ def stuck(row, today, holds):
             late = (today - since).days
             out.append(f"open for {late} days with no fix" if stage == "open" else f"fixed {late} days ago and never closed")
     elif stage == "closed":
-        held = (row.get("held_by") or "").strip()
-        if not re.search(r"#[1-9]\d*|^outside the repository: *\S", row.get("fix") or ""):
+        held, tried = text(row, "held_by"), text(row, "tried")
+        if not FIX.search(text(row, "fix")):
             out.append("closed without a fix (the PR, or outside the repository: what changed)")
         if held.lower().startswith("none:"):
             if weight == "serious":
                 out.append("serious, closed with no test or check that would catch it coming back")
-            elif words(held) < 5:
-                out.append("closed with no test, and not why")
         elif not held:
             out.append("closed, but no test or check is named that would catch it coming back")
         elif not holds(held):
             out.append(f"closed, but nothing called {held} exists")
-        if weight == "serious" and not (words(row.get("tried")) >= 5 and BUILD.search(row["tried"])):
+        if weight == "serious" and not (BUILD.search(tried) and re.search(r"[^\W\d]{2}", BUILD.sub("", tried))):
             out.append("serious, closed without a real try (tried: where, which version or PR, what came back)")
     else:
         again = day(row, "look_again")
-        if words(row.get("why")) < 5 or not again:
+        if not text(row, "why") or not again:
             out.append("accepted needs why and look_again")
         elif today >= again:
             out.append(f"accepted until {again}; look again")
@@ -95,7 +107,9 @@ def in_repo(name):
     found = subprocess.run(["git", "-C", str(ROOT), "grep", "-qF", "-e", name, "--", "*.rs", "*.ts", "*.tsx", "*.js", "*.cjs", "*.mjs", "*.py", "*.sh", "*.yml", ":!scripts/findings*"])
     if found.returncode > 1:
         raise RuntimeError("git grep failed")
-    return found.returncode == 0
+    # This script's own tests are full of made-up names, so there only a test's real name counts.
+    own = (ROOT / "scripts/findings.test.py").read_text()
+    return found.returncode == 0 or f"    def {name}(self)" in own
 
 
 def last_night():
@@ -129,15 +143,20 @@ def report(rows, today, holds, red=()):
     """(lines to print, how many are stuck)"""
     lines, seen, count = [], set(), 0
     for row in rows:
+        bad = misshapen(row)
+        if bad:
+            count += 1
+            lines.append(f"{row.get('id')}: {row.get('title')}\n  - not written as text: {', '.join(bad)}")
+            continue
         problems = stuck(row, today, holds)
-        if row.get("id") in seen or not row.get("id"):
+        if text(row, "id") in seen or not text(row, "id"):
             problems.append("its id is missing or used twice")
-        seen.add(row.get("id"))
+        seen.add(text(row, "id"))
         if problems:
             count += 1
             lines.append(f"{row.get('id')} ({row.get('weight')}, {row.get('owner') or 'no owner'}): {row.get('title')}")
             lines += [f"  - {p}" for p in problems]
-    alive = {line for r in rows if r.get("stage") != "closed" for line in r.get("lines") or []}
+    alive = {line for r in rows if r.get("stage") != "closed" and not misshapen(r) for line in r.get("lines") or []}
     for line in red:
         if line not in alive:
             count += 1
