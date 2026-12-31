@@ -302,8 +302,8 @@ export const CodeMirrorMarkdownEditor = forwardRef<
         const view = viewRef.current;
         const needle = text.trim();
         if (!view || !needle) return false;
-        // A box already open keeps its text: the keys go back to it.
-        const openNote = view.dom.querySelector<HTMLElement>(".cm-fix-now-note");
+        // A box already open keeps its text, or its reason why it cannot run: the keys go back to it.
+        const openNote = view.dom.querySelector<HTMLElement>(".cm-fix-now-note, .cm-fix-now--unavailable");
         if (openNote) { openNote.focus(); return true; }
         // The same words can stand twice on a page: the ones the cursor is in
         // are meant, else the nearest.

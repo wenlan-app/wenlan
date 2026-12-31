@@ -76,6 +76,17 @@ describe("CodeMirrorMarkdownEditor", () => {
     expect(view.dom.querySelectorAll(".cm-fix-now-note")).toHaveLength(1);
   });
 
+  it("UX-WHO-3: fixTextNow asked twice where Fix now cannot run keeps the box that says why", () => {
+    const ref = createRef<MarkdownEditorHandle>();
+    render(<CodeMirrorMarkdownEditor ref={ref} {...baseProps({ fixNow: { ...fixNowSettings(), unavailable: "This page is locked. Unlock it to fix it." } })} />);
+    const view = editorViewFromTextbox(screen.getByRole("textbox"));
+    const asked: boolean[] = [];
+    act(() => { asked.push(ref.current!.fixTextNow("beta")); });
+    act(() => { asked.push(ref.current!.fixTextNow("beta")); });
+    expect(asked).toEqual([true, true]);
+    expect(view.dom.querySelectorAll(".cm-fix-now--unavailable")).toHaveLength(1);
+  });
+
   it("UX-WHO-3: fixTextNow says no when the words are not on the page", () => {
     const ref = createRef<MarkdownEditorHandle>();
     render(<CodeMirrorMarkdownEditor ref={ref} {...baseProps({ fixNow: fixNowSettings() })} />);
