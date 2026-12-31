@@ -64,15 +64,13 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$tmpbase/port" ] && break; sleep 0.2; do
 port="$(cat "$tmpbase/port")"
 host="http://127.0.0.1:$port"
 
-export WENLAN_DATA_DIR="$tmpbase/data"
-
 run() { WENLAN_HOST="$host" bash "$HOOK" </dev/null; }
 
 printf '{"background_ai_enabled": false}' >"$tmpbase/config.json"
 printf '{"items": [], "total": 12, "held": 2}' >"$tmpbase/new.json"
 out="$(run)"
 case "$out" in
-    *"10 item(s) in Wenlan are not in any page yet"*"at most 3 pages from that"*) got=yes ;;
+    *"10 item(s) in Wenlan are not in any page yet"*"at most 3 pages from the items on its subject"*) got=yes ;;
     *) got="$out" ;;
 esac
 check "On demand with waiting material asks for at most three pages" yes "$got"
@@ -84,25 +82,23 @@ check "silent when no page was written" "yes" "$got"
 # A helper reports after the answer, so its report would be the last thing the person reads.
 case "$out" in *"only your answer is left to write"*"Do all its tasks yourself"*"start a helper or background agent"*"answer their request in full"*) got=yes ;; *) got="$out" ;; esac
 check "the answer comes last and is not held up" yes "$got"
-case "$out" in *"own request comes first"*"a question, a small fix or edit"*"or about something else"*"only answer it: write no page"*"longer work on the subject of what waits"*) got=yes ;; *) got="$out" ;; esac
-check "a short request, or one on another subject, is only answered" yes "$got"
+case "$out" in *"own request comes first. When it is short"*"a question, a small fix or edit"*"only answer it: do not look at these items, write no page"*"When it is longer work"*) got=yes ;; *) got="$out" ;; esac
+check "a short request is only answered" yes "$got"
 case "$out" in *"Some have waited"*) got="$out" ;; *) got=yes ;; esac
 check "nothing is overdue without an old item" yes "$got"
-now="$(date +%s)"
-printf '{"items": [{"title": "Hike\\nplan", "last_modified": %s}, {"title": "Taken", "held": true, "last_modified": %s}], "total": 12, "held": 2}' "$now" "$((now - 9 * 86400))" >"$tmpbase/new.json"
+printf '{"items": [{"title": "Hike plan", "last_modified": %s}], "total": 12, "held": 2}' "$(($(date +%s) - 9 * 86400))" >"$tmpbase/new.json"
 out="$(run)"
-case "$out" in *'Among them: "Hike plan".'*"Some have waited 9 days"*"longer work on any other subject"*"one page"*) got=yes ;; *) got="$out" ;; esac
-check "names what waits, and after a week any longer work writes one page" yes "$got"
-case "$(run)" in *"Some have waited"*) got=again ;; *"Among them"*) got=yes ;; *) got=silent ;; esac
-check "asks that once a day" yes "$got"
-check "keeps one file for that" 1 "$(ls "$tmpbase/data/hook-state/session-pages" | wc -l | tr -d ' ')"
+case "$out" in *"Some have waited 9 days"*"write one page on any other"*) got=yes ;; *) got="$out" ;; esac
+check "after a week, longer work on any subject writes one page" yes "$got"
+case "$out" in *"Hike plan"*) got="$out" ;; *) got=yes ;; esac
+check "no saved title goes into the instruction" yes "$got"
 for from in resume compact; do
     check "silent when a conversation goes on ($from)" "" "$(printf '{"session_id":"abc-123", "source": "%s"}' "$from" | WENLAN_HOST="$host" bash "$HOOK")"
 done
 
 printf '{"items": [], "total": 2, "held": 0}' >"$tmpbase/new.json"
 out="$(run)"
-case "$out" in *"at most 2 pages from that"*) got=yes ;; *) got="$out" ;; esac
+case "$out" in *"at most 2 pages from the items on its subject"*) got=yes ;; *) got="$out" ;; esac
 check "never asks for more pages than are waiting" yes "$got"
 
 printf '{"items": [], "total": 4, "held": 4}' >"$tmpbase/new.json"

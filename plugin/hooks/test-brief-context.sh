@@ -184,6 +184,7 @@ nowhere=$(mktemp -d "$tmpbase/nowhere.XXXX")
 printf '{"state":"waiting","unread":7}' >"$tmpbase/notes"
 notes=$(printf '{"cwd":"%s"}' "$nowhere" | env -u WENLAN_SPACE HOME="$nowhere" WENLAN_HOST="$host" bash "$HOOK")
 printf '%s' "$notes" | grep -Fq 'keep 7 note(s)'
+printf '%s' "$notes" | grep -Fq 'only answer it and leave this for a longer one' # UX-HAND-13
 printf '%s' "$notes" | grep -Fq 'ai_memory(action="read_notes")'
 locked=$(printf '{"cwd":"%s"}' "$nowhere" | WENLAN_SPACE=work HOME="$nowhere" WENLAN_HOST="$host" bash "$HOOK")
 if printf '%s' "$locked" | grep -Fq 'note(s)'; then echo "a locked conversation was asked to read notes" >&2; exit 1; fi

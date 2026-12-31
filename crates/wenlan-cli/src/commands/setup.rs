@@ -1118,9 +1118,9 @@ async fn set_pages_in_chat(on: bool) -> anyhow::Result<()> {
         if !on {
             "Off. Your Claude Code and Codex conversations no longer work on your pages by themselves."
         } else if beside {
-            "On. When a newer decision makes a sentence wrong, your next Claude Code or Codex conversation corrects it, just before it answers your first request."
+            "On. When a newer decision makes a sentence wrong, your next Claude Code or Codex conversation with a longer request corrects it, just before it answers."
         } else {
-            "On. While automatic Steep does not update your pages, your next Claude Code or Codex conversation does, just before it answers your first request."
+            "On. While automatic Steep does not update your pages, your next Claude Code or Codex conversation with a longer request does, just before it answers."
         }
     );
     Ok(())

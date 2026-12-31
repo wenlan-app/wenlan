@@ -797,10 +797,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   transcript boundary.
 - **UX-HAND-9** `shipped` With automatic Steep off, pages still catch up with a
   changed decision: the person's next Claude Code or Codex conversation does the
-  check of UX-HAND-7 as the last step of the person's first request, before it
+  check of UX-HAND-7 as the last step of the person's first longer request, before it
   writes the answer, so the answer comes once, with one line under it on what
-  changed, or nothing when nothing did. One page after a short request, at
-  most three after a long one, so the answer is not held up long. It gets one question at a time, with the
+  changed, or nothing when nothing did. A short request is only answered
+  (UX-HAND-13). At most three pages, so the answer is not held up long. It gets one question at a time, with the
   decision and the sentences of one page. Wenlan writes the change, so the
   conversation can touch only a sentence it was shown, under the same rules for
   the person's own sentences, locked pages, shared Spaces and undo. One that
@@ -823,13 +823,15 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   under it, or nothing when it wrote none. A question, a small fix, or work on
   another subject is only answered, and a line about waiting material in any other
   AI tool says the same. No helper works on after the answer.
-  `wenlan steep in-chat off` turns it off. Correcting a page that a changed
-  decision made wrong is UX-HAND-9 and 17, and does not wait.
+  `wenlan steep in-chat off` turns it off. The page check of UX-HAND-9 and the reading of
+  notes of UX-MEM-14 wait after a short request too; the pages stay marked until then.
+  Only a decision changed in this very chat does not wait (UX-HAND-17).
   Proposed by the agents, not yet confirmed by Qi-Xuan: so that someone who never has
   a quiet moment still gets their pages, once something has waited over a week,
-  longer work on any subject writes one page from the oldest, at most once a day.
+  longer work on any subject writes one page.
   Not built yet: the quiet moment itself, when nobody has typed for a while after
-  an answer. Tests (what the AI tool is told) `plugin/hooks/test-session-pages.sh` and
+  an answer. Tests (what the AI tool is told) `plugin/hooks/test-session-pages.sh`,
+  `plugin/hooks/test-brief-context.sh` and
   `ux_hand_13_what_waits_for_a_page_comes_after_the_persons_request`.
   選擇："Yes"（2026-12-31 00:27Z，問題：Should it answer you first? … You wait less, and the page still gets written later.）
 - **UX-HAND-17** `planned` When a Claude Code or Codex chat saves a decision that
@@ -3033,7 +3035,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   原文："title Overview really is a nonsense... And there probably more weird like this"（2026-12-24 19:00Z）；選擇卡「Yes, in this order」（2026-12-24 19:43Z，問「Build these five trust improvements in this order?」）。
 - **UX-MEM-14** `shipped` What Claude Code and Codex remember reaches the other
   tools with no background AI too: the next Claude Code or Codex conversation
-  reads the new notes as the last step of the person's first request, as in
+  reads the new notes as the last step of the person's first longer request, as in
   UX-HAND-9, and says in one line how many. The conversation is asked when it starts by the Wenlan plugin or hooks,
   or with the Brief when the tool is connected without them. It answers the
   same questions a background AI would, under the same rules: it is on by

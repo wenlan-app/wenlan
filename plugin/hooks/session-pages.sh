@@ -5,8 +5,8 @@
 # effect of using Claude Code instead of a command the person has to remember.
 #
 # The answer comes first (UX-HAND-13): only longer work on the subject of what
-# waits writes pages. So that nobody goes without, once a day longer work on
-# any subject writes one page from what has waited over a week.
+# waits writes pages. So that nobody goes without, longer work on any subject
+# writes one page once something has waited over a week.
 #
 # The pages are written here, in the person's own conversation, by the model
 # they are already using. Wenlan never runs Claude Code itself.
@@ -44,10 +44,7 @@ case "$sid" in
   *) session="claude-code:$sid" ;;
 esac
 
-state="${TMPDIR:-/tmp}/wenlan-hook-state/session-pages"
-[ -n "${WENLAN_DATA_DIR:-}" ] && state="$WENLAN_DATA_DIR/hook-state/session-pages"
-
-WENLAN_PAGES_STATE="$state" WENLAN_PAGES_HOST="$HOST" WENLAN_PAGES_AGENT="${WENLAN_AGENT_NAME:-claude-code}" WENLAN_PAGES_SESSION="$session" python3 -I -c '
+WENLAN_PAGES_HOST="$HOST" WENLAN_PAGES_AGENT="${WENLAN_AGENT_NAME:-claude-code}" WENLAN_PAGES_SESSION="$session" python3 -I -c '
 import json, os, sys, time, urllib.request
 
 host = os.environ.get("WENLAN_PAGES_HOST", "").rstrip("/")
@@ -66,55 +63,33 @@ try:
     config = get("/api/config")
     if config.get("background_ai_enabled") is True or config.get("pages_in_chat") is False:
         sys.exit(0)
-    listing = get("/api/steep/new?limit=5")
+    listing = get("/api/steep/new?limit=1")
     waiting = int(listing.get("total") or 0) - int(listing.get("held") or 0)
 except Exception:
     sys.exit(0)
 if waiting <= 0 or listing.get("all_left") is True:
     sys.exit(0)
 
-def oldest_days():
-    total = int(listing.get("total") or 0)
-    last = get(f"/api/steep/new?limit=1&cursor={total - 1}")["items"][-1]
-    return int((time.time() - last["last_modified"]) // 86400)
-
-def first_today():
-    folder = os.environ["WENLAN_PAGES_STATE"]
-    os.makedirs(folder, mode=0o700, exist_ok=True)
-    today = time.strftime("%Y-%m-%d")
-    try:
-        os.close(os.open(os.path.join(folder, today), os.O_CREAT | os.O_EXCL, 0o600))
-    except FileExistsError:
-        return False
-    for name in os.listdir(folder):
-        if name < today:
-            os.remove(os.path.join(folder, name))
-    return True
-
-titles = []
-for item in listing.get("items") or []:
-    title = " ".join(str(item.get("title") or "").split())
-    if title and not item.get("held"):
-        titles.append(json.dumps(title[:80], ensure_ascii=False))
-about = " Among them: " + ", ".join(titles) + "." if titles else ""
 overdue = ""
 try:
-    days = oldest_days()
-    if days > 7 and first_today():
+    total = int(listing.get("total") or 0)
+    oldest = get(f"/api/steep/new?limit=1&cursor={total - 1}")["items"][-1]["last_modified"]
+    days = int((time.time() - oldest) // 86400)
+    if days > 7:
         overdue = (
-            f" Some have waited {days} days, so after longer work on any other subject write "
-            "one page too, from the oldest."
+            f" Some have waited {days} days, so when none of them is on that subject, write one "
+            "page on any other."
         )
 except Exception:
     pass
 
 print(
     f"[wenlan] {waiting} item(s) in Wenlan are not in any page yet, and the user "
-    f"leaves writing pages to you.{about} The user’s own request comes first. Is it short (a "
-    "question, a small fix or edit), or about something else? Then only answer it: write no "
-    "page and do not mention this. Only when it is longer work on the subject of what waits, "
-    f"write at most {min(3, waiting)} pages from that with the Wenlan steep workflow for new "
-    f"material, as its last step, when only your answer is left to write.{overdue} Do all its "
+    "leaves writing pages to you. The user’s own request comes first. When it is short (a "
+    "question, a small fix or edit), only answer it: do not look at these items, write no page "
+    "and do not mention this. When it is longer work, "
+    f"write at most {min(3, waiting)} pages from the items on its subject with the Wenlan steep "
+    f"workflow for new material, as its last step, when only your answer is left to write.{overdue} Do all its "
     "tasks yourself, also where the workflow or a tool reply says to "
     "start a helper or background agent: its report would come after your answer. "
     "Then answer their request in full, with which pages you wrote in one short line under it instead of the workflow’s report. If you wrote no new page, say nothing about this step or why. Skip it if the user asks you not to."
