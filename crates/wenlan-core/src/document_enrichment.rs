@@ -2159,6 +2159,8 @@ mod tests {
             .restore_forgotten_memory(&source_id, "person")
             .await
             .unwrap());
+        // Undo queues the file again, so its page comes from the new job.
+        let entry = db.claim_next_pending().await.unwrap().unwrap();
         write_document_source_page(
             &db,
             &entry,
