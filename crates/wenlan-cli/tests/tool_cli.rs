@@ -819,6 +819,7 @@ fn ux_cli_2_help_keeps_advanced_commands_on_a_second_page() {
 
 /// A page the person stopped AI tools from reading: the undo they type in
 /// their own terminal goes on as theirs.
+#[cfg(target_os = "linux")]
 #[test]
 fn in_the_persons_terminal_undo_puts_a_stopped_page_back() {
     const KEY: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -883,6 +884,7 @@ fn in_the_persons_terminal_undo_puts_a_stopped_page_back() {
 
 /// Run with no terminal at all, as a program does, a page request is not the
 /// person's even when nothing names an AI tool.
+#[cfg(target_os = "linux")]
 #[test]
 fn with_no_terminal_a_page_request_is_not_the_persons() {
     const KEY: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

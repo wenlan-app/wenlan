@@ -138,8 +138,8 @@ pub fn outside_ai_tools(command: &mut assert_cmd::Command) {
 }
 
 /// What the person sees when they run `cmd` with `args` in a terminal of their
-/// own and type `typed`.
-#[cfg(unix)]
+/// own and type `typed`. Only Linux has `script -qec`.
+#[cfg(target_os = "linux")]
 #[allow(dead_code)]
 pub fn in_terminal(cmd: &assert_cmd::Command, args: &[&str], typed: &str) -> String {
     use std::io::Write as _;
@@ -158,14 +158,8 @@ pub fn in_terminal(cmd: &assert_cmd::Command, args: &[&str], typed: &str) -> Str
     for arg in args {
         line.push_str(&format!(" '{arg}'"));
     }
-    // Linux's `script` takes the command with -c; the others take it last.
-    let args: &[&str] = if cfg!(target_os = "linux") {
-        &["-qec", &line, "/dev/null"]
-    } else {
-        &["-q", "/dev/null", "sh", "-c", &line]
-    };
     let mut script = std::process::Command::new("script")
-        .args(args)
+        .args(["-qec", &line, "/dev/null"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
