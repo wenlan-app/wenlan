@@ -286,6 +286,97 @@ async fn forgotten_note_part_moves_and_restores_with_its_current_words() {
 }
 
 #[tokio::test]
+async fn undo_forgotten_note_part_after_swap_keeps_other_part_forgotten() {
+    let (db, _dir) = test_db().await;
+    let doc = |n, text: &str| RawDocument {
+        source: "memory".into(),
+        source_id: format!("vault::note::{n}"),
+        title: "Note".into(),
+        content: text.into(),
+        ..Default::default()
+    };
+    let a = "The garden has apple trees and a stone wall.";
+    let b = "The ferry leaves the harbour every morning.";
+    db.upsert_note_parts(vec![doc(0, a), doc(1, b)], "vault::note::", true)
+        .await
+        .unwrap();
+    for id in ["vault::note::0", "vault::note::1"] {
+        db.forget_memory(id, "person", "test").await.unwrap();
+    }
+    let version = db.forgotten_version("vault::note::0").await.unwrap();
+    db.upsert_note_parts(vec![doc(0, b), doc(1, a)], "vault::note::", true)
+        .await
+        .unwrap();
+    let forgotten = |id| {
+        let db = &db;
+        async move { db.import_source_is_forgotten(id).await.unwrap() }
+    };
+    // The Undo was for A, and B stands in its place now.
+    assert!(matches!(
+        db.undo_forgetting("vault::note::0", "person", version)
+            .await,
+        Err(WenlanError::Conflict(_))
+    ));
+    assert!(forgotten("vault::note::0").await && forgotten("vault::note::1").await);
+    // Restoring what is listed there now still works.
+    assert!(db
+        .restore_forgotten_memory("vault::note::1", "person")
+        .await
+        .unwrap());
+    assert!(forgotten("vault::note::0").await && !forgotten("vault::note::1").await);
+}
+
+#[tokio::test]
+async fn undo_forgetting_survives_note_sync() {
+    let (db, _dir) = test_db().await;
+    let doc = RawDocument {
+        source: "memory".into(),
+        source_id: "vault::note::0".into(),
+        title: "Note".into(),
+        content: "The ferry leaves the harbour every morning.".into(),
+        ..Default::default()
+    };
+    db.upsert_note_parts(vec![doc.clone()], "vault::note::", true)
+        .await
+        .unwrap();
+    assert_eq!(
+        db.forget_memory("vault::note::0", "person", "test")
+            .await
+            .unwrap(),
+        ForgetOutcome::Forgotten
+    );
+    let version = db.forgotten_version("vault::note::0").await.unwrap();
+    assert!(version.is_some());
+    db.upsert_note_parts(vec![doc], "vault::note::", true)
+        .await
+        .unwrap();
+    assert!(db
+        .import_source_is_forgotten("vault::note::0")
+        .await
+        .unwrap());
+    assert!(db
+        .undo_forgetting("vault::note::0", "person", version)
+        .await
+        .unwrap());
+    assert!(!db
+        .import_source_is_forgotten("vault::note::0")
+        .await
+        .unwrap());
+    db.forget_memory("vault::note::0", "person", "again")
+        .await
+        .unwrap();
+    assert!(matches!(
+        db.undo_forgetting("vault::note::0", "person", version)
+            .await,
+        Err(WenlanError::Conflict(_))
+    ));
+    assert!(db
+        .import_source_is_forgotten("vault::note::0")
+        .await
+        .unwrap());
+}
+
+#[tokio::test]
 async fn of_two_near_identical_note_parts_only_the_forgotten_one_stays_hidden() {
     let list = "Check the ropes, the lamps and the ladders, then write the date in the book. ";
     let part = |dock: &str, end: &str| RawDocument {

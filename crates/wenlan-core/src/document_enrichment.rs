@@ -2038,6 +2038,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn restoring_edited_forgotten_file_schedules_page_refresh() {
+        let (db, dir) = test_db().await;
+        let path = write_doc(dir.path());
+        let file_path = path.to_string_lossy().to_string();
+        let source_id = format!("folder-notes::{file_path}");
+        db.enqueue_document("folder-notes", &file_path, Some(&file_hash(&path)))
+            .await
+            .unwrap();
+        let first = db.claim_next_pending().await.unwrap().unwrap();
+        let outcome =
+            run_document_enrichment(&db, &first, None, None, &PromptRegistry::default()).await;
+        assert!(db.get_page(&outcome.page_id).await.unwrap().is_some());
+        assert_eq!(
+            db.forget_memory(&source_id, "person", "test")
+                .await
+                .unwrap(),
+            crate::db::ForgetOutcome::Forgotten
+        );
+        std::fs::write(
+            &path,
+            "The new harbour description mentions green ferries. ".repeat(80),
+        )
+        .unwrap();
+        db.enqueue_document("folder-notes", &file_path, Some(&file_hash(&path)))
+            .await
+            .unwrap();
+        let changed = db.claim_next_pending().await.unwrap().unwrap();
+        let skipped =
+            run_document_enrichment(&db, &changed, None, None, &PromptRegistry::default()).await;
+        assert!(skipped.page_id.is_empty());
+        assert!(db.import_source_is_forgotten(&source_id).await.unwrap());
+        assert!(db
+            .restore_forgotten_memory(&source_id, "person")
+            .await
+            .unwrap());
+        let queue = db
+            .get_queue_entry("folder-notes", &file_path)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(queue.status, "pending");
+        assert_eq!(queue.last_completed_chunk, -1);
+        let retry = db.claim_next_pending().await.unwrap().unwrap();
+        run_document_enrichment(&db, &retry, None, None, &PromptRegistry::default()).await;
+        let page = db.get_page(&outcome.page_id).await.unwrap().unwrap();
+        assert!(page.content.contains("green ferries"));
+    }
+
+    #[tokio::test]
     async fn changed_hash_replacement_preserves_assigned_space_and_invalidates_projection() {
         let (db, dir) = test_db().await;
         let path = write_doc(dir.path());

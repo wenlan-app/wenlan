@@ -556,6 +556,7 @@ impl MemoryDB {
                 "source_agent": agent,
                 "previous_supersede_mode": row.mode,
                 "retirement": FORGET_RETIREMENT,
+                "forgotten_id": source_id,
             }));
             let changelog = serde_json::to_string(&row.changelog)
                 .map_err(|e| WenlanError::VectorDb(format!("forget changelog: {e}")))?;
@@ -607,7 +608,12 @@ impl MemoryDB {
     fn newest_forgotten(rows: &[ForgetRow]) -> Option<i64> {
         rows.iter()
             .filter(|row| row.mode.as_deref() == Some("evicted"))
-            .map(|row| row.version)
+            .filter_map(|row| {
+                let last = row.changelog.last()?;
+                (last.get("retirement")?.as_str()? == FORGET_RETIREMENT)
+                    .then(|| last.get("version")?.as_i64())
+                    .flatten()
+            })
             .max()
     }
 
@@ -631,6 +637,20 @@ impl MemoryDB {
                 if asked != now {
                     return Err(WenlanError::Conflict(
                         "this memory was forgotten again since".into(),
+                    ));
+                }
+                // A note's parts trade places when it changes, so another
+                // forgotten part can stand here now.
+                let mut ids = Self::earlier_memory_ids(&conn, source_id).await?;
+                ids.push(source_id.to_string());
+                let moved = rows.iter().any(|row| {
+                    let last = row.changelog.last().filter(|_| row.mode.as_deref() == Some("evicted"));
+                    last.and_then(|last| last.get("forgotten_id")?.as_str())
+                        .is_some_and(|id| !ids.iter().any(|known| known == id))
+                });
+                if moved {
+                    return Err(WenlanError::Conflict(
+                        "the note changed since, and this part is now somewhere else in it".into(),
                     ));
                 }
             }
@@ -671,6 +691,20 @@ impl MemoryDB {
                 restored = true;
             }
             if restored {
+                // A file read while it was forgotten built no page. Queue its work
+                // again as a changed file would be, also when its hash is the same.
+                conn.execute(
+                    "UPDATE document_enrichment_queue SET status = 'pending', last_completed_chunk = -1, \
+                     attempt_count = 0, next_retry_at = NULL, error_detail = NULL, updated_at = ?2 \
+                     WHERE length(?1) > length(source_id) + 2 \
+                       AND substr(?1, 1, length(source_id) + 2) = source_id || '::' \
+                       AND (file_path = substr(?1, length(source_id) + 3) \
+                         OR (substr(file_path, length(source_id) + 2 - length(?1)) = substr(?1, length(source_id) + 3) \
+                           AND substr(file_path, length(source_id) + 1 - length(?1), 1) IN ('/', '\\')))",
+                    libsql::params![source_id, now],
+                )
+                .await
+                .map_err(db_err("restore file work"))?;
                 Self::mark_pages_depending_on_memory_source(&conn, "memory", source_id).await?;
                 Self::log_agent_activity_on_connection(
                     &conn,
