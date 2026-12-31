@@ -9,7 +9,7 @@
 //!    where the tools keep them; this only reads.
 //! 2. [`keep_work`] drops what is plainly not a piece of work, by rules:
 //!    runs a program started on its own, conversations with nothing typed or
-//!    a single question, and the fixed prompts pasted into many
+//!    a single message after which no file was changed, and the fixed prompts pasted into many
 //!    conversations.
 //! 3. A model reads each remaining conversation once ([`label_prompt`]):
 //!    is it work, what is it called, where does it stand. A stronger model
@@ -795,6 +795,17 @@ fn keep_ends(mut said: Vec<String>) -> Vec<String> {
     said
 }
 
+/// One typed request after which the AI changed a file in the conversation's
+/// folder is work, not a quick question (UX-THING-1). A rule id it only named
+/// does not count. "Changed" is what the transcript shows: an edit the tool
+/// tried counts even if it failed, and an edit made through the shell or in
+/// a folder outside the conversation's own (a separate worktree) is not seen.
+fn changed_a_file(conv: &FoundConversation) -> bool {
+    conv.touched
+        .iter()
+        .any(|name| !RULE_ID.is_match(name) || !RULE_ID.replace(name, "").is_empty())
+}
+
 /// The conversations worth a model's look, and why the rest were left out.
 /// Template lines (a line of at least 20 characters found in three or more
 /// conversations) are taken out of what the person said first, so a fixed
@@ -841,7 +852,7 @@ pub fn keep_work(found: Vec<FoundConversation>) -> (Vec<FoundConversation>, Drop
             dropped.fixed_prompt += 1;
         } else if conv.said.is_empty() {
             dropped.nothing_typed += 1;
-        } else if conv.said.len() == 1 && !conv.on_behalf {
+        } else if conv.said.len() == 1 && !conv.on_behalf && !changed_a_file(&conv) {
             dropped.one_message += 1;
         } else {
             kept.push(conv);

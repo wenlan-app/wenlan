@@ -242,6 +242,7 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
     let remembered = LibraryBefore {
         login: "alex".into(),
         repository: "alex/notes".into(),
+        away: false,
     };
     sign_in(&alex).await;
     remember(Some(remembered.clone()));
@@ -282,6 +283,7 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
     let picked = connect(State(alex.clone()), person.clone(), Json(other)).await;
     let answer = serde_json::to_value(picked.unwrap().0).unwrap();
     assert!(tried(&answer), "{answer}");
+    assert!(library_before_at(&settings_path()).unwrap().unwrap().away);
     come_back(&alex).await;
     assert!(!tried(&settled().await), "the old one came back");
     // They pick the old one again themselves, and GitHub is away: it comes back.
@@ -294,6 +296,7 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
     )
     .await
     .unwrap();
+    assert!(!library_before_at(&settings_path()).unwrap().unwrap().away);
     let old = Starting::now("alex/notes");
     old.ended(worth_saying(&offline, By::ThePerson));
     old.try_again("alex");
@@ -375,6 +378,54 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
 }
 
 #[tokio::test]
+async fn ux_sign_9_the_old_library_stays_away_after_a_restart() {
+    let scratch = private_data_dir();
+    if !crate::person_key::person_key_test::in_isolated_child(
+        "github_library_routes::github_library_routes_test::ux_sign_9_the_old_library_stays_away_after_a_restart",
+        &[("WENLAN_NO_AUTOSTART", "1")],
+        scratch.path(),
+    ) {
+        return;
+    }
+    let alex = daemon_of(scratch.path(), "alex").await;
+    sign_in(&alex).await;
+    remember(Some(LibraryBefore {
+        login: "alex".into(),
+        repository: "alex/notes".into(),
+        away: false,
+    }));
+    let saved = std::fs::read_to_string(settings_path()).unwrap();
+    assert!(!saved.contains("\"away\""));
+    assert!(!library_before_at(&settings_path()).unwrap().unwrap().away);
+
+    let mut person = HeaderMap::new();
+    person.insert(CALLER_HEADER, PERSON_CALLER_VALUE.parse().unwrap());
+    person.insert(
+        PERSON_KEY_HEADER,
+        crate::person_key::test_key().parse().unwrap(),
+    );
+    let other = ConnectLibraryRequest {
+        repository: Some("alex/other".into()),
+    };
+    let picked = connect(State(alex.clone()), person, Json(other))
+        .await
+        .unwrap()
+        .0;
+    let answer = serde_json::to_value(picked).unwrap();
+    assert_eq!(answer["problem"]["why"], "not_allowed");
+    assert!(library_before_at(&settings_path()).unwrap().unwrap().away);
+
+    NOT_BY_ITSELF.store(false, Ordering::SeqCst);
+    *first_time() = None;
+    come_back(&alex).await;
+    assert!(library_folder().is_none());
+    assert!(!on_its_way() && first_time().is_none());
+
+    assert_eq!(sign_in(&alex).await["problem"]["why"], "not_allowed");
+    assert!(!library_before_at(&settings_path()).unwrap().unwrap().away);
+}
+
+#[tokio::test]
 async fn a_cloud_folder_cancels_a_planned_retry_before_stopping() {
     let scratch = tempfile::tempdir().unwrap();
     if !crate::person_key::person_key_test::in_isolated_child(
@@ -387,6 +438,7 @@ async fn a_cloud_folder_cancels_a_planned_retry_before_stopping() {
     remember(Some(LibraryBefore {
         login: "alex".into(),
         repository: "alex/notes".into(),
+        away: false,
     }));
     let starting = Starting::now("alex/notes");
     starting.ended(Some(FolderSyncProblem::KeepsFailing {
@@ -432,6 +484,7 @@ async fn an_unreachable_github_plans_a_retry_through_start() {
     remember(Some(LibraryBefore {
         login: "alex".into(),
         repository: "alex/notes".into(),
+        away: false,
     }));
     let ended = start(
         &alex,
@@ -461,6 +514,7 @@ async fn ux_sign_9_one_that_waits_can_be_stopped_and_another_repository_waits_fo
     remember(Some(LibraryBefore {
         login: "alex".into(),
         repository: "alex/notes".into(),
+        away: false,
     }));
     let begin = || {
         start(
@@ -483,6 +537,7 @@ async fn ux_sign_9_one_that_waits_can_be_stopped_and_another_repository_waits_fo
     remember(Some(LibraryBefore {
         login: "alex".into(),
         repository: "alex/notes".into(),
+        away: false,
     }));
     let folders = turn().await;
     let waits = begin();
@@ -503,6 +558,7 @@ async fn ux_sign_9_one_that_waits_can_be_stopped_and_another_repository_waits_fo
     remember(Some(LibraryBefore {
         login: "alex".into(),
         repository: "alex/notes".into(),
+        away: false,
     }));
     let lock = settings_path().with_extension("lock");
     std::fs::remove_file(&lock).unwrap();
@@ -536,6 +592,7 @@ async fn ux_sign_9_waiting_for_a_folder_does_not_connect_another_persons_library
     remember(Some(LibraryBefore {
         login: "alex".into(),
         repository: "alex/notes".into(),
+        away: false,
     }));
 
     let folders = turn().await;
@@ -606,6 +663,7 @@ fn ux_sign_9_no_retry_after_a_failed_read_or_for_another_persons_library() {
     remember(Some(LibraryBefore {
         login: "alex".into(),
         repository: "alex/notes".into(),
+        away: false,
     }));
     let offline = Err(ServerError::Upstream("no answer".into()));
     let picked = Starting::now("Alex/Notes");

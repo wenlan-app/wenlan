@@ -16,7 +16,7 @@ change is on its own page: [Stays right by itself](stays-right.md).
    have deleted or forgotten since.
 6. A page that looks odd is named, with the reason.
 
-Rules in full: [UX-WHO-1 to 10, UX-CHAT-26 to 28, UX-HIST and UX-MEM-13](../ux/spec.md).
+Requirements in full: [UX-WHO-1 to 10, UX-CHAT-26 to 28, UX-HIST and UX-MEM-13](../ux/spec.md).
 
 ## Examples
 

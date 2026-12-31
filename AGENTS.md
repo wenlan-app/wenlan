@@ -13,7 +13,7 @@ of these rules: read it when you reach the moment it is named for.
 |Business logic, storage, retrieval, enrichment|`crates/wenlan-core/AGENTS.md`|
 |HTTP daemon and runtime workers|`crates/wenlan-server/AGENTS.md`|
 |Desktop app and frontend|`app/AGENTS.md` or the closest nested `AGENTS.md`|
-|Anything that changes what a person sees or how an AI tool behaves for them|`docs/DESIGN.md`, "Person and agent" (what is asked of a person, what the agent does), then `docs/ux/spec.md` (its first page; then agreed UX rules with ids and tests)|
+|Anything that changes what a person sees or how an AI tool behaves for them|`docs/DESIGN.md`, "Person and agent" (what is asked of a person, what the agent does), then `docs/ux/spec.md` (its first page; then agreed UX requirements with ids and tests)|
 |Security review|`docs/threat-model.md`|
 |React frontend (Tauri UI)|`app/ui/AGENTS.md`|
 |Browser e2e tests|`app/e2e/AGENTS.md`|
@@ -123,7 +123,7 @@ through: `.github/ci-time-budget.txt` waits for the maintainer's yes. The rest i
 ## Writing changes
 
 - When the maintainer settles or corrects how the product behaves, whoever hears it writes
-  the rule and its check into `docs/ux/spec.md` in the same turn, before building and
+  the requirement and its check into `docs/ux/spec.md` in the same turn, before building and
   unasked (`docs/how-we-check.md`, "Settled decisions"). Done means that check passed.
 - Everything a person or AI does through an AI tool (MCP) or the CLI works fully without
   the app or web UI. The app may offer the same step, but it is never the only way;

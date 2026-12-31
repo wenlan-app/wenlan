@@ -5,13 +5,13 @@ Two sessions each built a fix for the same crash on 2026-12-25 without seeing
 the other's open PR. Run this before and during a fix; CI's `conclusion` job
 runs it with --pr --numbers and makes the description name each older
 overlapping PR. `.github/workflows/same-place.yml` runs it with --same-place and
-comments once when another open PR changes the same rule of docs/ux/spec.md or
+comments once when another open PR changes the same requirement of docs/ux/spec.md or
 the same lines of a file; that is a warning and blocks nothing.
 
 Usage: pr_open_overlaps.py              (files this branch changes against origin/main)
-       pr_open_overlaps.py <path or rule id>...    (before any code is written, such as UX-SAVE-1)
+       pr_open_overlaps.py <path or requirement id>...    (before any code is written, such as UX-SAVE-1)
        pr_open_overlaps.py --pr N --numbers      (older overlapping PR numbers, for CI;
-                                                 the spec counts when both change the same rule)
+                                                 the spec counts when both change the same requirement)
        pr_open_overlaps.py --pr N --same-place [--comment]
 Exit 2 when GitHub could not be asked; never "no overlap" on a failed lookup.
 """
@@ -46,7 +46,7 @@ def overlaps(my_files, open_prs, my_number=None):
 
 
 def owners(lines):
-    """The spec rule each line belongs to, or None."""
+    """The spec requirement each line belongs to, or None."""
     result, current = [], None
     for line in lines:
         started = RULE.match(line)
@@ -57,7 +57,7 @@ def owners(lines):
 
 
 def rules_changed(patch, text):
-    """Ids of the spec rules whose lines `patch` adds or removes; `text` is the spec after it."""
+    """Ids of the spec requirements whose lines `patch` adds or removes; `text` is the spec after it."""
     new = text.split('\n')
     old, added, removed, at = [], [], [], 0
     for line in patch.split('\n'):
@@ -93,7 +93,7 @@ def old_lines(patch):
 
 
 def same_place(mine, other):
-    """What two PRs both change: rule ids, then files where a hunk of each covers the same lines."""
+    """What two PRs both change: requirement ids, then files where a hunk of each covers the same lines."""
     rules = sorted(mine['rules'] & other['rules'])
     files = [path for path in sorted(mine['patches'].keys() & other['patches'].keys())
              if path != UX_SPEC and not SHARED.search(path)
@@ -103,7 +103,7 @@ def same_place(mine, other):
 
 def spec_counts(mine, other):
     """Most changes a person sees touch the spec, so sharing it counts when both change the same
-    rule, or when GitHub shows no lines for one of them (too large, or renamed)."""
+    requirement, or when GitHub shows no lines for one of them (too large, or renamed)."""
     return UX_SPEC not in other['files'] or bool(mine['rules'] & other['rules']) or not (
         mine['patches'].get(UX_SPEC) and other['patches'].get(UX_SPEC))
 
@@ -116,7 +116,7 @@ def owned_parts():
 
 
 def owner(place, parts):
-    """The lane that owns a file or a spec rule, or None. The last line that fits wins."""
+    """The lane that owns a file or a spec requirement, or None. The last line that fits wins."""
     lanes = [lane.strip() for pattern, lane in parts
              if (place.startswith(pattern) if pattern.startswith('UX-') else fnmatch.fnmatchcase(place, pattern))]
     return lanes[-1] if lanes and lanes[-1].strip() != 'shared' else None
