@@ -360,6 +360,22 @@ fn ux_home_5_scan_finds_only_conversations_whose_last_line_is_in_the_window() {
 }
 
 #[test]
+fn ux_thing_1_one_request_that_changed_a_file_is_kept() {
+    let mut asked_and_built = conv(&["Add a dark theme to the settings screen"]);
+    asked_and_built.touched = vec!["app/settings.tsx".into()];
+    let mut only_named_a_rule = conv(&["what does UX-HOME-4 say"]);
+    only_named_a_rule.touched = vec!["UX-HOME-4".into()];
+    let (kept, dropped) = keep_work(vec![
+        asked_and_built,
+        only_named_a_rule,
+        conv(&["what time is it in Tokyo"]),
+    ]);
+    let kept: Vec<_> = kept.iter().map(|c| c.said[0].as_str()).collect();
+    assert_eq!(kept, ["Add a dark theme to the settings screen"]);
+    assert_eq!(dropped.one_message, 2);
+}
+
+#[test]
 fn ux_thing_1_rules_drop_programs_single_questions_and_pasted_fixed_prompts() {
     let template = "You are reviewing this repository for release blockers today";
     let mut automated = conv(&["a", "b"]);

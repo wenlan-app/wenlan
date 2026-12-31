@@ -795,6 +795,15 @@ fn keep_ends(mut said: Vec<String>) -> Vec<String> {
     said
 }
 
+/// One typed request after which the AI changed a file in the conversation's
+/// folder is work, not a quick question (UX-THING-1). A rule id it only named
+/// does not count.
+fn changed_a_file(conv: &FoundConversation) -> bool {
+    conv.touched
+        .iter()
+        .any(|name| !RULE_ID.is_match(name) || RULE_ID.replace(name, "") != "")
+}
+
 /// The conversations worth a model's look, and why the rest were left out.
 /// Template lines (a line of at least 20 characters found in three or more
 /// conversations) are taken out of what the person said first, so a fixed
@@ -841,7 +850,7 @@ pub fn keep_work(found: Vec<FoundConversation>) -> (Vec<FoundConversation>, Drop
             dropped.fixed_prompt += 1;
         } else if conv.said.is_empty() {
             dropped.nothing_typed += 1;
-        } else if conv.said.len() == 1 && !conv.on_behalf {
+        } else if conv.said.len() == 1 && !conv.on_behalf && !changed_a_file(&conv) {
             dropped.one_message += 1;
         } else {
             kept.push(conv);
