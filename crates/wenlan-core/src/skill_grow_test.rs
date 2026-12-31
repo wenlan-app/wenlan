@@ -1666,3 +1666,54 @@ fn what_the_person_told_their_tools_has_its_own_section_and_cap() {
         "{block}"
     );
 }
+
+/// UX-SKILL-14: the everyday ways to ask for a rule, whatever else the message
+/// asks for, hold the rule. Whatever limits or reverses it is never left out.
+#[test]
+fn ux_skill_14_an_everyday_request_holds_the_rule_it_asks_for() {
+    let rule = "use metric units.";
+    for asked in [
+        "Save a page called Hotel: we stay at the Harbour Inn. Also add a rule: use metric units.",
+        "Also add a rule: use metric units.",
+        "also, add this as a rule: use metric units",
+        "New rule: use metric units.",
+        "Please remember to use metric units.",
+        "Can you save this as a rule for all my AI tools: use metric units?",
+        "Could you add a rule to use metric units?",
+        "I'd like you to make a rule to use metric units.",
+        "Use metric units, and save that as a rule.",
+        "Use metric units. Save that as a rule.",
+    ] {
+        assert!(asked_in_words(&asked.to_lowercase(), rule), "{asked}");
+    }
+    for asked in [
+        "幫我加一條規則：用公制單位。",
+        "請記住：用公制單位",
+        "用公制單位，存成規則。",
+    ] {
+        assert!(asked_in_words(asked, "用公制單位"), "{asked}");
+    }
+    for asked in [
+        "Don't add a rule: use metric units.",
+        "Add a rule: never use metric units.",
+        "Add a rule: don't use metric units.",
+        "When I travel, add a rule: use metric units.",
+        "Add a rule for this project: use metric units.",
+        "Add a rule: use metric units only when I travel.",
+        "Should I add a rule to use metric units?",
+        "Should I add a rule: use metric units?",
+        "He told me to add a rule: use metric units.",
+        "Add a rule: use metric units, but only in recipes.",
+        "Add a rule: use metric units?",
+        "Do not use metric units, and save that as a rule.",
+        "不要加規則：用公制單位。",
+    ] {
+        assert!(!asked_in_words(&asked.to_lowercase(), rule), "{asked}");
+        assert!(!asked_in_words(asked, "用公制單位"), "{asked}");
+    }
+    // A page's sentence is compared as it stands.
+    assert!(!whole_sentence_matches(
+        "Add a rule: use metric units.",
+        rule
+    ));
+}

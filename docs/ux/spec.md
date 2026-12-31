@@ -1649,7 +1649,6 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   and the terminal command. A preference saved with no Space counts as the
   person's whether it is stored with no Space or in the unfiled one.
   Tests `ux_chat_8_capture_of_a_preference_says_it_waits_for_the_person_and_how`,
-  `confirm_memory_of_a_preference_names_the_terminal_step`,
   `ux_chat_8_confirm_needs_person_reaches_the_tool_with_its_reason`,
   `ux_chat_8_an_unfiled_preference_is_the_persons_before_and_after_the_move`,
   `ux_chat_8_only_the_persons_terminal_confirms_as_the_person`,
@@ -2328,7 +2327,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   nothing. A name the box would cut, or with hidden letters, is not asked there, and the
   page stays. Deleting a folder with pages in it asks the same way, once, with the
   number of pages, theirs too; the yes covers only the
-  pages that were in it then, and a folder with any other page stays. An AI tool without a
+  pages that were in it then, and a folder with any other page stays. Every AI tool on
+  this computer that Wenlan sets up gets the tool that asks, for pages and folders. An AI tool without a
   question box, held to one Space, or on the web cannot delete a page that may be the
   person's: one they wrote, edited or locked, and one an AI tool wrote for them without
   enough sources to tell it from theirs. Any other page it may delete there, when the
@@ -2342,8 +2342,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_chat_35_what_cannot_be_deleted_as_asked_stays`,
   `ux_chat_35_a_page_changed_meanwhile_stays`,
   `ux_chat_35_a_title_the_box_cannot_show_is_not_asked`,
-  `ux_chat_35_only_a_whole_yes_is_a_yes` and
-  `ux_chat_35_a_yes_in_the_box_archives_only_the_page_it_named`.
+  `ux_chat_35_only_a_whole_yes_is_a_yes`,
+  `ux_chat_35_a_yes_in_the_box_archives_only_the_page_it_named` and
+  `ux_chat_35_what_the_spec_promises_in_the_chat_has_its_everyday_tool`, which holds
+  the same for every promise made for the chat.
   原文：Qi-Xuan 2026-12-28（"And that includes the skills rule and everything,
   should be able to be approved here, making our life easier."）、2026-12-29（"If if they
   wanted to delete it, they should ask me always. But under my approval, they should be
@@ -4441,8 +4443,12 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   HTML tag or comment, backticks, a Markdown link, characters that do not
   show or that reorder the text). It is for the Space the tool or the
   terminal is working in; for every Space only when asked in so many words
-  (`every_space`, `--every-space`), and with no Space and no such ask it is
-  refused. A tool or terminal limited to one Space (`WENLAN_SPACE`) saves and
+  (`every_space`, `--every-space`). With no Space and no such ask, an AI
+  tool's save becomes a question to the person, whether the rule holds in
+  every Space: in the tool's own question box where it has one, else it waits
+  as a change to answer. Nothing is saved before their yes. The terminal, and
+  a Wenlan whose rules still live on pages, refuse such a save and ask which
+  Space it is for. A tool or terminal limited to one Space (`WENLAN_SPACE`) saves and
   removes only there. One tool saves at most ten rules a day, however it
   spells its name, and all of them together at most thirty. Taking a saved
   rule out is one step, `wenlan rules remove <id>` or `remove_rule` with the
@@ -4465,7 +4471,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   the person's own dictated words only. The rule must be in the words the
   person said, word for word; capital letters are not compared, so a tool
   that starts the sentence with a capital is not refused, and the rule is
-  listed as the tool submitted it. An AI-proposed personal rule or change
+  listed as the tool submitted it. The words that only ask for the save, such
+  as "also add a rule:", "please remember to" or ", and save that as a rule",
+  are no part of the rule and may stay out, whatever else the message asks for;
+  a "don't", an "only" or a "when" never may (test
+  `ux_skill_14_an_everyday_request_holds_the_rule_it_asks_for`). An AI-proposed personal rule or change
   counts as authored by the person once the person confirms that exact change.
   Record the proposing tool and the person who confirmed it separately.
   Unconfirmed AI text does not become a rule. `add_rule` must not bypass this
@@ -4476,12 +4486,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   confirmed preference (UX-CHAT-5) is part of shared rules after the move in
   the same way only when it is the person's own words, typed or matching
   what they said: the person's confirm adds it. Otherwise confirmation
-  proposes the rule. An AI tool's confirm leaves the memory unconfirmed
-  and proposes the rule as a plan instead.
+  proposes the rule. An AI tool can't confirm one itself: it asks in its own
+  question box (UX-CHAT-33), and where it can't, nothing changes and no second
+  thing waits.
   The capture receipt for such a preference, and the refused confirm, say the
   person's yes is still needed and name the terminal step (the person's own
   `wenlan memories confirm <id>` with a typed yes, UX-CHAT-8) as well as the
-  Wenlan app, which is never required. A plan an AI tool's confirm proposed is
+  Wenlan app, which is never required. A plan an AI tool proposed is
   applied with `wenlan rules review` and `wenlan rules shared apply <plan id>`. `wenlan rules review` shows a plan's expiry as a local time,
   and `wenlan rules status` lists a waiting plan.
   原文：選擇卡（2026-11-17 08:29Z）：人在 AI 工具或用 `wenlan` 明確說「存成規則」時立即算數；規則清單顯示是從哪個工具存的；一步就能移除；AI 自己整理出來的規則仍要人點頭。App 裡的補充（2026-11-17 交辦）：「a rule saved through an AI tool or the terminal to show where it was saved from and be removable in one click」；這段補充的英文字句待 Qi-Xuan 確認。細節待 Qi-Xuan 確認：每次一條、最多 300 字、純文字句子；每個工具每天十條、全部合計三十條；沒有 Space 也沒說每個 Space 就拒絕；鎖定在一個 Space 的連線只能存在那個 Space；工具名稱是工具自己報的，「終端機」只代表指令沒帶工具名稱；AI 工具只能用 `remove_rule` 移除自己存的；鎖定頁面上的卡片被拒絕就不算；團隊成員暫不開放。

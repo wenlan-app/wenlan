@@ -16,7 +16,7 @@ use wenlan_types::authorship::{PageSentencesResponse, SentenceAuthor};
 use wenlan_types::SkillLine;
 
 use crate::db::MemoryDB;
-use crate::skill_grow::{citation_free, sentences_quoted, whole_sentence_matches};
+use crate::skill_grow::{asked_in_words, citation_free, sentences_quoted};
 use crate::WenlanError;
 
 /// How many separate conversations something the person typed must show up
@@ -148,9 +148,7 @@ async fn quoted_evidence(
                             entry.version == version.version && entry.edited_by == version.edited_by
                         })
                         .and_then(|entry| entry.person_asked.as_deref())
-                        .is_some_and(|words| {
-                            whole_sentence_matches(words, &citation_free(&sentence.text))
-                        })
+                        .is_some_and(|words| asked_in_words(words, &citation_free(&sentence.text)))
                 }
                 Some(_) => true,
                 None => false,

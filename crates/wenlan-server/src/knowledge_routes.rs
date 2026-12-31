@@ -1009,7 +1009,7 @@ pub async fn handle_delete_knowledge_folder(
         return Err(folder_error(
             StatusCode::CONFLICT,
             "folder_has_persons_pages",
-            format!("“{folder}” holds pages with the person's own writing or locked for their review ({persons} of {count}), so only they can delete it: from the folder's menu in Wenlan, or by running `wenlan pages delete-folder` in their own terminal. Nothing was changed."),
+            format!("“{folder}” holds pages with the person's own writing or locked for their review ({persons} of {count}), so only they can say yes to deleting it: in an AI tool whose Wenlan tool `delete_folder` can ask them, from the folder's menu in Wenlan, or by running `wenlan pages delete-folder` in their own terminal. Nothing was changed."),
         ));
     }
     if count > 0 && !req.archive_pages {
