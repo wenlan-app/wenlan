@@ -7799,6 +7799,8 @@ impl WenlanMcpServer {
         };
         let text = if waits {
             format!("{text}\nNot put back yet: version {restored_from} waits for the user's yes on the page. Say so.")
+        } else if stayed {
+            format!("{text}\nNothing was put back: the page did not change.")
         } else {
             format!("{text}\nrestored_from: {restored_from} (put back as a new version; history lists it as restored)")
         };
@@ -21144,6 +21146,31 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("restored_from: 2"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn a_version_that_was_not_put_back_is_not_said_to_be() {
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock = MockServer::start().await;
+        Mock::given(wiremock::matchers::method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "restored_from": 2,
+                "write": {"ok": true, "write_outcome": "unchanged"}
+            })))
+            .mount(&mock)
+            .await;
+        let params = RestorePageVersionParams {
+            page_id: "page_x".into(),
+            version: 2,
+            expected_version: 5,
+            person_asked: None,
+            session: None,
+        };
+        let server = stdio_server(mock.uri());
+        let text = text_of(&server.restore_page_version_impl(params).await.unwrap());
+        assert!(text.contains("Nothing was put back"), "{text}");
+        assert!(!text.contains("as a new version"), "{text}");
     }
 
     #[tokio::test]
