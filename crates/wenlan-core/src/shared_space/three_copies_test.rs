@@ -17,6 +17,8 @@ use crate::events::NoopEmitter;
 struct ModelPage {
     person_lines: BTreeSet<String>,
     all_lines: BTreeSet<String>,
+    line_copy: BTreeMap<String, usize>,
+    created_on: Option<usize>,
     deleted: bool,
     // Device IDs of copies that deleted this page for good.
     permanent: BTreeSet<String>,
@@ -48,6 +50,42 @@ async fn reopen(member: Member, file: &str, rebuilt: bool) -> Member {
 }
 
 type Writers = BTreeMap<PathBuf, BTreeSet<String>>;
+
+#[derive(Default)]
+struct Progress {
+    done: usize,
+    clashes: usize,
+    edits: Vec<(String, usize)>,
+    synced_pages: BTreeSet<String>,
+    synced_lines: BTreeSet<String>,
+    pending_deletes: [Vec<(String, String, String)>; 3],
+    pending_replaced: [Vec<(String, String)>; 3],
+}
+
+impl Progress {
+    fn synced(&mut self, folder: &Path, copy: usize) {
+        self.edits.clear();
+        self.pending_deletes[copy].clear();
+        self.pending_replaced[copy].clear();
+        let read = version::read_folder(folder);
+        for (id, versions) in read.pages {
+            self.synced_pages.insert(id);
+            for version in versions {
+                self.synced_lines
+                    .extend(version.page.body.lines().map(str::to_owned));
+            }
+        }
+    }
+
+    fn edited(&mut self, id: &str, copy: usize) {
+        self.clashes += self
+            .edits
+            .iter()
+            .filter(|(page, other)| page == id && *other != copy)
+            .count();
+        self.edits.push((id.to_owned(), copy));
+    }
+}
 
 async fn sync_one(member: &Member, folder: &Path, person: Option<&str>, writers: &mut Writers) {
     let before: BTreeMap<_, _> = folder_files(folder).into_iter().collect();
@@ -95,7 +133,7 @@ async fn snapshot(members: &[Member]) -> Vec<(Pages, Pages)> {
     result
 }
 
-async fn run_seed(seed: u64, step: &mut usize, steps: &mut Vec<String>) {
+async fn run_seed(seed: u64, step: &mut usize, steps: &mut Vec<String>, progress: &mut Progress) {
     let folder = tempfile::tempdir().unwrap();
     let mut members = vec![
         Member::new("One").await,
@@ -112,10 +150,37 @@ async fn run_seed(seed: u64, step: &mut usize, steps: &mut Vec<String>) {
     let mut model: BTreeMap<String, ModelPage> = BTreeMap::new();
     let mut rebuilt = false;
 
+    for n in 0..3 {
+        let title = format!("Starting page {seed}-{n}");
+        let lines: BTreeSet<_> = (0..3)
+            .map(|i| format!("person {seed}-start-{n}-{i}."))
+            .collect();
+        let id = members[0]
+            .write(
+                &title,
+                &lines.iter().cloned().collect::<Vec<_>>().join("\n"),
+                WriteSpaceTarget::Uncategorized,
+            )
+            .await;
+        model.insert(
+            id,
+            ModelPage {
+                person_lines: lines.clone(),
+                line_copy: lines.iter().map(|line| (line.clone(), 0)).collect(),
+                all_lines: lines,
+                created_on: Some(0),
+                ..Default::default()
+            },
+        );
+    }
+    round(&members, folder.path(), &person, &mut writers).await;
+    progress.synced(folder.path(), 0);
+
     for n in 1..=60 {
         *step = n;
         let copy = rng.pick(3);
-        let action = rng.pick(13);
+        let action = rng.pick(17);
+        let mut did_something = true;
         let label = [
             "create",
             "person edit",
@@ -124,12 +189,16 @@ async fn run_seed(seed: u64, step: &mut usize, steps: &mut Vec<String>) {
             "rename",
             "archive",
             "restore",
-            "delete",
+            "sync",
             "delete for good",
             "sync",
             "restart",
             "power cut",
             "rebuild",
+            "sync",
+            "sync",
+            "sync",
+            "sync",
         ][action];
         // Log before calling any helper, including helpers that panic.
         steps.push(format!("{n}: copy {} {label}", copy + 1));
@@ -147,7 +216,9 @@ async fn run_seed(seed: u64, step: &mut usize, steps: &mut Vec<String>) {
                 id.clone(),
                 ModelPage {
                     person_lines: all_lines.clone(),
+                    line_copy: all_lines.iter().map(|line| (line.clone(), copy)).collect(),
                     all_lines,
+                    created_on: Some(copy),
                     ..Default::default()
                 },
             );
@@ -155,14 +226,68 @@ async fn run_seed(seed: u64, step: &mut usize, steps: &mut Vec<String>) {
                 .last_mut()
                 .unwrap()
                 .push_str(&format!(" {id} {title}"));
-        } else if action == 9 {
+        } else if matches!(action, 7 | 9 | 13..=16) {
+            let before_files = folder_files(folder.path());
+            let before_pages = (
+                pages(&members[copy], "active").await,
+                pages(&members[copy], "archived").await,
+            );
             sync_one(&members[copy], folder.path(), Some(&person), &mut writers).await;
+            progress.synced(folder.path(), copy);
+            did_something = before_files != folder_files(folder.path())
+                || before_pages
+                    != (
+                        pages(&members[copy], "active").await,
+                        pages(&members[copy], "archived").await,
+                    );
         } else if action == 10 || action == 12 {
             if action == 12 && rebuilt {
                 steps.last_mut().unwrap().push_str(" (already rebuilt)");
                 continue;
             }
             if action == 12 {
+                let mut elsewhere_pages = BTreeSet::new();
+                let mut elsewhere_lines = BTreeSet::new();
+                for (other, member) in members.iter().enumerate() {
+                    if other != copy {
+                        for (id, _, content) in pages(member, "active")
+                            .await
+                            .into_iter()
+                            .chain(pages(member, "archived").await)
+                        {
+                            elsewhere_pages.insert(id);
+                            elsewhere_lines.extend(content.lines().map(str::to_owned));
+                        }
+                    }
+                }
+                for (record_id, page_id, device) in progress.pending_deletes[copy].drain(..) {
+                    if let Some(record) = model.get_mut(&record_id) {
+                        record.permanent.remove(&device);
+                        record.permanently_deleted_ids.remove(&page_id);
+                        record.deleted = !record.permanent.is_empty();
+                    }
+                }
+                for (record_id, line) in progress.pending_replaced[copy].drain(..) {
+                    if progress.synced_lines.contains(&line) || elsewhere_lines.contains(&line) {
+                        if let Some(record) = model.get_mut(&record_id) {
+                            record.person_lines.insert(line);
+                        }
+                    }
+                }
+                model.retain(|id, record| {
+                    if record.created_on == Some(copy)
+                        && !progress.synced_pages.contains(id)
+                        && !elsewhere_pages.contains(id)
+                    {
+                        return false;
+                    }
+                    record.person_lines.retain(|line| {
+                        record.line_copy.get(line) != Some(&copy)
+                            || progress.synced_lines.contains(line)
+                            || elsewhere_lines.contains(line)
+                    });
+                    true
+                });
                 files[copy] = "rebuilt.db";
                 rebuilt = true;
             }
@@ -172,6 +297,7 @@ async fn run_seed(seed: u64, step: &mut usize, steps: &mut Vec<String>) {
             members.insert(copy, member);
             if action == 12 {
                 sync_one(&members[copy], folder.path(), Some(&person), &mut writers).await;
+                progress.synced(folder.path(), copy);
             }
         } else {
             let status = if action == 6 { "archived" } else { "active" };
@@ -205,7 +331,7 @@ async fn run_seed(seed: u64, step: &mut usize, steps: &mut Vec<String>) {
                     );
                     let record = model.get_mut(&record_id).unwrap();
                     record.all_lines.insert(text.clone());
-                    if action == 2 || action == 11 {
+                    if action == 2 || action == 3 || action == 11 {
                         lines.push(text.clone());
                     } else if !lines.is_empty() {
                         let index = rng.pick(lines.len());
@@ -213,18 +339,28 @@ async fn run_seed(seed: u64, step: &mut usize, steps: &mut Vec<String>) {
                             .last_mut()
                             .unwrap()
                             .push_str(&format!(" line {index} {:?}", lines[index]));
-                        if action == 1 {
-                            record.person_lines.remove(&lines[index]);
+                        if action == 1 && record.person_lines.remove(&lines[index]) {
+                            progress.pending_replaced[copy]
+                                .push((record_id.clone(), lines[index].clone()));
                         }
                         lines[index] = text.clone();
                     } else {
                         lines.push(text.clone());
                     }
                     if action != 3 {
-                        record.person_lines.insert(text);
+                        record.line_copy.insert(text.clone(), copy);
+                        record.person_lines.insert(text.clone());
                     }
                     if action == 3 {
                         members[copy].ai_edit(&id, &lines.join("\n")).await;
+                        assert!(
+                            members[copy]
+                                .content(&id)
+                                .await
+                                .lines()
+                                .any(|line| line == text),
+                            "AI edit did not land"
+                        );
                     } else {
                         members[copy].edit(&id, &lines.join("\n")).await;
                     }
@@ -233,6 +369,7 @@ async fn run_seed(seed: u64, step: &mut usize, steps: &mut Vec<String>) {
                         let member = reopen(member, files[copy], false).await;
                         members.insert(copy, member);
                     }
+                    progress.edited(&record_id, copy);
                 }
                 4 => {
                     members[copy]
@@ -244,10 +381,6 @@ async fn run_seed(seed: u64, step: &mut usize, steps: &mut Vec<String>) {
                     members[copy].restore(&id).await;
                     model.get_mut(&record_id).unwrap().deleted = false;
                 }
-                7 => {
-                    members[copy].db.delete_page(&id).await.unwrap();
-                    model.get_mut(&record_id).unwrap().deleted = true;
-                }
                 8 => {
                     let device = share_settings_at(&members[copy].settings(), &Scope::Library)
                         .unwrap()
@@ -257,12 +390,14 @@ async fn run_seed(seed: u64, step: &mut usize, steps: &mut Vec<String>) {
                     members[copy].delete_for_good(&id).await;
                     let record = model.get_mut(&record_id).unwrap();
                     record.deleted = true;
-                    record.permanent.insert(device);
+                    record.permanent.insert(device.clone());
                     record.permanently_deleted_ids.insert(id.clone());
+                    progress.pending_deletes[copy].push((record_id, id, device));
                 }
                 _ => unreachable!(),
             }
         }
+        progress.done += usize::from(did_something);
     }
 
     *step = 61;
@@ -374,14 +509,75 @@ async fn run_seed(seed: u64, step: &mut usize, steps: &mut Vec<String>) {
 }
 
 #[tokio::test]
+async fn ai_change_to_person_line_preserves_it_on_all_copies() {
+    use wenlan_types::requests::UpdatePageRequest;
+
+    let folder = tempfile::tempdir().unwrap();
+    let members = vec![
+        Member::new("One").await,
+        Member::new("Two").await,
+        Member::new("Three").await,
+    ];
+    let mut writers = Writers::new();
+    sync_one(&members[0], folder.path(), None, &mut writers).await;
+    let person = members[0].library_member_id();
+    sync_one(&members[1], folder.path(), Some(&person), &mut writers).await;
+    sync_one(&members[2], folder.path(), Some(&person), &mut writers).await;
+    let original = "The person wrote this sentence.";
+    let id = members[0]
+        .write("Person's page", original, WriteSpaceTarget::Uncategorized)
+        .await;
+    round(&members, folder.path(), &person, &mut writers).await;
+
+    let page = members[1].page(&id).await.unwrap();
+    crate::post_write::update_page(
+        &members[1].db,
+        &id,
+        UpdatePageRequest {
+            content: "The AI changed this sentence.".to_string(),
+            source_memory_ids: Vec::new(),
+            expected_version: Some(page.version),
+            caller_id: None,
+            operation_id: None,
+        },
+        "agent_refresh",
+        false,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    let mut settled = false;
+    for _ in 0..12 {
+        let before_files = folder_files(folder.path());
+        let before_pages = snapshot(&members).await;
+        round(&members, folder.path(), &person, &mut writers).await;
+        if before_files == folder_files(folder.path()) && before_pages == snapshot(&members).await {
+            settled = true;
+            break;
+        }
+    }
+    assert!(settled, "did not settle in 12 rounds");
+    for member in &members {
+        assert_eq!(member.content(&id).await, original);
+    }
+}
+
+#[tokio::test]
 async fn three_copies_random_steps() {
     let mut failures = Vec::new();
     for seed in 1..=40 {
         let mut step = 0;
         let mut steps = Vec::new();
-        let result = AssertUnwindSafe(run_seed(seed, &mut step, &mut steps))
+        let mut progress = Progress::default();
+        let result = AssertUnwindSafe(run_seed(seed, &mut step, &mut steps, &mut progress))
             .catch_unwind()
             .await;
+        println!(
+            "seed {seed}: {} steps did something, {} pairs of edits on the same page across copies between syncs",
+            progress.done, progress.clashes
+        );
         if let Err(error) = result {
             let message = error
                 .downcast_ref::<String>()
