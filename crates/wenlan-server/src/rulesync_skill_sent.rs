@@ -987,7 +987,6 @@ fn send(
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
 ) -> Result<Vec<String>> {
     let _lock = setup.lock()?;
-    require_connected_tool_folders(setup)?;
     let mut store = SkillStore::open(&setup.data)?;
     let draft = store
         .state

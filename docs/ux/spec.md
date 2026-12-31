@@ -6210,7 +6210,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   is one of the person's own that its tools hold the same way: one they
   brought in from their tools with the same files in each, or one Wenlan
   has saved for all tools. A connected tool that does not have the skill
-  does not get it from the edit and is not asked about it; a skill that sits
+  does not get it from the edit and is not asked about it; one whose folder is
+  gone is left out, named, and asked when it comes back (UX-SKILL-50); a skill that sits
   in one tool only is shared to every tool by itself, with Undo, unless a
   stated reason keeps it there (UX-SKILL-42, UX-SKILL-46). An edit stays a question
   (UX-SKILL-42) when it is not plain: the skill came from an author, a tool
