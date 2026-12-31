@@ -25,7 +25,7 @@ const ANSWER_KINDS: &str = "'decision', 'fact', 'preference', 'lesson', 'gotcha'
 /// One the person confirmed as a way of working: an AI tool's newer version
 /// waits for their yes, so nothing links over it. For the alias `m`.
 const CONFIRMED_WAY: &str = "(m.memory_type NOT IN ('decision', 'fact')
-     AND (m.confirmed = 1 OR COALESCE(m.stability, 'new') = 'confirmed'))";
+     AND (COALESCE(m.confirmed, 0) = 1 OR COALESCE(m.stability, 'new') = 'confirmed'))";
 
 /// Before the id of each decision confirmed and not yet checked against its
 /// closest pages.
@@ -154,7 +154,9 @@ pub(super) async fn unconfirm_replaced(
 impl MemoryDB {
     /// The standing decisions closest in meaning to a decision just saved,
     /// closest first: the ones it may take the place of. With `flagged`, also
-    /// that like memory whatever its kind, and for a plain fact only that one.
+    /// that like memory whatever its kind, and for a plain fact only that one;
+    /// for a decision, one of another kind takes no decision's place here
+    /// ([`Self::earlier_answers_of_another_kind`] finds it).
     /// With `replaced`, find standing decisions and facts closest to the old
     /// answer instead, excluding later memories and any the person confirmed.
     /// Never a fact of the person's own files or imported chats.
@@ -178,6 +180,8 @@ impl MemoryDB {
                                   AND new.source = 'memory' AND new.memory_type = 'decision'))
                   OR (m.memory_type IN ({ANSWER_KINDS}) AND NOT {CONFIRMED_WAY}
                       AND (? OR m.source_id = ?)
+                      AND (? OR m.memory_type = 'decision' OR NOT EXISTS
+                           (SELECT 1 FROM memories new WHERE new.source_id = ? AND new.memory_type = 'decision'))
                       AND COALESCE(m.source_agent, '') NOT IN ('folder', 'obsidian', 'logseq')
                       AND substr(m.source_id, 1, 7) <> 'import_'))
              AND m.pending_revision = 0 AND m.embedding IS NOT NULL
@@ -192,6 +196,8 @@ impl MemoryDB {
             libsql::Value::Text(saved.to_string()),
             libsql::Value::Integer(i64::from(replaced.is_some())),
             libsql::Value::Text(flagged.unwrap_or_default().to_string()),
+            libsql::Value::Integer(i64::from(replaced.is_some())),
+            libsql::Value::Text(saved.to_string()),
             libsql::Value::Text(saved.to_string()),
         ];
         if replaced.is_some() {
@@ -285,6 +291,15 @@ impl MemoryDB {
                     .map_err(err)?
                     .filter(|space| space != super::UNFILED_SPACE_ID),
             });
+        }
+        drop(rows);
+        let mut texts: Vec<_> = found
+            .iter()
+            .map(|m| (m.source_id.clone(), m.content.clone()))
+            .collect();
+        super::whole_texts::fill(&conn, &mut texts).await?;
+        for (memory, (_, text)) in found.iter_mut().zip(texts) {
+            memory.content = text;
         }
         Ok(found)
     }
@@ -570,9 +585,11 @@ impl MemoryDB {
                                                 AND m.space IS memories.space)))
                             AND EXISTS (SELECT 1 FROM memories m
                                          WHERE m.source_id = ?1 AND m.chunk_index = 0
-                                           AND m.memory_type IN ({ANSWER_KINDS}) AND {stands})
+                                           AND m.memory_type IN ({ANSWER_KINDS}) AND {stands}
+                                           AND COALESCE(m.source_agent, '') NOT IN ('folder', 'obsidian', 'logseq'))
                             AND EXISTS (SELECT 1 FROM memories m
                                          WHERE m.source_id = ?2 AND m.chunk_index = 0 AND {stands}
+                                           AND (m.created_at, m.rowid) < (memories.created_at, memories.rowid)
                                            AND m.space IS memories.space AND NOT {CONFIRMED_WAY}
                                            AND COALESCE(m.source_agent, '')
                                                NOT IN ('folder', 'obsidian', 'logseq')
@@ -1056,5 +1073,151 @@ impl MemoryDB {
             out.insert(row.get(0).map_err(err)?);
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sources::RawDocument;
+
+    async fn save(db: &MemoryDB, id: &str, kind: &str, text: &str) {
+        db.upsert_documents(vec![RawDocument {
+            source: "memory".into(),
+            source_id: id.into(),
+            content: text.into(),
+            memory_type: Some(kind.into()),
+            last_modified: chrono::Utc::now().timestamp(),
+            ..Default::default()
+        }])
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn earlier_answers_include_the_whole_memory() {
+        let (db, _dir) = crate::db::tests::test_db().await;
+        let text = format!(
+            "{}The final condition matters.",
+            "A long report detail. ".repeat(100)
+        );
+        save(&db, "long", "fact", &text).await;
+        assert!(
+            db.get_memory_detail("long")
+                .await
+                .unwrap()
+                .unwrap()
+                .chunk_count
+                > 1
+        );
+        save(
+            &db,
+            "new_decision",
+            "decision",
+            "Reports now have a different rule.",
+        )
+        .await;
+        let found = db
+            .earlier_answers_of_another_kind("new_decision", "report rule", &ReadScope::Global, 3)
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        assert!(found[0].content.contains("The final condition matters."));
+        save(&db, "new_fact", "fact", "Reports have a new condition.").await;
+        let found = db
+            .earlier_decisions(
+                "new_fact",
+                "report rule",
+                None,
+                &ReadScope::Global,
+                3,
+                Some("long"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        assert!(found[0].content.contains("The final condition matters."));
+    }
+
+    #[tokio::test]
+    async fn an_unconfirmed_quick_capture_changed_to_lesson_can_be_replaced() {
+        let (db, _dir) = crate::db::tests::test_db().await;
+        save(&db, "capture", "fact", "The reports need a title.").await;
+        db.update_memory_type("capture", "lesson").await.unwrap();
+        db.conn
+            .lock()
+            .await
+            .execute(
+                "UPDATE memories SET confirmed = NULL WHERE source_id = 'capture'",
+                (),
+            )
+            .await
+            .unwrap();
+        save(&db, "new", "decision", "The reports need a heading.").await;
+        let found = db
+            .earlier_answers_of_another_kind("new", "report title", &ReadScope::Global, 3)
+            .await
+            .unwrap();
+        assert!(found.iter().any(|m| m.source_id == "capture"));
+        assert!(db.replace_with_saved("new", "capture").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_flagged_preference_does_not_take_a_decisions_place() {
+        let (db, _dir) = crate::db::tests::test_db().await;
+        for id in ["d1", "d2", "d3"] {
+            save(
+                &db,
+                id,
+                "decision",
+                &format!("Reports are checked by {id}."),
+            )
+            .await;
+        }
+        save(
+            &db,
+            "pref",
+            "preference",
+            "Reports are checked by a person.",
+        )
+        .await;
+        save(
+            &db,
+            "new",
+            "decision",
+            "Reports are checked by a person now.",
+        )
+        .await;
+        let vector = db
+            .search_embedding("Reports are checked by a person")
+            .unwrap();
+        let opposite: Vec<f32> = vector.iter().map(|v| -v).collect();
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET embedding = vector32(?1) WHERE source_id = 'pref'",
+            libsql::params![MemoryDB::vec_to_sql(&vector)],
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "UPDATE memories SET embedding = vector32(?1) WHERE source_id IN ('d1', 'd2', 'd3')",
+            libsql::params![MemoryDB::vec_to_sql(&opposite)],
+        )
+        .await
+        .unwrap();
+        drop(conn);
+        let found = db
+            .earlier_decisions(
+                "new",
+                "Reports are checked by a person",
+                None,
+                &ReadScope::Global,
+                3,
+                Some("pref"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 3);
+        assert!(found.iter().all(|m| m.source_id.starts_with('d')));
     }
 }

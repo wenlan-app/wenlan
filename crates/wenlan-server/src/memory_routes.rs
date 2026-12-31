@@ -516,6 +516,7 @@ pub async fn handle_store_memory(
         crate::space_header::SpaceHeader(header_space),
         Json(req),
         false,
+        false,
     )
     .await
 }
@@ -526,6 +527,7 @@ pub(crate) async fn handle_store_memory_with_marker(
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     Json(req): Json<StoreMemoryRequest>,
     is_open_question: bool,
+    night_write: bool,
 ) -> Result<Json<StoreMemoryResponse>, ServerError> {
     let telemetry = { state.read().await.telemetry.clone() };
     let mut slow = crate::slow_save::SlowSaveLog::start("saving a memory");
@@ -535,6 +537,7 @@ pub(crate) async fn handle_store_memory_with_marker(
         crate::space_header::SpaceHeader(header_space),
         Json(req),
         is_open_question,
+        night_write,
     )
     .await;
     slow.finish(&result);
@@ -629,6 +632,7 @@ async fn handle_store_memory_inner(
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     Json(mut req): Json<StoreMemoryRequest>,
     is_open_question: bool,
+    night_write: bool,
 ) -> Result<Json<StoreMemoryResponse>, ServerError> {
     // Some AI tools fill in every field: a blank id counts as left out.
     req.supersedes = req.supersedes.filter(|id| !id.trim().is_empty());
@@ -735,7 +739,7 @@ async fn handle_store_memory_inner(
         }
         (saved, _) => saved,
     };
-    if already_saved.is_some() && req.supersedes.is_none() {
+    if already_saved.is_some() && (req.supersedes.is_none() || night_write) {
         return Err(ServerError::ValidationError(
             wenlan_types::save_refusal::DUPLICATE.into(),
         ));
@@ -5991,10 +5995,15 @@ mod gated_store_tests {
         db.confirm_memory(&old.source_id).await.unwrap();
         let new = save("Reports switch to Italian this spring", "decision", None).await;
         assert_eq!(ids(&new), [fact.source_id]);
+        assert!(!db
+            .replace_with_saved(&new.source_id, &old.source_id)
+            .await
+            .unwrap());
         // Not one in another Space, nor a line of the person's own files.
         for (id, space, agent) in [
             ("mem_far", Some("travel"), None),
             ("mem_file", None, Some("folder")),
+            ("import_chat", None, None),
         ] {
             db.upsert_documents(vec![wenlan_core::sources::RawDocument {
                 content: format!("Reports are printed on yellow paper ({id})"),
@@ -6014,6 +6023,63 @@ mod gated_store_tests {
             db.forget_memory(&unlinked.source_id, "person", "test")
                 .await
                 .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn an_older_saved_answer_cannot_replace_a_newer_one() {
+        let (state, _tmp) = build_state_with_db().await;
+        let db = state.read().await.db.clone().unwrap();
+        for (id, kind) in [("older", "preference"), ("newer", "decision")] {
+            db.upsert_documents(vec![RawDocument {
+                source: "memory".into(),
+                source_id: id.into(),
+                content: format!("An answer named {id}"),
+                memory_type: Some(kind.into()),
+                last_modified: chrono::Utc::now().timestamp(),
+                ..Default::default()
+            }])
+            .await
+            .unwrap();
+        }
+        assert!(!db.replace_with_saved("older", "newer").await.unwrap());
+        assert!(db
+            .get_memory_detail("older")
+            .await
+            .unwrap()
+            .unwrap()
+            .supersedes
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn a_synced_note_cannot_be_the_new_answer() {
+        let (state, _tmp) = build_state_with_db().await;
+        let db = state.read().await.db.clone().unwrap();
+        for agent in ["folder", "obsidian", "logseq"] {
+            let old = format!("old_{agent}");
+            let new = format!("new_{agent}");
+            for (id, source_agent) in [(&old, None), (&new, Some(agent))] {
+                db.upsert_documents(vec![RawDocument {
+                    source: "memory".into(),
+                    source_id: id.clone(),
+                    content: format!("Answer for {id}"),
+                    memory_type: Some("decision".into()),
+                    source_agent: source_agent.map(Into::into),
+                    last_modified: chrono::Utc::now().timestamp(),
+                    ..Default::default()
+                }])
+                .await
+                .unwrap();
+            }
+            assert!(!db.replace_with_saved(&new, &old).await.unwrap(), "{agent}");
+            assert!(db
+                .get_memory_detail(&new)
+                .await
+                .unwrap()
+                .unwrap()
+                .supersedes
+                .is_none());
         }
     }
 
