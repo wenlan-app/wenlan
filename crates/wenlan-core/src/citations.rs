@@ -2734,7 +2734,13 @@ pub fn keep_source_numbers(
             .map(|(from, to)| (from - was.start + start, to - was.start + start));
         let mut expected: Vec<_> = outside_code(&result.content)
             .into_iter()
-            .map(|(from, to)| if from >= end { (from + grew, to + grew) } else { (from, to) })
+            .map(|(from, to)| {
+                if from >= end {
+                    (from + grew, to + grew)
+                } else {
+                    (from, to)
+                }
+            })
             .chain(own)
             .collect();
         expected.sort_unstable();
