@@ -7026,8 +7026,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   says it waits for the person's yes on a computer (UX-CHAT-35), and nothing is
   queued to delete itself later.
   Proposed by the agents, not yet confirmed by Qi-Xuan: that a delete is not queued,
-  the save goes into the
-  person's own storage, in the library itself, as one more version by an AI, the
+  the save goes into the person's own storage, in the library itself, as one more
+  version by an AI, the
   tool's reply says in one line that it is saved and that a computer checks it
   when it is next on, a computer runs each such save through the same checks as
   any AI save, once, whichever computer wakes first, and the check by hand below.
@@ -7065,6 +7065,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   named by a code, sit beside it in `Sync data`. `Pages` is for reading: an edit
   made to it on GitHub does not come into Wenlan. With end-to-end encryption on
   (UX-ANYWHERE-6, not built) these files could not be read on GitHub.
+  `planned`, proposed by the agents, not yet confirmed by Qi-Xuan: an edit the person
+  makes to a page's file on GitHub counts as theirs, the same as an edit to the page's
+  file on their computer.
   Test: `ux_sign_9_the_library_is_there_on_the_second_computer`.
   原文：「What if users like to see what stored on github」（2026-12-31 22:18Z）；to "Should the GitHub side also become a tidy folder named by page titles?"：「Yes, why not the tidy one...」（2026-12-31 22:21Z）；「And the member/... ? whjy showing that for personal」（2026-12-31 22:22Z）
 - **UX-ANYWHERE-8** `planned` Upkeep, such as bringing a page up to date after a
@@ -7087,9 +7090,15 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   answers, a computer taken out of the account stops answering at once, and one switch
   on any computer ends it for all. Connections made earlier keep working. Today a tool
   is tied to one computer. Not built.
+  Without signing in, web access stays as it is: a web AI tool reaches the library
+  while that computer is on. Signed in, a computer that is on answers first, since it
+  finds by meaning and has the newest change; the person's storage answers when none
+  is on. The person never chooses between them. Their pages, memories, rules and skills
+  are the same in both places; the search index, keys and settings stay on the computer.
   Tests to write:
   `ux_anywhere_9_another_computer_answers_when_the_first_is_off`,
   `ux_anywhere_9_a_computer_taken_out_of_the_account_stops_answering`.
+  原文：「what if user not sign-in, they can still open web access with the limitation computer should be on?」；「whether we still let chatgpt.com reach relay the to the computer or cut it, let .com reach the github instead?」（2026-12-31 23:47Z，提問）
 
 ## From the terminal
 
