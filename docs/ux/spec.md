@@ -1270,8 +1270,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   page changes, the AI tool brings yours in line, your sentences included,
   and restoring an earlier version undoes it; a locked page waits as a card.
   An undo leaves every sentence with the one who wrote it, also when an AI
-  tool did it because you asked: what the AI wrote does not become yours. Test
-  `ux_who_2_an_undo_leaves_every_sentence_with_its_writer`.
+  tool did it because you asked: what the AI wrote does not become yours. Tests
+  `ux_who_2_an_undo_leaves_every_sentence_with_its_writer` and
+  `ux_who_2_what_an_undo_brings_back_has_the_writer_it_had_there`.
   No rewrite of a page is refused because the page also cites sources its
   Space can no longer read, whether you asked for the change or the AI tool
   read the page and updates it: sentences the change leaves as they were keep their

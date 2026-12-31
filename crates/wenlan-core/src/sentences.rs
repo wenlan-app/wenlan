@@ -158,6 +158,7 @@ pub async fn page_authorship(
     }
     let mut accepted: HashMap<i64, HashSet<String>> = HashMap::new();
     let mut restored: HashMap<i64, HashSet<String>> = HashMap::new();
+    let mut put_back: HashMap<i64, i64> = HashMap::new();
     for entry in db.list_sentence_history("page", &page.id).await? {
         let Some(version) = entry.version else {
             continue;
@@ -172,6 +173,9 @@ pub async fn page_authorship(
                 }
             }
             OP_SENTENCE_REVERT => {
+                if let Some(from) = entry.data.get("restored_from").and_then(|v| v.as_i64()) {
+                    put_back.insert(version, from);
+                }
                 let hashes = entry
                     .data
                     .get("restored_hashes")
@@ -191,6 +195,7 @@ pub async fn page_authorship(
         &versions,
         &accepted,
         &restored,
+        &put_back,
         truncated,
     ))
 }
@@ -1832,15 +1837,8 @@ pub(crate) fn record_put_back<'a>(
     landed: i64,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
     Box::pin(async move {
-        let recorded = async {
-            let Some(earlier) = db.get_page_history_at(page_id, from).await? else {
-                return Ok(());
-            };
-            let hashes: Vec<String> = authorship::sentence_units(&earlier.content)
-                .into_iter()
-                .map(|unit| unit.hash)
-                .collect();
-            db.append_sentence_history(NewHistoryEntry {
+        let recorded = db
+            .append_sentence_history(NewHistoryEntry {
                 ts: chrono::Utc::now().timestamp(),
                 tx: &format!("tx_{}", uuid::Uuid::new_v4().simple()),
                 actor: &person(),
@@ -1851,12 +1849,9 @@ pub(crate) fn record_put_back<'a>(
                 text: None,
                 digest_before: None,
                 digest_after: None,
-                data: &serde_json::json!({ "restored_from": from, "restored_hashes": hashes }),
+                data: &serde_json::json!({ "restored_from": from }),
             })
-            .await
-            .map(|_| ())
-        };
-        let recorded: Result<(), WenlanError> = recorded.await;
+            .await;
         if let Err(error) = recorded {
             log::warn!("[sentences] {page_id} v{landed}: who wrote what was not kept: {error}");
         }

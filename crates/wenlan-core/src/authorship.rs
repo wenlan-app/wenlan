@@ -732,7 +732,9 @@ pub(crate) fn reasons_for<T: Copy>(
 /// Replay `versions` (oldest first) into the authorship of the last one.
 /// `accepted` maps a version to the sentence hashes that version accepted
 /// from a proposal; `restored` to the hashes an undo of an AI write put back
-/// in that version, which keep the attribution they last had. `truncated`
+/// in that version, which keep the attribution they last had. `put_back` maps
+/// a version to the earlier one it put back: what it brings back has the
+/// attribution it had there, copy by copy. `truncated`
 /// says the oldest version given is not the page's first: its sentences are
 /// then of unknown origin.
 pub fn derive_authorship(
@@ -741,11 +743,14 @@ pub fn derive_authorship(
     versions: &[VersionText<'_>],
     accepted: &HashMap<i64, HashSet<String>>,
     restored: &HashMap<i64, HashSet<String>>,
+    put_back: &HashMap<i64, i64>,
     truncated: bool,
 ) -> Vec<SentenceAuthorship> {
     let mut previous: Vec<(SentenceUnit, Attribution)> = Vec::new();
     // The attribution each sentence text last had, for an undo's put-back.
     let mut last_seen: HashMap<String, Attribution> = HashMap::new();
+    let kept: HashSet<i64> = put_back.values().copied().collect();
+    let mut as_it_was: HashMap<i64, Vec<(String, Attribution)>> = HashMap::new();
     let mut last_version = 0;
     for (position, version) in versions.iter().enumerate() {
         last_version = version.version;
@@ -795,6 +800,26 @@ pub fn derive_authorship(
                 replaced.map(|o| previous[o].1),
             ));
         }
+        if let Some(earlier) = put_back
+            .get(&version.version)
+            .and_then(|v| as_it_was.get(v))
+        {
+            let norms: Vec<&str> = earlier.iter().map(|(norm, _)| norm.as_str()).collect();
+            let unchanged: HashSet<usize> = ops
+                .iter()
+                .filter_map(|op| match *op {
+                    AlignOp::Equal(_, n) => Some(n),
+                    _ => None,
+                })
+                .collect();
+            for op in align(&norms, &new_norms) {
+                if let AlignOp::Equal(o, n) = op {
+                    if !unchanged.contains(&n) {
+                        next[n] = Some(earlier[o].1);
+                    }
+                }
+            }
+        }
         let mut current = Vec::with_capacity(units.len());
         for (unit, attribution) in units.into_iter().zip(next) {
             let mut attribution = attribution.unwrap_or(Attribution {
@@ -824,6 +849,11 @@ pub fn derive_authorship(
         }
         for (unit, attribution) in &current {
             last_seen.insert(unit.norm.clone(), *attribution);
+        }
+        if kept.contains(&version.version) {
+            let units = current.iter();
+            let units = units.map(|(unit, attribution)| (unit.norm.clone(), *attribution));
+            as_it_was.insert(version.version, units.collect());
         }
         previous = current;
     }
