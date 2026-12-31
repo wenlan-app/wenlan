@@ -2194,6 +2194,127 @@ async fn the_owner_resets_a_compromised_account() {
 
 // ===== Sign-in invites: owner admin =====
 
+#[tokio::test]
+async fn ux_team_1_only_the_shown_change_once_and_only_while_the_team_is_the_same() {
+    use axum::extract::connect_info::ConnectInfo;
+    use serde_json::{json, Value};
+    use wenlan_types::requests::{CALLER_HEADER, MCP_CALLER_VALUE};
+
+    let scratch = tempfile::tempdir().unwrap();
+    if !crate::person_key::person_key_test::in_isolated_child(
+        "team_routes::tests::ux_team_1_only_the_shown_change_once_and_only_while_the_team_is_the_same",
+        &[("WENLAN_NO_AUTOSTART", "1"), (TEAM_URL_ENV, "https://new.example.com")], scratch.path(),
+    ) {
+        return;
+    }
+    let root = wenlan_core::config::data_root();
+    let f = fixture_at(tempfile::tempdir().unwrap(), &root);
+    let path = &f.state.team_path;
+    team::ensure_owner(path, "Owner").unwrap();
+    team::rename_team(path, "Acme").unwrap();
+    with_url(&f);
+    let app = crate::router::build_router(Arc::new(tokio::sync::RwLock::new(
+        crate::state::ServerState::new(),
+    )));
+    let post = |route: &str, body: Value, extra: Option<(&str, &str)>| {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri(format!("/api/team/ai-tool/{route}"))
+            .header("host", "localhost:7878")
+            .header("content-type", "application/json")
+            .header(CALLER_HEADER, MCP_CALLER_VALUE);
+        if let Some((name, value)) = extra {
+            request = request.header(name, value);
+        }
+        let mut req = request.body(Body::from(body.to_string())).unwrap();
+        req.extensions_mut()
+            .insert(ConnectInfo::<std::net::SocketAddr>(
+                "127.0.0.1:50000".parse().unwrap(),
+            ));
+        let app = app.clone();
+        async move {
+            let response = app.oneshot(req).await.unwrap();
+            let status = response.status();
+            let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+            (status, serde_json::from_slice::<Value>(&bytes).unwrap())
+        }
+    };
+    let ask = |change: Value| post("question", change, None);
+    let yes = |question: &Value| json!({"id":question["ask"]["id"],"version":question["ask"]["version"],"source":"host_prompt"});
+    let invite =
+        json!({"action":"invite","person":"Dee","spaces":[{"space":"Design","access":"read"}]});
+    let before = std::fs::read(path).unwrap();
+    let (_, q) = ask(invite.clone()).await;
+    assert_eq!(
+        q["ask"]["lines"],
+        json!([
+            "Invite “Dee” to “Acme”?",
+            "Link for https://new.example.com.",
+            "Can read “Design”.",
+            "Copies link to clipboard. Anyone with it can join until you remove them."
+        ])
+    );
+    let (_, removal) = ask(json!({"action":"remove","person":"Amy"})).await;
+    let mut swapped = yes(&q);
+    swapped["id"] = removal["ask"]["id"].clone();
+    assert_eq!(post("answer", swapped, None).await.0, StatusCode::CONFLICT);
+    for header in [
+        ("origin", "http://localhost:7878"),
+        (crate::team_actor::MEMBER_HEADER, "member"),
+    ] {
+        assert!(!post("question", invite.clone(), Some(header))
+            .await
+            .0
+            .is_success());
+        assert!(!post("answer", yes(&q), Some(header)).await.0.is_success());
+    }
+    assert_eq!(std::fs::read(path).unwrap(), before);
+    let (status, reply) = post("answer", yes(&q), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let message = reply["message"].as_str().unwrap();
+    assert_eq!(message, "Invited Dee to Acme");
+    let link = reply["link"].as_str().unwrap();
+    let key = link.strip_prefix("https://new.example.com/join#").unwrap();
+    assert!(!message.contains(key));
+    let dee = team::authenticate(path, key).unwrap().unwrap();
+    assert_eq!(dee.name, "Dee");
+    assert_eq!(dee.access("Design"), Some(TeamAccess::Read));
+    assert_eq!(dee.library_access(), None);
+    assert!(!std::fs::read_to_string(path).unwrap().contains(key));
+    assert_eq!(post("answer", yes(&q), None).await.0, StatusCode::CONFLICT);
+
+    let change = json!({"action":"change_spaces","person":"Amy","spaces":[{"space":"Design","access":"read"}]});
+    let (_, q) = ask(change.clone()).await;
+    assert!(q.to_string().contains("Loses editing in “Design”"));
+    team::rename_team(path, "Studio").unwrap();
+    assert_eq!(post("answer", yes(&q), None).await.0, StatusCode::CONFLICT);
+    assert_eq!(
+        team::authenticate(path, &f.writer.1)
+            .unwrap()
+            .unwrap()
+            .access("Design"),
+        Some(TeamAccess::Write)
+    );
+    let (_, q) = ask(change).await;
+    assert!(q.to_string().contains("Studio"));
+    assert_eq!(post("answer", yes(&q), None).await.0, StatusCode::OK);
+    let amy = team::authenticate(path, &f.writer.1).unwrap().unwrap();
+    assert_eq!(amy.access("Design"), Some(TeamAccess::Read));
+    assert_eq!(amy.library_access(), None);
+
+    let remove = json!({"action":"remove","person":"Dee"});
+    let (_, q) = ask(remove).await;
+    assert!(q.to_string().contains("Loses “Design” (can read)"));
+    assert_eq!(post("answer", yes(&q), None).await.0, StatusCode::OK);
+    assert!(team::authenticate(path, key).unwrap().is_none());
+    team::add_member(path, "AMY", &[]).unwrap();
+    let (_, q) = ask(json!({"action":"remove","person":"Amy"})).await;
+    assert!(q["refused"]
+        .as_str()
+        .unwrap()
+        .contains("Two or more people"));
+}
+
 fn with_url(f: &Fixture) {
     team::set_url(&f.state.team_path, Some("https://team.example.com")).unwrap();
 }
@@ -3491,7 +3612,7 @@ async fn the_owner_manages_people_and_admins_on_the_server_itself() {
 async fn a_deleted_or_renamed_space_never_reaches_another_spaces_people() {
     let scratch = tempfile::tempdir().unwrap();
     if !crate::person_key::person_key_test::in_isolated_child(
-        "team_routes::team_routes_test::a_deleted_or_renamed_space_never_reaches_another_spaces_people",
+        "team_routes::tests::a_deleted_or_renamed_space_never_reaches_another_spaces_people",
         &[],
         scratch.path(),
     ) {
@@ -3712,8 +3833,8 @@ async fn a_deleted_or_renamed_space_never_reaches_another_spaces_people() {
 async fn a_stopped_team_starts_again_where_it_was() {
     let scratch = tempfile::tempdir().unwrap();
     if !crate::person_key::person_key_test::in_isolated_child(
-        "team_routes::team_routes_test::a_stopped_team_starts_again_where_it_was",
-        &[],
+        "team_routes::tests::a_stopped_team_starts_again_where_it_was",
+        &[(TEAM_URL_ENV, ""), ("WENLAN_NO_AUTOSTART", "1")],
         scratch.path(),
     ) {
         return;
@@ -3745,9 +3866,57 @@ async fn a_stopped_team_starts_again_where_it_was() {
         (file.listen.unwrap(), file.url.unwrap())
     };
     let here = "http://127.0.0.1:18055";
+    let ask = || {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            wenlan_types::requests::CALLER_HEADER,
+            wenlan_types::requests::MCP_CALLER_VALUE.parse().unwrap(),
+        );
+        let peer = Some(Extension(
+            axum::extract::ConnectInfo::<std::net::SocketAddr>("127.0.0.1:50000".parse().unwrap()),
+        ));
+        ai_tool::question(
+            State(state.clone()),
+            peer,
+            headers,
+            Json(wenlan_types::team::TeamChange::Invite {
+                person: "Dee".into(),
+                spaces: vec![],
+            }),
+        )
+    };
+    // With no team here, nobody is told to start one for its address.
+    let Json(wenlan_types::team::TeamQuestion::Refused(reason)) = ask().await.unwrap() else {
+        panic!("there is no team here");
+    };
+    assert!(reason.contains("No team runs on this computer"), "{reason}");
     let _ = start(Some(here), Some(18055)).await.unwrap();
     let first = kept();
     assert_eq!(first, ("127.0.0.1:18055".into(), here.into()));
+    // A running team without a saved address can use start again with its
+    // current name and port. Exercise the same question before and after.
+    team::set_url(&team::team_path(), None).unwrap();
+    let Json(wenlan_types::team::TeamQuestion::Refused(reason)) = ask().await.unwrap() else {
+        panic!("the team has no address");
+    };
+    assert!(
+        reason.contains("wenlan team start")
+            && reason.contains("--url")
+            && reason.contains("--port 18055")
+    );
+    // This test runs in a process of its own.
+    std::env::set_var(TEAM_URL_ENV, "not an address");
+    let Json(wenlan_types::team::TeamQuestion::Refused(reason)) = ask().await.unwrap() else {
+        panic!("the setting is no address");
+    };
+    assert!(reason.contains("Correct the WENLAN_TEAM_URL setting"));
+    std::env::set_var(TEAM_URL_ENV, "");
+    let _ = start(Some(here), Some(18055)).await.unwrap();
+    let Json(wenlan_types::team::TeamQuestion::Ask { lines, .. }) = ask().await.unwrap() else {
+        panic!("the saved address should allow the question");
+    };
+    assert!(lines.contains(&format!("Link for {here}.")));
+    assert_eq!(kept(), first);
     let _ = handle_stop_team(person.clone()).await.unwrap();
     let _ = start(None, None).await.unwrap();
     assert_eq!(kept(), first);

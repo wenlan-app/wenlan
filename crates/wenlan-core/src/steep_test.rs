@@ -2222,3 +2222,59 @@ async fn ux_who_2_a_move_and_rename_leave_the_text_the_ais_own() {
         }
     }
 }
+
+/// One of its two sources still says it and the other no longer does: that is
+/// asked about, not called gone.
+#[tokio::test]
+async fn ux_ask_8_a_line_one_source_still_backs_is_not_called_gone() {
+    let line = "- Which paw he lifts [1][2]";
+    let body = format!("### What to record\n\n{line}");
+    let text = "Record paw lifted, walking location and whether he stopped to rest.";
+    let (db, _dir) = crate::db::tests::test_db().await;
+    let ids = ["mem_a", "mem_b"];
+    for id in ids {
+        memory(&db, id, text).await;
+    }
+    let numbered: Vec<_> = ids
+        .iter()
+        .zip(1..)
+        .map(|(id, index)| crate::citations::NumberedSource {
+            index,
+            source_kind: "memory".into(),
+            locator: (*id).into(),
+            text: text.into(),
+        })
+        .collect();
+    let (_, cites, _) = crate::citations::process_citation_output(&body, &numbered);
+    assert_eq!(cites.len(), 2);
+    db.insert_page_with_kind(
+        "page_t",
+        "Notes",
+        None,
+        &body,
+        None,
+        Some("test"),
+        &ids,
+        &chrono::Utc::now().to_rfc3339(),
+        "distilled",
+        "confirmed",
+        None,
+        Some(&serde_json::to_string(&cites).unwrap()),
+    )
+    .await
+    .unwrap();
+    for (other, gone) in [("verified", false), ("unverified", true)] {
+        let mut read = page(&db, "page_t").await;
+        for (cite, status) in read.citations.iter_mut().zip(["unverified", other]) {
+            cite.status = serde_json::from_value(serde_json::json!(status)).unwrap();
+            cite.disproven = status == "unverified";
+            cite.checked_by = Some("test".into());
+        }
+        let json = serde_json::to_string(&read.citations).unwrap();
+        db.set_page_citations("page_t", Some(&json)).await.unwrap();
+        assert_eq!(says_what_was_cut(&db, "page_t").await.unwrap(), gone);
+        let read = page(&db, "page_t").await;
+        let cut = said_no_more(&db, &read).await.unwrap();
+        assert!(cut.iter().any(|text| text == line), "{other}: {cut:?}");
+    }
+}

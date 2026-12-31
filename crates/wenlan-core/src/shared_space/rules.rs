@@ -30,6 +30,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use wenlan_types::personal_rules::PersonalRuleLayer;
+use wenlan_types::shared_space::{NotSynced, NotSyncedKind, NotSyncedWhy};
 
 use super::version::{
     head_of, invalid, is_lost, sha256_hex, sub_dirs, version_sha, write_version_under, Versioned,
@@ -44,7 +45,7 @@ use crate::rulesync_personal::{
 };
 
 /// A version larger than this is not read or written.
-const MAX_BYTES: usize = 512 * 1024;
+pub(super) const MAX_BYTES: usize = 512 * 1024;
 /// More parts than this in the folder are not a person's rules.
 const MAX_PARTS: usize = 500;
 /// A person may take out this many lines and have none left.
@@ -106,11 +107,27 @@ pub(super) struct Written {
     /// The whole text; empty when the part was removed.
     pub(super) text: String,
     /// When it was written, RFC 3339.
-    at: String,
+    pub(super) at: String,
     /// The computer whose person changed the rules; empty when the version
     /// only puts others together.
     #[serde(default, skip_serializing_if = "String::is_empty")]
-    from: String,
+    pub(super) from: String,
+    /// Texts of a skill's files that are not in use, until the person says
+    /// which one stays. In order; a rule has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) kept: Vec<Kept>,
+    /// The ones that were kept once and no longer are, so that no version
+    /// made meanwhile on another computer brings them back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) settled: Vec<Kept>,
+}
+
+/// One text of a skill: what `file` holds in the version that brought it in.
+/// Versions are never deleted, so its name is enough.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(super) struct Kept {
+    pub(super) file: String,
+    pub(super) version: String,
 }
 
 #[derive(Debug, Clone)]
@@ -147,15 +164,19 @@ fn parse(name: &str, bytes: &[u8]) -> Result<RuleVersion, WenlanError> {
 
 /// Why a text from the folder or for it stays where it is: a line that looks
 /// like a key, or characters the person cannot see.
-fn stays_put(text: &str) -> bool {
-    text.len() > MAX_BYTES
-        || !credential_line_numbers(text).is_empty()
-        || has_hidden_character(text)
+fn stays_put(text: &str) -> Option<NotSyncedWhy> {
+    if text.len() > MAX_BYTES {
+        Some(NotSyncedWhy::TooLarge)
+    } else if !credential_line_numbers(text).is_empty() {
+        Some(NotSyncedWhy::LooksLikeKey)
+    } else {
+        has_hidden_character(text).then_some(NotSyncedWhy::HiddenCharacters)
+    }
 }
 
 /// Whether the person would not see everything in `text`. The two characters
 /// that only shape an emoji, right after one, are fine.
-fn has_hidden_character(text: &str) -> bool {
+pub(super) fn has_hidden_character(text: &str) -> bool {
     let emoji = |c: char| {
         matches!(c, '\u{203C}'..='\u{2049}' | '\u{2122}'..='\u{2BFF}' | '\u{3030}'..='\u{3299}'
             | '\u{1F000}'..='\u{1FAFF}' | '#' | '*' | '0'..='9' | '\u{A9}' | '\u{AE}')
@@ -298,6 +319,7 @@ pub(super) fn write_text(
     id: &str,
     parents: Vec<String>,
     text: String,
+    [kept, settled]: [Vec<Kept>; 2],
 ) -> Result<Option<String>, WenlanError> {
     if text.len() > MAX_BYTES {
         log::warn!("[shared_space] {id} of {kind} is too long for the library");
@@ -308,8 +330,27 @@ pub(super) fn write_text(
         text,
         at: now_ts(),
         from: settings.device_id.clone(),
+        kept,
+        settled,
     })?;
     write_version_under(folder, kind, &settings.member_id, id, &file).map(|(sha, _)| Some(sha))
+}
+
+/// A version that only puts `leaves` together. Two computers that do this at
+/// once write the same file.
+pub(super) fn that_joins(leaves: &[&RuleVersion], text: String) -> Written {
+    Written {
+        parents: leaves.iter().map(|leaf| leaf.sha.clone()).collect(),
+        text,
+        at: leaves
+            .iter()
+            .map(|leaf| leaf.file.at.clone())
+            .max()
+            .unwrap_or_else(now_ts),
+        from: String::new(),
+        kept: Vec::new(),
+        settled: Vec::new(),
+    }
 }
 
 // ===== Putting two texts together =====
@@ -727,12 +768,15 @@ pub async fn exchange(
     };
     let before = held.clone();
     let (mine, kept) = (mine.cloned(), kept.clone());
-    let (held, take) = tokio::task::spawn_blocking(move || {
-        let take = pass(&settings, &folder, mine.as_ref(), &kept, &mut held);
-        (held, take)
+    let (held, take, stay) = tokio::task::spawn_blocking(move || {
+        let mut stay = Vec::new();
+        let mine = mine.as_ref();
+        let take = pass(&settings, &folder, mine, &kept, &mut held, &mut stay);
+        (held, take, stay)
     })
     .await
     .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))?;
+    super::say_not_synced(settings_path, "rules", stay);
     if held != before {
         db.set_app_metadata(&held_key(), &serde_json::to_string(&held)?)
             .await?;
@@ -761,6 +805,7 @@ fn pass(
     mine: Option<&Texts>,
     kept: &BTreeSet<Part>,
     held: &mut AllHeld,
+    stay: &mut Vec<NotSynced>,
 ) -> Result<Texts, WenlanError> {
     let read = read_folder(folder)?;
     let none = Texts::new();
@@ -787,8 +832,15 @@ fn pass(
             .as_ref()
             .map(|write| &write.text)
             .or(next.take.as_ref());
-        if result.is_some_and(|text| stays_put(text)) {
-            log::debug!("[shared_space] the rules part {id} stays where it is: it may hold a key or hidden characters");
+        if let Some(why) = result.and_then(|text| stays_put(text)) {
+            // What was undone is nothing the person wrote.
+            if *part != Part::Undone {
+                stay.push(NotSynced {
+                    kind: NotSyncedKind::Rules,
+                    name: id,
+                    why,
+                });
+            }
             continue;
         }
         let mut written = None;
@@ -816,6 +868,8 @@ fn pass(
                 text,
                 at,
                 from,
+                kept: Vec::new(),
+                settled: Vec::new(),
             })?;
             written =
                 Some(write_version_under(folder, RULES_DIR, &settings.member_id, &id, &file)?.0);

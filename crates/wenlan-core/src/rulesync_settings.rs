@@ -1053,7 +1053,8 @@ impl<'de> Deserialize<'de> for UniqueJson {
     }
 }
 
-pub(crate) fn parse_jsonc_value(bytes: &[u8]) -> Result<Value> {
+/// Read an AI tool's JSON settings, which may carry comments.
+pub fn parse_jsonc_value(bytes: &[u8]) -> Result<Value> {
     parse_unique_json(&without_jsonc(bytes)?)
 }
 

@@ -49,6 +49,19 @@ pub struct DecideHeldMemoryParams {
     pub memory_id: Option<String>,
 }
 
+/// The question got no answer: the memories still wait, and "nothing changed"
+/// alone was read as "nothing waits".
+fn still_on_hold(waiting: usize) -> String {
+    let memories = match waiting {
+        1 => "1 memory on hold still waits".to_string(),
+        n => format!("{n} memories on hold still wait"),
+    };
+    format!(
+        "{memories} for the person's answer: the question was closed or not shown. They can \
+         answer when you ask again, or run `wenlan memories decide` in their own terminal."
+    )
+}
+
 fn result(s: impl Into<String>) -> CallToolResult {
     CallToolResult::success(vec![ContentBlock::text(s.into())])
 }
@@ -500,9 +513,9 @@ impl WenlanMcpServer {
                 )
                 .await;
             let Ok(response) = response else {
-                return Ok(result(
-                    "Only you can answer. Run `wenlan memories decide` to continue.",
-                ));
+                refused.push(still_on_hold(total - decided - too_long));
+                refused.extend(not_asked_here(too_long));
+                return Ok(result(refused.join("\n")));
             };
             let host = match response.action {
                 ElicitationAction::Accept => HostAnswer::Accept,
@@ -517,7 +530,14 @@ impl WenlanMcpServer {
                 .and_then(|v| v.as_str());
             let (Ok(_), Some(choice)) = (source, choice) else {
                 if decided == 0 {
-                    refused.push("Nothing changed.".into());
+                    refused.push(if response.action == ElicitationAction::Decline {
+                        "The person chose not to answer now, so nothing changed and the memory \
+                         stays on hold. Don't ask again unless they bring it up; they can run \
+                         `wenlan memories decide` in their own terminal."
+                            .into()
+                    } else {
+                        still_on_hold(total - too_long)
+                    });
                     refused.extend(not_asked_here(too_long));
                     return Ok(result(refused.join("\n")));
                 }

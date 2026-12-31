@@ -36,6 +36,8 @@ interface InlineElement extends Span {
   paired: boolean;
   /** Its marks only count beside text, so no space may touch their inside. */
   tight: boolean;
+  /** Where the bar of `[[Page|other words]]` stands. */
+  barAt?: number;
 }
 
 interface CodeFences {
@@ -122,13 +124,15 @@ function inlineElements(state: EditorState, from: number, to: number): InlineEle
     const start = first.from + match.index;
     if (hasAncestor(tree.resolveInner(start, 1), /Code|HTMLBlock/)) continue;
     const end = start + match[0].length;
+    const bar = match[1].indexOf("|");
     elements.push({
       from: start,
       to: end,
-      openTo: start + 2 + match[1].indexOf("|") + 1,
+      openTo: start + 2 + bar + 1,
       closeFrom: end - 2,
       paired: true,
       tight: false,
+      ...(bar > 0 ? { barAt: start + 2 + bar } : {}),
     });
   }
   tree.iterate({
@@ -439,6 +443,9 @@ function keepMarksPaired(
   };
   for (const element of [...touched].reverse()) {
     if (merges && (element === opened || element === closed)) continue;
+    // Backspace over the other words of `[[Page|words]]`, or over the bar,
+    // leaves the link to the page.
+    if (element.barAt && from >= element.barAt && end <= element.closeFrom && !newLine && state.selection.main.empty) continue;
     if (!remains(element)) {
       extra.push({ from: element.from, to: element.openTo }, { from: element.closeFrom, to: element.to });
       continue;

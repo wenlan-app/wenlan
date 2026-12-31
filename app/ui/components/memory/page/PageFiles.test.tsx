@@ -311,6 +311,21 @@ describe("material cards", () => {
     expect(onOpenCard).toHaveBeenCalledWith("page_l", "Storm");
   });
 
+  it("opens the picked card only, when the file's name stands in a link", async () => {
+    const on = { page_id: "page_l", title: "Library", card: "Rain" };
+    api.listPageFiles.mockResolvedValue([file("rain.wav", "/f/rain.wav", "ok", { kind: "audio", dropped: { reason: "", picked: "Storm", on } })]);
+    const onOpenCard = vi.fn();
+    const linked = vi.fn();
+    const text = "- [`/f/rain.wav`](https://example.com)";
+    render(<QueryClientProvider client={client}><PageFiles page={{ ...page, content: text }} onOpenCard={onOpenCard}>
+      <div onClick={linked}><ContentRenderer content={text} variant="detail" preserveMarkdown /></div>
+    </PageFiles></QueryClientProvider>);
+    const press = await screen.findByRole("button", { name: "See the one picked" });
+    expect(fireEvent.click(press)).toBe(false);
+    expect(onOpenCard).toHaveBeenCalledTimes(1);
+    expect(linked).not.toHaveBeenCalled();
+  });
+
   it("follows a stopped file again and asks nothing for a page without cards", async () => {
     api.listPageFiles.mockResolvedValue([file("Hall", "/f/hall.png", "stopped")]);
     const { unmount } = show(() => {});

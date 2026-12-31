@@ -82,6 +82,13 @@ export function MaterialFile({ path, children }: { path: string; children?: Reac
   >{words}</button>;
 }
 
+/** A press that does not also follow a link the file's name stands in. */
+const only = (run: () => void) => (event: React.MouseEvent) => {
+  event.preventDefault();
+  event.stopPropagation();
+  run();
+};
+
 /** What there is to say about a file the page's own text names, right after its name; nothing while it is fine. */
 export function TextFileState({ path }: { path: string }) {
   const { t } = useTranslation();
@@ -92,7 +99,7 @@ export function TextFileState({ path }: { path: string }) {
   const dropped = file.said ? undefined : file.dropped;
   const elsewhere = dropped?.on && <span className="text-file-state" data-state="dropped">
     {t(dropped.reason ? "pageFiles.droppedIn" : "pageFiles.droppedInOnly", { page: dropped.on.title, reason: dropped.reason })}
-    {dropped.picked && page.onOpenCard && <>{" "}<button type="button" onClick={() => page.onOpenCard?.(dropped.on!.page_id, dropped.picked!)}>{t("pageFiles.seePicked")}</button></>}
+    {dropped.picked && page.onOpenCard && <>{" "}<button type="button" onClick={only(() => page.onOpenCard?.(dropped.on!.page_id, dropped.picked!))}>{t("pageFiles.seePicked")}</button></>}
   </span>;
   if (file.state === "ok" || file.state === "not_here") return elsewhere || null;
   const press = needsALook(file)
@@ -100,7 +107,7 @@ export function TextFileState({ path }: { path: string }) {
     : file.state === "stopped" && page.onTrackAgain && { label: t("pageFiles.trackAgain"), run: () => page.onTrackAgain?.([file]) };
   return <><span className="text-file-state" data-state={file.state}>
     {t(`pageFiles.state.${file.state}`)}
-    {press && <>{" "}<button type="button" aria-label={`${press.label}: ${fileNames([path])[0]}`} onClick={press.run}>{press.label}</button></>}
+    {press && <>{" "}<button type="button" aria-label={`${press.label}: ${fileNames([path])[0]}`} onClick={only(press.run)}>{press.label}</button></>}
   </span>{elsewhere}</>;
 }
 

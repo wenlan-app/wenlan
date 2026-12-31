@@ -93,6 +93,10 @@ fn source_limit_note() -> String {
 pub enum SteepHolder {
     Automatic,
     OnDemand,
+    /// An AI tool or model was asked which sentences no longer hold. It may
+    /// never answer, so a claim to rewrite the page goes ahead of it, and the
+    /// check then leaves the page alone ([`SteepLeases::claims_of`]).
+    Check,
 }
 
 impl SteepHolder {
@@ -100,6 +104,7 @@ impl SteepHolder {
         match self {
             SteepHolder::Automatic => "automatic",
             SteepHolder::OnDemand => "on_demand",
+            SteepHolder::Check => "check",
         }
     }
 }
@@ -201,6 +206,8 @@ pub struct SteepLeases {
     /// from (see `automatic`). The same note and code would fail the same
     /// way, so the automatic run waits for either to change.
     failed: Mutex<HashSet<String>>,
+    /// How often an AI tool claimed each note.
+    claims: Mutex<HashMap<String, u64>>,
 }
 
 impl SteepLeases {
@@ -230,7 +237,12 @@ impl SteepLeases {
         let now = Instant::now();
         let mut leases = self.lock();
         if let Some(current) = leases.get(page_id) {
-            if current.expires_at > now {
+            let rewrites = snapshot
+                .as_ref()
+                .is_some_and(|snapshot| !is_judging(&snapshot.stale_reason));
+            let ahead =
+                rewrites && holder == SteepHolder::OnDemand && current.holder == SteepHolder::Check;
+            if current.expires_at > now && !ahead {
                 return Err(current.holder);
             }
         }
@@ -246,7 +258,30 @@ impl SteepLeases {
                 asked: false,
             },
         );
+        if holder == SteepHolder::OnDemand {
+            *self.claims().entry(page_id.to_string()).or_default() += 1;
+        }
         Ok(token)
+    }
+
+    fn claims(&self) -> std::sync::MutexGuard<'_, HashMap<String, u64>> {
+        self.claims.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// How often an AI tool claimed the note. More than when a check began:
+    /// the note is being rewritten or was, and the check has no say over it.
+    pub(crate) fn claims_of(&self, page_id: &str) -> u64 {
+        self.claims().get(page_id).copied().unwrap_or_default()
+    }
+
+    /// [`Self::claims_of`] as it was when the check that holds the note began.
+    /// One less when an AI tool holds it already: it came between.
+    pub(crate) fn claims_at_check(&self, page_id: &str) -> u64 {
+        let leases = self.lock();
+        let claimed = leases
+            .get(page_id)
+            .is_some_and(|lease| lease.holder == SteepHolder::OnDemand);
+        self.claims_of(page_id).wrapping_sub(u64::from(claimed))
     }
 
     /// Who holds the note now, if anyone.
@@ -302,10 +337,22 @@ impl Drop for AutomaticHold<'_> {
 /// it: the automatic run leaves it alone instead of paying for the same
 /// rewrite twice.
 pub fn hold_for_automatic<'a>(db: &'a MemoryDB, page_id: &str) -> Option<AutomaticHold<'a>> {
+    hold_by_itself(db, page_id, SteepHolder::Automatic)
+}
+
+/// Hold a note while a model is asked which of its sentences no longer hold.
+/// `None` when anyone holds it. See [`SteepHolder::Check`].
+pub(crate) fn hold_for_check<'a>(db: &'a MemoryDB, page_id: &str) -> Option<AutomaticHold<'a>> {
+    hold_by_itself(db, page_id, SteepHolder::Check)
+}
+
+fn hold_by_itself<'a>(
+    db: &'a MemoryDB,
+    page_id: &str,
+    holder: SteepHolder,
+) -> Option<AutomaticHold<'a>> {
     let leases = db.steep_leases();
-    let token = leases
-        .take(page_id, SteepHolder::Automatic, AUTOMATIC_HOLD, None)
-        .ok()?;
+    let token = leases.take(page_id, holder, AUTOMATIC_HOLD, None).ok()?;
     Some(AutomaticHold {
         leases,
         page_id: page_id.to_string(),
@@ -366,7 +413,7 @@ impl SteepError {
 
 fn held_message(holder: SteepHolder) -> String {
     match holder {
-        SteepHolder::Automatic => {
+        SteepHolder::Automatic | SteepHolder::Check => {
             "Wenlan is steeping this page in the background right now; pick another page".into()
         }
         SteepHolder::OnDemand => {
@@ -580,7 +627,8 @@ struct Cut {
     gone: Vec<String>,
     /// With a source gone, those whose words say nothing either way: very short,
     /// in another script than the sources left, or citing a link that is still
-    /// there. The AI tool is told of them, and they may stay.
+    /// there. Also a line one of its sources still backs and another no longer
+    /// does. The AI tool is told of them, and they may stay.
     unsure: Vec<String>,
 }
 
@@ -711,12 +759,18 @@ async fn cut_from_sources(
             && !supports(&text, &|id| cites.iter().any(|cite| cite.locator == id))
             && !supports(&text, &|_| true)
     });
+    let (split, gone): (Vec<_>, Vec<_>) = gone.partition(|sentence| {
+        let backed = sentence.citations.iter().any(|c| c.status == "verified");
+        backed && sentence.citations.iter().any(|c| c.disproven)
+    });
     let text = |sentence: &wenlan_types::authorship::PageSentence| sentence.text.clone();
-    let gone: Vec<String> = gone.map(text).collect();
+    let gone: Vec<String> = gone.into_iter().map(text).collect();
     let unsure = view
         .sentences
         .iter()
-        .filter(|sentence| unsaid(sentence) && unsure(sentence) && !gone.contains(&sentence.text));
+        .filter(|sentence| unsaid(sentence) && unsure(sentence))
+        .chain(split)
+        .filter(|sentence| !gone.contains(&sentence.text));
     Ok(Cut {
         unsure: unsure.map(text).collect(),
         gone,
@@ -1251,7 +1305,7 @@ async fn claim_as(
         }
         if !cut.unsure.is_empty() {
             note.push_str(&format!(
-                " Wenlan can't tell whether these rested on the removed source. Keep each one \
+                " Wenlan can't tell whether the sources still say all of these. Keep each one \
                  a source or link left still supports, and leave the others out with why \
                  source_gone:{}\n",
                 shown(&cut.unsure)
@@ -1453,7 +1507,7 @@ fn hold(
 ) -> Result<(String, i64), SteepError> {
     let duration = match holder {
         SteepHolder::OnDemand => ON_DEMAND_HOLD,
-        SteepHolder::Automatic => AUTOMATIC_HOLD,
+        SteepHolder::Automatic | SteepHolder::Check => AUTOMATIC_HOLD,
     };
     let token = db
         .steep_leases()
