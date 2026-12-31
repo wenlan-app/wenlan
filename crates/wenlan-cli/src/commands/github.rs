@@ -110,6 +110,9 @@ pub async fn run(
             only_the_person(client, THE_PERSONS, "wenlan github sign-in")?;
             let before = client.github_sign_in().await?;
             if before.state == GithubSignInState::SignedIn {
+                if client.account().await?.state == AccountState::SignInAgain {
+                    client.sign_in_to_account().await?;
+                }
                 println!("{}", who(&before));
                 return Ok(());
             }

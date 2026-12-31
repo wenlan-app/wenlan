@@ -639,3 +639,31 @@ fn ux_skill_50_a_left_out_version_is_remembered_after_a_save_with_the_same_words
     .unwrap();
     assert_eq!(left_out(&f), true);
 }
+
+/// A folder Wenlan made is closed to other users of the computer, the
+/// person's own is not. That is no reason to leave the question to Wenlan's
+/// page, and the pick opens no folder.
+#[cfg(unix)]
+#[test]
+fn ux_skill_53_a_pick_in_the_chat_leaves_folder_permissions_alone() {
+    use super::skill_twin_tests::{
+        answer_in_chat, asked_in_chat, taken_in, CLAUDE, CODEX, HOLDERS, OPENCODE, USE_CODEX,
+    };
+    use std::os::unix::fs::PermissionsExt;
+    use wenlan_types::personal_rules::AiToolAnswerSource;
+    let f = taken_in(&[
+        (CLAUDE, "Newer body."),
+        (OPENCODE, "Older body."),
+        (CODEX, "Another body."),
+    ]);
+    let folder = f.setup.home.join(OPENCODE);
+    let folder = folder.parent().unwrap();
+    let mode = || fs::metadata(folder).unwrap().permissions().mode() & 0o777;
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+    f.sync_with("");
+    let asked = asked_in_chat(&f).remove(0);
+    assert_eq!(asked.wordings.len(), 2, "{asked:?}");
+    answer_in_chat(&f, &asked, USE_CODEX, AiToolAnswerSource::HostPrompt).unwrap();
+    assert!(HOLDERS.iter().all(|at| f.text(at).contains("Another body")));
+    assert_eq!(mode(), 0o700);
+}

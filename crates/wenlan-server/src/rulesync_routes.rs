@@ -38,6 +38,7 @@ use wenlan_core::rulesync_personal_files::{location_of, PersonalFeature};
 use wenlan_core::rulesync_renderer::{self, RenderSession};
 use wenlan_core::rulesync_skill::SkillFiles;
 use wenlan_core::rulesync_team::{self, TeamRuleLayer};
+use wenlan_core::store::backup::SKILLS_GO_BACK;
 use wenlan_types::rulesync::{
     AdoptPreviewRequest, AdoptRequest, AdoptedSkillUpdate, AdoptionPlan, KeptInPlace,
     PullbackAction, PullbackCard, PullbackDecision, PullbackKind, PullbackPreview,
@@ -310,7 +311,9 @@ pub fn recover_rulesync_on_startup() -> Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error).context("check for a local setup backup"),
     }
-    Setup::system()?;
+    if let Err(error) = Setup::system()?.name_skills_that_go_back() {
+        tracing::warn!("[skills] could not note which skills go back after a restore: {error:#}");
+    }
     Ok(())
 }
 
@@ -2816,6 +2819,7 @@ pub(crate) fn sync_registry_in(
     let blocked = setup.pull_back(&root, &mut manifest, &mut result, false, None, &render)?;
     let saved = rulesync_registry::saved_skill_deliveries(&setup.data)?;
     setup.sync_registry(&root, &mut manifest, &blocked, &mut result, &saved, render)?;
+    setup.skills_went_back(&manifest)?;
     drop(_lock);
     auto_share_logged(auto_share);
     Ok(result)
@@ -7025,7 +7029,8 @@ impl Setup {
         // write, so no tool is left without either. The team's skills then
         // see the installed one only where it really is.
         self.sync_registry(root, manifest, blocked, result, &saved, render_skills)?;
-        self.sync_team_skills(root, manifest, blocked, result, &saved)
+        self.sync_team_skills(root, manifest, blocked, result, &saved)?;
+        self.skills_went_back(manifest)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -7542,7 +7547,7 @@ impl Setup {
         saved: &SavedSkillDeliveries,
         render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<()> {
-        self.leave_out_gone_saved_copies(manifest, blocked, saved)?;
+        self.settle_gone_saved_copies(root, manifest, blocked, result, saved)?;
         let plan = self.plan_registry(
             root,
             manifest,
@@ -7881,8 +7886,11 @@ impl Setup {
                     path.file_name() == emitted.file_name() && skill.tool == target.tool
                 };
                 let selected = approved.iter().find(|(path, skill)| matches(path, skill));
-                let adopted_folder = local
-                    .is_some_and(|local| local.files.contains_key(name))
+                // The person's own copy gets the text where it stands: a tool that
+                // reads two folders (Codex) would keep an old one beside a new.
+                let in_place = local.is_some_and(|local| local.files.contains_key(name))
+                    || root.read(&default_folder, false)? == Snapshot::Absent;
+                let adopted_folder = in_place
                     .then(|| adopted.iter().find(|(path, skill)| matches(path, skill)))
                     .flatten();
                 let existing_delivery = target
@@ -8329,6 +8337,7 @@ impl Setup {
     /// - Wenlan's own work there did not finish (a write, a share or its
     ///   Undo, or a skill removal or its Undo): put back;
     /// - Wenlan never delivered its main file there: put back;
+    /// - the library just went back to a backup that has the copy: put back;
     /// - the person deleted it by hand while other tools still hold it:
     ///   left out of that tool, and its tile says so (the maintainer's
     ///   choice on 2026-12-11: "Leave it out of that tool"); Use in all
@@ -8371,11 +8380,69 @@ impl Setup {
             .delivered
             .get(&folder.join("SKILL.md"))
             .is_some_and(|delivery| matches!(delivery.delivered, Snapshot::File { .. }));
-        if !wenlan_working && delivered_here && held_elsewhere {
+        if !wenlan_working && delivered_here && held_elsewhere && !self.goes_back(folder) {
             GoneCopy::LeftOut
         } else {
             GoneCopy::PutBack
         }
+    }
+
+    /// Whether a copy gone from this folder goes back since `wenlan backup
+    /// restore`: any copy at first, then the ones the mark still names. A mark
+    /// that can't be read is read as any copy, so none counts as deleted by
+    /// the person.
+    fn goes_back(&self, folder: &Path) -> bool {
+        match fs::read_to_string(self.data.join(SKILLS_GO_BACK)) {
+            Ok(named) => named.is_empty() || named.lines().any(|line| Path::new(line) == folder),
+            Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+        }
+    }
+
+    /// As Wenlan starts, which is right after a restore and before any sync.
+    fn name_skills_that_go_back(&self) -> Result<()> {
+        if !self.data.join(SKILLS_GO_BACK).is_file() {
+            return Ok(());
+        }
+        let _lock = self.lock()?;
+        self.load()?
+            .map_or(Ok(()), |manifest| self.skills_went_back(&manifest))
+    }
+
+    /// The mark names only the copies still gone, so one deleted later is the
+    /// person's choice.
+    fn skills_went_back(&self, manifest: &Manifest) -> Result<()> {
+        let mark = self.data.join(SKILLS_GO_BACK);
+        if !mark.is_file() {
+            return Ok(());
+        }
+        let Some(known) = self.gone_known() else {
+            return Ok(());
+        };
+        let still_gone: BTreeSet<String> = manifest
+            .active_deliveries()
+            .filter(|(path, record)| {
+                path.ends_with("SKILL.md")
+                    && matches!(record.kind, Kind::Skill | Kind::RegistrySkill { .. })
+                    && matches!(record.delivered, Snapshot::File { .. })
+            })
+            .filter_map(|(path, _)| path.parent())
+            .filter(|folder| {
+                self.goes_back(folder)
+                    && !known.left_out.contains(*folder)
+                    && !self.home.join(folder).join("SKILL.md").exists()
+            })
+            .filter_map(|folder| folder.to_str().map(str::to_owned))
+            .collect();
+        if still_gone.is_empty() {
+            fs::remove_file(mark)?;
+        } else {
+            let named: Vec<_> = still_gone.into_iter().collect();
+            // Swapped in whole: a cut-off write would read as "any copy".
+            let whole = mark.with_extension("new");
+            fs::write(&whole, named.join("\n"))?;
+            fs::rename(whole, mark)?;
+        }
+        Ok(())
     }
 
     /// What `gone_copy` weighs; `None` when it can't be read.
@@ -8397,13 +8464,17 @@ impl Setup {
 
     /// Copies of a skill saved in Wenlan are written when it is reviewed, not
     /// by a sync. One the person deleted by hand from a tool is left out
-    /// there and told like any other (see `gone_copy`).
-    fn leave_out_gone_saved_copies(
+    /// there and told like any other (see `gone_copy`), and one gone since
+    /// the backup the library just went back to is written again.
+    fn settle_gone_saved_copies(
         &self,
-        manifest: &Manifest,
+        root: &FileRoot,
+        manifest: &mut Manifest,
         blocked: &BTreeSet<PathBuf>,
+        result: &mut RulesSyncReport,
         saved: &SavedSkillDeliveries,
     ) -> Result<()> {
+        let mut back = BTreeSet::new();
         let folders = saved_skill_folders(manifest);
         let mut known = None;
         let mut removed = BTreeSet::new();
@@ -8415,18 +8486,33 @@ impl Setup {
                 fs::symlink_metadata(self.home.join(folder)),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound
             );
-            if !gone || !saved.names[&target.tool].contains(name) || path_blocked(blocked, folder) {
+            // An installed skill's gone copy is the plan's to judge, except the
+            // one a restore puts back.
+            let go_back = self.goes_back(folder);
+            if !gone
+                || !(go_back || saved.names[&target.tool].contains(name))
+                || path_blocked(blocked, folder)
+            {
                 continue;
             }
             // The last copy too: what it says is saved in Wenlan.
             let known = known.get_or_insert_with(|| self.gone_known()).as_ref();
-            if self.gone_copy(manifest, true, (target, folder), known, false) == GoneCopy::LeftOut {
-                tracing::info!(folder = %folder.display(), "[skills] a saved skill's copy the person removed by hand is left out of its tool");
-                removed.insert(folder.clone());
+            match self.gone_copy(manifest, true, (target, folder), known, false) {
+                GoneCopy::LeftOut => {
+                    tracing::info!(folder = %folder.display(), "[skills] a saved skill's copy the person removed by hand is left out of its tool");
+                    removed.insert(folder.clone());
+                }
+                GoneCopy::PutBack if go_back => {
+                    back.insert(folder.clone());
+                }
+                _ => {}
             }
         }
         if !removed.is_empty() {
             rulesync_registry::leave_out_removed_copies(&self.data, &removed)?;
+        }
+        if !back.is_empty() {
+            self.put_back_saved_copies(root, manifest, result, saved, &back)?;
         }
         Ok(())
     }

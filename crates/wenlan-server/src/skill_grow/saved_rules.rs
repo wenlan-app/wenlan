@@ -129,11 +129,7 @@ fn quote_holds(quote: &str, rule: &str) -> bool {
         let argument = args.strip_suffix(" --every-space").unwrap_or(args);
         return argument == rule || argument == format!("\"{rule}\"");
     }
-    let words = quote
-        .strip_prefix("save this as a rule: ")
-        .or_else(|| quote.strip_prefix("save rule: "))
-        .unwrap_or(&quote);
-    skill_grow::whole_sentence_matches(words, &rule)
+    skill_grow::asked_in_words(&quote, &rule)
 }
 
 fn local_only_now() -> bool {
@@ -333,8 +329,8 @@ pub(super) async fn save_rule_in(
         return Err(ServerError::ValidationError(refused(
             "the rule must be one whole sentence of the person's quoted words (capital letters \
              aside), so no condition or \"never\" is lost. If that sentence says only the rule, \
-             send all of it. If it says anything else too, such as asking you to save it, \
-             ask them to say the rule as a sentence of its own and quote that",
+             send all of it. Only the words that ask for the save, such as \"add a rule:\", may \
+             stay out, and then the rule is the last thing said. If it says anything else too, ask them to say the rule as a sentence of its own and quote that",
         )));
     }
     let (db, page_root) = db_and_page_root(state).await?;
@@ -342,8 +338,20 @@ pub(super) async fn save_rule_in(
     // Never general unless asked by name, and never over a connection
     // limited to one Space.
     let locked = locked_space(headers)?;
-    let scope = decide::save_scope(locked.as_deref(), req.space.as_deref(), req.every_space)
-        .map_err(|reason| ServerError::ValidationError(refused(reason)))?;
+    // With no Space named, an AI tool's save becomes a question to the person
+    // about every Space, which waits for their yes (UX-SKILL-14).
+    let named = |space: Option<&str>| space.is_some_and(|space| !space.trim().is_empty());
+    let asks_for_every_space = !named(locked.as_deref())
+        && !named(req.space.as_deref())
+        && kind == SkillLineKind::Rule
+        && headers.contains_key("x-agent-name")
+        && crate::rulesync_routes::personal_rules::page_rules_merged()?;
+    let scope = decide::save_scope(
+        locked.as_deref(),
+        req.space.as_deref(),
+        req.every_space || asks_for_every_space,
+    )
+    .map_err(|reason| ServerError::ValidationError(refused(reason)))?;
     let space = match &scope {
         SaveScope::EverySpace => None,
         SaveScope::Space(name) => Some(resolved_space(&db, headers, Some(name)).await?),

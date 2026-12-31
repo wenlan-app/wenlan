@@ -141,7 +141,7 @@ fn answer(mut stream: std::net::TcpStream, script: &Mutex<Script>) {
 }
 
 /// The tokens GitHub gives, numbered so a test can tell them apart.
-fn tokens(number: u32, access_lasts: i64) -> (u16, Value) {
+pub(crate) fn tokens(number: u32, access_lasts: i64) -> (u16, Value) {
     (
         200,
         json!({

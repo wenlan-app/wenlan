@@ -3,7 +3,7 @@
 //! answers is tested beside it (`relay/tests/account-runtime.test.mjs`).
 
 use super::*;
-use crate::github_sign_in::github_sign_in_test::{private_data_dir, signed_in, FakeGithub};
+use crate::github_sign_in::github_sign_in_test::{private_data_dir, signed_in, tokens, FakeGithub};
 use serde_json::Value;
 
 const SIGN_IN: &str = "POST /v1/sign-in";
@@ -130,9 +130,88 @@ async fn a_session_that_is_only_old_ends_without_a_word_about_removal() {
     world
         .fake
         .on(ACCOUNT, vec![(401, json!({"error": "signed_out"}))]);
+    // Who signed in to GitHub just now is still to be signed in here.
+    world.account.sign_in_anew();
     assert_eq!(world.account.refresh().await, Err(AccountError::Ended));
     assert_eq!(world.state(), AccountState::SignedOut);
+    assert!(world.account.due_anew().is_some());
     assert!(!world.file().exists());
+}
+
+fn shown(world: &World) -> Vec<String> {
+    let token = |all: &str| {
+        let body = all.split_once("\r\n\r\n").unwrap().1;
+        let body: Value = serde_json::from_str(body).unwrap();
+        body["token"].as_str().unwrap().to_owned()
+    };
+    let seen = world.fake.seen(SIGN_IN);
+    seen.iter().map(|seen| token(&seen.all)).collect()
+}
+
+/// How often GitHub was asked for a new token, once it was asked `times`.
+async fn replaced(world: &World, times: usize) -> usize {
+    let asked = || {
+        let seen = world.fake.seen("POST /token");
+        let renewals = seen
+            .iter()
+            .filter(|seen| seen.all.contains("grant_type=refresh_token"));
+        renewals.count()
+    };
+    for _ in 0..100 {
+        if asked() >= times {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    asked()
+}
+
+/// The token that was shown is replaced, with nothing else asking for it, and
+/// also when the service refused it, the person signed out, or the daemon was
+/// stopped in between.
+#[tokio::test]
+async fn ux_sign_10_the_token_of_a_sign_in_is_replaced_at_once() {
+    let world = World::new().await;
+    let opened = json!({"session": SESSION, "account": known(&[])});
+    let away = json!({"error": "away"});
+    world
+        .fake
+        .on(SIGN_IN, vec![(503, away), (200, opened)])
+        .on("POST /token", (2..6).map(|n| tokens(n, 28_800)).collect());
+    let first = world.account.sign_in(&world.github).await;
+    assert!(matches!(first, Err(AccountError::TryLater(_))), "{first:?}");
+    assert_eq!(replaced(&world, 1).await, 1);
+    world.account.sign_in(&world.github).await.unwrap();
+    assert_eq!(replaced(&world, 2).await, 2);
+    let after = world.github.lease().await.unwrap();
+    let sent = shown(&world);
+    assert_eq!(sent.len(), 2);
+    assert_ne!(sent[0], sent[1]);
+    assert!(!sent.iter().any(|sent| sent == after.token()));
+
+    // Stopped with the token shown and not replaced.
+    world.github.will_show(&after).unwrap();
+    let before = after.token().to_owned();
+    drop(after);
+    let github = GithubSignIn::open(world.root.path(), world.fake.urls()).unwrap();
+    let after = github.lease().await.unwrap();
+    assert_ne!(after.token(), before);
+    assert_eq!(replaced(&world, 3).await, 3);
+
+    // Signed out in between, while something still uses the token.
+    github.will_show(&after).unwrap();
+    github.sign_out().unwrap();
+    assert_eq!(replaced(&world, 4).await, 4);
+}
+
+/// Only for a while after the person signed in, also when the computer slept.
+#[tokio::test]
+async fn ux_sign_10_an_older_sign_in_opens_no_session() {
+    let world = World::new().await;
+    world.account.sign_in_anew();
+    assert!(world.account.due_anew().is_some());
+    world.account.inner().anew = Some(JustNow::before_a_sleep());
+    assert!(world.account.due_anew().is_none());
 }
 
 #[tokio::test]
