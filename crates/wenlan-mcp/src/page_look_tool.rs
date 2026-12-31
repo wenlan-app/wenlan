@@ -242,7 +242,7 @@ impl WenlanMcpServer {
             Ok(current) => current,
             Err(error) => return Ok(tool_error(error, "read page look")),
         };
-        let data_json = serde_json::to_string_pretty(&trimmed(&data))
+        let data_json = serde_json::to_string(&trimmed(&data))
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         let home = page_id == HOME_LOOK_ID;
         let look = match &current.look {

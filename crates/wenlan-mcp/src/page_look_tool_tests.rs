@@ -72,10 +72,10 @@ async fn reading_a_page_look_gives_the_real_data_the_rules_and_an_example() {
     let text = text_of(&result);
     assert!(text.contains("This page has no look yet."), "{text}");
     assert!(
-        text.contains("\"title\": \"Japan trip\""),
+        text.contains("\"title\":\"Japan trip\""),
         "the real data: {text}"
     );
-    assert!(text.contains("\"done\": true"));
+    assert!(text.contains("\"done\":true"));
     assert!(text.contains("Rules for a look"));
     assert!(text.contains("wenlan.open(pageId)"));
     assert!(
@@ -382,7 +382,7 @@ async fn at_home_reads_and_sets_the_home_screen_look() {
     );
     assert!(read.contains("The home screen has no look yet."), "{read}");
     assert!(read.contains("wenlan.home.pages"), "{read}");
-    assert!(read.contains("\"title\": \"Japan trip\""), "{read}");
+    assert!(read.contains("\"title\":\"Japan trip\""), "{read}");
     assert!(read.contains("page @home"), "{read}");
 
     let saved = server(mock.uri())

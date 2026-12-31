@@ -273,11 +273,13 @@ async fn query_sources_omit_unavailable_evidence_without_changing_standard() {
         let ContentBlock::Text(text) = &standard.content[0] else {
             panic!()
         };
+        let expected = sources();
         assert_eq!(
             text.text,
             format!(
-                "2 sources\n{}",
-                serde_json::to_string_pretty(&sources()).unwrap()
+                "2 sources\n[\n{},\n{}\n]",
+                serde_json::to_string(&expected[0]).unwrap(),
+                serde_json::to_string(&expected[1]).unwrap()
             )
         );
     }

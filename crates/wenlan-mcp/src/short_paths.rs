@@ -417,6 +417,15 @@ mod tests {
     }
 
     #[test]
+    fn a_compact_object_stays_on_one_line_after_its_header() {
+        let text = "version 2 (1 entries)\n{\"entries\":[{\"delta_summary\":\"See `~/Films/still.png`.\"}]}";
+        assert_eq!(
+            reply_text("get_page_revisions", text),
+            text.replace("~/Films", "…")
+        );
+    }
+
+    #[test]
     fn a_page_goes_out_with_names_and_comes_back_with_paths() {
         let short = short_of(PAGE).unwrap();
         assert_eq!(

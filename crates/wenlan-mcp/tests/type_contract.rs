@@ -1161,8 +1161,8 @@ async fn list_pending_imports_happy_path() {
         .await
         .unwrap();
     let text = text_of(&result);
-    let expected = serde_json::to_string_pretty(&vec![sample_pending_import("imp_1")]).unwrap();
-    assert_eq!(text, format!("1 pending import(s)\n{expected}"));
+    let expected = serde_json::to_string(&sample_pending_import("imp_1")).unwrap();
+    assert_eq!(text, format!("1 pending import(s)\n[\n{expected}\n]"));
 }
 
 #[tokio::test]
@@ -1182,6 +1182,7 @@ async fn list_pending_imports_http_returns_progress_without_local_path() {
         .unwrap();
     let text = text_of(&result);
     let (_, body) = text.split_once('\n').expect("count and JSON body");
+    assert_eq!(body.lines().count(), 3, "{text}");
     let body: serde_json::Value = serde_json::from_str(body).unwrap();
     assert_eq!(
         body,
@@ -1583,14 +1584,9 @@ async fn dismiss_revision_happy_path() {
         })
         .await
         .unwrap();
-    let text = text_of(&result);
-    assert!(
-        text.contains("mem_target"),
-        "expected target_source_id in output; got: {text}"
-    );
-    assert!(
-        text.contains("true"),
-        "expected wrote=true in output; got: {text}"
+    assert_eq!(
+        text_of(&result),
+        r#"{"target_source_id":"mem_target","wrote":true,"dismissed":false}"#
     );
 }
 
@@ -1720,11 +1716,8 @@ async fn t_list_pending_uses_post_with_confirmed_false() {
         .await
         .expect("list_pending_impl failed");
 
-    let text = text_of(&result);
-    assert!(
-        text.contains("mem_pending1"),
-        "expected source_id in output; got: {text}"
-    );
+    let item = serde_json::to_string(&response.memories[0]).unwrap();
+    assert_eq!(text_of(&result), format!("[\n{item}\n]"));
 
     // Verify the request used POST with confirmed=false in the body
     let body = captured_body(&mock).await;
