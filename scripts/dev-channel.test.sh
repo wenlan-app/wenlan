@@ -883,6 +883,9 @@ for name in $shells; do
 done
 check "no AI tool that Wenlan refuses teams to gets past the start of a release check" \
   '[ "$refused" -ge 5 ] && [ "$refused" -eq "$(wc -w <<<"$shells")" ] && [ ! -e "$log" ]'
+got="$(AI_TOOL=CLAUDECODE run "$root" release-check release 2>&1)" || true
+check "for the release branch it does not point to the nightly check, which compares main only" \
+  'grep -q "CLAUDECODE is set" <<<"$got" && grep -q "compares main only" <<<"$got" && ! grep -q "same comparison" <<<"$got" && [ ! -e "$log" ]'
 got="$(run "$root" release-check 2>&1)" || true
 check "the release check tries the last release, then main's build against it" \
   '[ "$(wc -l <"$log")" -eq 2 ] && head -1 "$log" | grep -q -- "--fresh --your-setup --bin .*/last " \

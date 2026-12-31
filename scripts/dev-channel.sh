@@ -1508,7 +1508,9 @@ cmd_release_check() {
   # The check makes practice teams, and Wenlan refuses that from an AI tool's shell
   # (AI_TOOL_SHELLS in wenlan-cli), so say so now, not after 45 minutes.
   for name in CLAUDECODE CODEX_SANDBOX CODEX_CI CURSOR_AGENT GEMINI_CLI; do
-    [[ -z ${!name:-} ]] || die "an AI tool runs this ($name is set), so its team checks would all be refused; the nightly check at 2 AM makes the same comparison, or start this from a terminal window you opened yourself"
+    [[ -n ${!name:-} ]] || continue
+    [[ $line == main ]] || die "an AI tool runs this ($name is set), so its team checks would all be refused; start this from a terminal window you opened yourself (the nightly check compares main only)"
+    die "an AI tool runs this ($name is set), so its team checks would all be refused; the nightly check at 2 AM makes the same comparison, or start this from a terminal window you opened yourself"
   done
   [[ $line == main ]] || { require_macos; require_tools; }
   # The build itself, not the link: main may be updated during the hour.
