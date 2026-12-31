@@ -425,23 +425,59 @@ pub fn local_light_work_may_run_now() -> bool {
 pub(crate) fn light_background_may_run_now_for(
     everyday_pin: Option<wenlan_core::refinery::EverydaySource>,
 ) -> bool {
+    light_background_block_reason(
+        sample_host_activity(),
+        sample_low_battery(),
+        everyday_pin,
+        Some(sample_memory()),
+    )
+    .is_none()
+}
+
+/// UX-QUIET-1: what holds back even work the person asked for, read now. The
+/// import lane's check: a computer that is warm or short of memory.
+fn warm_or_short_of_memory(route_uses_on_device: bool) -> Option<ResourceBlockReason> {
+    // The computer a test runs on must not decide what the test sees.
+    if cfg!(test) {
+        return None;
+    }
+    import_priority_block_reason(
+        ResourceStatus {
+            admitted: true,
+            snapshot: Some(sample_memory()),
+            block_reason: None,
+        },
+        sample_host_activity(),
+        false,
+        route_uses_on_device,
+    )
+}
+
+/// Why a Steep pass the person asked for may not start or go on right now.
+pub(crate) fn requested_steep_stop_reason(route_uses_on_device: bool) -> Option<String> {
+    warm_or_short_of_memory(route_uses_on_device)
+        .map(|reason| requested_steep_stop_words(reason).to_string())
+}
+
+fn requested_steep_stop_words(reason: ResourceBlockReason) -> &'static str {
+    match reason {
+        ResourceBlockReason::ThermalPressure => "this computer is running hot",
+        ResourceBlockReason::MemoryPressure => "this computer is low on memory",
+        _ => "this computer's heat or free memory could not be read",
+    }
+}
+
+fn sample_memory() -> ResourceSnapshot {
     let mut system = sysinfo::System::new_with_specifics(
         sysinfo::RefreshKind::nothing()
             .with_memory(sysinfo::MemoryRefreshKind::nothing().with_ram()),
     );
     system.refresh_memory();
-    let memory = ResourceSnapshot {
+    ResourceSnapshot {
         cpu_usage_percent: 0.0,
         available_memory_bytes: system.available_memory(),
         total_memory_bytes: system.total_memory(),
-    };
-    light_background_block_reason(
-        sample_host_activity(),
-        sample_low_battery(),
-        everyday_pin,
-        Some(memory),
-    )
-    .is_none()
+    }
 }
 
 struct SystemResourceProbe {
@@ -2926,14 +2962,18 @@ pub fn spawn_scheduler(
                             // The gate was read on entry; read it again before
                             // every later item (UX-QUIET-1).
                             if !std::mem::take(&mut first_item)
-                                && !ambient_item_may_start(
+                                && (!ambient_item_may_start(
                                     sample_host_activity(),
                                     sample_low_battery(),
                                     background_route_runs_here(everyday_pin),
-                                )
+                                ) || warm_or_short_of_memory(matches!(
+                                    everyday_pin,
+                                    Some(wenlan_core::refinery::EverydaySource::OnDevice)
+                                ))
+                                .is_some())
                             {
                                 tracing::info!(
-                                    "[scheduler] ambient lap stopped before job={job:?}: the computer is in use, warm, or low on battery"
+                                    "[scheduler] ambient lap stopped before job={job:?}: the computer is in use, warm, short of memory, or low on battery"
                                 );
                                 break;
                             }

@@ -5197,6 +5197,18 @@ fn ux_quiet_1_import_page_writing_skips_idle_and_cpu_but_not_heat_or_memory() {
 }
 
 #[test]
+fn ux_quiet_1_a_stopped_steep_says_whether_it_was_heat_or_memory() {
+    assert_eq!(
+        requested_steep_stop_words(ResourceBlockReason::ThermalPressure),
+        "this computer is running hot"
+    );
+    assert_eq!(
+        requested_steep_stop_words(ResourceBlockReason::MemoryPressure),
+        "this computer is low on memory"
+    );
+}
+
+#[test]
 fn material_waiting_after_the_idle_batch_rearms_the_idle_trigger() {
     // The measured failure: the one Idle batch ran while the folder was still
     // being prepared; the documents the ambient lap prepared later never
