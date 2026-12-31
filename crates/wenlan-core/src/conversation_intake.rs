@@ -803,7 +803,7 @@ fn keep_ends(mut said: Vec<String>) -> Vec<String> {
 fn changed_a_file(conv: &FoundConversation) -> bool {
     conv.touched
         .iter()
-        .any(|name| !RULE_ID.is_match(name) || RULE_ID.replace(name, "") != "")
+        .any(|name| !RULE_ID.is_match(name) || !RULE_ID.replace(name, "").is_empty())
 }
 
 /// The conversations worth a model's look, and why the rest were left out.
