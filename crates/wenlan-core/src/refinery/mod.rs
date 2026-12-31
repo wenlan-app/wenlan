@@ -1518,14 +1518,22 @@ pub(crate) async fn re_distill_stale_pages(
     let mut recompiled = 0usize;
     // A changed decision does not wait behind whole rewrites, which can take
     // a long time (UX-HAND-7).
-    while let Some(report) = Box::pin(crate::contradiction_fix::fix_pages_for_next_decision(
-        db,
-        llm_ref.as_ref(),
-        knowledge_path,
-    ))
-    .await?
-    {
-        recompiled += usize::from(report.did_something());
+    loop {
+        let next = crate::contradiction_fix::fix_pages_for_next_decision(
+            db,
+            llm_ref.as_ref(),
+            knowledge_path,
+        );
+        match Box::pin(next).await {
+            Ok(Some(report)) => recompiled += usize::from(report.did_something()),
+            Ok(None) => break,
+            // Without the search model it waits; the pages below do not.
+            Err(WenlanError::Embedding(error)) => {
+                log::warn!("[re-distill-stale] settled decisions wait: {error}");
+                break;
+            }
+            Err(error) => return Err(error),
+        }
     }
     while let Some(report) = Box::pin(crate::contradiction_fix::settle_next_replaced_page(
         db,
@@ -1752,14 +1760,15 @@ pub async fn run_redistill_page_slice(
 
     // All of it before the rewrites: one of those that keeps failing would
     // hold it up for good.
-    if let Some(report) = Box::pin(crate::contradiction_fix::check_next(
-        db,
-        provider.as_ref(),
-        knowledge_path,
-    ))
-    .await?
-    {
-        return Ok(contradiction_fix_slice(&report));
+    let next = crate::contradiction_fix::check_next(db, provider.as_ref(), knowledge_path);
+    match Box::pin(next).await {
+        Ok(Some(report)) => return Ok(contradiction_fix_slice(&report)),
+        Ok(None) => {}
+        // Without the search model it waits; the pages below do not.
+        Err(WenlanError::Embedding(error)) => {
+            log::warn!("[re-distill-slice] settled decisions wait: {error}");
+        }
+        Err(error) => return Err(error),
     }
 
     let cursor = load_background_stale_cursor(db).await;

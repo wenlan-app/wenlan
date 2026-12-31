@@ -2706,7 +2706,8 @@ impl WenlanClient {
             "/api/pages/{}/review-required",
             percent_encode_path_segment(page_id)
         );
-        self.put_json(
+        // Only the person unlocks a page.
+        self.put_json_as_person(
             &path,
             &wenlan_types::requests::SetPageReviewRequiredRequest { required },
         )

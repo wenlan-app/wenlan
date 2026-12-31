@@ -116,6 +116,23 @@ describe("ImportFlow", () => {
     expect(getByText("400 conversations imported from chatgpt")).toBeTruthy();
   });
 
+  it("says a forgotten chat was left out in the result and notification", async () => {
+    (open as ReturnType<typeof vi.fn>).mockResolvedValue("/tmp/export.zip");
+    mockImportChatExport.mockResolvedValue({
+      import_id: "imp_1", vendor: "chatgpt", conversations_total: 1,
+      conversations_new: 0, conversations_updated: 0, conversations_skipped_existing: 0,
+      conversations_left_out: 1, memories_stored: 0,
+    });
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    const { getByRole, getByText, queryByText } = render(<ImportFlow />);
+    await act(async () => { getByRole("button", { name: /choose file/i }).click(); await vi.advanceTimersByTimeAsync(50); });
+    const message = "1 chat you forgot was left out. Restore it and import again to bring it in.";
+    expect(getByText(message)).toBeTruthy();
+    expect(queryByText(/already.*Wenlan/i)).toBeNull();
+    expect(mockSendNotification).toHaveBeenCalledWith(expect.objectContaining({ body: message }));
+    vi.restoreAllMocks();
+  });
+
   it("never shows the number of an import that was already running as its own", async () => {
     (open as ReturnType<typeof vi.fn>).mockResolvedValue("/tmp/export.zip");
     mockImportChatExport.mockReturnValue(new Promise(() => {}));

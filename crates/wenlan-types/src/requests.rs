@@ -1631,7 +1631,8 @@ pub struct RenameKnowledgeFolderRequest {
     pub name: String,
 }
 /// Deletes the folder at `path`. One that holds pages is refused unless
-/// `archive_pages` says they move to Archived pages.
+/// `archive_pages` says they move to Archived pages, and those still being
+/// written out of the folder.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeleteKnowledgeFolderRequest {
     pub path: String,
