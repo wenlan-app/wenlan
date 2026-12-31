@@ -109,6 +109,507 @@ fn save(f: &Fixture, agent: &str, body: &str) {
     skills::propose_for_test(&f.setup, agent, &request(body, &[])).unwrap();
 }
 
+fn move_claude(f: &Fixture, away: bool) {
+    let home = &f.setup.home;
+    let (from, to) = if away {
+        (".claude", "claude-away")
+    } else {
+        ("claude-away", ".claude")
+    };
+    fs::rename(home.join(from), home.join(to)).unwrap();
+}
+
+#[test]
+fn ux_skill_50_returned_older_edit_stays_a_question() {
+    let f = held();
+    move_claude(&f, true);
+    save(&f, "codex", "Hand one job to a helper.\n");
+    assert!(flow(&f));
+    move_claude(&f, false);
+    f.write(
+        &format!(".claude/skills/{NAME}/SKILL.md"),
+        &skill_md("An older edit.\n"),
+    );
+    f.sync_with("");
+    assert!(!flow(&f));
+    assert!(copy(&f).contains("Hand one job"));
+    assert!(pending(&f).iter().all(|card| card.hold.is_none()));
+}
+
+#[test]
+fn ux_skill_50_undo_new_skill_with_gone_tool_refuses() {
+    let f = held();
+    let mut new = request("A new skill.\n", &[]);
+    new.name = "new-skill".into();
+    skills::propose_for_test(&f.setup, "codex", &new).unwrap();
+    assert!(flow(&f));
+    let id = lines(&f)
+        .into_iter()
+        .find(|line| line.name == "new-skill")
+        .unwrap()
+        .id;
+    move_claude(&f, true);
+    let error = skills::undo_sent_edit(&f.setup, &id, fixture_skill_renderer).unwrap_err();
+    assert!(error.to_string().contains("Claude Code's folder is gone"));
+    assert!(f
+        .setup
+        .home
+        .join(".agents/skills/new-skill/SKILL.md")
+        .is_file());
+}
+
+#[test]
+fn ux_skill_50_one_tool_yes_with_gone_folder_is_refused() {
+    use wenlan_types::rulesync_skill::{
+        SaveSkillResult, SavedSkillTool, SkillReviewAction, SkillReviewRequest,
+    };
+    let f = held();
+    save(&f, "codex", "Run ./scripts/check.sh first.\n");
+    let card = pending(&f).remove(0);
+    move_claude(&f, true);
+    let ask = |action, token| {
+        skills::review_and_settle(
+            &f.setup,
+            SkillReviewRequest {
+                id: card.id.clone(),
+                action,
+                scope: Some(SavedSkillScope::Tool {
+                    tool: SavedSkillTool::ClaudeCode,
+                }),
+                token,
+            },
+            |_| Ok(()),
+            fixture_skill_renderer,
+        )
+    };
+    let SaveSkillResult::ReviewPreview { delivery, .. } =
+        ask(SkillReviewAction::Preview, None).unwrap()
+    else {
+        panic!("no preview")
+    };
+    assert!(delivery
+        .blocked
+        .iter()
+        .any(|line| line.contains("The enrolled tool folder is unavailable.")));
+    assert!(ask(SkillReviewAction::Accept, Some(delivery.token)).is_err());
+    assert!(!f.setup.home.join(".claude").exists());
+    assert_eq!(pending(&f).len(), 1);
+}
+
+#[test]
+fn ux_skill_50_a_copy_that_cannot_be_made_is_told_and_retried() {
+    let f = held();
+    save(&f, "codex", "Hand one job to a helper.\n");
+    let broken =
+        |_: &str, _: &super::SkillPackages| Err(anyhow::anyhow!("the copy could not be made"));
+    skills::send_tool_edits(&f.setup, broken).unwrap();
+    assert_eq!(pending(&f)[0].hold, Some(SkillHold::DeliveryFailed));
+    assert!(flow(&f));
+    assert!(copy(&f).contains("Hand one job"));
+}
+
+#[test]
+fn ux_skill_50_undo_while_tool_folder_is_gone_catches_up() {
+    let f = held();
+    save(&f, "codex", "Hand one job to a helper.\n");
+    assert!(flow(&f));
+    let id = lines(&f)[0].id.clone();
+    move_claude(&f, true);
+    let result = skills::undo_sent_edit(&f.setup, &id, fixture_skill_renderer).unwrap();
+    assert!(!result.tools.iter().any(|tool| tool == "Claude Code"));
+    move_claude(&f, false);
+    let report = f.sync_with("");
+    assert!(report.blocked.is_empty(), "{report:?}");
+    assert!(f
+        .text(&format!(".claude/skills/{NAME}/SKILL.md"))
+        .contains(FIRST));
+}
+
+#[test]
+fn ux_skill_50_dismissed_delivery_after_catch_up_stays_out() {
+    use wenlan_types::rulesync_skill::{SkillProposalOrigin, SkillReviewAction};
+    let f = held();
+    move_claude(&f, true);
+    save(&f, "codex", "Hand one job to a helper.\n");
+    assert!(flow(&f));
+    move_claude(&f, false);
+    assert!(f.sync_with("").blocked.is_empty());
+    let before = f.text(&format!(".claude/skills/{NAME}/SKILL.md"));
+    let files =
+        wenlan_core::rulesync_skill::uploaded_files(&request("Another change.\n", &[])).unwrap();
+    skills::keep_for_test(&f.setup, NAME, SavedSkillScope::Shared, files).unwrap();
+    f.sync_with("");
+    let card = pending(&f)
+        .into_iter()
+        .find(|card| {
+            matches!(
+                card.origin,
+                SkillProposalOrigin::Delivery {
+                    tool: wenlan_types::rulesync_skill::SavedSkillTool::ClaudeCode
+                }
+            )
+        })
+        .unwrap();
+    review(&f, &card.id, SkillReviewAction::Dismiss);
+    f.sync_with("");
+    assert_eq!(f.text(&format!(".claude/skills/{NAME}/SKILL.md")), before);
+}
+
+#[test]
+fn ux_skill_50_gone_tool_folder_is_left_out_and_catches_up() {
+    let f = held();
+    let tool = f.setup.home.join(".claude");
+    let away = f.setup.home.join("claude-away");
+    fs::rename(&tool, &away).unwrap();
+    save(&f, "codex", "Hand one job to a helper.\n");
+    let card = pending(&f).remove(0);
+    let result = skills::flow_agent_save_where(&f.setup, &card.id, true, fixture_skill_renderer)
+        .unwrap()
+        .unwrap();
+    assert!(result
+        .told(NAME)
+        .contains("Claude Code was left out, its folder is gone."));
+    assert!(!tool.exists());
+    assert!(copy(&f).contains("Hand one job"));
+    assert!(lines(&f)[0]
+        .left_out
+        .as_ref()
+        .unwrap()
+        .iter()
+        .any(|left| left.tool == "Claude Code"));
+    fs::rename(&away, &tool).unwrap();
+    let report = f.sync_with("");
+    assert!(report.blocked.is_empty(), "{report:?}");
+    assert!(f
+        .text(&format!(".claude/skills/{NAME}/SKILL.md"))
+        .contains("Hand one job"));
+    assert!(pending(&f).is_empty());
+
+    let empty = held();
+    let tool = empty.setup.home.join(".claude");
+    fs::remove_dir_all(&tool).unwrap();
+    fs::create_dir(&tool).unwrap();
+    let report = empty.sync_with("");
+    assert!(!tool.join("skills").exists(), "{report:?}");
+}
+
+#[test]
+fn ux_skill_50_a_tool_that_caught_up_is_like_any_other_again() {
+    let f = held();
+    move_claude(&f, true);
+    save(&f, "codex", "Hand one job to a helper.\n");
+    assert!(flow(&f));
+    move_claude(&f, false);
+    assert!(f.sync_with("").blocked.is_empty());
+    f.write(
+        &format!(".claude/skills/{NAME}/SKILL.md"),
+        &skill_md("Hand two jobs to a helper.\n"),
+    );
+    f.sync_with("");
+    assert!(flow(&f), "{:?}", pending(&f));
+    assert!(copy(&f).contains("Hand two jobs"));
+}
+
+/// The same for a skill brought in from the tools and not saved in Wenlan yet.
+#[test]
+fn ux_skill_50_a_brought_in_skill_catches_up_by_the_next_sync() {
+    let f = Fixture::new();
+    let original = format!(".claude/skills/{NAME}/SKILL.md");
+    for root in [".agents/skills", ".claude/skills"] {
+        fs::create_dir_all(f.setup.home.join(root).join(NAME)).unwrap();
+        f.write(&format!("{root}/{NAME}/SKILL.md"), &skill_md(FIRST));
+    }
+    f.adopt_from_plan();
+    assert!(f.sync_with("").blocked.is_empty());
+    move_claude(&f, true);
+    save(&f, "codex", "Hand one job to a helper.\n");
+    assert!(flow(&f), "{:?}", pending(&f));
+    move_claude(&f, false);
+    let report = f.sync_with("");
+    assert!(report.blocked.is_empty(), "{report:?}");
+    assert!(pending(&f).is_empty(), "{:?}", pending(&f));
+    assert!(f.text(&original).contains("Hand one job"));
+}
+
+/// A brought-in skill whose copies differ: a tool that was gone at the yes
+/// is asked about its own text when it returns.
+#[test]
+fn ux_skill_50_a_returned_tool_with_its_own_text_is_asked() {
+    let f = Fixture::new();
+    let original = format!(".claude/skills/{NAME}/SKILL.md");
+    for (root, body) in [
+        (".agents/skills", FIRST),
+        (".claude/skills", "Claude's own way.\n"),
+    ] {
+        fs::create_dir_all(f.setup.home.join(root).join(NAME)).unwrap();
+        f.write(&format!("{root}/{NAME}/SKILL.md"), &skill_md(body));
+    }
+    f.adopt_from_plan();
+    f.sync_with("");
+    save(&f, "codex", "Hand each job to a helper.\n");
+    assert!(!flow(&f));
+    let card = pending(&f).remove(0);
+    move_claude(&f, true);
+    review(
+        &f,
+        &card.id,
+        wenlan_types::rulesync_skill::SkillReviewAction::Accept,
+    );
+    assert!(copy(&f).contains("Hand each job"));
+    move_claude(&f, false);
+    f.sync_with("");
+    assert!(f.text(&original).contains("Claude's own way"));
+    assert!(!pending(&f).is_empty());
+}
+
+/// The same when Codex's own text sits in its second skills folder.
+#[test]
+fn ux_skill_50_a_returned_codex_keeps_its_own_text() {
+    let f = Fixture::new();
+    let original = format!(".codex/skills/{NAME}/SKILL.md");
+    for (root, body) in [
+        (".claude/skills", FIRST),
+        (".codex/skills", "Codex's own way.\n"),
+    ] {
+        fs::create_dir_all(f.setup.home.join(root).join(NAME)).unwrap();
+        f.write(&format!("{root}/{NAME}/SKILL.md"), &skill_md(body));
+    }
+    f.adopt_from_plan();
+    f.sync_with("");
+    save(&f, "claude-code", "Hand one job to a helper.\n");
+    let card = pending(&f).remove(0);
+    let away = f.setup.home.join("codex-away");
+    fs::rename(f.setup.home.join(".codex"), &away).unwrap();
+    review(
+        &f,
+        &card.id,
+        wenlan_types::rulesync_skill::SkillReviewAction::Accept,
+    );
+    fs::rename(&away, f.setup.home.join(".codex")).unwrap();
+    f.sync_with("");
+    assert!(f.text(&original).contains("Codex's own way"));
+    assert!(!pending(&f).is_empty());
+}
+
+/// A gone tool that kept its own version is asked when it returns, also after
+/// a yes for all tools.
+#[test]
+fn ux_skill_50_a_returned_tool_keeps_its_own_version() {
+    let f = Fixture::new();
+    let claude = format!(".claude/skills/{NAME}/SKILL.md");
+    for (root, body) in [
+        (".agents/skills", FIRST),
+        (".claude/skills", "Own version.\n"),
+    ] {
+        fs::create_dir_all(f.setup.home.join(root).join(NAME)).unwrap();
+        f.write(&format!("{root}/{NAME}/SKILL.md"), &skill_md(body));
+    }
+    f.adopt_from_plan();
+    f.sync_with("");
+    assert!(f.text(&claude).contains("Own version."));
+    move_claude(&f, true);
+    save(&f, "codex", "Hand one job to a helper.\n");
+    let card = pending(&f).remove(0);
+    review(
+        &f,
+        &card.id,
+        wenlan_types::rulesync_skill::SkillReviewAction::Accept,
+    );
+    move_claude(&f, false);
+    f.sync_with("");
+    assert!(f.text(&claude).contains("Own version."));
+    assert!(!pending(&f).is_empty());
+}
+
+/// Undo does not count a gone tool that was never given the text as asked.
+#[test]
+fn ux_skill_50_undo_keeps_a_gone_tools_own_text() {
+    let f = Fixture::new();
+    let original = format!(".claude/skills/{NAME}/SKILL.md");
+    for (root, body) in [
+        (".agents/skills", FIRST),
+        (".claude/skills", "Claude's own way.\n"),
+    ] {
+        fs::create_dir_all(f.setup.home.join(root).join(NAME)).unwrap();
+        f.write(&format!("{root}/{NAME}/SKILL.md"), &skill_md(body));
+    }
+    f.adopt_from_plan();
+    f.sync_with("");
+    move_claude(&f, true);
+    save(&f, "codex", "Hand one job to a helper.\n");
+    let card = pending(&f).remove(0);
+    review(
+        &f,
+        &card.id,
+        wenlan_types::rulesync_skill::SkillReviewAction::Accept,
+    );
+    save(&f, "codex", "Hand two jobs to a helper.\n");
+    assert!(flow(&f), "{:?}", pending(&f));
+    let id = lines(&f)[0].id.clone();
+    skills::undo_sent_edit(&f.setup, &id, fixture_skill_renderer).unwrap();
+    move_claude(&f, false);
+    f.sync_with("");
+    assert!(f.text(&original).contains("Claude's own way"));
+}
+
+/// A gone tool that gets none of the person's skills holds nothing back.
+#[test]
+fn ux_skill_50_a_gone_tool_that_gets_no_skills_does_not_stop_an_edit() {
+    use super::skill_twin_tests::{taken_in, CLAUDE, CODEX, OPENCODE};
+    let f = taken_in(&[(CLAUDE, "Same words.")]);
+    assert!(flow(&f), "{:?}", pending(&f));
+    f.sync_with("");
+    let mut manifest = f.setup.load().unwrap().unwrap();
+    manifest.master.overlays.remove("claudecode");
+    for skill in &mut manifest.master.skills {
+        skill.targets.remove("claudecode");
+    }
+    manifest
+        .master
+        .kept_own_rule_files
+        .insert("claudecode".into());
+    manifest
+        .delivered
+        .retain(|path, _| !path.starts_with(".claude"));
+    f.setup.save(&manifest).unwrap();
+    move_claude(&f, true);
+    assert!(f.setup.skill_tools_gone().unwrap().is_empty());
+    f.write(CODEX, &f.text(CODEX).replace("Same words.", "Two words."));
+    f.sync_with("");
+    assert!(flow(&f), "{:?}", pending(&f));
+    assert!(f.text(OPENCODE).contains("Two words"));
+    assert!(!f.setup.home.join(".claude").exists());
+}
+
+#[test]
+fn ux_skill_50_failed_delivery_retries_at_next_sync() {
+    let f = held();
+    save(&f, "codex", "Hand one job to a helper.\n");
+    let failed =
+        skills::send_tool_edits(&f.setup, |_, _| anyhow::bail!("test delivery failure")).unwrap();
+    assert!(!failed.answered);
+    assert_eq!(pending(&f)[0].hold, Some(SkillHold::DeliveryFailed));
+    let generated = crate::skill_grow::ToolFileLines::nothing_generated();
+    let first = f.sync_with("");
+    assert!(first.blocked.is_empty());
+    super::sync_then_send(
+        false,
+        first,
+        skills::has_waiting_agent_save(&f.setup.data).unwrap(),
+        || {
+            f.setup.send_plain_edits_left_for(
+                std::time::Duration::ZERO,
+                &generated,
+                fixture_skill_renderer,
+            )
+        },
+        || Ok(f.sync_with("")),
+    );
+    assert!(pending(&f).is_empty());
+    assert!(copy(&f).contains("Hand one job"));
+}
+
+#[test]
+fn ux_skill_50_yes_leaves_out_gone_tool_and_checks_when_it_returns() {
+    use wenlan_types::rulesync_skill::{SaveSkillResult, SkillReviewAction, SkillReviewRequest};
+    let f = held();
+    save(&f, "codex", "Run ./scripts/check.sh first.\n");
+    let card = pending(&f).remove(0);
+    let tool = f.setup.home.join(".claude");
+    let away = f.setup.home.join("claude-away");
+    fs::rename(&tool, &away).unwrap();
+    let ask = |action, token| {
+        skills::review_and_settle(
+            &f.setup,
+            SkillReviewRequest {
+                id: card.id.clone(),
+                action,
+                scope: None,
+                token,
+            },
+            |_| Ok(()),
+            fixture_skill_renderer,
+        )
+    };
+    let SaveSkillResult::ReviewPreview { delivery, .. } =
+        ask(SkillReviewAction::Preview, None).unwrap()
+    else {
+        panic!("no preview")
+    };
+    fs::rename(&away, &tool).unwrap();
+    assert!(ask(SkillReviewAction::Accept, Some(delivery.token)).is_err());
+    fs::rename(&tool, &away).unwrap();
+    let SaveSkillResult::ReviewPreview { delivery, .. } =
+        ask(SkillReviewAction::Preview, None).unwrap()
+    else {
+        panic!("no preview")
+    };
+    let SaveSkillResult::Saved {
+        delivery: Some(report),
+        ..
+    } = ask(SkillReviewAction::Accept, Some(delivery.token)).unwrap()
+    else {
+        panic!("not saved")
+    };
+    assert!(report
+        .message
+        .contains("Claude Code was left out, its folder is gone."));
+    assert!(copy(&f).contains("Run ./scripts/check.sh"));
+    assert!(!tool.exists());
+}
+
+#[test]
+fn ux_skill_50_failed_delivery_has_a_plain_reason() {
+    use wenlan_types::rulesync_skill::SaveSkillResult;
+    let f = held();
+    let result = skills::save_skill_on(
+        &f.setup,
+        skills::Submitter::Agent("codex".into()),
+        request("Hand one job to a helper.\n", &[]),
+        None,
+    )
+    .unwrap();
+    let SaveSkillResult::Proposed { proposal, .. } = result else {
+        panic!("expected a question")
+    };
+    assert_eq!(proposal.hold, Some(SkillHold::DeliveryFailed));
+    assert_eq!(
+        pending(&f)[0].hold.unwrap().sentence(),
+        "Wenlan could not send this skill to the tools."
+    );
+    let g = held();
+    let result = skills::save_skill_on(
+        &g.setup,
+        skills::Submitter::Agent("codex".into()),
+        request("Run ./scripts/check.sh first.\n", &[]),
+        None,
+    )
+    .unwrap();
+    let SaveSkillResult::Proposed { proposal, .. } = result else {
+        panic!("expected a question")
+    };
+    assert_eq!(proposal.hold, None);
+    assert_eq!(pending(&g)[0].hold, Some(SkillHold::RunsCommand));
+
+    let with_document = skills::save_skill_on(
+        &held().setup,
+        skills::Submitter::Agent("codex".into()),
+        request("Hand one job to a helper.\n", &[("notes.md", "Notes.\n")]),
+        None,
+    )
+    .unwrap();
+    let SaveSkillResult::Proposed { proposal, .. } = with_document else {
+        panic!("expected a question")
+    };
+    assert_eq!(proposal.hold, Some(SkillHold::DeliveryFailed));
+
+    let missing = held();
+    fs::remove_dir_all(missing.setup.home.join(".claude/skills").join(NAME)).unwrap();
+    save(&missing, "codex", "Hand one job to a helper.\n");
+    assert!(!flow(&missing));
+    assert_eq!(pending(&missing)[0].hold, Some(SkillHold::ToolCopyMissing));
+}
+
 #[test]
 fn ux_sign_13_a_skill_from_another_computer_goes_on_when_plain_and_asks_when_it_can_run_something()
 {
@@ -1074,6 +1575,15 @@ fn ux_skill_50_a_web_and_local_save_of_different_texts_both_wait() {
     assert!(!flow(&f));
     assert!(copy(&f).contains(FIRST));
     assert!(lines(&f).is_empty());
+    // Leaving one out is no yes to the other.
+    review(
+        &f,
+        &waiting[0].id,
+        wenlan_types::rulesync_skill::SkillReviewAction::Dismiss,
+    );
+    assert!(!flow(&f));
+    assert_eq!(pending(&f).len(), 1);
+    assert!(copy(&f).contains(FIRST));
 }
 
 /// One refusal for each rare case that must stay a question.

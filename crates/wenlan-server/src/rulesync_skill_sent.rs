@@ -98,6 +98,8 @@ pub(super) struct FlowedSave<Content = Vec<u8>> {
     pub web_card: Option<String>,
     /// The tools whose copy was replaced.
     pub tools: Vec<SavedSkillTool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<Vec<ToolLeftOut>>,
     /// The skill every tool used before the first of these saves.
     pub before: BTreeMap<PathBuf, Content>,
     pub before_modes: SkillModes,
@@ -393,6 +395,7 @@ pub(super) fn record_answer(
         agent: agent.clone(),
         web_card: draft.web.map(|_| answer.card_id.clone()),
         tools,
+        left_out: None,
         before: previous,
         before_modes,
         before_by,
@@ -410,7 +413,58 @@ pub(super) fn record_answer(
 }
 
 /// Cards Wenlan tried to send and could not; they stay questions.
-static REFUSED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+static REFUSED: Mutex<BTreeMap<String, SkillHold>> = Mutex::new(BTreeMap::new());
+/// Cards that ask because of what they hold; they are tried once.
+static HELD: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+pub(super) fn remember_hold(card: &str) {
+    if let Ok(mut held) = HELD.lock() {
+        if held.len() >= MOST_REFUSED {
+            held.clear();
+        }
+        held.insert(card.to_owned());
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct DeliveryFailure {
+    pub reason: SkillHold,
+    pub detail: String,
+}
+impl std::fmt::Display for DeliveryFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.detail)
+    }
+}
+impl std::error::Error for DeliveryFailure {}
+
+pub(super) fn delivery_error(error: impl std::fmt::Display) -> anyhow::Error {
+    DeliveryFailure {
+        reason: SkillHold::DeliveryFailed,
+        detail: format!("{error:#}"),
+    }
+    .into()
+}
+
+pub(super) fn delivery_hold(card: &str) -> Option<SkillHold> {
+    REFUSED.lock().ok()?.get(card).copied()
+}
+
+pub(super) fn remember_failure(card: &str, error: &anyhow::Error) {
+    let Some(failure) = error.downcast_ref::<DeliveryFailure>() else {
+        return;
+    };
+    let detail = &failure.detail;
+    let reason = failure.reason;
+    if let Ok(mut refused) = REFUSED.lock() {
+        if refused.len() >= MOST_REFUSED {
+            refused.clear();
+        }
+        if refused.insert(card.to_owned(), reason) != Some(reason) {
+            tracing::warn!(error = %detail, "Skill delivery failed");
+        }
+    }
+}
 
 pub(super) fn now() -> u64 {
     std::time::SystemTime::now()
@@ -439,7 +493,10 @@ pub(crate) fn may_send_edit(proposal: &SkillProposal) -> bool {
 
 /// Wenlan tried to send this card on and could not: it is a question now.
 pub(super) fn was_refused(card: &str) -> bool {
-    REFUSED.lock().is_ok_and(|refused| refused.contains(card))
+    REFUSED
+        .lock()
+        .is_ok_and(|refused| refused.contains_key(card))
+        || HELD.lock().is_ok_and(|held| held.contains(card))
 }
 
 /// The skill edits Wenlan sent on lately and can still undo, newest first.
@@ -571,7 +628,7 @@ fn listed(data: &Path) -> Result<Option<Listed>> {
                     changes,
                     all_changes,
                     other_files: other_files(&flowed.before, &flowed.after),
-                    left_out: None,
+                    left_out: flowed.left_out.clone(),
                     earlier: false,
                     at: flowed.at,
                 }),
@@ -657,7 +714,7 @@ pub(super) fn words_of(skill_md: &str) -> String {
 /// The connected tools that did not get `after`: those without the skill and
 /// those that keep another version. One whose folder cannot be read counts as
 /// keeping its own, so the line never says it has the newest text.
-fn left_out(
+pub(super) fn left_out(
     setup: &Setup,
     name: &str,
     after: &BTreeMap<PathBuf, Vec<u8>>,
@@ -665,9 +722,17 @@ fn left_out(
 ) -> Result<Vec<ToolLeftOut>> {
     let enrolled = setup.enrolled_target_ids()?;
     let home = SkillHome::open(&setup.home)?;
+    let root = setup.home_files()?;
     let mut out = Vec::new();
     for target in rulesync_personal::PERSONAL_TARGETS {
         if !enrolled.contains(target.id) || got_it.contains(&target.tool) {
+            continue;
+        }
+        if root.read(target.folder(), false).ok() == Some(Snapshot::Absent) {
+            out.push(ToolLeftOut {
+                tool: target.tool.display_name().to_owned(),
+                why: LeftOutReason::FolderGone,
+            });
             continue;
         }
         let mut why = Some(LeftOutReason::NotThere);
@@ -820,8 +885,9 @@ pub(crate) fn send_tool_edits_left_for(
     quiet: Duration,
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
 ) -> Result<crate::rulesync_routes::PlainEditsSent> {
-    // Each card, and whether an AI tool saved it (UX-SKILL-50).
-    let cards: Vec<(String, bool, bool)> = {
+    // Each card, whether an AI tool saved it (UX-SKILL-50), whether that save
+    // is for every tool, and whether copies of it differ.
+    let cards: Vec<(String, bool, bool, bool)> = {
         let _lock = setup.lock_quick()?;
         let state = SkillStore::open(&setup.data)?.state;
         let home = setup.home_files()?;
@@ -842,14 +908,16 @@ pub(crate) fn send_tool_edits_left_for(
                 (
                     id.clone(),
                     matches!(draft.source, Candidate::Agent { .. }),
+                    matches!(draft.source, Candidate::Agent { .. })
+                        && draft.scope == SavedSkillScope::Shared,
                     draft.twin.is_some(),
                 )
             })
-            .filter(|(id, _, _)| !REFUSED.lock().is_ok_and(|refused| refused.contains(id)))
+            .filter(|(id, ..)| !HELD.lock().is_ok_and(|held| held.contains(id)))
             .collect()
     };
     let mut sent = crate::rulesync_routes::PlainEditsSent::default();
-    for (card, by_ai_tool, twin) in cards {
+    for (card, by_ai_tool, for_all, twin) in cards {
         let taken = if by_ai_tool {
             flow_waiting_save(setup, &card, &render)
                 .map(|result| result.map_or_else(Vec::new, |sent| sent.written))
@@ -860,27 +928,55 @@ pub(crate) fn send_tool_edits_left_for(
         } else {
             send(setup, &card, &render).or_else(|error| {
                 tracing::debug!(%error, "A tool's skill edit is not sent on");
-                keep_in_its_tool(setup, &card, &render)
+                keep_in_its_tool(setup, &card, &render).map_err(|_| error)
             })
         };
         match taken {
             Ok(written) => {
+                if let Ok(mut refused) = REFUSED.lock() {
+                    refused.remove(&card);
+                }
                 sent.answered = true;
                 sent.merge_written(written);
             }
             Err(error) => {
-                tracing::debug!(%error, "A tool's skill edit stays a question");
-                if let Ok(mut refused) = REFUSED.lock() {
-                    if refused.len() >= MOST_REFUSED {
-                        refused.clear();
+                let content_hold = if for_all {
+                    SkillStore::open(&setup.data).ok().and_then(|store| {
+                        let draft = store.state.proposals.get(&card)?;
+                        let Candidate::Agent { files, .. } = &draft.source else {
+                            return None;
+                        };
+                        waiting_hold(setup, &store.state, &card, draft, files)
+                            .ok()
+                            .flatten()
+                    })
+                } else {
+                    None
+                };
+                if content_hold.is_none()
+                    && (for_all || error.downcast_ref::<DeliveryFailure>().is_some())
+                {
+                    if for_all && error.downcast_ref::<DeliveryFailure>().is_none() {
+                        remember_failure(&card, &delivery_error(error));
+                    } else {
+                        remember_failure(&card, &error);
                     }
-                    refused.insert(card);
+                } else {
+                    remember_hold(&card);
                 }
             }
         }
     }
     sent.dedupe_written();
     Ok(sent)
+}
+
+pub(super) fn require_connected_tool_folders(setup: &Setup) -> Result<()> {
+    ensure!(
+        setup.skill_tools_gone()?.is_empty(),
+        "The enrolled tool folder is unavailable."
+    );
+    Ok(())
 }
 
 /// Answer `card` for all tools when it is a plain change: the skill is one
@@ -893,6 +989,7 @@ fn send(
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
 ) -> Result<Vec<String>> {
     let _lock = setup.lock()?;
+    require_connected_tool_folders(setup)?;
     let mut store = SkillStore::open(&setup.data)?;
     let draft = store
         .state
@@ -922,6 +1019,14 @@ fn send(
         "the edit adds, deletes or re-permissions a file"
     );
     let tool = snapshot.tool;
+    ensure!(
+        !store
+            .state
+            .kept
+            .get(&name)
+            .is_some_and(|skill| skill.missed_tools.contains(&tool)),
+        "the edit was made on an older copy"
+    );
     let after = snapshot.files();
     let after_modes = snapshot.modes();
     let mut earlier = after.clone();
@@ -955,6 +1060,7 @@ fn send(
         prepared,
         tools,
         connected,
+        absent,
     } = plan_for_holders(
         setup,
         &mut store,
@@ -976,8 +1082,13 @@ fn send(
         "the edit would reach no other tool"
     );
     // The tools without the skill are not asked about it either.
+    let mut reviewed = connected;
     if let Some(skill) = store.state.kept.get_mut(&name) {
-        skill.shared_reviewed = connected.clone();
+        skill
+            .shared_reviewed
+            .extend(reviewed.difference(&absent).copied());
+        // A gone tool never given this text is still asked, also after Undo.
+        reviewed.retain(|tool| skill.shared_reviewed.contains(tool));
     }
     // With nothing sent there is nothing to list or undo.
     if !tools.is_empty() {
@@ -993,7 +1104,7 @@ fn send(
             before,
             before_modes,
             before_by,
-            reviewed: connected,
+            reviewed,
             after,
             after_modes,
             at,
@@ -1004,8 +1115,8 @@ fn send(
         });
     }
     let token = prepared.preview.token.clone();
-    let result = accept_skill_review(setup, store, prepared, Some(&token))
-        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    let result =
+        accept_skill_review(setup, store, prepared, Some(&token)).map_err(delivery_error)?;
     Ok(match result {
         SaveSkillResult::Saved { delivery, .. } => {
             delivery.map_or_else(Vec::new, |report| report.written)
@@ -1025,6 +1136,7 @@ fn use_the_newest(
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
 ) -> Result<Vec<String>> {
     let _lock = setup.lock()?;
+    require_connected_tool_folders(setup)?;
     let mut store = SkillStore::open(&setup.data)?;
     let draft = store
         .state
@@ -1044,6 +1156,14 @@ fn use_the_newest(
         bail!("not copies of one skill");
     };
     let name = draft.name.clone();
+    ensure!(
+        !store
+            .state
+            .kept
+            .get(&name)
+            .is_some_and(|skill| skill.missed_tools.contains(&snapshot.tool)),
+        "the edit was made on an older copy"
+    );
     ensure!(!twin.asks, "the person says which text every tool gets");
     ensure!(
         draft.web.is_none() && !store.state.review_holds.contains_key(&name),
@@ -1121,8 +1241,8 @@ fn use_the_newest(
     );
     store.state.tell_sent(sent);
     let token = prepared.preview.token.clone();
-    let result = accept_skill_review(setup, store, prepared, Some(&token))
-        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    let result =
+        accept_skill_review(setup, store, prepared, Some(&token)).map_err(delivery_error)?;
     Ok(match result {
         SaveSkillResult::Saved { delivery, .. } => {
             delivery.map_or_else(Vec::new, |report| report.written)
@@ -1265,6 +1385,22 @@ impl SkillState {
     }
 }
 
+/// Refuse an Undo that cannot reach every tool it has to change.
+fn require_undo_folders(setup: &Setup, tools: &[SavedSkillTool]) -> Result<()> {
+    let home = setup.home_files()?;
+    for target in rulesync_personal::PERSONAL_TARGETS
+        .iter()
+        .filter(|target| tools.contains(&target.tool))
+    {
+        ensure!(
+            home.read(target.folder(), false)? != Snapshot::Absent,
+            "{}'s folder is gone, so this change cannot be undone yet.",
+            target.tool.display_name()
+        );
+    }
+    Ok(())
+}
+
 /// Give each tool the newest copy replaced its own copy back (UX-SKILL-53).
 fn undo_newest(
     setup: &Setup,
@@ -1272,6 +1408,7 @@ fn undo_newest(
     sent: SentEdit,
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
 ) -> Result<SkillUpdateTaken> {
+    require_undo_folders(setup, &sent.tools)?;
     ensure!(
         still_holds_newer(&store.state, &sent, same_skill_reading),
         "The skill changed since, so {NOT_UNDOABLE}"
@@ -1386,6 +1523,7 @@ struct Planned {
     prepared: PreparedSkillReview,
     /// The tools whose copy changes, not the one the edit came from.
     tools: Vec<SavedSkillTool>,
+    absent: BTreeSet<SavedSkillTool>,
     connected: BTreeSet<SavedSkillTool>,
 }
 
@@ -1416,10 +1554,18 @@ fn plan_for_holders(
         render,
         None,
     )?;
+    let home = setup.home_files()?;
+    let absent: BTreeSet<_> = rulesync_personal::PERSONAL_TARGETS
+        .iter()
+        .filter(|target| home.read(target.folder(), false).ok() == Some(Snapshot::Absent))
+        .map(|target| target.tool)
+        .collect();
     let without: BTreeSet<SavedSkillTool> = connected
         .iter()
         .copied()
-        .filter(|&other| lacks_the_skill(&trial.preview.files, other, name))
+        .filter(|&other| {
+            absent.contains(&other) || lacks_the_skill(&trial.preview.files, other, name)
+        })
         .collect();
     if let Some(tool) = own {
         ensure!(!without.contains(&tool), "the tool no longer has the skill");
@@ -1431,7 +1577,7 @@ fn plan_for_holders(
         .is_some_and(|skill| skill.shared.is_some())
         || setup.adopted_skill_names()?.contains(name);
     let holders: BTreeSet<SavedSkillTool> = if own.is_none() && !has_shared_source {
-        connected.clone()
+        connected.difference(&absent).copied().collect()
     } else {
         connected.difference(&without).copied().collect()
     };
@@ -1445,9 +1591,26 @@ fn plan_for_holders(
         Some(&holders),
     )?;
     let preview = &prepared.preview;
+    if !preview.blocked.is_empty() {
+        let reason = if prepared
+            .delivery
+            .report
+            .blocked_codes
+            .iter()
+            .any(|code| code.code == Code::SkillEntryMissing)
+        {
+            SkillHold::ToolCopyMissing
+        } else {
+            SkillHold::DeliveryFailed
+        };
+        return Err(DeliveryFailure {
+            reason,
+            detail: preview.blocked.join("; "),
+        }
+        .into());
+    }
     ensure!(
-        preview.blocked.is_empty()
-            && preview.cleared_overrides.is_empty()
+        preview.cleared_overrides.is_empty()
             && prepared
                 .proposal
                 .changes
@@ -1485,10 +1648,12 @@ fn plan_for_holders(
             "no other tool holds this skill"
         );
     }
+    let absent = connected.intersection(&absent).copied().collect();
     Ok(Planned {
         prepared,
         tools,
         connected,
+        absent,
     })
 }
 
@@ -1599,8 +1764,8 @@ fn keep_in_its_tool(
         "the tool cannot keep the edit as it is"
     );
     let token = prepared.preview.token.clone();
-    let result = accept_skill_review(setup, store, prepared, Some(&token))
-        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    let result =
+        accept_skill_review(setup, store, prepared, Some(&token)).map_err(delivery_error)?;
     Ok(match result {
         SaveSkillResult::Saved { delivery, .. } => {
             delivery.map_or_else(Vec::new, |report| report.written)
@@ -1779,6 +1944,7 @@ pub(crate) struct FlowResult {
     pub added: bool,
     pub tools: usize,
     pub undo: SkillUndo,
+    pub left_out: Vec<ToolLeftOut>,
 }
 
 impl FlowResult {
@@ -1796,12 +1962,18 @@ impl FlowResult {
         } else {
             " If they ask you to undo it, save the earlier text with save_skill."
         };
-        format!(
+        let mut message = format!(
             "{verb} {name} {to} {} {tools}. The person can undo it on the Skills page or with `{} {} undo`.{here}",
             self.tools,
             wenlan_types::rulesync::TO_REVIEW_COMMAND,
             self.id
-        )
+        );
+        for left in &self.left_out {
+            if left.why == LeftOutReason::FolderGone {
+                message.push_str(&format!(" {} was left out, its folder is gone.", left.tool));
+            }
+        }
+        message
     }
 }
 
@@ -1872,11 +2044,17 @@ pub(crate) fn flow_agent_save_where(
         store.save()?;
         return Ok(None);
     }
-    ensure!(only_here, "this daemon listens beyond this computer");
     ensure!(
         draft.scope == SavedSkillScope::Shared,
         "not a save for every tool from this computer"
     );
+    if !only_here {
+        return Err(DeliveryFailure {
+            reason: SkillHold::ListensBeyondComputer,
+            detail: "this daemon listens beyond this computer".into(),
+        }
+        .into());
+    }
     // The one decision of why a save is held: the person's list shows the
     // same answer (UX-SKILL-50).
     if let Some(hold) = save_hold(setup, &store.state, card, draft, &files)? {
@@ -1913,6 +2091,7 @@ pub(crate) fn flow_agent_save_where(
         prepared,
         tools,
         connected,
+        absent,
     } = plan_for_holders(
         setup,
         &mut store,
@@ -1923,8 +2102,13 @@ pub(crate) fn flow_agent_save_where(
         &render,
     )?;
     ensure!(!tools.is_empty(), "the save would reach no tool");
+    let mut reviewed = connected;
     if let Some(skill) = store.state.kept.get_mut(&name) {
-        skill.shared_reviewed = connected.clone();
+        skill
+            .shared_reviewed
+            .extend(reviewed.difference(&absent).copied());
+        // A gone tool never given this text is still asked, also after Undo.
+        reviewed.retain(|tool| skill.shared_reviewed.contains(tool));
     }
     let at = now();
     let after_modes = store
@@ -1961,6 +2145,8 @@ pub(crate) fn flow_agent_save_where(
         }
     }
     let added = before.is_empty();
+    let got_it = tools.iter().copied().collect();
+    let omitted = left_out(setup, &name, &files, &got_it)?;
     let id = format!("{ID}save:{name}");
     let count = tools.len();
     let mut record = FlowedSave {
@@ -1969,10 +2155,11 @@ pub(crate) fn flow_agent_save_where(
         agent,
         web_card: from_web.then(|| card.to_owned()),
         tools: tools.clone(),
+        left_out: Some(omitted.clone()),
         before,
         before_modes,
         before_by,
-        reviewed: connected,
+        reviewed,
         after: files,
         after_modes,
         texts: vec![text],
@@ -1999,8 +2186,8 @@ pub(crate) fn flow_agent_save_where(
     let undo = record.undo();
     store.state.flowed.push(record);
     let token = prepared.preview.token.clone();
-    let result = accept_skill_review(setup, store, prepared, Some(&token))
-        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    let result =
+        accept_skill_review(setup, store, prepared, Some(&token)).map_err(delivery_error)?;
     drop(_lock);
     if from_web {
         crate::rulesync_routes::web_suggestions::settle(setup, card, WebSuggestionStatus::Accepted);
@@ -2017,6 +2204,7 @@ pub(crate) fn flow_agent_save_where(
         added,
         tools: count,
         undo,
+        left_out: omitted,
     }))
 }
 
@@ -2183,10 +2371,14 @@ pub(super) fn save_hold(
             return Ok(Some(SkillHold::ToolHasOwnVersion));
         }
         let enrolled = setup.enrolled_target_ids()?;
+        let home = setup.home_files()?;
         let given = rulesync_personal::PERSONAL_TARGETS
             .iter()
             .filter(|target| enrolled.contains(target.id))
-            .all(|target| skill.shared_reviewed.contains(&target.tool));
+            .all(|target| {
+                home.read(target.folder(), false).ok() == Some(Snapshot::Absent)
+                    || skill.shared_reviewed.contains(&target.tool)
+            });
         if !given {
             return Ok(Some(SkillHold::ToolNeverHadIt));
         }
@@ -2354,6 +2546,37 @@ fn check_new_skill_leftovers(
     Ok(())
 }
 
+/// After an Undo, let the next sync give the earlier text to a tool whose
+/// folder is gone, or was when the change went out. Returns those gone now.
+fn mark_undo_missed(
+    setup: &Setup,
+    state: &mut SkillState,
+    name: &str,
+    left_out: &Option<Vec<ToolLeftOut>>,
+) -> Result<BTreeSet<SavedSkillTool>> {
+    let enrolled = setup.enrolled_target_ids()?;
+    let root = setup.home_files()?;
+    let mut absent = BTreeSet::new();
+    if let Some(skill) = state.kept.get_mut(name) {
+        for target in rulesync_personal::PERSONAL_TARGETS {
+            if !enrolled.contains(target.id) || !skill.shared_reviewed.contains(&target.tool) {
+                continue;
+            }
+            let gone = root.read(target.folder(), false)? == Snapshot::Absent;
+            if gone {
+                absent.insert(target.tool);
+            }
+            let left = left_out.iter().flatten().any(|left| {
+                left.why == LeftOutReason::FolderGone && left.tool == target.tool.display_name()
+            });
+            if gone || left {
+                skill.missed_tools.insert(target.tool);
+            }
+        }
+    }
+    Ok(absent)
+}
+
 /// Give every tool the text from before an AI tool's saves went on by
 /// themselves, and remember those texts as declined.
 fn undo_flowed(
@@ -2381,6 +2604,7 @@ fn undo_flowed(
         "The skill changed since, so {NOT_UNDOABLE}"
     );
     if flowed.before.is_empty() {
+        require_undo_folders(setup, &flowed.tools)?;
         let left_out = super::removed_by_hand_folders(&setup.data)?;
         check_new_skill_copies(
             setup,
@@ -2466,6 +2690,7 @@ fn undo_flowed(
     if let Some(skill) = store.state.kept.get_mut(&flowed.name) {
         skill.shared_reviewed = flowed.reviewed;
     }
+    let absent = mark_undo_missed(setup, &mut store.state, &flowed.name, &flowed.left_out)?;
     setup.apply_skill_review(delivery)?;
     store.save()?;
     drop(_lock);
@@ -2475,7 +2700,14 @@ fn undo_flowed(
     Ok(Some(SkillUpdateTaken {
         name: flowed.name,
         to: String::new(),
-        tools: names(&flowed.tools),
+        tools: names(
+            &flowed
+                .tools
+                .iter()
+                .copied()
+                .filter(|tool| !absent.contains(tool))
+                .collect::<Vec<_>>(),
+        ),
         waiting: Vec::new(),
     }))
 }
@@ -2500,7 +2732,10 @@ fn undo_answer(
         bail!("{reason}");
     }
     if !answer.dismissed {
-        let missing_ok = flowed
+        if answer.previous.is_none() && answer.adopted.is_empty() {
+            require_undo_folders(setup, &flowed.tools)?;
+        }
+        let mut missing_ok: BTreeSet<_> = flowed
             .tools
             .iter()
             .copied()
@@ -2511,6 +2746,15 @@ fn undo_answer(
                     .is_some_and(|previous| !previous.applies_to(*tool))
             })
             .collect();
+        let home = setup.home_files()?;
+        for target in rulesync_personal::PERSONAL_TARGETS
+            .iter()
+            .filter(|target| flowed.tools.contains(&target.tool))
+        {
+            if home.read(target.folder(), false)? == Snapshot::Absent {
+                missing_ok.insert(target.tool);
+            }
+        }
         // A tool the person deleted its copy from has none to look at, and
         // stays without it, when the version put back is for every tool too.
         // A copy that was the person's own before Wenlan is not that.
@@ -2648,6 +2892,11 @@ fn undo_answer(
         .entry(answer.card_id.clone())
         .or_default()
         .reopened = true;
+    let absent = if answer.dismissed {
+        BTreeSet::new()
+    } else {
+        mark_undo_missed(setup, &mut store.state, &flowed.name, &flowed.left_out)?
+    };
     store.save()?;
     drop(lock);
     if let Some(card) = &flowed.web_card {
@@ -2660,7 +2909,14 @@ fn undo_answer(
     Ok(SkillUpdateTaken {
         name: flowed.name,
         to: String::new(),
-        tools: names(&flowed.tools),
+        tools: names(
+            &flowed
+                .tools
+                .iter()
+                .copied()
+                .filter(|tool| !absent.contains(tool))
+                .collect::<Vec<_>>(),
+        ),
         waiting: Vec::new(),
     })
 }
@@ -2686,6 +2942,9 @@ pub(crate) fn undo_sent_edit(
     let sent = store.state.sent.remove(at);
     if sent.twin {
         return undo_newest(setup, store, sent, render);
+    }
+    if sent.before.is_empty() {
+        require_undo_folders(setup, &sent.tools)?;
     }
     ensure!(
         still_holds(
@@ -2742,6 +3001,7 @@ pub(crate) fn undo_sent_edit(
     if let Some(skill) = store.state.kept.get_mut(&sent.name) {
         skill.shared_reviewed = sent.reviewed;
     }
+    let absent = mark_undo_missed(setup, &mut store.state, &sent.name, &sent.left_out)?;
     store
         .state
         .mark_reviewed(&sent.name, own, delivery.tools.clone());
@@ -2750,7 +3010,14 @@ pub(crate) fn undo_sent_edit(
     Ok(SkillUpdateTaken {
         name: sent.name,
         to: sent.tool.display_name().to_owned(),
-        tools: names(&sent.tools),
+        tools: names(
+            &sent
+                .tools
+                .iter()
+                .copied()
+                .filter(|tool| !absent.contains(tool))
+                .collect::<Vec<_>>(),
+        ),
         waiting: Vec::new(),
     })
 }

@@ -1001,6 +1001,7 @@ async fn execute(
                 let report = sync_then_send(
                     caller == SyncCaller::Agent,
                     first,
+                    rulesync_registry::has_waiting_agent_save(&setup.data)?,
                     || setup.send_plain_edits(&generated),
                     || setup.sync_for_caller(&generated, caller),
                 );
@@ -1141,10 +1142,11 @@ fn auto_share_after_sync_in(
 fn sync_then_send(
     for_agent: bool,
     mut report: RulesSyncReport,
+    waiting_save: bool,
     send: impl FnOnce() -> PlainEditsSent,
     again: impl FnOnce() -> Result<RulesSyncReport>,
 ) -> RulesSyncReport {
-    if report.blocked.is_empty() {
+    if report.blocked.is_empty() && !waiting_save {
         return report;
     }
     let sent = send();
@@ -7556,7 +7558,27 @@ impl Setup {
             RegistryInputs::Sync(saved),
             render,
         )?;
-        self.apply_registry(root, manifest, result, plan)
+        let packages = plan.packages.clone();
+        self.apply_registry(root, manifest, result, plan)?;
+        // A tool that now holds the text it missed is like any other again.
+        let mut caught_up = Vec::new();
+        for target in PERSONAL_TARGETS {
+            let missed = saved.catch_up.get(&target.tool);
+            for name in missed.into_iter().flat_map(|source| source.files.keys()) {
+                if target.skill_roots().any(|root| {
+                    let folder = Path::new(root).join(name);
+                    let shown = folder.display().to_string();
+                    packages.contains(&folder)
+                        && !result.blocked.iter().any(|line| {
+                            line.strip_prefix(&shown)
+                                .is_some_and(|rest| rest.starts_with(['/', '\\', ':', ' ']))
+                        })
+                }) {
+                    caught_up.push((name.as_str(), target.tool));
+                }
+            }
+        }
+        rulesync_registry::settle_caught_up(&self.data, &caught_up)
     }
 
     /// The files of the skill of this name the person brought in from their
@@ -7589,6 +7611,42 @@ impl Setup {
             .flat_map(|manifest| manifest.master.skills)
             .filter(|skill| skill.name == name)
             .flat_map(|skill| skill.locations.into_values().flatten())
+            .collect())
+    }
+
+    /// The connected tools a skill of the person's is delivered to whose
+    /// folder is gone.
+    pub(crate) fn skill_tools_gone(&self) -> Result<Vec<SavedSkillTool>> {
+        let Some(manifest) = self.load()? else {
+            return Ok(Vec::new());
+        };
+        let delivered_to = skill_delivery_targets(&manifest);
+        let root = self.home_files()?;
+        Ok(PERSONAL_TARGETS
+            .iter()
+            .filter(|target| {
+                manifest.master.enrolls_target(target.id)
+                    && delivered_to.contains(target.id)
+                    && root.read(target.folder(), false).ok() == Some(Snapshot::Absent)
+            })
+            .map(|target| target.tool)
+            .collect())
+    }
+
+    /// The tools whose skills folder Wenlan's records hold a copy of `name` in.
+    pub(crate) fn tools_given_skill(&self, name: &str) -> Result<BTreeSet<SavedSkillTool>> {
+        let Some(manifest) = self.load()? else {
+            return Ok(BTreeSet::new());
+        };
+        Ok(PERSONAL_TARGETS
+            .iter()
+            .filter(|target| {
+                target.skill_roots().any(|root| {
+                    let copy = Path::new(root).join(name).join("SKILL.md");
+                    manifest.active_deliveries().any(|(path, _)| *path == copy)
+                })
+            })
+            .map(|target| target.tool)
             .collect())
     }
 
@@ -7689,12 +7747,16 @@ impl Setup {
         // Only a tool the plan can write to counts as having received the
         // skill: one it puts nothing in is asked again once it can.
         let delivered_to = skill_delivery_targets(&manifest);
+        let root = self.home_files()?;
         let tools = PERSONAL_TARGETS
             .iter()
-            .filter(|target| tools.contains(&target.tool) && delivered_to.contains(target.id))
+            .filter(|target| {
+                tools.contains(&target.tool)
+                    && delivered_to.contains(target.id)
+                    && root.read(target.folder(), false).ok() != Some(Snapshot::Absent)
+            })
             .map(|target| target.tool)
             .collect();
-        let root = self.home_files()?;
         let inputs = RegistryInputs::Review {
             approved,
             sources: reviewed,
@@ -7828,6 +7890,24 @@ impl Setup {
                 RegistryInputs::Sync(saved) => installed
                     .iter()
                     .filter(|(name, _)| !saved.names[&target.tool].contains(*name))
+                    .chain(
+                        saved
+                            .catch_up
+                            .get(&target.tool)
+                            .into_iter()
+                            .flat_map(|source| source.files.iter())
+                            .filter(|(name, _)| {
+                                target.skill_roots().any(|folder| {
+                                    matches!(
+                                        root.read(
+                                            &Path::new(folder).join(name).join("SKILL.md"),
+                                            false
+                                        ),
+                                        Ok(Snapshot::File { .. })
+                                    )
+                                })
+                            }),
+                    )
                     .collect(),
                 RegistryInputs::Review { .. } => {
                     let Some(local) = local else {
@@ -7841,6 +7921,7 @@ impl Setup {
             }
             match root.read(target.folder(), false) {
                 Ok(Snapshot::Directory { .. }) => {}
+                Ok(Snapshot::Absent) => continue,
                 #[cfg(windows)]
                 Err(error) if error.kind() == std::io::ErrorKind::Unsupported => {
                     result.block(
@@ -7982,7 +8063,15 @@ impl Setup {
                 {
                     Ok(current) => current,
                     Err(error) => {
-                        result.block(Code::ReadFailed, format!("{}: {error:#}", folder.display()));
+                        let code = if error
+                            .downcast_ref::<rulesync_registry::MissingSkillCopy>()
+                            .is_some()
+                        {
+                            Code::SkillEntryMissing
+                        } else {
+                            Code::ReadFailed
+                        };
+                        result.block(code, format!("{}: {error:#}", folder.display()));
                         continue;
                     }
                 };
@@ -8002,11 +8091,25 @@ impl Setup {
                         .insert(folder.to_owned());
                     continue;
                 }
+                let catch_up_modes = match inputs {
+                    RegistryInputs::Sync(saved) => saved
+                        .catch_up
+                        .get(&target.tool)
+                        .and_then(|source| source.modes.get(name))
+                        // Its folders keep their own permissions, as its files do.
+                        .map(|modes| SkillModes {
+                            files: modes.files.clone(),
+                            ..Default::default()
+                        }),
+                    RegistryInputs::Review { .. } => None,
+                };
                 let package = RegistryPackage {
                     folder,
                     name,
                     files: &delivery.files,
-                    modes: local.and_then(|local| local.modes.get(name)),
+                    modes: local
+                        .and_then(|local| local.modes.get(name))
+                        .or(catch_up_modes.as_ref()),
                     snapshot: current.as_ref(),
                     as_approved: !reviewing && approved.is_some() && approved == current.as_ref(),
                     explicit_file_modes,
@@ -15353,7 +15456,13 @@ mod tests {
         let report = |for_agent| {
             let mut first = f.sync_with("");
             first.blocked = vec!["x".into()];
-            sync_then_send(for_agent, first, || sent.clone(), || Ok(f.sync_with("")))
+            sync_then_send(
+                for_agent,
+                first,
+                false,
+                || sent.clone(),
+                || Ok(f.sync_with("")),
+            )
         };
         assert!(report(false)
             .message

@@ -10968,6 +10968,9 @@ impl WenlanMcpServer {
                 if outdated {
                     result.content.push(ContentBlock::text("Your earlier suggestion was outdated and set aside. Check that you read the current skill."));
                 }
+                if let Some(hold) = proposal.hold.filter(|hold| hold.is_delivery()) {
+                    result.content.push(ContentBlock::text(hold.sentence()));
+                }
                 waits_as = Some(proposal.id.clone());
                 skill_action = if proposal.changes.is_some() {
                     "updated"
@@ -10975,9 +10978,11 @@ impl WenlanMcpServer {
                     "created"
                 };
                 if let Some(answer) = self.ask_about_proposed_skill(&peer, &proposal.id).await {
+                    let mut delivery_note = None;
                     let answer = answer.map(|(words, back)| {
-                        if let Some(rule_answer_tool::Accepted::Skill(back)) = back {
+                        if let Some(rule_answer_tool::Accepted::Skill(back, note)) = back {
                             undo = Some(back);
+                            delivery_note = note;
                         }
                         words
                     });
@@ -10987,7 +10992,9 @@ impl WenlanMcpServer {
                         self.knows_saved_skill(&skill_name).await;
                     }
                     let (Ok(words) | Err(words)) = answer;
-                    tell_the_answer(&mut result, words, saved);
+                    let words = delivery_note
+                        .map_or_else(|| words.to_owned(), |note| format!("{words} {note}"));
+                    tell_the_answer(&mut result, &words, saved);
                 } else {
                     result
                         .content

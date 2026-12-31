@@ -40,6 +40,15 @@ use crate::rulesync_routes::{
     require_local_person, Setup, SkillPackages, SkillReviewDelivery, UnsupportedRulesyncState,
 };
 use crate::state::SharedState;
+
+#[derive(Debug)]
+pub(crate) struct MissingSkillCopy;
+impl std::fmt::Display for MissingSkillCopy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("This tool's copy of the skill is missing. Run `wenlan rules status --sync` to review it.")
+    }
+}
+impl std::error::Error for MissingSkillCopy {}
 #[cfg(test)]
 pub(crate) use renders::all_renderers;
 use renders::CardRenders;
@@ -294,7 +303,6 @@ fn agent_saves(
                 )
             }
             Err(error) => {
-                tracing::debug!(%error, "An AI tool's skill save stays a question");
                 // The question as the person sees it, with any other
                 // version waiting beside it.
                 let shown = SkillStore::open(&setup.data)
@@ -317,7 +325,18 @@ fn agent_saves(
                 // Why it asks is for the person's list: the AI tool
                 // that saved is only told a question waits.
                 let mut shown = shown;
-                shown.hold = None;
+                let failed = error.downcast_ref::<sent::DeliveryFailure>().is_some();
+                if failed || shown.hold.is_none_or(|hold| hold.is_delivery()) {
+                    if shown.scope == SavedSkillScope::Shared && !failed {
+                        sent::remember_failure(&shown.id, &sent::delivery_error(error));
+                    } else {
+                        sent::remember_failure(&shown.id, &error);
+                    }
+                    shown.hold = sent::delivery_hold(&shown.id);
+                } else {
+                    sent::remember_hold(&shown.id);
+                    shown.hold = None;
+                }
                 for other in &mut shown.other_versions {
                     other.hold = None;
                 }
@@ -381,6 +400,21 @@ pub(crate) fn has_pending_skill_reviews(data: &Path) -> Result<bool> {
         state.proposals.keys().any(|id| !state.quiet.contains(id))
             || !state.review_holds.is_empty(),
     )
+}
+
+pub(crate) fn has_waiting_agent_save(data: &Path) -> Result<bool> {
+    if !data.try_exists()? {
+        return Ok(false);
+    }
+    Ok(SkillStore::open(data)?
+        .state
+        .proposals
+        .values()
+        .any(|draft| {
+            matches!(draft.source, Candidate::Agent { .. })
+                && draft.scope == SavedSkillScope::Shared
+                && draft.web.is_none()
+        }))
 }
 
 /// The ids of every skill card still waiting for the person.
@@ -807,6 +841,23 @@ fn review_locked(
             approved.delivery.tools.iter().copied().collect(),
         )
         .map_err(failed_store)?;
+        if let Some(files) = store
+            .state
+            .kept
+            .get(&approved.proposal.name)
+            .and_then(|skill| skill.shared.as_ref())
+        {
+            let omitted = sent::left_out(
+                setup,
+                &approved.proposal.name,
+                files,
+                &approved.delivery.tools,
+            )
+            .map_err(failed_store)?;
+            if let Some(record) = store.state.flowed.last_mut() {
+                record.left_out = Some(omitted);
+            }
+        }
     }
     if let Some(told) = told {
         store.state.tell_sent(told);
@@ -869,6 +920,7 @@ fn share_tool_skill(
         "Wenlan already holds a skill of this name. Run `wenlan rules review` to choose"
     );
     refuse_installed_name(name)?;
+    sent::require_connected_tool_folders(setup)?;
     let prepared = prepare_skill_review(
         setup,
         &mut store,
@@ -1042,6 +1094,17 @@ pub(crate) fn prepare_skill_review(
     }
     let scope = scope.unwrap_or(proposal.scope);
     proposal.scope = scope;
+    let previously_reviewed = store
+        .state
+        .kept
+        .get(&proposal.name)
+        .map(|skill| Ok(skill.shared_reviewed.clone()))
+        // Brought in from the tools with one text and not saved yet: those
+        // that were given it. A tool with a text of its own is asked.
+        .unwrap_or_else(|| match setup.adopted_skill_source(&proposal.name)? {
+            Some(_) => setup.tools_given_skill(&proposal.name),
+            None => Ok(BTreeSet::new()),
+        })?;
     let cleared_overrides = if scope == SavedSkillScope::Shared {
         store
             .state
@@ -1078,15 +1141,59 @@ pub(crate) fn prepare_skill_review(
         .flat_map(|changes| &changes.permissions)
         .map(|change| PathBuf::from(&change.path))
         .collect();
-    let delivery = setup.plan_skill_review(
-        &sources,
-        &store.state.approved_local,
-        &explicit_file_modes,
-        render,
-    )?;
+    let mut delivery = setup
+        .plan_skill_review(
+            &sources,
+            &store.state.approved_local,
+            &explicit_file_modes,
+            render,
+        )
+        .map_err(sent::delivery_error)?;
+    if let SavedSkillScope::Tool { tool } = scope {
+        let root = setup.home_files()?;
+        for target in rulesync_personal::PERSONAL_TARGETS
+            .iter()
+            .filter(|target| target.tool == tool && enrolled.contains(target.id))
+        {
+            if root.read(target.folder(), false)? == Snapshot::Absent {
+                delivery.report.block(
+                    Code::ToolMissing,
+                    format!(
+                        "{}: The enrolled tool folder is unavailable.",
+                        target.folder().display()
+                    ),
+                );
+            }
+        }
+    }
     store
         .state
         .mark_reviewed(&name, scope, delivery.tools.clone());
+    if scope == SavedSkillScope::Shared {
+        let skill = store
+            .state
+            .kept
+            .get_mut(&name)
+            .expect("review kept the skill");
+        for tool in &delivery.tools {
+            skill.missed_tools.remove(tool);
+        }
+        for tool in setup.skill_tools_gone()? {
+            // One never given the shared text, or keeping its own, is asked
+            // when it returns.
+            if previously_reviewed.contains(&tool) && !cleared_overrides.contains(&tool) {
+                skill.shared_reviewed.insert(tool);
+                skill.missed_tools.insert(tool);
+            }
+            if !delivery.report.message.ends_with('.') {
+                delivery.report.message.push('.');
+            }
+            delivery.report.message.push_str(&format!(
+                " {} was left out, its folder is gone.",
+                tool.display_name()
+            ));
+        }
+    }
     for holder in &holders {
         if let Some(variants) = store.state.kept.get_mut(&name) {
             variants.record_recipient(*holder);
@@ -1542,6 +1649,7 @@ pub(crate) struct ApprovedSkills {
 pub(crate) struct SavedSkillDeliveries {
     pub folders: BTreeMap<PathBuf, ManagedSkill>,
     pub names: BTreeMap<SavedSkillTool, BTreeSet<String>>,
+    pub catch_up: BTreeMap<SavedSkillTool, ApprovedSkills>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1552,6 +1660,9 @@ struct Variants<Content = Vec<u8>> {
     tool_modes: BTreeMap<SavedSkillTool, SkillModes>,
     // Recipients whose delivery of the current variant was reviewed.
     shared_reviewed: BTreeSet<SavedSkillTool>,
+    /// Tools whose absent folders missed a shared delivery.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    missed_tools: BTreeSet<SavedSkillTool>,
     reviewed_tools: BTreeSet<SavedSkillTool>,
     /// The tool folder the person wrote this skill in and shared it from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1574,6 +1685,7 @@ impl<Content> Default for Variants<Content> {
             shared_modes: SkillModes::default(),
             tool_modes: BTreeMap::new(),
             shared_reviewed: BTreeSet::new(),
+            missed_tools: BTreeSet::new(),
             reviewed_tools: BTreeSet::new(),
             written_in: None,
             saved_by: None,
@@ -1885,6 +1997,7 @@ impl SkillState<Vec<u8>> {
         }
         match scope {
             SavedSkillScope::Shared => {
+                variants.missed_tools.clear();
                 variants.shared = Some(files);
                 variants.shared_modes = modes;
                 variants.tools.clear();
@@ -1930,6 +2043,7 @@ impl SkillState<Vec<u8>> {
 
     fn queue_new_tool_deliveries(
         &mut self,
+        home: &Path,
         enrolled: &BTreeSet<SavedSkillTool>,
         no_delivery: &BTreeSet<PathBuf>,
         blocked: &mut BTreeMap<PathBuf, (Code, String)>,
@@ -1949,6 +2063,11 @@ impl SkillState<Vec<u8>> {
                     .find(|target| target.tool == tool)
                     .context("unknown personal skill tool")?;
                 let folder = Path::new(target.skills.destination).join(name);
+                if std::fs::symlink_metadata(home.join(target.folder()))
+                    .is_err_and(|error| error.kind() == ErrorKind::NotFound)
+                {
+                    continue;
+                }
                 if no_delivery.contains(&folder) {
                     continue;
                 }
@@ -2519,6 +2638,7 @@ impl SkillState<Vec<u8>> {
                             Some(skill_registry::printable(&diff).replace('\t', "<U+0009>"));
                     }
                 }
+                proposal.hold = sent::delivery_hold(id);
                 return Ok(proposal);
             }
             _ => return Ok(proposal),
@@ -2538,9 +2658,15 @@ impl SkillState<Vec<u8>> {
                 .map(|target| target.id.to_owned())
                 .collect();
         }
-        // A check that cannot be read shows no reason; the send refuses it.
+        // A check that cannot be read shows that the send failed.
         if !from_tool {
-            proposal.hold = sent::waiting_hold(setup, self, id, draft, files).unwrap_or(None);
+            proposal.hold = sent::waiting_hold(setup, self, id, draft, files)
+                .unwrap_or(Some(
+                    wenlan_types::rulesync_skill::SkillHold::DeliveryFailed,
+                ))
+                .or_else(|| sent::delivery_hold(id));
+        } else {
+            proposal.hold = sent::delivery_hold(id);
         }
         let held;
         let current = self
@@ -2644,6 +2770,9 @@ impl SkillState<Vec<u8>> {
             if let (Candidate::Delivery, SavedSkillScope::Tool { tool }) =
                 (&draft.source, draft.scope)
             {
+                if let Some(skill) = self.kept.get_mut(&name) {
+                    skill.missed_tools.remove(&tool);
+                }
                 if draft.base == self.revision(&name)? {
                     if let Some(skill) = self.kept.get_mut(&name) {
                         skill.record_recipient(tool);
@@ -2917,6 +3046,7 @@ impl SkillState<Vec<u8>> {
         self.proposals
             .retain(|_, draft| matches!(draft.source, Candidate::Agent { .. }));
         for skill in self.kept.values_mut() {
+            skill.missed_tools.clear();
             skill.written_in = None;
             skill.restored = true;
             skill.shared_reviewed.clear();
@@ -3047,6 +3177,7 @@ fn map_variants<From, To>(
         shared_modes: variants.shared_modes,
         tool_modes: variants.tool_modes,
         shared_reviewed: variants.shared_reviewed,
+        missed_tools: variants.missed_tools,
         reviewed_tools: variants.reviewed_tools,
         written_in: variants.written_in,
         saved_by: variants.saved_by,
@@ -3119,6 +3250,7 @@ fn map_skill_state<From, To>(
                 agent: flowed.agent,
                 web_card: flowed.web_card,
                 tools: flowed.tools,
+                left_out: flowed.left_out,
                 before: map_skill_files(flowed.before, map)?,
                 before_modes: flowed.before_modes,
                 before_by: flowed.before_by,
@@ -3328,6 +3460,24 @@ pub(crate) fn check_skill_format(data: &Path) -> Result<()> {
 /// Read under the same setup lock as the renderer and proposal operations.
 pub(crate) fn saved_skill_deliveries(data: &Path) -> Result<SavedSkillDeliveries> {
     let state = SkillStore::open(data)?.state;
+    let mut catch_up: BTreeMap<SavedSkillTool, ApprovedSkills> = BTreeMap::new();
+    for (name, skill) in &state.kept {
+        if state.review_holds.contains_key(name) {
+            continue;
+        }
+        if let Some(files) = &skill.shared {
+            for &tool in &skill.missed_tools {
+                if skill.tools.contains_key(&tool) {
+                    continue;
+                }
+                let source = catch_up.entry(tool).or_default();
+                source.files.insert(name.clone(), files.clone());
+                source
+                    .modes
+                    .insert(name.clone(), skill.shared_modes.clone());
+            }
+        }
+    }
     let names = rulesync_personal::PERSONAL_TARGETS
         .iter()
         .map(|target| {
@@ -3344,7 +3494,23 @@ pub(crate) fn saved_skill_deliveries(data: &Path) -> Result<SavedSkillDeliveries
     Ok(SavedSkillDeliveries {
         folders: state.approved_local,
         names,
+        catch_up,
     })
+}
+
+/// These tools hold the shared text they missed while their folder was gone.
+pub(crate) fn settle_caught_up(data: &Path, tools: &[(&str, SavedSkillTool)]) -> Result<()> {
+    if tools.is_empty() {
+        return Ok(());
+    }
+    let mut store = SkillStore::open(data)?;
+    for (name, tool) in tools {
+        if let Some(skill) = store.state.kept.get_mut(*name) {
+            skill.missed_tools.remove(tool);
+        }
+    }
+    store.save()?;
+    Ok(())
 }
 
 pub(crate) fn retained_new_skill_folders<'a>(
@@ -4090,10 +4256,12 @@ impl SkillHome {
             }
             None => !baseline.is_some_and(|skill| skill.files.contains_key(Path::new("SKILL.md"))),
         };
-        ensure!(
-            unchanged,
-            "This skill has local edits. Run `wenlan rules status --sync` to review them."
-        );
+        if !unchanged {
+            if current.is_none() {
+                return Err(MissingSkillCopy.into());
+            }
+            bail!("This skill has local edits. Run `wenlan rules status --sync` to review them.");
+        }
         Ok(current)
     }
 
@@ -4543,6 +4711,7 @@ pub(crate) fn collect_tool_proposals_beside(
     let mut deliveries = BTreeMap::new();
     let mut unqueued = BTreeSet::new();
     store.state.queue_new_tool_deliveries(
+        &home_path,
         enrolled,
         no_delivery,
         &mut blocked,
