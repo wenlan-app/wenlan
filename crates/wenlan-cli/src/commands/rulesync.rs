@@ -1993,6 +1993,13 @@ pub(super) fn sent_undo_question(line: &wenlan_types::rulesync::ToolChangeSentLi
         Some("added") => {
             return format!("Remove {name} from {tools} and bring back the suggestion?")
         }
+        // A tool that had no copy before the yes loses the one it got.
+        Some("accepted") => {
+            return format!(
+                "Put {name} back as it was before your yes, in {tools}, \
+                 and bring back the suggestion?"
+            )
+        }
         _ => {}
     }
     if line.from_ai_tool && line.added {
@@ -2028,7 +2035,7 @@ pub(super) fn sent_undone(
     match line.answer.as_deref() {
         Some("accepted") => {
             return format!(
-                "{name} is back to the earlier text in {tools}. {name} is waiting again.\n"
+                "{name} is back as it was before your yes in {tools}. {name} is waiting again.\n"
             )
         }
         Some(_) => return format!("{name} is waiting again.\n"),
@@ -6892,6 +6899,9 @@ mod tests {
             assert!(sent_for_a_person(&dismissed).contains(&format!(
                 "standup {words} Codex, Cursor and OpenCode.  Undo: wenlan rules review sent:abc"
             )));
+            assert!(
+                sent_undo_question(&dismissed.sent[0]).ends_with("and bring back the suggestion?")
+            );
         }
     }
 
