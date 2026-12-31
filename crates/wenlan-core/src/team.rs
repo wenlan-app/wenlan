@@ -394,6 +394,9 @@ pub struct TeamFile {
     pub url: Option<String>,
 }
 
+mod change;
+pub use change::{TeamChangePlan, NO_INVITE_ADDRESS};
+
 fn format_one() -> u32 {
     FORMAT
 }
@@ -866,6 +869,15 @@ fn add_member_with_scope(
     spaces: &[TeamSpaceAccess],
     space_only: bool,
 ) -> Result<(Member, String), WenlanError> {
+    change_team(path, |file| add_member_in(file, name, spaces, space_only))
+}
+
+fn add_member_in(
+    file: &mut TeamFile,
+    name: &str,
+    spaces: &[TeamSpaceAccess],
+    space_only: bool,
+) -> Result<(Member, String), WenlanError> {
     let name = clean_name(name)?;
     let key = new_key();
     let mut member = Member {
@@ -885,12 +897,9 @@ fn add_member_with_scope(
         everyone: BTreeMap::new(),
         team: None,
     };
-    change_team(path, |file| {
-        member.everyone = file.everyone.clone();
-        member.team = file.info();
-        file.members.push(member.clone());
-        Ok(())
-    })?;
+    member.everyone = file.everyone.clone();
+    member.team = file.info();
+    file.members.push(member.clone());
     Ok((member, key))
 }
 
@@ -914,29 +923,39 @@ pub fn update_member(
 ) -> Result<Member, WenlanError> {
     let name = name.map(clean_name).transpose()?;
     change_team(path, |file| {
-        let member = find_mut(file, id)?;
-        if !member.is_active() {
-            return Err(WenlanError::Validation(format!("member {id} was removed")));
-        }
-        let limit = only_these && spaces.is_some() && member.role != TeamRole::Owner;
-        if limit && member.is_admin() {
-            return Err(WenlanError::Validation(format!(
-                "{0} is an admin, and an admin works across the whole team. Take admin away first (`wenlan team role \"{0}\" member`), then choose their Spaces.",
-                member.name
-            )));
-        }
-        if let Some(name) = name {
-            member.name = name;
-        }
-        if let Some(spaces) = spaces {
-            member.spaces = access_map(spaces);
-            if limit {
-                member.library_access = None;
-                member.space_only = true;
-            }
-        }
-        Ok(member.clone())
+        update_member_in(file, id, name, spaces, only_these)
     })
+}
+
+fn update_member_in(
+    file: &mut TeamFile,
+    id: &str,
+    name: Option<String>,
+    spaces: Option<&[TeamSpaceAccess]>,
+    only_these: bool,
+) -> Result<Member, WenlanError> {
+    let member = find_mut(file, id)?;
+    if !member.is_active() {
+        return Err(WenlanError::Validation(format!("member {id} was removed")));
+    }
+    let limit = only_these && spaces.is_some() && member.role != TeamRole::Owner;
+    if limit && member.is_admin() {
+        return Err(WenlanError::Validation(format!(
+            "{0} is an admin, and an admin works across the whole team. Take admin away first (`wenlan team role \"{0}\" member`), then choose their Spaces.",
+            member.name
+        )));
+    }
+    if let Some(name) = name {
+        member.name = name;
+    }
+    if let Some(spaces) = spaces {
+        member.spaces = access_map(spaces);
+        if limit {
+            member.library_access = None;
+            member.space_only = true;
+        }
+    }
+    Ok(member.clone())
 }
 
 /// Changes an active member's team-wide grant. Space grants are independent.
@@ -1139,18 +1158,20 @@ pub fn set_admin(path: &Path, id: &str, admin: bool) -> Result<Member, WenlanErr
 /// Removes a member: their key stops working at once. What their computer
 /// already synced stays there; nothing can take it back.
 pub fn remove_member(path: &Path, id: &str) -> Result<Member, WenlanError> {
-    change_team(path, |file| {
-        let member = find_mut(file, id)?;
-        if member.role == TeamRole::Owner {
-            return Err(WenlanError::Validation(
-                "the team's owner cannot be removed".into(),
-            ));
-        }
-        if member.removed_at.is_none() {
-            member.removed_at = Some(now());
-        }
-        Ok(member.clone())
-    })
+    change_team(path, |file| remove_member_in(file, id))
+}
+
+fn remove_member_in(file: &mut TeamFile, id: &str) -> Result<Member, WenlanError> {
+    let member = find_mut(file, id)?;
+    if member.role == TeamRole::Owner {
+        return Err(WenlanError::Validation(
+            "the team's owner cannot be removed".into(),
+        ));
+    }
+    if member.removed_at.is_none() {
+        member.removed_at = Some(now());
+    }
+    Ok(member.clone())
 }
 
 /// The member with this id as the file now says, removed or not; `None`

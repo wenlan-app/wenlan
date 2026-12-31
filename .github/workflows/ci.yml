@@ -1166,6 +1166,7 @@ jobs:
               - 'scripts/package-release-artifacts.py'
               - 'scripts/release_archive.py'
               - 'scripts/release_lines.py'
+              - 'scripts/release_branch.py'
               - 'scripts/build-release-binaries.sh'
               - 'scripts/build-release-binaries.test.sh'
               - '.github/workflows/ci.yml'
@@ -1490,6 +1491,7 @@ jobs:
           bash scripts/release_preflight_matrix.test.sh
           python3 scripts/release_archive.test.py
           python3 scripts/release_lines.test.py
+          python3 scripts/release_branch.test.py
           python3 scripts/package-release-artifacts.test.py
           python3 scripts/stage-validated-sidecars.test.py
           python3 scripts/smoke-release-archive.test.py
@@ -3608,6 +3610,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') && !startsWith(github.head_ref, 'dependabot/')
         with:
+          fetch-depth: 0
           sparse-checkout: |
             docs/product
             docs/ux
@@ -3632,9 +3635,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files?per_page=100" --paginate --slurp > "$RUNNER_TEMP/pr-files.json"
-          python3 scripts/release_files_check.py "$RUNNER_TEMP/pr-files.json"
+          git show "$BASE:scripts/release_files_check.py" > "$RUNNER_TEMP/release_files_check.py"
+          python3 "$RUNNER_TEMP/release_files_check.py" "$RUNNER_TEMP/pr-files.json" "$BASE" "$HEAD"
       - name: Each step left to a person has a reason, and each visible change a rule and a check
         if: github.event_name == 'pull_request' && github.event.pull_request.number >= 2115 && !startsWith(github.head_ref, 'release-please--') && !startsWith(github.head_ref, 'dependabot/')
         # Older PRs keep their descriptions. Reads the two files the steps above saved.

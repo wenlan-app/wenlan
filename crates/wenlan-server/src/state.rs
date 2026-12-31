@@ -108,6 +108,8 @@ pub struct ServerState {
     pub bound_port: u16,
     pub db: Option<Arc<MemoryDB>>,
     pub topic_sorts: Arc<crate::memory_topics::TopicSorts>,
+    /// Team questions live only for this daemon's lifetime.
+    pub team_questions: Arc<crate::team_routes::TeamQuestions>,
     /// Fires when a tool is turned off, so its open WebSockets close.
     pub tool_switched_off: Arc<tokio::sync::watch::Sender<()>>,
     /// One-way, human-readable projection of the daemon-owned Space Brief.
@@ -256,6 +258,7 @@ impl Default for ServerState {
             bound_port: 0,
             db: None,
             topic_sorts: Arc::default(),
+            team_questions: Arc::default(),
             tool_switched_off: Arc::default(),
             brief_status_root: None,
             brief_projection_lock: Arc::new(Mutex::new(())),

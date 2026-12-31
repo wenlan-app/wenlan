@@ -726,6 +726,11 @@ fn daily_agent_args_run_one_skill_non_interactively() {
             "--skip-git-repo-check",
             "--sandbox",
             "read-only",
+            "--ignore-rules",
+            "-c",
+            "features.apps=false",
+            "-c",
+            "plugins._default.enabled=false",
             "$wenlan steep space:site"
         ]
     );

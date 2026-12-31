@@ -182,9 +182,11 @@ pub async fn run_setup(client: &WenlanClient, args: SetupArgs) -> anyhow::Result
     // said once, at the end of whichever run the person sees.
     let settings_only = args.config_only && !args.quiet;
     if let Some(model_id) = args.model.as_deref() {
-        install_model(model_id, args.yes).await?;
+        let installed = install_model(model_id, args.yes).await?;
         mark_setup_completed()?;
-        print_enrichment_opt_in("on-device");
+        if installed {
+            print_enrichment_opt_in("on-device");
+        }
     } else if let Some(env_name) = args.anthropic_api_key_env.as_deref() {
         let key = std::env::var(env_name)
             .map_err(|_| anyhow::anyhow!("environment variable {} is not set", env_name))?;
@@ -345,22 +347,31 @@ async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
 fn last_step(new: &[&str], hooks: CodexHooks) -> Option<String> {
     let restart = match new {
         [] => None,
-        [one] => Some(format!("Restart {one} to finish.")),
-        [_, _] => Some("Restart both to finish.".to_string()),
-        _ => Some("Restart them to finish.".to_string()),
+        // By name: tools connected earlier may stand in the list above too.
+        new => Some(format!(
+            "Restart {} to finish.",
+            super::setup_report::listed(new)
+        )),
     };
     let hooks = match hooks {
         CodexHooks::Added => Some("In Codex, type /hooks once and trust Wenlan."),
         CodexHooks::Declined => {
             Some("Codex is missing Wenlan's hooks. `wenlan setup --finish --yes` adds them.")
         }
-        CodexHooks::Outdated => Some(
-            "Wenlan's hooks in Codex are outdated. `wenlan setup --finish --yes` updates them.",
-        ),
+        CodexHooks::Outdated => {
+            Some("Codex has old Wenlan hooks. `wenlan setup --finish --yes` updates them.")
+        }
         CodexHooks::Unchanged => None,
     };
     match (restart, hooks) {
-        (Some(restart), Some(hooks)) => Some(format!("{restart} {hooks}")),
+        (Some(restart), Some(hooks)) => {
+            // Short lines, also on a narrow screen.
+            let gap = match restart.len() + hooks.len() {
+                0..80 => " ",
+                _ => "\n",
+            };
+            Some(format!("{restart}{gap}{hooks}"))
+        }
         (restart, hooks) => restart.or(hooks.map(str::to_string)),
     }
 }
@@ -474,8 +485,9 @@ pub async fn run_model(command: ModelCommand) -> anyhow::Result<()> {
         }
         ModelCommand::Install { model_id, yes } => {
             let id = model_id.unwrap_or_else(|| on_device_models::get_default_model().id.into());
-            install_model(&id, yes).await?;
-            print_enrichment_opt_in("on-device");
+            if install_model(&id, yes).await? {
+                print_enrichment_opt_in("on-device");
+            }
             Ok(())
         }
         ModelCommand::Clear => clear_model().await,
@@ -782,7 +794,8 @@ fn print_model_provider_hint() {
     }
 }
 
-async fn install_model(model_id: &str, yes: bool) -> anyhow::Result<()> {
+/// Whether the model is on this computer now: false when the person said no.
+async fn install_model(model_id: &str, yes: bool) -> anyhow::Result<bool> {
     let model = on_device_models::get_model(model_id)
         .ok_or_else(|| anyhow::anyhow!("unknown model id: {}", model_id))?;
 
@@ -793,8 +806,8 @@ async fn install_model(model_id: &str, yes: bool) -> anyhow::Result<()> {
         );
         let answer = prompt_line("Download now? [y/N]: ")?;
         if !matches!(answer.trim(), "y" | "Y" | "yes" | "YES") {
-            println!("Cancelled.");
-            return Ok(());
+            println!("Cancelled. No model was downloaded.");
+            return Ok(false);
         }
     }
 
@@ -802,7 +815,7 @@ async fn install_model(model_id: &str, yes: bool) -> anyhow::Result<()> {
     match post_json("/api/on-device-model/download", &body).await {
         Ok(_) => {
             println!("Local model downloaded and loaded: {}", model.id);
-            Ok(())
+            Ok(true)
         }
         Err(err) if !daemon_unreachable(&err) => Err(err),
         Err(http_err) => {
@@ -817,7 +830,7 @@ async fn install_model(model_id: &str, yes: bool) -> anyhow::Result<()> {
             cfg.on_device_model = Some(model.id.to_string());
             config::save_config(&cfg)?;
             println!("Local model ready: {}", model.id);
-            Ok(())
+            Ok(true)
         }
     }
 }
@@ -986,10 +999,10 @@ pub(super) fn steep_is_set_up(cfg: &config::Config) -> bool {
 
 fn print_enrichment_opt_in(source: &str) {
     if steep_is_set_up(&config::load_config()) {
-        println!("{source} is available. Your Steep choices were kept.");
+        println!("{source} is set up. Your Steep choices were kept.");
         return;
     }
-    println!("{source} is available, but Steep is still off.");
+    println!("{source} is set up, but Steep is still off.");
     println!("To review the task mapping and turn it on, run `wenlan steep configure --help`.");
 }
 

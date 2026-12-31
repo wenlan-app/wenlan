@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, ArrowSquareOut, Brain, Info, Laptop, ShieldCheck, Sparkle, UserCircle } from "@phosphor-icons/react";
+import { ArrowLeft, ArrowSquareOut, Brain, IdentificationCard, Info, Laptop, ShieldCheck, Sparkle, UserCircle } from "@phosphor-icons/react";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
 import { ICONS_SIDEBAR_WIDTH, type SidebarMode } from "../navigation/navigationPreferences";
 import { isWebBuild } from "../../../web/runtime";
@@ -27,6 +27,7 @@ export type SettingsSection =
   | "general"
   | "appearance"
   | "account"
+  | "about-you"
   | "team"
   | "experiments";
 
@@ -37,6 +38,7 @@ type SettingsGroupLabelKey =
   | "settings.groups.diagnostics.label"
   | "settings.groups.agents.label"
   | "settings.groups.account.label"
+  | "aboutYou.title"
   | "settings.groups.sync.label"
   | "settings.groups.sources.label"
   | "settings.groups.memories.label"
@@ -50,6 +52,7 @@ type SettingsGroupHintKey =
   | "settings.groups.diagnostics.hint"
   | "settings.groups.agents.hint"
   | "settings.groups.account.hint"
+  | "aboutYou.only"
   | "settings.groups.sync.hint"
   | "settings.groups.sources.hint"
   | "settings.groups.memories.hint"
@@ -80,6 +83,12 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     labelKey: "settings.groups.account.label",
     hintKey: "settings.groups.account.hint",
     icon: <UserCircle size={14} weight="regular" aria-hidden="true" focusable="false" />,
+  },
+  {
+    id: "about-you",
+    labelKey: "aboutYou.title",
+    hintKey: "aboutYou.only",
+    icon: <IdentificationCard size={14} weight="regular" aria-hidden="true" focusable="false" />,
   },
   {
     id: "general",
@@ -211,6 +220,8 @@ interface SettingsSidebarProps {
    *  had: an app update, what the person's AI can do, and About. */
   onOpenAbout?: () => void;
   onConnectTool?: () => void;
+  /** Only the person's own library has "About you" (UX-YOU-4). */
+  ownLibrary?: boolean;
 }
 
 function AppEntries({ compact, onOpenAbout, onConnectTool }: {
@@ -256,6 +267,7 @@ export default function SettingsSidebar({
   navigationDisabled = false,
   onOpenAbout,
   onConnectTool,
+  ownLibrary = true,
 }: SettingsSidebarProps) {
   const web = isWebBuild();
   const teamMember = isTeamMemberMode();
@@ -362,7 +374,7 @@ export default function SettingsSidebar({
         {/* Group list */}
         <div className="notes-icon-rail">
           <nav aria-label={t("settings.title")} className={`notes-rail-nav${compact ? " notes-rail-nav--icons" : " notes-rail-nav--labels"}`}>
-            {groups.filter((group) => !teamMember || group.id === "general" || group.id === "appearance").map((group) => {
+            {groups.filter((group) => ownLibrary || group.id !== "about-you").filter((group) => !teamMember || group.id === "general" || group.id === "appearance").map((group) => {
               const isActive = group.id === active;
               return (
                 <button

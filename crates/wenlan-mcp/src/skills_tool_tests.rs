@@ -476,8 +476,14 @@ async fn ux_skill_50_a_save_sent_on_by_itself_is_not_a_proposal() {
         })))
         .mount(&mock)
         .await;
-    let saved = local.save_skill_impl(skill_to_save()).await.unwrap();
+    let mut wrapped = skill_to_save();
+    wrapped.description = Some("Turn transcripts\n  into decisions.\n".into());
+    let saved = local.save_skill_impl(wrapped).await.unwrap();
     assert_eq!(saved.is_error, Some(false));
+    // A description wrapped over lines is sent as the one line it is.
+    let request = &mock.received_requests().await.unwrap()[0];
+    let request: serde_json::Value = request.body_json().unwrap();
+    assert_eq!(request["description"], "Turn transcripts into decisions.");
     assert_eq!(
         saved.structured_content.as_ref().unwrap()["status"],
         "saved"

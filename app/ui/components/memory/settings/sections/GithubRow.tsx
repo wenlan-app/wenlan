@@ -4,9 +4,10 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import type { GithubFolderProblem, GithubFolderStatus, MayDelete } from "../../../../lib/tauri";
+import type { GithubFolderProblem, GithubFolderStatus, MayDelete, NotSynced } from "../../../../lib/tauri";
 import { ConfirmDialog } from "../../../ConfirmDialog";
 import { Button, SettingRow } from "../primitives";
+import { NotSyncedLines } from "./NotSynced";
 import "./githubFolders.css";
 
 const listed = (files: readonly string[], t: TFunction) => files.join(t("githubFolder.listJoin"));
@@ -39,7 +40,7 @@ export function why(problem: GithubFolderProblem, t: TFunction, library = false)
   });
 }
 
-export function GithubRow({ title, description, name, library = false, status, paused, connect, onAllow, sync, stop }: {
+export function GithubRow({ title, description, name, library = false, status, notSynced, paused, connect, onAllow, sync, stop }: {
   readonly title: string;
   readonly description: string;
   /** What the buttons call it. */
@@ -47,6 +48,8 @@ export function GithubRow({ title, description, name, library = false, status, p
   readonly library?: boolean;
   /** None while it is not connected. */
   readonly status: GithubFolderStatus | undefined;
+  /** What does not come along with the library. */
+  readonly notSynced?: readonly NotSynced[];
   /** The person must sign in first, which is asked for once, elsewhere. */
   readonly paused: boolean;
   /** The button that connects it. */
@@ -115,7 +118,7 @@ export function GithubRow({ title, description, name, library = false, status, p
         control={control}
         statusLine={status?.kept_both?.length
           ? <p className="github-folder-kept">{t("githubFolder.keptBoth", { files: listed(status.kept_both, t) })}</p>
-          : undefined}
+          : notSynced?.length ? <NotSyncedLines items={notSynced} /> : undefined}
         warning={problem && !waits ? why(problem, t, library) : null}
         error={failed ? t("githubFolder.failed") : null}
       />

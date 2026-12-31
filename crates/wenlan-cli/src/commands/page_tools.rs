@@ -7,7 +7,7 @@
 //! them, and a question before anything is deleted.
 
 use std::io::{IsTerminal, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
 use clap::Subcommand;
@@ -466,6 +466,22 @@ fn pick_file(files: &[PageFile], wanted: &str) -> Result<String> {
     }
 }
 
+/// Where a file that a page names is now.
+fn found_as_text(path: &str, found: &FindPageFileResponse, home: Option<&Path>) -> String {
+    if found.found.is_empty() {
+        return "Not found near where it was. If you know where it is, replace the old path on the page."
+            .into();
+    }
+    // With another place beside it, the person sees both and decides.
+    if found.only_where_named(path, home) {
+        return format!("Found where the page says:\n  {}", found.found[0]);
+    }
+    format!(
+        "Found here. Replace the old path on the page with:\n  {}",
+        found.found.join("\n  ")
+    )
+}
+
 /// The files that need a look, and how many do not.
 fn files_as_text(files: &[PageFile]) -> String {
     if files.is_empty() {
@@ -819,14 +835,7 @@ pub fn run_pages(
                 _ => {
                     let found: FindPageFileResponse =
                         serde_json::from_value(super::tool::json_in(&text)?)?;
-                    if found.found.is_empty() {
-                        "Not found near where it was. If you know where it is, replace the old path on the page.".to_owned()
-                    } else {
-                        format!(
-                            "Found here. Replace the old path on the page with:\n  {}",
-                            found.found.join("\n  ")
-                        )
-                    }
+                    found_as_text(&path, &found, dirs::home_dir().as_deref())
                 }
             };
             show(format, quiet, &line)?;
@@ -1487,17 +1496,20 @@ pub async fn memory_is_known(client: &crate::client::WenlanClient, id: &str) -> 
 
 /// After a refused folder delete: `None` when it was not refused for the
 /// pages it holds, otherwise whether the person agrees that they go to
-/// Archived pages. The count is in the daemon's sentence, which an AI tool's
-/// call and the person's own both carry.
+/// Archived pages. The count is in the daemon's sentence.
 fn agreed_to_archive(folder: &str, refused: &anyhow::Error, quiet: bool) -> Result<Option<bool>> {
     let said = format!("{refused:#}");
     let Some(count) = said
         .split_once("holds pages (")
         .and_then(|(_, rest)| rest.split_once(')'))
-        .and_then(|(count, _)| count.parse::<u64>().ok())
+        .and_then(|(count, _)| count.parse().ok())
     else {
         return Ok(None);
     };
+    agreed_to_archive_pages(folder, count, quiet).map(Some)
+}
+
+fn agreed_to_archive_pages(folder: &str, count: usize, quiet: bool) -> Result<bool> {
     let pages = match count {
         1 => "Its 1 page moves".to_string(),
         count => format!("Its {count} pages move"),
@@ -1510,7 +1522,7 @@ fn agreed_to_archive(folder: &str, refused: &anyhow::Error, quiet: bool) -> Resu
     if !agreed && !quiet {
         println!("Nothing deleted.");
     }
-    Ok(Some(agreed))
+    Ok(agreed)
 }
 
 fn folder_deleted(folder: &str, archived: u64) -> String {
@@ -1605,15 +1617,14 @@ async fn delete_folder_as_person(
     quiet: bool,
 ) -> Result<()> {
     let folder = folder.trim_matches('/');
-    let deleted = match client.delete_folder_as_person(folder, false).await {
-        Err(refused) => {
-            if !agreed_to_archive(folder, &refused, quiet)?.ok_or(refused)? {
-                return Ok(());
-            }
-            client.delete_folder_as_person(folder, true).await?
+    let mut deleted = client.delete_folder_as_person(folder, None).await?;
+    let pages = std::mem::take(&mut deleted.ask_about);
+    if !pages.is_empty() {
+        if !agreed_to_archive_pages(folder, pages.len(), quiet)? {
+            return Ok(());
         }
-        Ok(deleted) => deleted,
-    };
+        deleted = client.delete_folder_as_person(folder, Some(pages)).await?;
+    }
     let text = match format {
         ResolvedFormat::Table => folder_deleted(folder, deleted.archived_pages as u64),
         ResolvedFormat::Json => serde_json::to_string(&deleted)?,
@@ -2102,6 +2113,26 @@ pub(crate) mod tests {
         assert!(followed_as_text(gone)
             .starts_with("Wenlan follows this file again.\nMissing: Hall\n  /f/hall.png\n"));
         assert!(files_as_text(&[]).contains("names no original file"));
+    }
+
+    #[test]
+    fn a_file_still_in_its_place_needs_no_new_path() {
+        let home = Path::new("/home/ann");
+        let text = |path: &str, found: &[&str]| {
+            let found = found.iter().map(|at| at.to_string()).collect();
+            found_as_text(path, &FindPageFileResponse { found }, Some(home))
+        };
+        let at = "/f/hall.png";
+        assert!(text(at, &[]).starts_with("Not found near"));
+        assert!(text(at, &["/f/b/hall.png"]).ends_with("with:\n  /f/b/hall.png"));
+        assert!(text(at, &[at, "/f/b/hall.png"]).starts_with("Found here."));
+        for (path, found) in [(at, at), ("~/f/a.mp4", "/home/ann/f/a.mp4"), ("/f/", "/f/")] {
+            assert_eq!(
+                text(path, &[found]),
+                format!("Found where the page says:\n  {found}")
+            );
+        }
+        assert!(text("~/f/a.mp4", &["/old/f/a.mp4"]).starts_with("Found here."));
     }
 
     #[test]

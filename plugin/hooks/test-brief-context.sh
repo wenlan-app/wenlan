@@ -18,6 +18,7 @@ import http.server, json, os, sys, time
 base = sys.argv[1]
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
+        if os.path.exists(os.path.join(base, "no-brief")): return self.send_error(404)
         if os.path.exists(os.path.join(base, "slow")): time.sleep(1.5)
         n = int(self.headers.get("content-length") or 0)
         open(os.path.join(base, "request"), "wb").write(self.rfile.read(n))
@@ -28,10 +29,11 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_response(200); self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def do_GET(self):
+        # Like the daemon, which refuses a tool the person turned off everywhere.
+        if os.path.exists(os.path.join(base, "refuse")): return self.send_error(403)
         if self.path == "/api/import/ai-memory/session":
-            if os.path.exists(os.path.join(base, "refuse")): return self.send_error(403)
             if os.path.exists(os.path.join(base, "slow")): time.sleep(1.5)
-        name = {"/api/import/ai-memory/session": "notes", "/api/steep/sentences": "sentences"}.get(self.path)
+        name = {"/api/import/ai-memory/session": "notes", "/api/steep/sentences": "sentences", "/api/about-you?chat=true": "about"}.get(self.path)
         body = open(os.path.join(base, name), "rb").read() if name else b"{}"
         self.send_response(200); self.send_header("content-length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def log_message(self, *args): pass
@@ -40,6 +42,7 @@ open(os.path.join(base,"port"),"w").write(str(s.server_address[1])); s.serve_for
 PY
 printf '{"state":"done","unread":0}' >"$tmpbase/notes"
 printf '{"state":"done","decisions":0,"pages":0}' >"$tmpbase/sentences"
+printf '{"text":"","version":"v1"}' >"$tmpbase/about"
 cat >"$tmpbase/response" <<'JSON'
 {"state":"ready","space":"work","brief":{"space_id":"s","space":"work","last_session_summary":"","version":3,"active":[{"id":"item-1","text":"Ship S2","details":"SECRET DETAIL","state":"active","added_at":1,"version":2}],"backlog":[{"id":"item-2","text":"Later work","state":"backlog","added_at":1,"version":1}]}}
 JSON
@@ -116,6 +119,20 @@ assert "item-1: Ship S2" in context
 assert "call recall for it" in context and "settles or changes a decision" in context and "forget that" in context'
 printf '%s' "$out" | grep -Fq 'fact that will still matter in a later chat, even in passing while they ask for something else, keep each such point' # Claude Code too
 printf '%s' "$out" | grep -Fq 'goes in about_you and not in capture' # UX-YOU-2: one fact, one home
+# UX-YOU-1: both get the person's page, and nothing about it when it is empty.
+if printf '%s' "$out" | grep -Fq 'About the person.'; then echo "an empty page was shown" >&2; exit 1; fi
+printf '%s' '{"text":"","version":"v2","start_text":"About the person. Facts.\n- Lives in Lyon"}' >"$tmpbase/about"
+for tool in claude codex; do
+    known=$(printf '{"cwd":"%s"}' "$PWD" | WENLAN_HOOK_HOST=$tool WENLAN_HOST="$host" WENLAN_SPACE=work bash "$HOOK")
+    printf '%s' "$known" | grep -Fq -- '- Lives in Lyon'
+    printf '%s' "$known" | grep -Fq 'item-1: Ship S2'
+done
+# The Brief can fail, as for a deleted Space, and the page still arrives.
+touch "$tmpbase/no-brief"
+known=$(printf '{"cwd":"%s"}' "$PWD" | WENLAN_HOST="$host" WENLAN_SPACE=work bash "$HOOK")
+printf '%s' "$known" | grep -Fq -- '- Lives in Lyon'
+rm "$tmpbase/no-brief"
+printf '{"text":"","version":"v1"}' >"$tmpbase/about"
 down=$(printf '{"cwd":"%s"}' "$PWD" | WENLAN_HOST=http://127.0.0.1:9 WENLAN_SPACE=work bash "$HOOK")
 [ -z "$down" ]
 down=$(printf '{"cwd":"%s"}' "$PWD" | WENLAN_HOOK_HOST=codex WENLAN_HOST=http://127.0.0.1:9 WENLAN_SPACE=work bash "$HOOK")

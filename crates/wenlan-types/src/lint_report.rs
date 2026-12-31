@@ -365,11 +365,11 @@ impl LintReport {
             instead,
             findings(LintGateEffect::Advisory),
         );
-        // A check that passed but still carries advice is waiting on the owner, not
+        // A check that passed but still carries advice is the owner's choice, not
         // broken, e.g. a graph channel with no model source chosen. It is not a
         // finding and does not change the exit code, but the reader still has to see
         // the one thing they can do about it.
-        append_section(&mut output, "Waiting on you", self, instead, |check| {
+        append_section(&mut output, "Optional", self, instead, |check| {
             check.outcome() == LintOutcome::Pass && check.action_code().is_some()
         });
         append_section(&mut output, "Not finished", self, instead, |check| {

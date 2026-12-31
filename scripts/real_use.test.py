@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Unit tests for scripts/real_use.py. The first case is what #2198 said when its thread was closed."""
+import contextlib
+import io
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import real_use  # noqa: E402
@@ -47,7 +50,7 @@ class RealUse(unittest.TestCase):
             ("passed, v0.24.8, a new chat knew", "failed, v0.24.8, a new chat never knew", "Codex failed"),
             ("could not try, agents cannot drive it on this Mac", "could not try", "not why"),
             ("`UX-YOU-1` kept, ", "", "whether UX-YOU-1"),
-            ("`UX-YOU-1` kept", "`UX-YOU-1` not kept", "UX-YOU-1 is not kept"),
+            ("`UX-YOU-1` kept", "`UX-YOU-1` not kept", "UX-YOU-1 is not fully kept"),
             (", goal kept", "", "whether goal"),
             ("- Checked by: a fresh agent that did not build it: `UX-YOU-1` kept, goal kept\n", "", "no Checked by"),
         ]:
@@ -103,10 +106,18 @@ class RealUse(unittest.TestCase):
     def test_not_broken_is_no_answer(self):
         self.assertIn("whether goal", " ".join(status(GOOD.replace("goal kept", "goal not broken"))[1]))
         self.assertEqual(status(GOOD.replace("goal kept", "goal is not broken, goal is still kept"))[1], [])
+        self.assertEqual(status(GOOD.replace("goal kept", "goal kept with no gaps in the command lines; not shown for Windows"))[1], [])
+        for said in ("goal kept with zero gaps", "goal kept with the earlier gap closed", "goal kept, goal (never lose a file) kept"):
+            self.assertEqual(status(GOOD.replace("goal kept", said))[1], [], said)
+        self.assertIn("whether goal", " ".join(status(GOOD.replace("goal kept", "goal should be kept"))[1]))
 
     def test_less_than_kept_is_a_failure(self):
-        for said in ("goal is not kept", "goal isn't kept", "goal not met", "goal broken", "goal kept, later found goal still broken", "goal kept, but the goal is no longer met", "goal is broken", "goal was missed", "goal partly kept", "goal kept only on Mac", "goal kept, goal not kept"):
+        for said in ("goal is not kept", "goal isn't kept", "goal not met", "goal broken", "goal kept, later found goal still broken", "goal kept, but the goal is no longer met", "goal is broken", "goal was missed", "goal partly kept", "goal kept only on Mac", "goal kept with one gap (a folder goes without the question)", "goal kept, except when a folder is deleted", "goal kept, with one small gap", "goal kept (with one gap)", "goal kept - with one gap", "goal kept at first; goal broken, but not on Mac", "goal missed with one exception", "goal kept, and Astra called the goal there not kept", "goal was not fully kept", "goal kept, goal not kept"):
             self.assertEqual(status(GOOD.replace("goal kept", said))[0], "failed in real use", said)
+
+    def test_a_rule_only_the_checker_names_can_fail_it(self):
+        self.assertEqual(status(GOOD.replace("goal kept", "`UX-FIND-4` kept with one gap, goal kept"))[0], "failed in real use")
+        self.assertEqual(status(GOOD.replace("goal kept", "`UX-FIND-4` kept, goal kept"))[1], [])
 
     def test_no_ai_tool_stands_for_another(self):
         _, missing, _ = status(GOOD.replace("Codex: passed, v0.24.8, a new chat", "Codex: not needed, same as Claude Code, a new chat"))
@@ -129,6 +140,18 @@ class RealUse(unittest.TestCase):
 
         self.assertEqual(judged(""), real_use.OPEN)
         self.assertEqual(judged("## Real use\n- Nobody sees this: only a log line moved\n"), "nothing a person sees")
+
+    def test_an_unread_line_says_what_to_change(self):
+        for name in ("Codex, on the Mac: passed", "Codex, on the Mac - passed", "Codex, CLI: couldn't try"):
+            self.assertIn("can't hold a comma", " ".join(status(GOOD.replace("Codex: passed", name))[1]), name)
+        intro = " ".join(status(GOOD.replace("## Real use\n", "## Real use\nTried on two computers.\n\n"))[1])
+        self.assertIn('Tried on two computers. (write "place: result, details"', intro)
+
+    def test_what_is_left_out_is_listed_apart(self):
+        out = io.StringIO()
+        with mock.patch.object(real_use, "look", return_value=("#1 feat: x", real_use.OPEN, ["to do"], ["left out"])), contextlib.redirect_stdout(out):
+            self.assertEqual(real_use.main(["real_use.py", "1"]), 1)
+        self.assertIn("  - to do\n  Left out, with the reason given:\n    - left out\n", out.getvalue())
 
     def test_a_bad_date_is_refused(self):
         with self.assertRaises(SystemExit):

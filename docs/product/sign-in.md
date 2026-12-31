@@ -75,8 +75,10 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 33 | The power goes out while the library is being saved | Syncing goes on by itself afterwards, and nothing damaged is sent to GitHub | test `ux_sign_9_a_damaged_file_is_not_sent_and_the_page_still_syncs` |
 | 34 | Alex puts a picture in a page on the laptop | The page shows it on the desktop too | test `ux_sign_9_a_page_brings_its_pictures` |
 | 36 | Alex opens Wenlan before accounts work | The bottom row is Settings, Settings has Sync, and nothing asks Alex to sign in | test `ux_sign_17_settings_has_sync_and_no_sign_in_before_accounts_work` |
+| 37 | A video over 20 MB, or rules that look like they hold a key, stay on one computer | Settings and `wenlan github` say which and why, in one line under the library, and ask nothing | test `ux_sign_14_rules_that_stay_say_which_and_why` |
 | 38 | Alex drags Recipes above Work on the laptop | The desktop's sidebar shows the same order | test `ux_sign_16_an_order_made_on_one_computer_shows_on_the_other` |
 | 39 | Alex removes a rule, and the power goes out before it is sent | The rule stays removed, on both computers | test `ux_sign_12_a_removed_rule_stays_removed_when_the_removal_was_lost` |
+| 40 | Alex changes the same line of a skill on both computers | The newest is used on both, and the other text is kept until Alex says which one stays | test `ux_sign_13_the_same_line_changed_on_both_computers_keeps_both_versions` |
 
 ## Where it falls short today
 
@@ -109,23 +111,23 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
   stay on each computer, and so do the files you imported.
 - A picture or video placed in a page comes along up to 20 MB each and 200 MB
   in all. The rest stay on their computer, as do files put in the folder by
-  hand and `![[name]]`, and Wenlan does not say so yet. A picture stays on
+  hand and `![[name]]`. A picture stays on
   GitHub after its page is deleted.
 - A skill stays on its computer when it is only for some tools, was installed
   from elsewhere, holds a file that is not text, looks like it holds a key, or
   holds something an AI tool's save could not hold, such as an invisible
-  character (some emoji have one). Wenlan does not say so yet.
+  character (some emoji have one).
   Taking a skill out is not carried to the other computers, and it comes back
   when it changes there.
 - A library that ever held more than 500 skills, or 500 sets of rules, stops
   taking them along.
-- When two computers changed the same skill, the change that reached the library
-  last stays, also when it was made earlier on a computer that was offline.
+- When two computers changed the same line of a skill, the text not in use is
+  kept in the library, but Wenlan does not ask which one stays yet.
 - Rules and skills come along only where Wenlan writes your AI tools' rules (`wenlan rules
   on`). A tool that keeps its own version of its rules is left out.
 - Rules from another computer wait while a tool's rule file here has an edit you
   have not answered. A set of rules with something that looks like a key stays
-  on its computer, and Wenlan does not say so yet.
+  on its computer.
 - Two computers that each had a rule of one name, kept to different AI tools,
   each keep their own until you make them the same, and that rule does not reach
   a new computer. Wenlan does not say so yet.

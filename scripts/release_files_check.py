@@ -9,21 +9,41 @@ non-release pull request with the PR's file list from the API.
 Owned: CHANGELOG.md, and Cargo.toml lines marked `x-release-please-version`
 (the same files the hook guards; scripts that mention the marker are fine).
 
-Usage: release_files_check.py <files.json>   (gh api --paginate --slurp .../pulls/N/files,
+Usage: release_files_check.py <files.json> <base> <head>   (gh api --paginate --slurp .../pulls/N/files,
 a list of pages; a single page is read too)
 """
 import json
+import re
+import subprocess
 import sys
 from pathlib import Path
 
 MARKER = "x-release-please-version"
 
 
-def problems(files):
+def returned(base, head):
+    """Whether head brings a version back from its release branch: it moves `last-release-sha`,
+    which the first return adds, to an older commit of base. A changed config waits for the
+    maintainer's yes (.github/maintainer-gate.txt)."""
+    def git(*args):
+        return subprocess.check_output(["git", *args], stderr=subprocess.DEVNULL, text=True).strip()
+
+    try:
+        old, new = (json.loads(git("show", f"{ref}:release-please-config.json")).get("last-release-sha")
+                    for ref in (base, head))
+        if not re.fullmatch(r"[0-9a-f]{40}", new or "") or new == (old or "").lower():
+            return False
+        git("merge-base", "--is-ancestor", new, base)
+        return git("cat-file", "-t", new) == "commit"
+    except (OSError, subprocess.CalledProcessError, ValueError, TypeError, AttributeError):
+        return False
+
+
+def problems(files, is_returned=False):
     out = []
     for f in files:
         name = f.get("filename", "")
-        if name == "CHANGELOG.md" or name.endswith("/CHANGELOG.md"):
+        if (name == "CHANGELOG.md" and not is_returned) or name.endswith("/CHANGELOG.md"):
             out.append(f"{name} is written by release-please; drop this change.")
             continue
         if not (name == "Cargo.toml" or name.endswith("/Cargo.toml")):
@@ -33,7 +53,7 @@ def problems(files):
             out.append(f"{name}: GitHub sent no diff, so its version line could not be checked; split the change.")
             continue
         for line in (patch or "").splitlines():
-            if line[:1] in "+-" and not line.startswith(("+++", "---")) and MARKER in line:
+            if line[:1] in "+-" and not line.startswith(("+++", "---")) and MARKER in line and not is_returned:
                 out.append(f"{name} changes a release-please version line; versions move only in the Release PR.")
                 break
     return out
@@ -42,7 +62,7 @@ def problems(files):
 def main(argv):
     data = json.loads(Path(argv[1]).read_text())
     files = [f for page in data for f in page] if data and isinstance(data[0], list) else data
-    found = problems(files)
+    found = problems(files, len(argv) == 4 and returned(argv[2], argv[3]))
     for p in found:
         print(p)
     if found:

@@ -143,6 +143,7 @@ export default function AccountSection() {
             name={t("account.library")}
             library
             status={kept}
+            notSynced={thisLibrary?.not_synced}
             paused={paused}
             connect={null}
             onAllow={() => open("allow")}

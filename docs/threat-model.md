@@ -54,6 +54,22 @@ made private to the person's account (on Windows it has its folder's access) (`c
 `crates/wenlan-server/src/person_key.rs`); the CLI also needs a real terminal and
 no AI session around it.
 
+For the team owner on this computer, `ask_to_change_team` can ask about an
+invite, a replacement list of Spaces or a removal. The daemon checks the
+same local peer, bind address, caller and browser, proxy and team headers
+as the rules answer on both `POST /api/team/ai-tool/question` and
+`POST /api/team/ai-tool/answer`. The first keeps the proposed change in
+memory. The second takes only a host prompt answer for that caller, id and
+version, once. Wenlan checks the team and Spaces again under the write lock.
+The MCP server accepts only the person's yes in the host's question box.
+Wenlan keeps the key's hash. The daemon sends the link separately to the
+local MCP server, which writes it to the clipboard through standard input.
+The link never enters the chat, logs, Activity or memory through this flow.
+Any program on this computer can read the clipboard. Anyone with the link
+can join until the member's key is replaced or the member is removed.
+See `crates/wenlan-server/src/team_routes/ai_tool.rs`,
+`crates/wenlan-core/src/team/change.rs` and `crates/wenlan-mcp/src/team_change_tool.rs`.
+
 ## In scope: a gap here is a finding
 
 - **A web page reaches the daemon.** Cross-site reads and writes, and a site that
@@ -150,6 +166,9 @@ finding; changing them is a product decision for the maintainer.
 
 - The local API has no sign-in; being on this computer is the access
   (`crates/wenlan-server/src/security.rs`).
+  A local program can impersonate the MCP server and relay a made-up yes.
+  The caller marker tells Wenlan which path to use. It cannot prove a person
+  answered the host's question.
 - An AI tool's name is whatever it says it is; turning a tool off stops a
   well-behaved tool, not one that lies about its name or leaves its name out.
 - Model provider keys are kept in a settings file, not in the system keychain.

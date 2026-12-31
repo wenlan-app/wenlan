@@ -1903,6 +1903,16 @@ export interface SharedStatus {
   reading_copy_error?: string | null;
   /** Pages a pass running now has gone through, of all it goes through. */
   progress?: { done: number; total: number } | null;
+  /** Library only: what does not come along, or has not reached this computer yet. */
+  not_synced?: NotSynced[];
+}
+
+/** One thing that is not the same on the person's computers, and why. */
+export interface NotSynced {
+  kind: "picture" | "rules" | "skill";
+  /** A file, a skill, or which rules: `shared`, `tool-<tool>`, `when-<name>`; none for all that came from another computer. */
+  name?: string;
+  why: "too_large" | "no_room" | "not_from_wenlan" | "looks_like_key" | "hidden_characters" | "not_text" | "unsupported" | "needs_answer" | "not_written";
 }
 
 /** What a folder shares, before joining it. */
@@ -4132,15 +4142,10 @@ export function knowledgeFolderCreate(parentPath: string, name: string): Promise
 export function knowledgeFolderRename(path: string, name: string): Promise<{ path: string }> {
   return invoke("knowledge_folder_rename", { path, name });
 }
-/** Deletes a folder. One that holds pages is refused unless `archivePages`; see {@link folderPageCount}. */
-export function knowledgeFolderDelete(path: string, archivePages: boolean): Promise<{ path: string; archived_pages: number }> {
-  return invoke("knowledge_folder_delete", { path, archivePages });
-}
-/** How many pages a refused folder delete says the folder holds, or null for any other failure. */
-export function folderPageCount(error: unknown): number | null {
-  if (daemonErrorCode(error) !== "folder_has_pages") return null;
-  const count = daemonErrorValue(error, "pages");
-  return typeof count === "number" ? count : null;
+/** Deletes a folder. One that holds pages stays, and `ask_about` names them;
+ * `shownPages` is the person's yes to exactly those. */
+export function knowledgeFolderDelete(path: string, shownPages?: string[]): Promise<{ path: string; archived_pages: number; ask_about?: string[] }> {
+  return invoke("knowledge_folder_delete", { path, shownPages });
 }
 export function pageMove(id: string, expectedStoragePath: string, folderPath: string, operationId: string): Promise<{ storage_path: string }> {
   return invoke("page_move", { id, expectedStoragePath, folderPath, operationId });

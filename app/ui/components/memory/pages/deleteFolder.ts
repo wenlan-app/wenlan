@@ -4,10 +4,10 @@ import type { TFunction } from "i18next";
 import { toast } from "sonner";
 import { confirmAction } from "../../../lib/confirmAction";
 import { exampleWikiActive } from "../../../lib/exampleWiki/mode";
-import { daemonErrorCode, daemonErrorValue, folderPageCount, knowledgeFolderDelete } from "../../../lib/tauri";
+import { daemonErrorCode, daemonErrorValue, knowledgeFolderDelete } from "../../../lib/tauri";
 import { KNOWLEDGE_FOLDERS_QUERY_KEY } from "./useKnowledgeFolders";
 
-const REFUSALS = ["folder_has_files", "folder_has_persons_pages", "folder_page_stays", "folder_busy", "folder_missing"] as const;
+const REFUSALS = ["folder_has_files", "folder_has_persons_pages", "folder_page_stays", "folder_busy", "folder_changed", "folder_missing"] as const;
 
 /** Deletes a folder: an empty one at once, one with pages after the person
  *  agreed that they move to Archived pages, with `save` keeping what is still
@@ -15,18 +15,15 @@ const REFUSALS = ["folder_has_files", "folder_has_persons_pages", "folder_page_s
 export async function deleteFolderFromTree(queryClient: QueryClient, path: string, t: TFunction, save?: () => Promise<boolean>): Promise<boolean> {
   const name = path.split("/").pop() ?? path;
   try {
-    try {
-      await knowledgeFolderDelete(path, false);
-    } catch (refused) {
-      const count = folderPageCount(refused);
-      if (count === null) throw refused;
-      if (!await confirmAction(t("pages.folders.deleteFolderConfirm", { name, count }), {
+    const { ask_about: pages } = await knowledgeFolderDelete(path);
+    if (pages?.length) {
+      if (!await confirmAction(t("pages.folders.deleteFolderConfirm", { name, count: pages.length }), {
         confirm: t("pages.folders.deleteFolder"),
         cancel: t("common.cancel"),
         tone: "neutral",
       }) || exampleWikiActive()) return false;
       if (save && !await save()) { toast(t("pages.archive.busy")); return false; }
-      await knowledgeFolderDelete(path, true);
+      await knowledgeFolderDelete(path, pages);
     }
     return true;
   } catch (failure) {
