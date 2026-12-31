@@ -1337,19 +1337,14 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `a_note_read_in_another_space_is_never_a_candidate`,
   `a_recall_records_the_notes_it_returned_but_the_card_does_not_list_them`.
   原文：AI 改不了你的句子，只能提議；提議能一句一句收。（2026-10-31 16:11 選擇卡：AI 自己寫、沒人動過的句子直接更新，可還原；你寫的、改過的、收下的才問你；每頁一個「鎖定」。）選擇卡「只在事实变了时」（2026-10-31 21:44）：AI 只在來源和你的句子對不上、或已經過時時才對你的句子提建議；只是換個說法不提。「尽量不 review 就尽量不 review」。「都同意，請根據這去解決根本問題」（2026-11-08，回覆信任檢查清單：AI 重建你改過的頁時不蓋掉你的修改，改成一張等你收的卡；只有你能收；沒寫進去的修改要說出來）。「寧願這樣，畢竟都已經特別問我且授權了」（2026-11-09，回覆：你授權時 AI 直接改、可還原，還是變成卡片讓你按一下）。「把 wenlan 本身修復掉」（2026-11-10，回覆：你要求改一句話，卻因為那頁有 16 筆來源讀不到而整頁不讓改）。「想要自動改，現在不是可以讓人鎖住嗎？」（2026-11-17，回覆：跟著另一頁的頁，那頁改了是 AI 直接改、留舊版可還原，還是等你收；鎖住的頁照樣先問你）。「如果這體驗比較好，那就這樣改」（2026-11-21，回覆：來源變了時，你改過的頁不再整頁等你收，改成一句一句：AI 寫的句子直接改，你寫的只建議；鎖住的才整頁出草稿。同日：依賴其他頁的頁，沒鎖就讓 AI 判斷直接改）。「這次讀過但沒引用的頁只當候選；夜裡對到句子確實衝突才改那一句」（F6／D15：只讀過的頁，夜裡只在新的一點確實和某一句衝突時改那一句；AI 寫的句子直接改，人寫的只給建議，鎖住的頁只給建議）。存成規則的補充（2026-11-17）：選擇卡 08:29Z，見 UX-SKILL-14；這段補充的英文字句待 Qi-Xuan 確認。
-- **UX-WHO-3** `shipped` Every sentence has "not right": fix it yourself or ask
-  the AI; the AI's fix is still a proposal. Proposed by the agents, not yet
-  confirmed by Qi-Xuan (2026-12-31, after their question "whenever I select
-  the texts, it shows fix it no matter what if that's the source?"): where
-  the AI has no source to check the sentence against, "Let AI fix it" opens
-  Fix now on that sentence, the one place to say what should change. Fix
-  now changes the text at once, with Undo; it is not a proposal, and the
-  panel's hint there says "tell AI what should change", not "propose". When
-  no fix has come the panel says so; an
-  imported sentence offers only "I'll fix it" (UX-ART-3). Tests
-  `UX-WHO-3: without a source the AI can read, Let AI fix it opens Fix now on the sentence and promises nothing`,
-  `UX-WHO-3: when no fix comes, says so and lets the person ask again`.
-  原文：每一句都能按「不對」：你自己改，或讓 AI 改，AI 改的仍然是提議。
+- **UX-WHO-3** `shipped` There is one way to fix a sentence: select it and
+  press Fix now (UX-WHO-18). Info → This sentence has no "Not right"; it says
+  who wrote the sentence and what backs it. Test
+  `UX-WHO-3: offers no second way to fix a sentence, also for one flagged earlier`.
+  Before 2026-12-31 every sentence had "Not right", whose AI fix was a proposal.
+  Qi-Xuan, 2026-12-31: "yes", to "Fix now would then be the only way to fix a
+  sentence, and 'Not right' goes away."
+  原文（到 2026-12-31 為止）：每一句都能按「不對」：你自己改，或讓 AI 改，AI 改的仍然是提議。
 - **UX-WHO-18** `shipped` Fix now: you select the words that are wrong in a
   page, say what should change, and your own AI tool on this computer
   rewrites only those words at once, with Undo. Selecting is how you say
@@ -1362,11 +1357,21 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `UX-WHO-18: keyboard only: select, open the box, fix`,
   `UX-WHO-18: a refused fix says why and changes nothing`,
   `UX-WHO-18: after a short fix, Fix now waits for a new selection, which sends exactly its words`.
+- **UX-WHO-19** `planned` One Fix now also reaches the source. When the
+  sentence came from a memory or another Wenlan page that says the same wrong
+  thing, that source is corrected too, and other pages that use it are checked
+  next. The page says what else was fixed, and one Undo puts all of it back.
+  Your own files, imported texts and old chats are left as they are, and the
+  page says that they still say the old thing. If the source could not be
+  corrected, the fix on the page stands and the page says so.
+  Qi-Xuan, 2026-12-31: "The source like memories, file, page, and many more can
+  be fixed quickly", then "yes" to this behaviour (the last sentence is the
+  agents' own addition).
 - **UX-WHO-4** `shipped` Info → This sentence shows the source-check reason for
   the sentence under the cursor and lets the person ask AI to recheck only that
   sentence. Ordinary page prose has no inline Source check interruption.
   When the page can no longer use the source, the recheck says that and points
-  to Not right, instead of asking to try again.
+  to Fix now, instead of asking to try again.
   閱讀體驗修正：在 Info 的「這一句」看原因、只重查這一句；正文不插入來源檢查提示。
 - **UX-WHO-5** `shipped` An unverified source can't be hidden and can't look
   verified.

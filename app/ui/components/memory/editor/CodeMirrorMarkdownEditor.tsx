@@ -298,34 +298,6 @@ export const CodeMirrorMarkdownEditor = forwardRef<
         view.focus();
         return true;
       },
-      fixTextNow(text): boolean {
-        const view = viewRef.current;
-        const needle = text.trim();
-        if (!view || !needle) return false;
-        // A box already open keeps its text, or its reason why it cannot run: the keys go back to it.
-        const openNote = view.dom.querySelector<HTMLElement>(".cm-fix-now-note, .cm-fix-now--unavailable");
-        if (openNote) { openNote.focus(); return true; }
-        // The same words can stand twice on a page: the ones the cursor is in
-        // are meant, else the nearest.
-        const doc = view.state.doc.toString();
-        const head = view.state.selection.main.head;
-        let from = -1;
-        for (let at = doc.indexOf(needle); at >= 0; at = doc.indexOf(needle, at + 1)) {
-          if (at <= head && head <= at + needle.length) { from = at; break; }
-          if (from < 0 || Math.abs(at - head) < Math.abs(from - head)) from = at;
-        }
-        if (from < 0) return false;
-        view.dispatch({
-          selection: { anchor: from, head: from + needle.length },
-          effects: EditorView.scrollIntoView(from, { y: "center" }),
-          // Counts as the person's own selection, which Fix now opens on.
-          userEvent: "select",
-        });
-        const action = fixNowAction(view.state);
-        if (!action) return false;
-        action.run(view);
-        return true;
-      },
       revealHeading(text): boolean {
         const view = viewRef.current;
         if (!view) return false;

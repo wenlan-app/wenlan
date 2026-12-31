@@ -53,46 +53,6 @@ function lastStatus(callback: ReturnType<typeof vi.fn>): MarkdownEditorStatus {
 }
 
 describe("CodeMirrorMarkdownEditor", () => {
-  const fixNowSettings = () => ({
-    labels: { note: "What should change?", to: "To Claude Code", fix: "Fix now", working: "Fixing…", undo: "Undo", fixed: "Fixed", waiting: "", close: "Close", tooLong: "" },
-    phase: "idle" as const, pinned: null, error: null, unavailable: null, draft: "", done: null,
-    onFix: vi.fn(), onUndo: vi.fn(), onClose: vi.fn(),
-  });
-
-  it("UX-WHO-3: fixTextNow opens Fix now on the sentence the cursor is in, also after typing and when asked twice", () => {
-    const ref = createRef<MarkdownEditorHandle>();
-    render(<CodeMirrorMarkdownEditor ref={ref} {...baseProps({ initialDocument: "Museum\n\nOpen daily.\n\nLibrary\n\nOpen daily.", fixNow: fixNowSettings() })} />);
-    const view = editorViewFromTextbox(screen.getByRole("textbox"));
-    const second = view.state.doc.toString().lastIndexOf("Open daily.");
-    // Typed text, then the cursor put in the second "Open daily." without a selection of the person's own.
-    act(() => { view.dispatch({ changes: { from: 0, insert: "x" } }); view.dispatch({ changes: { from: 0, to: 1 } }); view.dispatch({ selection: { anchor: second + 3 } }); });
-    let opened = false;
-    act(() => { opened = ref.current!.fixTextNow("Open daily."); });
-    expect(opened).toBe(true);
-    expect(view.state.selection.main).toMatchObject({ from: second, to: second + "Open daily.".length });
-    expect(view.dom.querySelectorAll(".cm-fix-now-note")).toHaveLength(1);
-    act(() => { opened = ref.current!.fixTextNow("Open daily."); });
-    expect(opened).toBe(true);
-    expect(view.dom.querySelectorAll(".cm-fix-now-note")).toHaveLength(1);
-  });
-
-  it("UX-WHO-3: fixTextNow asked twice where Fix now cannot run keeps the box that says why", () => {
-    const ref = createRef<MarkdownEditorHandle>();
-    render(<CodeMirrorMarkdownEditor ref={ref} {...baseProps({ fixNow: { ...fixNowSettings(), unavailable: "This page is locked. Unlock it to fix it." } })} />);
-    const view = editorViewFromTextbox(screen.getByRole("textbox"));
-    const asked: boolean[] = [];
-    act(() => { asked.push(ref.current!.fixTextNow("beta")); });
-    act(() => { asked.push(ref.current!.fixTextNow("beta")); });
-    expect(asked).toEqual([true, true]);
-    expect(view.dom.querySelectorAll(".cm-fix-now--unavailable")).toHaveLength(1);
-  });
-
-  it("UX-WHO-3: fixTextNow says no when the words are not on the page", () => {
-    const ref = createRef<MarkdownEditorHandle>();
-    render(<CodeMirrorMarkdownEditor ref={ref} {...baseProps({ fixNow: fixNowSettings() })} />);
-    expect(ref.current!.fixTextNow("Not here.")).toBe(false);
-  });
-
   it("restores directional selection and clamps it when a new session opens shorter text", () => {
     const props = baseProps({ initialSelection: { anchor: 8, head: 2 } });
     const { rerender } = render(<CodeMirrorMarkdownEditor {...props} />);

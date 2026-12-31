@@ -80,8 +80,6 @@ const NativeMarkdownEditorSession = forwardRef<MarkdownEditorHandle, MarkdownEdi
         revealHeading(): boolean {
           return false;
         },
-        // The plain editor has no Fix now.
-        fixTextNow(): boolean { return false; },
         selectText(text): boolean {
           const textarea = textareaRef.current;
           const needle = text.trim();
