@@ -276,6 +276,7 @@ async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
     tools.print();
     let mut got = String::new();
     let mut gained_skills = false;
+    let mut pointed = false;
     if let (Some(home), Some(before)) = (home.as_deref(), &before) {
         let now = ToolContents::read(home);
         gained_skills = before.gained_skills(&now);
@@ -298,6 +299,7 @@ async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
         if let Some(line) = before.pointer_line(&now) {
             got.push_str(line);
             got.push('\n');
+            pointed = true;
         }
     }
     if adoption.left_alone > 0 {
@@ -318,8 +320,8 @@ async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
             super::rulesync::plural(adoption.skills, "skill")
         ));
     }
-    if adoption.changed || share.changed {
-        got.push_str("Undo the sharing: wenlan rules restore\n");
+    if let Some(line) = undo_line(adoption.changed || share.changed, pointed) {
+        got.push_str(line);
     }
     print!("{}", super::rulesync::wrap_setup_text(&got).unwrap_or(got));
     print_kept_settings();
@@ -341,6 +343,16 @@ async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
     }
     println!("See it: wenlan open");
     Ok(())
+}
+
+/// How to undo what setup wrote in the tools' rule files, also when that is
+/// only Wenlan's own line (`pointed`).
+fn undo_line(shared: bool, pointed: bool) -> Option<&'static str> {
+    match (shared, pointed) {
+        (true, _) => Some("Undo the sharing: wenlan rules restore\n"),
+        (false, true) => Some("Undo it: wenlan rules restore\n"),
+        (false, false) => None,
+    }
 }
 
 /// The one thing left by hand.
@@ -1764,6 +1776,19 @@ mod finish_tests {
         assert!(steep_summary(["pinned", "unconfigured"]).starts_with("partly set up"));
         assert!(steep_summary(["pinned", "pinned_unavailable"]).starts_with("paused"));
         assert!(steep_summary(["pinned", "unsupported"]).starts_with("status unavailable"));
+    }
+
+    #[test]
+    fn ux_cli_6_a_line_only_wenlan_added_can_be_undone_too() {
+        use super::undo_line;
+        assert!(undo_line(true, true)
+            .unwrap()
+            .starts_with("Undo the sharing"));
+        assert_eq!(
+            undo_line(false, true),
+            Some("Undo it: wenlan rules restore\n")
+        );
+        assert_eq!(undo_line(false, false), None);
     }
 
     #[test]

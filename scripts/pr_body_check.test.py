@@ -59,6 +59,47 @@ class PrBodyCheck(unittest.TestCase):
             with self.subTest(text=text, numbers=numbers):
                 self.assertEqual(len(check.problems(body.replace("## Overlaps checked", "## Overlaps checked\n" + text), IDS, numbers)), count)
 
+    def test_the_commit_that_lands_was_reviewed(self):
+        head = "abcdef1234567890abcdef1234567890abcdef12"
+        for text, ok in [
+            ("- Reviewed by: Astra, at abcdef1: nothing open", True),
+            ("- Reviewed by: Astra (Codex, high), at abcdef123: nothing open.", True),
+            ("- Reviewed by: Sol, at 1234567: two faults\n- Reviewed by: Sol, at abcdef1: nothing open", True),
+            ("", False), ("<!-- Reviewed by: Astra, at abcdef1: nothing open -->", False),
+            ("I looked at it and it is fine", False),
+            ("- Reviewed by: , at abcdef1: nothing open", False),
+            ("- Reviewed by: &nbsp;, at abcdef1: nothing open", False),
+            ("- Reviewed by: Sol, at abcdef1: data loss, at abcdef1: nothing open", False),
+            ("- Reviewed by: @sol, at abcdef1: nothing open", True),
+            ("- Reviewed by: Sol & Astra, at abcdef1: nothing open", True),
+            ("- Reviewed by: &#160;, at abcdef1: nothing open", False),
+            ("# Other\n- Reviewed by: Sol, at abcdef1: nothing open", False),
+            ("- Reviewed by: pending, at abcdef1: nothing open", False),
+            ("- Reviewed by: TBD, at abcdef1: nothing open", False),
+            ("- Reviewed by: Sol, at 1234567, at abcdef1: nothing open", False),
+            ("- Reviewed by: <span>&nbsp;</span>, at abcdef1: nothing open", False),
+            ("- Reviewed by: Astra, at abcdef1^: nothing open", False),
+            ("- Reviewed by: Astra, at abcdef1~1: nothing open", False),
+            ("- Reviewed by: Astra, at `abcdef1`^: nothing open", False),
+            ("- Reviewed by: Astra, at abcdef1..1234567: nothing open", False),
+            ("- **Reviewed by:** Astra, at `abcdef1`: nothing open", False),
+            ("- Reviewed by: Astra, at abcdef1: nothing open\n<!--\n## Independent review\n-->", True),
+            ("- Reviewed by: Astra, at abcdef1: nothing open\n## Other\n ## Independent review\ndata loss", False),
+            ("- Reviewed by: Astra, at 1234567: nothing open", False),
+            ("- Reviewed by: Astra, at abcdef1: one small thing", False),
+            ("- Reviewed by: Astra, at abcdef1: nothing open except data loss", False),
+            ("- Reviewed by: Astra, at abcdef1: nothing open\n- Reviewed by: Sol, at abcdef1: data loss", False),
+            ("- Reviewed by: Astra, at abcdef1: nothing open\nBut Sol found data loss", False),
+            ("- Reviewed by: Astra, at abcdef1: nothing open\n- Reviewed by: Sol, at HEAD: data loss", False),
+            ("- Reviewed by: Astra, at abcdef1: nothing open\n## Independent review\n- Reviewed by: Sol, at abcdef1: data loss", False),
+            ("- Reviewed by: Astra, at abcdef1: nothing open?", False),
+        ]:
+            with self.subTest(text=text):
+                problem = check.review_problem(TEMPLATE.replace("## Independent review", "## Independent review\n" + text), head)
+                self.assertEqual(problem is None, ok, problem)
+        self.assertIsNotNone(check.review_problem(TEMPLATE, head))
+        self.assertIn("newer commits", check.review_problem("## Independent review\r\n- Reviewed by: Astra, at 1234567: nothing open\r\n", head))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -7,6 +7,9 @@ check could not tell which line a change was meant to hold. CI's `conclusion`
 job runs this on pull requests and reads the description fresh from the API,
 so editing the description and re-running that one job is enough.
 
+In the merge queue, `--reviewed <head sha>` asks for one thing instead: a review
+by someone who did not write the change, of the commit that is about to land.
+
 Usage: pr_body_check.py <body-file>   (exit 1 with what to fix)
 """
 import argparse
@@ -44,12 +47,39 @@ def problems(body, ids, must_name=()):
     return out
 
 
+def review_problem(body, head):
+    """None when the last `Reviewed by: <who>, at <commit>: nothing open` is about the commit
+    about to land. The author writes that line, so this stops a forgotten, an old or an open
+    review. It cannot tell who reviewed, or whether anyone did."""
+    body = re.sub(r"<!--.*?-->", "", body, flags=re.S)
+    text = re.split(r"^ {0,3}#\s", section(body, "Independent review") or "", flags=re.M)[0].strip()
+    how = ('Independent review needs, as its last line and in plain text, "- Reviewed by: <who, not the builder, no colon>, at '
+           f'{head[:9]}: nothing open" (docs/how-we-check.md).')
+    # One form only, in plain text: every looser one let an unreviewed commit through.
+    last = re.fullmatch(r"- Reviewed by: (?!.*&#?\w+;)([^:<>]*\w[^:<>]*), at ([0-9a-f]{7,40}): (.*)", (text.splitlines() or [""])[-1].strip())
+    if not last or len(re.findall(r"^\s*##\s+Independent review\b", body, re.M | re.I)) > 1:
+        return how
+    who, sha, said = last.groups()
+    if not head.startswith(sha.lower()):
+        return f"The last review was of {sha[:9]}, and {head[:9]} is about to land: have the newer commits looked at. " + how
+    if re.fullmatch(r"[\W_]*(todo|tbd|none|nobody|unknown|pending|unassigned|n/a)?[\W_]*", who, re.I) or ", at " in who:
+        return "The last review does not say who did it. " + how
+    if said not in ("nothing open", "nothing open."):
+        return "The last review does not end in nothing open. " + how
+    return None
+
+
 def main(argv):
     parser = argparse.ArgumentParser()
     parser.add_argument("body_file", nargs="?")
     parser.add_argument("--must-name", default="")
+    parser.add_argument("--reviewed", metavar="HEAD_SHA")
     args = parser.parse_args(argv[1:])
     body = Path(args.body_file).read_text() if args.body_file else sys.stdin.read()
+    if args.reviewed:
+        problem = review_problem(body, args.reviewed)
+        print(problem or "An independent review of this commit found nothing open.")
+        return 1 if problem else 0
     found = problems(body, intent_ids(), filter(None, args.must_name.split(",")))
     for p in found:
         print(p)
