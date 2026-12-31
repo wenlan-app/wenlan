@@ -3563,8 +3563,7 @@ fn steep_new_text(new_total: u32, transport: &TransportMode) -> Option<String> {
         TransportMode::Stdio => format!(
             "Steep: {new_total} items (imported notes, chats, files, saved memories) are in \
              no page yet. The user's own request comes first: leave them for a later run, unless it \
-             is longer work on their subject, or an earlier note here asks for one page \
-             during longer work because some waited long. Then write pages from them with the `steep` tool \
+             is longer work on their subject. Then write pages from them with the `steep` tool \
              (new, claim_new, write) before you answer. If you do it, name the pages in one short line. If \
              not, mention it only when the user asks, and never ask them to run it."
         ),
