@@ -341,10 +341,10 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
 }
 
 #[tokio::test]
-async fn ux_sign_9_stopping_or_picking_another_repository_ends_one_that_waits_for_its_turn() {
+async fn ux_sign_9_one_that_waits_can_be_stopped_and_another_repository_waits_for_that() {
     let scratch = tempfile::tempdir().unwrap();
     if !crate::person_key::person_key_test::in_isolated_child(
-        "github_library_routes::github_library_routes_test::ux_sign_9_stopping_or_picking_another_repository_ends_one_that_waits_for_its_turn",
+        "github_library_routes::github_library_routes_test::ux_sign_9_one_that_waits_can_be_stopped_and_another_repository_waits_for_that",
         &[("WENLAN_NO_AUTOSTART", "1")],
         scratch.path(),
     ) {
@@ -363,21 +363,23 @@ async fn ux_sign_9_stopping_or_picking_another_repository_ends_one_that_waits_fo
     drop(folders);
     assert!(!looked(waits.await.unwrap()), "stopped");
 
-    let folders = turn().await;
-    let waits = come_back();
-    let remembered = || library_before_at(&settings_path()).unwrap().is_some();
     remember(Some(LibraryBefore {
         login: "alex".into(),
         repository: "alex/notes".into(),
     }));
-    not_the_other_one("Alex/Notes");
-    assert!(starting() && remembered(), "the same one goes on");
-    not_the_other_one("alex/other");
-    assert!(!remembered(), "nor does it come back after a restart");
-    let theirs = start(&alex, "alex/other".into(), By::ThePerson);
+    let folders = turn().await;
+    let waits = come_back();
+    assert!(not_beside_another("Alex/Notes").is_ok(), "the same one");
+    let refused = not_beside_another("alex/other").unwrap_err().to_string();
+    assert!(refused.contains("github.com/alex/notes. Stop that first"));
     drop(folders);
-    assert!(!looked(waits.await.unwrap()), "they picked another");
-    assert!(looked(theirs.await.unwrap()));
+    assert!(looked(waits.await.unwrap()), "it goes on");
+    let remembered = || library_before_at(&settings_path()).unwrap().is_some();
+    first_time().as_mut().unwrap().again = Some(Again::after(0));
+    assert!(not_beside_another("alex/other").is_err() && remembered());
+
+    stop().unwrap();
+    assert!(not_beside_another("alex/other").is_ok() && !remembered());
 }
 
 #[test]

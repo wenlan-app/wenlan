@@ -436,7 +436,7 @@ pub async fn connect(
             return Err(ServerError::ValidationError(LIBRARY_SYNCS_ELSEWHERE.into()));
         }
     } else {
-        not_the_other_one(&repository);
+        not_beside_another(&repository)?;
     }
     let problem = start(&state, repository.clone(), By::ThePerson)
         .await
@@ -444,19 +444,19 @@ pub async fn connect(
     answer(&state, problem.map(|problem| (Some(repository), problem))).await
 }
 
-/// What the person picks now takes the place of a first time under way with
-/// another repository, and of the one signing in again would bring back.
-fn not_the_other_one(repository: &str) {
-    let before = library_before_at(&settings_path()).ok().flatten();
-    if before.is_some_and(|before| !before.repository.eq_ignore_ascii_case(repository)) {
-        remember(None);
-    }
-    let other = first_time()
-        .take_if(|first| !first.repository.eq_ignore_ascii_case(repository))
-        .is_some();
-    if other {
-        STOPS.fetch_add(1, Ordering::SeqCst);
-    }
+/// One that is on its way, or waits for GitHub, is stopped first. Then a
+/// repository that cannot be used leaves everything as it was.
+fn not_beside_another(repository: &str) -> Result<(), ServerError> {
+    let there = first_time()
+        .as_ref()
+        .filter(|first| first.ended_with.is_none() || first.again.is_some())
+        .map(|first| first.repository.clone())
+        .filter(|there| !there.eq_ignore_ascii_case(repository));
+    there.map_or(Ok(()), |there| {
+        Err(ServerError::ValidationError(format!(
+            "Your library is on its way to github.com/{there}. Stop that first."
+        )))
+    })
 }
 
 /// A first time, on its own, so that a page closed meanwhile does not end it
