@@ -360,6 +360,33 @@ async fn pending_refresh(db: &MemoryDB) -> String {
 }
 
 #[tokio::test]
+async fn ux_who_8_steep_refuses_cut_off_before_a_card() {
+    let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
+    page_with_unreadable_middle_source(&db).await;
+    db.set_page_workspace("page_t", Some("test")).await.unwrap();
+    db.update_page_content(
+        "page_t",
+        "my own words",
+        &["mem_a", "mem_ab", "mem_b"],
+        "fs_edit",
+    )
+    .await
+    .unwrap();
+    db.set_page_stale("page_t", "source_updated").await.unwrap();
+    let claim = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap();
+    assert_eq!(claim.plan, STEEP_PLAN_REVIEW_CARD);
+    let error = rewrite(&db, claim.token.as_deref().unwrap(), "A rewrite ending and")
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("ends mid-sentence"), "{error}");
+    assert_eq!(page(&db, "page_t").await.content, "my own words");
+    assert!(db.list_pending_revisions(10).await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn accepted_refresh_rechecks_numbered_sources_and_keeps_link_only_sources() {
     let (db, _dir) = crate::db::tests::test_db().await;
     crate::page_waits::open_all(&db).await;

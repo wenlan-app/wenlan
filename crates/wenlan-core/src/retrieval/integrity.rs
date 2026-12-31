@@ -204,22 +204,52 @@ pub fn tool_cut_off_refusal(old: &str, new: &str) -> Option<String> {
         return None;
     }
     Some(format!(
-        "Page refused, nothing was saved: it ends mid-sentence near \u{2018}{tail}\u{2019}. Send the full text. If that is the whole text, end it with a full stop."
+        "Page refused, nothing was saved: it ends mid-sentence near \u{2018}{tail}\u{2019}. Send the full text."
     ))
 }
 
-/// Of the last lines `looks_cut_off` finds, those a tool may not send: one
-/// that stops at a comma, or at a word when it is too long for a title, a name
-/// or a label, or follows a finished sentence on the same line.
+/// A trailing hyphen after a word signals an interrupted word. A bare word,
+/// even an unfamiliar one, does not establish that it was cut in half.
 fn stops_inside_a_sentence(line: &str) -> bool {
-    if line.ends_with([',', '\u{ff0c}', '\u{3001}']) {
-        return true;
+    let last = line.split_whitespace().next_back().unwrap_or("");
+    line.ends_with([',', '，', '、', '(', '[', '{', '（', '【', '「', '『'])
+        || (last.ends_with('-')
+            && last
+                .trim_end_matches('-')
+                .chars()
+                .last()
+                .is_some_and(char::is_alphabetic))
+        || [
+            "and", "or", "but", "because", "although", "while", "if", "when",
+        ]
+        .contains(&last.to_ascii_lowercase().as_str())
+}
+
+/// Tool writes accept balanced nested Markdown such as `[[text](address)]`.
+/// Background checks keep their existing, stricter wiki-link rule.
+pub(crate) fn tool_half_link(line: &str) -> Option<&str> {
+    for part in outside_inline_code(line) {
+        let mut opens = Vec::new();
+        for (at, ch) in part.char_indices() {
+            match ch {
+                '[' => opens.push(at),
+                ']' => {
+                    opens.pop();
+                }
+                _ => {}
+            }
+        }
+        if let Some(&start) = opens.first() {
+            return Some(&part[start..]);
+        }
+        if let Some(at) = part.find("](") {
+            if !part[at + 2..].contains(')') {
+                let start = part[..at].rfind('[').unwrap_or(at);
+                return Some(&part[start..]);
+            }
+        }
     }
-    line.ends_with(char::is_alphanumeric)
-        && (line.split_whitespace().count() >= 8
-            || cjk_count(line) >= 20
-            || line.contains(['\u{3002}', '\u{ff01}', '\u{ff1f}'])
-            || [". ", "! ", "? "].iter().any(|stop| line.contains(stop)))
+    None
 }
 
 /// Pages with fewer CJK characters than this are too short to judge a loss.
@@ -695,18 +725,30 @@ mod tests {
             "Finished with a rocket at the very end of the page 🚀",
             "完整的搜尋結果",
             "検索結果",
-            "- A list item\n  wrapped and",
+            "- A list item\n  wrapped completely",
             "Visit https://example.org/path",
-            "## Details for AI\nRun this command on the machine that holds the library and",
+            "## Details for AI\nRun this command on the machine that holds the library",
             "The text ends in ]",
+            "A long complete line of ordinary words that ends without punctuation",
+            "The formula is\n\n$$ E = mc^2 $$",
+            "Code follows\n\n    let value = unfinished",
+            "Code follows\n\n    ```unfinished",
+            "Code follows\n\n    let values = [unfinished",
+            "這是一個完整而且沒有標點的中文句子",
+            "これは句点のない完全な日本語の文章です",
+            "[[text](address)]",
+            "A full word, even resul",
         ] {
             assert_eq!(tool_cut_off_refusal("", body), None, "{body}");
         }
         for body in [
-            "Hybrid search fuses results. Then the rerank",
-            "The two lists are merged by rank and then the first ten resul",
+            "The two lists are merged and",
+            "The search was interrup-",
             "Hybrid search fuses results,",
-            "混合搜尋先融合結果。再依分數",
+            "See [text](https://example.org",
+            "See [text",
+            "See [[unfinished",
+            "The result is (",
         ] {
             assert!(tool_cut_off_refusal("", body).is_some(), "{body}");
         }
@@ -716,8 +758,8 @@ mod tests {
     fn ux_who_8_tool_only_refuses_new_damage() {
         for (old, new) in [
             (
-                "Old intro.\n\nIt merges both lists. The search",
-                "New intro.\n\nIt merges both lists. The search",
+                "Old intro.\n\nIt merges both lists and",
+                "New intro.\n\nIt merges both lists and",
             ),
             ("Old intro.\n\nSee [[one", "New intro.\n\nSee [[one"),
             (

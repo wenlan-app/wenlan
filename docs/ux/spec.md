@@ -1434,8 +1434,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   half a link, broken characters, or a background pass losing the Chinese
   text. Such a write is refused and the page stays as it was; damage already
   there is reported each night, and nothing is repaired until you approve it.
-  This also holds for page text sent by an AI tool: the write is refused and the
-  tool is told what is cut off (Qi-Xuan, 2026-12-31, through the Duet chat).
+  Page text sent by an AI tool is refused only when clearly cut off, and the
+  tool is told what is cut off. When unsure, accept it. A person's own text and
+  an earlier version being restored are not refused by this check (Qi-Xuan,
+  2026-12-31, through the Duet chat; refined 2026-12-30).
   Tests: `ux_who_8_tool_update_refuses_mid_sentence`,
   `ux_who_8_tool_update_refuses_half_link`,
   `ux_who_8_tool_update_refuses_open_code_block`,
@@ -1443,6 +1445,11 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_who_8_tool_sentence_correction_refuses_cut_off_text`,
   `ux_who_8_tool_accepts_complete_endings`,
   `ux_who_8_tool_only_refuses_new_damage`,
+  `ux_who_8_tool_hears_the_cut_off_refusal`,
+  `ux_who_8_mcp_reply_tells_the_cut_off_part`,
+  `ux_who_8_restore_allows_an_earlier_cut_off_version`,
+  `ux_who_8_locked_restore_can_offer_the_earlier_text`,
+  `ux_who_8_steep_refuses_cut_off_before_a_card`,
   `ux_who_8_a_persons_cut_off_edit_is_saved`.
   原文：「都同意，請根據這去解決根本問題」（2026-11-08，回覆信任檢查清單：AI 寫入不能把頁弄壞；已經壞的每晚列出來，等你同意才修）
 - **UX-WHO-9** `shipped` A citation's card opens with one line: whether

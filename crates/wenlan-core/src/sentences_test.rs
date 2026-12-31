@@ -234,7 +234,7 @@ async fn ux_who_8_tool_sentence_correction_refuses_cut_off_text() {
         .hash
         .clone();
     for (text, reason) in [
-        ("I like both. The second one is", "ends mid-sentence"),
+        ("I like both. The second one is and", "ends mid-sentence"),
         ("I like both, see [[runtimes.", "half a link"),
     ] {
         let ask = SentenceProposeRequest {

@@ -46,6 +46,11 @@ const SPACE_UNKNOWN_FOR_TOOLS: &str = "No Space has that name, so nothing was sa
 
 /// The fixed words an AI tool is told when `reason` is one of the refusals here.
 pub fn for_tools(reason: &str) -> Option<String> {
+    if reason.starts_with("Page refused, nothing was saved: ")
+        && reason.ends_with("Send the full text.")
+    {
+        return Some(reason.to_string());
+    }
     if let Some(fixed) = [
         DUPLICATE,
         TOO_SHORT,
@@ -90,4 +95,18 @@ pub fn for_tools(reason: &str) -> Option<String> {
         ));
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn ux_who_8_tool_hears_the_cut_off_refusal() {
+        let reason =
+            "Page refused, nothing was saved: it leaves half a link ‘[[part’. Send the full text.";
+        assert_eq!(super::for_tools(reason).as_deref(), Some(reason));
+        assert_eq!(
+            super::for_tools("Page refused, nothing was saved: private"),
+            None
+        );
+    }
 }

@@ -416,26 +416,40 @@ pub(crate) fn prose_can_be_cut_off(bare: &str, text: &[&str]) -> bool {
 /// last line that stops inside a sentence.
 pub(crate) fn cut_off_parts(body: &str) -> (bool, Vec<String>, Option<String>) {
     let bare = crate::citations::strip_markers(body);
-    let open_block = bare.lines().filter(|line| is_fence(line.trim())).count() % 2 == 1;
-    let text = text_lines(&bare);
+    let open_block = bare
+        .lines()
+        .filter(|line| !line.starts_with("    ") && !line.starts_with('\t'))
+        .filter(|line| is_fence(line.trim()))
+        .count()
+        % 2
+        == 1;
     let mut links = Vec::new();
-    for line in &text {
-        let mut rest = *line;
-        while let Some(link) = crate::retrieval::integrity::half_wiki_link_full(rest) {
+    let mut in_code = false;
+    for line in bare.lines() {
+        if line.starts_with("    ") || line.starts_with('\t') {
+            continue;
+        }
+        if is_fence(line.trim()) {
+            in_code = !in_code;
+            continue;
+        }
+        if in_code || line.trim_start().starts_with('$') {
+            continue;
+        }
+        let mut rest = line;
+        while let Some(link) = crate::retrieval::integrity::tool_half_link(rest) {
             links.push(link.to_string());
             let end = rest.find(link).unwrap() + link.len();
             rest = &rest[end..];
         }
     }
-    let ending = (prose_can_be_cut_off(&bare, &text)
-        && crate::retrieval::integrity::looks_cut_off(&bare))
-    .then(|| {
-        bare.lines()
-            .map(str::trim)
-            .rfind(|line| !line.is_empty())
-            .map(str::to_string)
-    })
-    .flatten();
+    let ending = bare
+        .lines()
+        .rfind(|line| !line.trim().is_empty())
+        .filter(|line| !line.starts_with("    ") && !line.starts_with('\t'))
+        .map(str::trim)
+        .filter(|line| !is_fence(line) && !line.starts_with('$'))
+        .map(str::to_string);
     (open_block, links, ending)
 }
 

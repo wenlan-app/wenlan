@@ -7336,6 +7336,60 @@ async fn resolve_entity_bulk_minhash_mirrors_create_entity() {
 
 // Integration tests: update_page shrink-guard
 
+#[tokio::test]
+async fn ux_who_8_restore_allows_an_earlier_cut_off_version() {
+    let (db, _dir) = test_db().await;
+    let old = "The earlier page contains a long sentence ending and";
+    seed_memory(&db, "mem-restore-cut", old).await;
+    let page_id = seed_page(&db, "mem-restore-cut", old).await;
+    let before = db.get_page(&page_id).await.unwrap().unwrap();
+    update_page(
+        &db,
+        &page_id,
+        UpdatePageRequest {
+            content: "A later complete version.".into(),
+            source_memory_ids: vec!["mem-restore-cut".into()],
+            expected_version: Some(before.version),
+            caller_id: None,
+            operation_id: None,
+        },
+        "agent_refresh",
+        false,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let current = db.get_page(&page_id).await.unwrap().unwrap();
+    let revision = db.get_page_source_revision(&page_id).await.unwrap();
+    let result = page_write(
+        &db,
+        PageWrite::AgentUpdate {
+            page_id: &page_id,
+            req: UpdatePageRequest {
+                content: old.into(),
+                source_memory_ids: vec!["mem-restore-cut".into()],
+                expected_version: Some(current.version),
+                caller_id: None,
+                operation_id: None,
+            },
+            agent: Some("codex"),
+            expected_source_revision: revision,
+            knowledge_path: None,
+            basis: crate::db::BasisWrite {
+                actor: "codex".into(),
+                restored_from: Some(before.version),
+                ..Default::default()
+            },
+            citations: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(result.wrote);
+    assert_eq!(db.get_page(&page_id).await.unwrap().unwrap().content, old);
+}
+
 async fn ux_who_8_refuses_tool_update(content: &str, reason: &str) {
     let (db, _dir) = test_db().await;
     let old = "A complete page about hybrid search.";
@@ -7377,7 +7431,7 @@ async fn ux_who_8_refuses_tool_update(content: &str, reason: &str) {
 #[tokio::test]
 async fn ux_who_8_tool_update_refuses_mid_sentence() {
     ux_who_8_refuses_tool_update(
-        "A complete page about hybrid search. It merges",
+        "A complete page about hybrid search. It merges and",
         "ends mid-sentence",
     )
     .await;

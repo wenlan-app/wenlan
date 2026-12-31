@@ -13545,6 +13545,27 @@ mod tests {
     }
 
     #[test]
+    fn ux_who_8_mcp_reply_tells_the_cut_off_part() {
+        let reason =
+            "Page refused, nothing was saved: it leaves half a link ‘[[part’. Send the full text.";
+        let body = serde_json::json!({"error": reason}).to_string();
+        let result = tool_error(
+            WenlanError::Api {
+                status: 422,
+                reason: crate::client::parse_api_error_reason(body.as_bytes()),
+            },
+            "write_page",
+        );
+        assert_eq!(result.is_error, Some(true));
+        match &result.content[0] {
+            rmcp::model::ContentBlock::Text(text) => {
+                assert!(text.text.contains(reason), "{}", text.text)
+            }
+            other => panic!("unexpected tool error content: {other:?}"),
+        }
+    }
+
+    #[test]
     fn a_save_past_the_deadline_says_it_may_still_land() {
         let result = tool_error(WenlanError::Busy, "page write");
         assert_eq!(result.is_error, Some(true));

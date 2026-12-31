@@ -1588,7 +1588,7 @@ async fn update_page_db_impl(
             }
 
             // Refuse before an ownership gate can save a revision card.
-            if matches!(writer, Writer::Agent(_)) {
+            if matches!(writer, Writer::Agent(_)) && basis.restored_from.is_none() {
                 if let Some(reason) = crate::retrieval::integrity::tool_cut_off_refusal(
                     &current.content,
                     &req.content,

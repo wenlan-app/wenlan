@@ -3607,8 +3607,11 @@ async fn handle_refresh_page_inner(
         )
         .await?;
     if private && requires_review && !lock_proposes {
-        if let Some(reason) = wenlan_core::tool_cut_off_refusal(&existing.content, &req.content) {
-            return Err(ServerError::ValidationError(reason));
+        if restored_from.is_none() {
+            if let Some(reason) = wenlan_core::tool_cut_off_refusal(&existing.content, &req.content)
+            {
+                return Err(ServerError::ValidationError(reason));
+            }
         }
         let uncited_note = if restored_from.is_none() {
             uncited_links_note(
@@ -5299,7 +5302,7 @@ pub(crate) mod create_page_endpoint_tests {
         let (db, app, _tmp) = state_db_app().await;
         for (content, reason) in [
             (
-                "This page is about search. It ends with the",
+                "This page is about search. It ends with and",
                 "ends mid-sentence",
             ),
             ("A page with [[half", "half a link"),
@@ -5332,6 +5335,52 @@ pub(crate) mod create_page_endpoint_tests {
             );
             assert!(db.list_pages("active", 10, 0).await.unwrap().is_empty());
         }
+    }
+
+    #[tokio::test]
+    async fn ux_who_8_locked_restore_can_offer_the_earlier_text() {
+        let _lock = crate::TEST_DATA_DIR_LOCK
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        let _env = DataDirGuard::new();
+        let (state, _tmp) = build_state_with_db(3).await;
+        let db = state.read().await.db.clone().unwrap();
+        let id = seed_distilled_page(
+            &db,
+            "Locked restore",
+            None,
+            REFRESH_BODY,
+            None,
+            &REFRESH_SOURCES,
+        )
+        .await;
+        db.set_page_review_required(&id, true).await.unwrap();
+        let page = db.get_page(&id).await.unwrap().unwrap();
+        let request = serde_json::from_value(json!({
+            "content": "The earlier page contains a long sentence ending and",
+            "source_memory_ids": REFRESH_SOURCES,
+            "expected_version": page.version,
+            "person_asked": "Please restore the earlier version"
+        }))
+        .unwrap();
+        let (_, response) = super::handle_refresh_page_inner(
+            axum::extract::State(state),
+            axum::extract::Path(id.clone()),
+            None,
+            Some("codex"),
+            axum::Json(request),
+            Some(1),
+            true,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(response.revision_card_id.is_some());
+        assert_eq!(
+            db.get_page(&id).await.unwrap().unwrap().content,
+            page.content
+        );
     }
 
     #[tokio::test]

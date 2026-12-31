@@ -2686,6 +2686,12 @@ pub async fn commit_saying(
             "a rewrite needs content: the new body of the page".into(),
         ));
     }
+    if let Some(reason) = crate::retrieval::integrity::tool_cut_off_refusal(
+        page.as_ref().map_or("", |page| page.content.as_str()),
+        content,
+    ) {
+        return Err(SteepError::Invalid(reason));
+    }
     crate::export::provenance::validate_canonical_page_content(content)?;
 
     // The daemon, not the caller, turns `[n]` into evidence: it numbers the
