@@ -1103,9 +1103,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   原文：短文、心智圖、你要的其他樣子是同一件事的三個看法，切換不換頁，記得你上次用哪個。「因为我们还没有很明确的用户需求，这样的情境下做的选择会是哪一个就选哪一个」→ 先不做第三種（2026-10-31 19:10）
 - **UX-VIEW-2** `shipped` While reading you can pick short or full text. It is
   one page, not two copies: short is the page's first paragraph, never a
-  separately written summary. The choice sits in the page's ⋯ menu ("Summary
-  view", 只看重点), not above the text, and a short page ends with a way to
-  the full one.
+  separately written summary. The choice is a switch at the top of Info ("Summary
+  view", 只看重点), not above the text and no longer in the page's ⋯ menu, and a
+  short page ends with a way to the full one (brought in line with the code 2026-12-31, proposed by the agents, not yet confirmed by Qi-Xuan: #1210 trimmed that menu and moved the switch).
   原文：「Beta的字眼可以先拿掉」「又有 short 跟 full 在放在类似的位置，那就导致说那个文章被往下推了很多」（2026-11-01 23:42）
 - **UX-VIEW-5** `planned` A page's first paragraph is its point. The AI writes
   its pages that way and fixes its older pages when it next updates them. On
@@ -1422,7 +1422,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 - **UX-WHO-6** `shipped` Opening a sentence shows the lines of the
   conversation it came from: who said each one and when, at most three, each
   opening the whole conversation at that line. When no line says the same
-  thing, it says so instead of guessing. Finding the lines is not checking
+  thing, it shows the lines the AI tool sent along with the save, marked as
+  kept, and says so only when there are none (#1234; fits UX-CLOUD-8). Finding the lines is not checking
   them, so they never look verified. A chat Wenlan can't read itself
   (ChatGPT or Claude on the web) sends no lines (UX-CLOUD-8); a memory saved
   from one before that still shows the ones it came with, which open nothing
@@ -2088,8 +2089,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   (direction relayed by the coordinator)。
 - **UX-CHAT-21** `shipped` A rule-file review can be answered in the local AI
   tool's own question box when the whole change and its choices can be shown
-  safely. The question names the tool, shows every changed line and says only
-  the person can answer. Lines show in place when every spot can be named;
+  safely. The question names the tool and shows every changed line. The box has room
+  for four rows, so it does not also say that only the person can answer; the
+  reply without a box still says it (#2147; Qi-Xuan 2026-12-28 18:25Z: a long
+  change shown whole is something no one reads). Lines show in place when every spot can be named;
   otherwise (a new group with its heading, a kept line holding a path, a
   card older than the shared rules) only the lines taken out and put in show,
   with no spot claimed. A line naming a place on this computer is never shown. Its choices read as on the Rules screen, Use in all
@@ -2585,7 +2588,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   says which section of it matched best, so the AI tool can read that part
   first. When the lookup finds a memory that a page is built from, that page
   comes along too, after the real page hits and under the same Space and
-  permission rules. `wenlan recall` in the person's own terminal finds
+  permission rules: only pages that cite one of the three best memories, and
+  only into places real page hits left free, three pages in all (the limits
+  came with the code in #1380 and are named here 2026-12-31, proposed by the
+  agents, not yet confirmed by Qi-Xuan). `wenlan recall` in the person's own terminal finds
   pages too, with no tool name needed; an AI tool that names itself or its
   session keeps its own permission. (Qi-Xuan's choice, 2026-12-23.) Tests
   `ux_find_7_the_persons_own_lookup_reads_pages` and
@@ -2863,7 +2869,10 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   such a picture, its error message is left out and it cannot tick a checklist
   item (it says to tick it in the text), so no picture gets out that way.
 - **UX-LOOK-10** `shipped` Home can have an HTML view too: the AI draws it
-  from your Spaces and pages (newest first, never their text), and Private
+  from your Spaces and pages (newest first, never their text; it gets each
+  page's title and its short summary, or the first paragraph cut at 240
+  characters when there is none: as built in #1277, named here 2026-12-31,
+  proposed by the agents, not yet confirmed by Qi-Xuan), and Private
   home opens on it. The night line stays above it. The view is part of the
   theme in use, kept in the theme's folder, so choosing another theme changes
   home with it. Home itself carries no control for it: Settings › Appearance,
@@ -2902,7 +2911,10 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
 - **UX-SPACE-4** `shipped` A Space is found whatever capitals its name is typed
   in, when an AI tool searches, saves, lists pages or reads rules; an exact name
   still wins. When reading, a name no Space has comes back with the names of your
-  Spaces, except on a connection limited to one Space.
+  Spaces, but only to an AI tool on the same computer: never on a connection
+  limited to one Space, and never to an AI app on the web (as built in #1683
+  and #2259; telling a web app the names would widen what it can learn and
+  needs Qi-Xuan's yes).
   Proposed by the agents, not yet confirmed by Qi-Xuan. Tests
   `ux_space_4_other_capitals_resolve_the_space` and
   `ux_space_4_a_save_finds_the_space_whatever_its_capitals`.
@@ -3250,7 +3262,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   that the rules come from notes approved in Wenlan, asks the reviewer to
   check their wording, and does not name the Space. Lines used in every
   Space are the person's habits and never go into a repository. Nothing
-  reaches the repository until the person merges.
+  reaches the repository until the person merges. At most 30 rules go in
+  (as built in #1287; the number has no evidence behind it, so it is looked at
+  again on 2027-01-13; named here 2026-12-31, proposed by the agents, not yet
+  confirmed by Qi-Xuan). `planned`: the pull request says how many were left out.
   The rules sit under the heading "Project rules", and the team section,
   when there is one, under "Team rules". The files in the repository name
   no Space, team or person; those names stay in Wenlan. This holds for the
@@ -3437,10 +3452,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   a Space no repository is bound to says the Rules are not in any
   repository's tool files yet
   (`team_library_unbound_space_accept_says_it_is_not_delivered`). The
-  team-wide Rules reach a checkout only beside a bound Space's own accepted
-  Rules, so accepting them while every bound Space still has its empty page
-  says the same, and no tool file changes
-  (`team_library_team_wide_accept_beside_an_empty_space_is_not_delivered`).
+  team-wide Rules do not go into a checkout: they go to each teammate's own
+  tool files, and a checkout gets only its project's rules. So accepting them
+  while every bound Space still has its empty page changes no repository file
+  and says nothing about a repository
+  (`team_library_team_wide_accept_beside_an_empty_space_is_not_delivered`) (brought in line with the code 2026-12-31, proposed by the agents, not yet confirmed by Qi-Xuan: #1567 moved team-wide Rules out of repositories).
   An accept tries to update the tool files right away. The reply says when
   they were not updated and why
   (`team_library_accept_says_when_the_tool_files_were_not_updated`), also
@@ -4291,8 +4307,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   and the
   Rules page notice test in `RuleLinesShared.test.tsx`.
   Sharing a matched overlay edit in that review keeps the rest of the
-  overlay local. If one save changes a known overlay and other rules, the
-  tool file keeps the edits and asks the person to sync each layer separately.
+  overlay local. If one save changes or drops a shared rule and also changes the tool's own
+  lines, the person gets the one keep or put-back card. Only when no shared
+  rule was changed or dropped does the tool file keep the edits and ask the
+  person to sync each layer separately (brought in line with the code 2026-12-31, proposed by the agents, not yet confirmed by Qi-Xuan: #1444 chose the card).
   Team and project edits stay in the tool file until the person uses
   `wenlan rules shared-edits` in their own terminal to send or decline them
   (UX-SKILL-9).
@@ -5557,8 +5575,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   first. The text is the one Wenlan gives the person's tools, also when a skill was
   brought in from a tool and changed in Wenlan since: an AI tool that edits what
   it read does not put older words back. After a restore it is the text the skill was
-  brought in with, until the tools get the saved one again. A skill that has not
-  passed its checks, or holds a key or password, is never listed. Only text files of
+  brought in with, until the tools get the saved one again. A skill that
+  holds a key or password is never listed. An installed skill whose safety check
+  did not pass is listed once by name, in no tool, with why and a next step; its
+  text is never given out (brought in line with the code 2026-12-31, proposed by the agents, not yet confirmed by Qi-Xuan: #1601 chose to name it). Only text files of
   at most 64 KiB that cannot run are returned to an AI tool (the person opens longer
   ones, UX-SKILL-42); a script is listed by name only. Reading changes nothing. A
   teammate's AI tool, a web connection limited to one Space and the query-only
@@ -6574,8 +6594,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   changes the text only, never who may open a tool's skill file or folder. When every tool that holds the skill already has the
   edit, so only Wenlan's own copy is behind, Wenlan takes it with nothing to
   send or list. The card for copies in several tools
-  counts every tool that holds the skill, copies that read the same included
-  ("Eli5 differs between Codex and 2 others", the newer copy named first). One stored skill that
+  shows only the texts that differ and names only the tools whose words differ;
+  a copy nobody touched is not named ("Eli5 differs between Codex and 2 others",
+  the newer copy named first). When only one text is left to choose, the title
+  still counts every older copy (#2207; Qi-Xuan 2026-12-29 05:10Z: it asks only
+  when two tools changed it differently, with both wordings shown). One stored skill that
   fails its checks never turns the other skills in the tools into new ones. A
   card that cannot use the skill in a tool because that tool keeps its own,
   different copy says so and what is left to do ("Use in all tools is off:
@@ -6651,7 +6674,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   (a rule for Every Space is in General) is left out of that Space's tile and
   count; a Space whose rules are all shared has no tile. Every ask has the same buttons in
   the same order: the yes (Apply, Accept all), the look (See changes, Go through
-  them) and No. The Spaces ask is one plain card, "New rules from your pages",
+  them) and No. One exception: a tool's edit of its own rules file shows a
+  single Review button that opens its answers, as UX-SKILL-25 allows (named
+  here 2026-12-31, proposed by the agents, not yet confirmed by Qi-Xuan). The Spaces ask is one plain card, "New rules from your pages",
   that names the Spaces and how many rules wait; Go through them gives each Space
   Accept or Skip only, and each applies to that Space alone. The library-wide
   yes is recorded only by Accept all, or once every Space shown has been
@@ -6717,8 +6742,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   one-step Undo. Undo restores those lines to the source tool and removes them
   from other rendered tool files. It refuses if the rules changed after Bring
   in. A list line in a tool's own rules that is, word for word, a shared
-  rule is a repeat under any heading (the tool already reads it in its
-  shared rules): a sync removes it, into rule history for Undo, and a copy
+  rule under the same heading is a repeat (the tool already reads it in its
+  shared rules); under another heading it stays the tool's own, since the
+  heading can change what it means (brought in line with the code 2026-12-31, proposed by the agents, not yet confirmed by Qi-Xuan: #1601 limited it on purpose and a test expects it): a sync removes it, into rule history for Undo, and a copy
   added by hand is not shared a second time. The same words written another
   way (another bullet, other spacing) repeat a shared rule only under the
   same headings. A person deleting such a copy from a tool's file is taken
@@ -6931,7 +6957,12 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Wenlan, a person can do from the terminal under the matching name
   (`write_page` is `wenlan pages write`), and `wenlan tool call` reaches any
   tool by its own name. The terminal adds only installing, setting up, team,
-  and what only the person may do with skills (UX-SKILL-12, UX-SKILL-13).
+  taking a change back (`wenlan undo`), going back to a backup, export, merging
+  topics, and what only the person may do with skills (UX-SKILL-12,
+  UX-SKILL-13). Undo and backups are kept from AI tools on purpose (#1762,
+  #1956; Qi-Xuan's card of 2026-12-24); export and merging topics are older
+  than this line and listed here as built, proposed by the agents, not yet
+  confirmed by Qi-Xuan.
   Saving and removing a rule is one of the same things: `wenlan rules add`
   is `add_rule` and `wenlan rules remove` is `remove_rule` (UX-SKILL-14).
   原文：「建議指令要完整，然後明確跟 MCP 的分工，有時候我還是會不太清楚區別」（2026-11-15 21:03Z）；「要的，以及你其他建議也同意。」（2026-11-15 21:36Z）。
@@ -7515,7 +7546,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   原文：同 UX-SIGN-1 的選擇卡。
 - **UX-SIGN-7** `shipped` Settings › Account, the first section, shows the
   library and each linked notes folder that belongs to a GitHub repository as
-  one line with one button. Connecting shows one step at a time: what is sent
+  one line with one button for what the line waits for; a small Stop may sit
+  beside it (as built in #2120, named here 2026-12-31, proposed by the agents,
+  not yet confirmed by Qi-Xuan). Connecting shows one step at a time: what is sent
   and where, the short code once, making the repository if there is none,
   picking it on GitHub. A person who must sign in again is asked once, not on
   every line.
@@ -7575,7 +7608,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   both computers come together. Where they touch the same lines of a file, the
   newest is used and the library keeps the other text, with the computer it
   came from, until the person says which one stays; the AI tools get only the
-  one in use. A text the person let go does not come back. Two different skills that already had
+  one in use. `planned`: a way to see both texts and say which one stays; until
+  it is built the newest stays in use and the other is only kept. A text the person let go does not come back. Two different skills that already had
   the same name both stay until one of them is changed, and a skill taken out on
   one computer stays on the others and comes back only when it changes there.
   原文：「Yes, but I mean, pages/skills/rules, if they sync the gdrive, how is it different than wenlan's account」（2026-12-27 16:44Z）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
