@@ -123,6 +123,40 @@ struct Tokens {
     access: Secret,
     access_ends: i64,
     refresh: Secret,
+    /// The access token was shown to someone else, and is to be replaced.
+    #[serde(default)]
+    shown: bool,
+}
+
+/// When the person signed in. It counts for a while and not for days, also
+/// when the computer slept or its clock was set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct JustNow {
+    pub(crate) at: Instant,
+    wall: i64,
+}
+
+impl JustNow {
+    const LASTS: Duration = Duration::from_secs(10 * 60);
+
+    pub(crate) fn new() -> Self {
+        Self {
+            at: Instant::now(),
+            wall: chrono::Utc::now().timestamp(),
+        }
+    }
+
+    pub(crate) fn counts(&self) -> bool {
+        let wall = chrono::Utc::now().timestamp() - self.wall;
+        self.at.elapsed() < Self::LASTS && wall.unsigned_abs() < Self::LASTS.as_secs()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn before_a_sleep() -> Self {
+        let mut then = Self::new();
+        then.wall -= Self::LASTS.as_secs() as i64;
+        then
+    }
 }
 
 /// Who signed in, as GitHub shows them.
@@ -165,6 +199,8 @@ struct Inner {
     /// The file does not hold `saved` yet: writing it failed.
     unsaved: bool,
     pending: Option<Pending>,
+    /// A code became a sign-in, and nobody took note of it yet.
+    new: Option<JustNow>,
     problem: Option<GithubSignInProblem>,
     /// Goes up with every new code asked for and every sign-out, so an answer
     /// that comes late knows it is no longer wanted.
@@ -333,7 +369,13 @@ impl GithubSignIn {
         Ok(self.status())
     }
 
-    async fn check_now(&self) -> Result<(), GithubError> {
+    /// Whether the person signed in since this was asked last. Another look at
+    /// a sign-in that is there already is not signing in.
+    pub fn take_new(&self) -> bool {
+        self.inner().new.take().is_some_and(|new| new.counts())
+    }
+
+    async fn check_now(self: &Arc<Self>) -> Result<(), GithubError> {
         let (id, device_code, granted) = {
             let mut inner = self.inner();
             let Some(pending) = &mut inner.pending else {
@@ -377,6 +419,9 @@ impl GithubSignIn {
                     // was there before still counts.
                     inner.saved = before;
                     inner.unsaved = unsaved;
+                } else {
+                    inner.new = Some(JustNow::new());
+                    self.end_if_shown(before);
                 }
                 saved
             }
@@ -502,11 +547,12 @@ impl GithubSignIn {
     /// Forget the sign-in and any waiting code on this computer. GitHub only
     /// ends a token early for an app with a secret, so what is forgotten
     /// here ends by itself; the person can remove the app on GitHub at once.
-    pub fn sign_out(&self) -> Result<GithubSignInStatus, GithubError> {
+    pub fn sign_out(self: &Arc<Self>) -> Result<GithubSignInStatus, GithubError> {
         {
             let mut inner = self.inner();
             inner.last_id += 1;
             inner.pending = None;
+            inner.new = None;
             inner.problem = None;
             crate::person_key::remove_unfinished(&self.root, FILE_NAME);
             match std::fs::remove_file(self.root.join(FILE_NAME)) {
@@ -515,7 +561,8 @@ impl GithubSignIn {
                 }
                 _ => {}
             }
-            inner.saved = None;
+            let before = inner.saved.take();
+            self.end_if_shown(before);
             inner.unsaved = false;
         }
         Ok(self.status())
@@ -653,8 +700,9 @@ impl GithubSignIn {
         }
     }
 
-    /// GitHub refused a token that should still work, as after the person
-    /// removed Wenlan there. The next lease renews it, which tells for sure.
+    /// The next lease renews this token. One that GitHub refused though it
+    /// should still work, as after the person removed Wenlan there, is told
+    /// for sure that way.
     fn renew_next_time(&self, token: &Secret) {
         let mut inner = self.inner();
         if let Some(tokens) = inner.saved.as_mut().and_then(|saved| saved.tokens.as_mut()) {
@@ -662,6 +710,38 @@ impl GithubSignIn {
                 tokens.access_ends = 0;
             }
         }
+    }
+
+    /// This lease's token is about to be shown to someone else. Saved first, so
+    /// that a daemon stopped in between still replaces it. Until
+    /// [`Self::replace_soon`] it goes on working: they are asking GitHub about it.
+    pub(crate) fn will_show(&self, lease: &Lease) -> Result<Secret, GithubError> {
+        let mut inner = self.inner();
+        let tokens = inner.saved.as_mut().and_then(|saved| saved.tokens.as_mut());
+        let Some(tokens) = tokens.filter(|tokens| tokens.access == lease.token) else {
+            return Err(GithubError::TryLater("another sign-in".into()));
+        };
+        tokens.shown = true;
+        self.save(&mut inner)?;
+        Ok(lease.token.clone())
+    }
+
+    /// A sign-in that goes away takes its shown token along: using the refresh
+    /// token ends it, and nobody keeps the new pair.
+    fn end_if_shown(self: &Arc<Self>, gone: Option<Saved>) {
+        if let Some(tokens) = gone.and_then(|saved| saved.tokens).filter(|it| it.shown) {
+            let me = self.clone();
+            tokio::spawn(async move { me.renew(&tokens.refresh).await.map(drop) });
+        }
+    }
+
+    /// Have GitHub replace a token that was shown, which ends it. Whoever uses
+    /// the sign-in now finishes first. When GitHub is away, the next lease does
+    /// it.
+    pub(crate) fn replace_soon(self: &Arc<Self>, token: &Secret) {
+        self.renew_next_time(token);
+        let me = self.clone();
+        tokio::spawn(async move { me.lease().await.map(drop) });
     }
 
     async fn get(&self, url: &str, token: &Secret) -> Result<reqwest::Response, GithubError> {
@@ -751,6 +831,7 @@ fn tokens_from(value: serde_json::Value) -> Option<Tokens> {
         access: Secret(granted.access_token),
         access_ends: now.saturating_add(granted.expires_in),
         refresh: Secret(granted.refresh_token),
+        shown: false,
     })
 }
 
@@ -765,9 +846,13 @@ fn read(root: &Path) -> Option<Saved> {
         let _ = std::fs::remove_file(&path);
         return None;
     }
-    let saved = serde_json::from_str(&text).ok();
+    let mut saved: Option<Saved> = serde_json::from_str(&text).ok();
     if saved.is_none() {
         log::warn!("the GitHub sign-in is not used: its file could not be understood");
+    }
+    let tokens = saved.as_mut().and_then(|saved| saved.tokens.as_mut());
+    if let Some(tokens) = tokens.filter(|tokens| tokens.shown) {
+        tokens.access_ends = 0;
     }
     saved
 }

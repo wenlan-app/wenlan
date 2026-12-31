@@ -116,6 +116,10 @@ fn not_signed_in(state: AccountState) -> &'static str {
             "You signed this computer out from another one. Its pages are still here. `wenlan \
              github sign-in` signs in again."
         }
+        AccountState::SignInAgain => {
+            "Sign in again to see your computers: `wenlan github sign-in`. Syncing goes on \
+             meanwhile."
+        }
         _ => "You are not signed in to Wenlan. `wenlan github sign-in` signs you in.",
     }
 }

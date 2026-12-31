@@ -7467,6 +7467,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   it there. The person can sign another computer out from any of them, and
   delete the account; pages stay on the computers and in GitHub. When the
   account's service cannot be reached, signing in and syncing work as before.
+  Only the person signs a computer in: when the account's sign-in there runs
+  out, Settings asks for it once more and syncing goes on meanwhile.
   Built, and off until the service is live.
   原文：「But I do want the Wenlan account. Don't you understand? I mean Wenlan.」（2026-12-27 16:52Z）；選擇卡「In your own Google or GitHub」（2026-12-27 16:56Z）；「And that's use your like your feedback then.」（2026-12-27 17:35Z，對象：帳號草圖 8）
 - **UX-SIGN-11** `shipped` The bottom of the sidebar is one row. Signed out it

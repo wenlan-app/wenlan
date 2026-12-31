@@ -5,7 +5,9 @@
 //!
 //! Signing in to GitHub signs in here too: the service gets the GitHub token
 //! for one question, whose it is, and keeps none of it. Its answer is a
-//! session for this computer, kept in [`FILE_NAME`] in the data folder like
+//! session for this computer, and this computer then has GitHub replace the
+//! token. Nothing but the person signing in sends one, whatever the service
+//! answers. The session is kept in [`FILE_NAME`] in the data folder like
 //! the GitHub sign-in, with what the service said last, so that the account
 //! shows offline. Syncing never waits for any of this.
 
@@ -19,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use wenlan_types::account::{AccountComputer, AccountSignIn, AccountState, AccountStatus};
 
-use crate::github_sign_in::{GithubError, GithubSignIn, Secret};
+use crate::github_sign_in::{GithubError, GithubSignIn, JustNow, Secret};
 
 /// The service, once the person who runs Wenlan has put it live.
 const SERVICE: Option<&str> = None;
@@ -77,9 +79,10 @@ struct Saved {
 struct Inner {
     saved: Option<Saved>,
     removed_elsewhere: bool,
-    /// When the person signed in to GitHub, until that brought a session: it
-    /// counts for more than what the service last heard of this computer.
-    anew: Option<Instant>,
+    /// When the person signed in, until that brought a session: it counts for
+    /// more than what the service last heard of this computer. The service can
+    /// be away at first.
+    anew: Option<JustNow>,
     /// Goes up with every sign-out, so an answer that comes late knows it is
     /// no longer wanted.
     sign_outs: u64,
@@ -162,42 +165,53 @@ impl Account {
         inner.saved.as_ref()?.signed_in_as.clone()
     }
 
-    /// The person signed in to GitHub just now: sign in here too, whatever
-    /// session there is.
+    /// The person signed in just now: sign in here too, whatever session there
+    /// is.
     pub fn sign_in_anew(&self) {
-        self.inner().anew = Some(Instant::now());
+        self.inner().anew = Some(JustNow::new());
+    }
+
+    /// The person was told that it did not work, and can ask again.
+    pub fn no_longer_anew(&self) {
+        self.inner().anew = None;
     }
 
     /// When [`Self::sign_in_anew`] was called, while its sign-in is due.
     pub fn due_anew(&self) -> Option<Instant> {
-        self.inner().anew
+        let anew = self.inner().anew;
+        anew.filter(JustNow::counts).map(|anew| anew.at)
     }
 
-    /// Sign this computer in with the GitHub sign-in it has.
+    /// Sign this computer in with the GitHub sign-in it has. Only for a person
+    /// who signed in just now: see [`Self::due_anew`].
     pub async fn sign_in(&self, github: &Arc<GithubSignIn>) -> Result<(), AccountError> {
         #[derive(Deserialize)]
         struct Opened {
             session: Secret,
             account: Known,
         }
-        let since = self.inner().sign_outs;
+        let (since, asked) = {
+            let inner = self.inner();
+            (inner.sign_outs, inner.anew)
+        };
         let signed_in_as = github.status().login;
         let device = crate::shared_space::this_computer_id(&self.root.join(FILE_NAME));
         // The turn at GitHub is over before the service is asked: syncing
         // waits for that turn, and the service may take its time. A token
         // renewed meanwhile is refused, and the next look brings the new one.
         let token = match tokio::time::timeout(ANSWER_LIMIT, github.lease()).await {
-            Ok(lease) => lease?.token().to_owned(),
+            Ok(lease) => github.will_show(&lease?)?,
             Err(_) => return Err(AccountError::TryLater("GitHub is busy".into())),
         };
         let body = json!({
             "provider": "github",
-            "token": token,
+            "token": token.show(),
             "device_id": device,
             "device_name": crate::shared_space::library::computer_name(),
         });
-        let answer = self.ask(Method::POST, "sign-in", None, Some(body)).await?;
-        let opened: Opened = read_answer(answer).await?;
+        let answer = self.ask(Method::POST, "sign-in", None, Some(body)).await;
+        github.replace_soon(&token);
+        let opened: Opened = read_answer(answer?).await?;
         let before = {
             let mut inner = self.inner();
             if inner.sign_outs == since {
@@ -208,7 +222,9 @@ impl Account {
                 };
                 self.write(&saved)?;
                 inner.removed_elsewhere = false;
-                inner.anew = None;
+                if inner.anew == asked {
+                    inner.anew = None;
+                }
                 inner.saved.replace(saved).map(|saved| saved.session)
             } else {
                 // Signed out meanwhile: this session is not wanted.
@@ -306,7 +322,10 @@ impl Account {
                     return Err(AccountError::TryLater("signed in again meanwhile".into()));
                 }
                 if error == AccountError::Ended {
+                    // Who signed in just now still gets a new session.
+                    let anew = self.inner().anew;
                     self.forget(false)?;
+                    self.inner().anew = anew;
                 }
                 return Err(error);
             }
