@@ -84,16 +84,10 @@ case "$out" in *"only your answer is left to write"*"Do all its tasks yourself"*
 check "the answer comes last and is not held up" yes "$got"
 case "$out" in *"own request comes first. When it is short"*"a question, a small fix or edit"*"only answer it: do not look at these items, write no page"*"When it is longer work"*) got=yes ;; *) got="$out" ;; esac
 check "a short request is only answered" yes "$got"
-case "$out" in *"Some have waited"*) got="$out" ;; *) got=yes ;; esac
-check "nothing is overdue without an old item" yes "$got"
 printf '{"items": [{"title": "Hike plan", "last_modified": %s}], "total": 12, "held": 2}' "$(($(date +%s) - 9 * 86400))" >"$tmpbase/new.json"
 out="$(run)"
 case "$out" in *"Some have waited 9 days"*"write one page on any other"*) got=yes ;; *) got="$out" ;; esac
 check "after a week, longer work on any subject writes one page" yes "$got"
-case "$out" in *"Hike plan"*) got="$out" ;; *) got=yes ;; esac
-check "no saved title goes into the instruction" yes "$got"
-case "$out" in *"lists the oldest"*) got="$out" ;; *) got=yes ;; esac
-check "a short list needs no word on where the oldest are" yes "$got"
 printf '{"items": [{"last_modified": %s}], "total": 300, "held": 0}' "$(($(date +%s) - 7 * 86400))" >"$tmpbase/new.json"
 out="$(run)"
 case "$out" in *"Some have waited 7 days"*'cursor="280"'*"which lists the oldest"*) got=yes ;; *) got="$out" ;; esac

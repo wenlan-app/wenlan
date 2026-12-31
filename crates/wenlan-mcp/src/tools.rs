@@ -3523,9 +3523,11 @@ fn steep_waiting_text(total: u32, transport: &TransportMode) -> Option<String> {
     Some(match transport {
         TransportMode::Stdio => format!(
             "Steep: {count} waiting because what {it} written from changed. \
-             Bring {them} up to date with the `steep` tool (in Claude Code or Codex, check \
+             The user's own request comes first: while it is short (a question, a small fix \
+             or edit), only answer it and leave {them} for a later run. On longer work, \
+             bring {them} up to date with the `steep` tool (in Claude Code or Codex, check \
              first: it changes only sentences that are no longer true; then list, claim, commit \
-             for the rest), or leave {them} for a later run. If you do it, name the pages in one \
+             for the rest) before you answer. If you do it, name the pages in one \
              short line. If not, mention it only when the user asks, and never ask them to run it."
         ),
         TransportMode::Http => format!(
@@ -3588,7 +3590,9 @@ fn steep_page_hint(stale_reason: Option<&str>, transport: &TransportMode) -> Opt
         };
     Some(match transport {
         TransportMode::Stdio => format!(
-            "This page is waiting for steep: {why}. To update it now, call `steep` with \
+            "This page is waiting for steep: {why}. The user's own request comes first: \
+             while it is short (a question, a small fix or edit), only answer it and leave \
+             the page for a later run. On longer work, to update it before you answer, call `steep` with \
              action claim and this page_id, then commit the rewrite. If it says that Wenlan \
              leaves the page as it is, stop there. Do not use write_page for it."
         ),
@@ -21320,6 +21324,14 @@ mod tests {
             text.contains("unless it is longer work on their subject"),
             "{text}"
         );
+        for text in [
+            steep_waiting_text(1, &TransportMode::Stdio).unwrap(),
+            steep_waiting_text(2, &TransportMode::Stdio).unwrap(),
+            steep_page_hint(Some("source_updated"), &TransportMode::Stdio).unwrap(),
+        ] {
+            assert!(text.contains("only answer it and leave"), "{text}");
+            assert!(text.contains("before you answer"), "{text}");
+        }
     }
 
     #[test]
@@ -21382,7 +21394,7 @@ mod tests {
             one.contains("because what it was written from changed"),
             "{one}"
         );
-        assert!(one.contains("Bring it up to date"), "{one}");
+        assert!(one.contains("bring it up to date"), "{one}");
         assert!(one.contains("`steep` tool"), "{one}");
         let remote = steep_waiting_text(3, &TransportMode::Http).unwrap();
         assert!(remote.starts_with("Steep: 3 pages are waiting"), "{remote}");
