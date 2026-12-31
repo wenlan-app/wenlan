@@ -519,6 +519,19 @@ impl MemoryDB {
             .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
             .await
             .map_err(db_err("grouping begin"))?;
+        // A small chore is no piece of work: it leaves any thing the rules
+        // gave it. One whose AI kept a diagram still gets a thing of its own,
+        // titled by its label, so the diagram shows under it (UX-ART-4).
+        let mut grouping = grouping.clone();
+        for c in std::mem::take(&mut grouping.left_out) {
+            let Some(p) = pending.get(c) else { continue };
+            super::things::unassign_rule_placements(&tx, now, &p.session_id).await?;
+            if kept_original_in_no_thing(&tx, &p.session_id).await? {
+                grouping.new.push((p.title.clone(), vec![c]));
+            } else {
+                grouping.left_out.push(c);
+            }
+        }
         let mut targets: Vec<(usize, String)> = Vec::new();
         for &(c, t) in &grouping.joins {
             if let (Some(_), Some(thing)) = (pending.get(c), open.get(t)) {
@@ -617,11 +630,9 @@ impl MemoryDB {
             .await
             .map_err(db_err("grouping line"))?;
         }
-        // A small chore is no piece of work: it leaves any thing the rules
-        // gave it and is not offered for grouping again.
+        // What was left out is not offered for grouping again.
         for &c in &grouping.left_out {
             let Some(p) = pending.get(c) else { continue };
-            super::things::unassign_rule_placements(&tx, now, &p.session_id).await?;
             tx.execute(
                 "UPDATE conversation_labels SET work = 0, grouped_at = ?2 WHERE session_id = ?1",
                 libsql::params![p.session_id.as_str(), now],
@@ -643,6 +654,31 @@ impl MemoryDB {
 #[cfg(test)]
 #[path = "intake_test.rs"]
 mod tests;
+
+/// Whether a conversation's AI kept an original (a diagram, a page) and the
+/// conversation is in no thing, so the original would show under none.
+async fn kept_original_in_no_thing(
+    tx: &libsql::Transaction,
+    session_id: &str,
+) -> Result<bool, WenlanError> {
+    let mut rows = tx
+        .query(
+            "SELECT 1 FROM conversation_labels l
+               JOIN originals o ON o.vendor = l.tool AND o.conversation_id = l.external_id
+              WHERE l.session_id = ?1
+                AND NOT EXISTS (SELECT 1 FROM thing_sessions ts JOIN things t ON t.id = ts.thing_id
+                                 WHERE ts.session_id = l.session_id AND t.merged_into IS NULL)
+              LIMIT 1",
+            libsql::params![session_id],
+        )
+        .await
+        .map_err(db_err("grouping kept original"))?;
+    Ok(rows
+        .next()
+        .await
+        .map_err(db_err("grouping kept original row"))?
+        .is_some())
+}
 
 /// A stored `touched` JSON list; anything unreadable is empty.
 fn touched_list(stored: Option<&str>) -> Vec<String> {
