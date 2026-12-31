@@ -7051,6 +7051,20 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_anywhere_6_with_reach_on_a_web_tool_reads_and_saves_with_every_computer_off`,
   `ux_anywhere_6_the_encrypted_setting_says_its_limit_and_turning_it_off_restores_reach`.
   原文：「Accessible and privacy, E2EE is an option, then if they don't like it and want AI to work, then they can default on to allow it regardless of computer on/off」（2026-12-31 22:18Z）；「It's more like the setting where people really want to, make it end-to-end encrypted. Then we'll tell them that's the limitation. If they turn it back on, then we can make them accessible while, losing some privacy.」（2026-12-31 21:40Z）；「I think that's, I don't know, good enough, private, and I don't think it's always safe to the place that we have. As long as we can have encrypted even in our cloud, and it should be fine.」（2026-12-31 21:37Z）
+- **UX-ANYWHERE-7** `planned` A person who opens their library in their own GitHub
+  sees one Markdown file per page, named by the page's title and holding its newest
+  text, so it reads like a notes folder and opens in Obsidian. The files Wenlan
+  needs to keep computers from overwriting each other, one per version and named by
+  a code, sit out of the way in one folder. Today the repository shows only those
+  coded files. Proposed by the agents, not yet confirmed by Qi-Xuan: the folder's
+  name, that pages sit in a folder per Space, how two pages with one title are told
+  apart, and that an edit made to a titled file on GitHub comes into Wenlan as the
+  person's edit. Not built. With end-to-end encryption on (UX-ANYWHERE-6) these
+  files cannot be read on GitHub.
+  Test to write:
+  `ux_anywhere_7_the_library_on_github_has_one_titled_file_per_page_with_its_newest_text`,
+  and by hand: open a real library repository on github.com and in Obsidian.
+  原文：「What if users like to see what stored on github」（2026-12-31 22:18Z）；to "Should the GitHub side also become a tidy folder named by page titles?"：「Yes, why not the tidy one...」（2026-12-31 22:21Z）
 
 ## From the terminal
 
