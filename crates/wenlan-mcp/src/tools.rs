@@ -11255,7 +11255,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Only when asked to hand off (交接), for Brief lines Wenlan names, or at ~80% context: update the Brief. Replace the summary (needs expected_version); add, edit, move, gate or complete items. Read brief first and reuse its versions; conflicts are reported, not overwritten. The first creates the Brief. Local stdio only.",
+        description = "Only when asked (交接), for Brief lines Wenlan names, or at ~80% context: update the Brief. Replace the summary (needs expected_version); add, edit, move, gate or complete items. Read brief first and reuse its versions; conflicts are reported, not overwritten. The first creates the Brief. Local stdio only.",
         annotations(
             title = "Update brief",
             read_only_hint = false,
@@ -11272,7 +11272,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Only when asked (交接), for Brief lines Wenlan names, or at ~80% context. Writes the Brief, never memory: one summary, one line per item. Replace the summary (needs expected_version); add, edit, move, gate or complete items. Needs a summary, a mutation or both. Read brief first and reuse its versions; conflicts are reported, not overwritten. Reuse operation_id to retry.",
+        description = "Only when asked (交接), for Brief lines Wenlan names, or at ~80% context. Writes the Brief, never memory: one summary, one line per item. Replace the summary (needs expected_version); add, edit, move, gate or complete items. Needs a summary, at least one mutation, or both. Read brief first and reuse its versions; conflicts are reported, not overwritten. Reuse operation_id to retry.",
         annotations(
             title = "Handoff",
             read_only_hint = false,
