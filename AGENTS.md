@@ -174,7 +174,8 @@ the authority.
 
 Who merges: an agent enqueues its own PR once CI is green and an independent AI
 reviewer (an agent that did not write the change) reports no open findings on the
-final head, named under "Independent review" in the PR (the queue checks it). This
+final head, named under "Independent review" in the PR by the lead who reviewed, never
+by the author (the queue checks the line; `docs/how-we-check.md` says who reviews). This
 covers fixes, polish, and building features or designs the maintainer already
 approved; the screen-review rule above still applies to visible changes. The
 maintainer judges the result on the live dev build, not by reading the PR. Product direction, new features, and big design changes are decided by the
