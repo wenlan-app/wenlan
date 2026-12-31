@@ -25,14 +25,11 @@ while read -r local_ref local_sha remote_ref remote_sha; do
         base=$(git merge-base "$local_sha" origin/main 2>/dev/null || echo "$remote_sha")
     fi
     # A commit's author and committer address is public for good once pushed.
-    # Only commits GitHub does not have yet are looked at: one already there
+    # Only commits no fetched remote branch has yet are looked at: one already there
     # cannot be made private again. WENLAN_ALLOW_COMMIT_EMAIL=1 is for a
     # contributor who chose a public address.
     if [ "${WENLAN_ALLOW_COMMIT_EMAIL:-}" != "1" ]; then
-        known="$base"
-        [ "$remote_sha" = "$ZERO_SHA" ] || known="$base $remote_sha"
-        # shellcheck disable=SC2086
-        private=$(git log --format='%h %ae %ce' "$local_sha" --not $known \
+        private=$(git log --format='%h %ae %ce' "$local_sha" --not --remotes="${1:-origin}" \
             | awk '
                 function ok(a) { return a ~ /@users\.noreply\.github\.com$/ || a == "noreply@github.com" || a == "noreply@anthropic.com" }
                 !ok($2) || !ok($3) { print $1 }')

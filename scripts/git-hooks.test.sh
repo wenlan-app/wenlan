@@ -149,7 +149,7 @@ addr_refused() {
     exit 1
   fi
 }
-addr_commit "$OK_ADDR" "$OK_ADDR" >/dev/null
+git -C "$ADDR_TMP" update-ref refs/remotes/origin/main "$(addr_commit "$OK_ADDR" "$OK_ADDR")"
 fine_sha=$(addr_commit "$OK_ADDR" "$OK_ADDR")
 addr_push "$fine_sha" "$ZERO" >/dev/null
 author_sha=$(addr_commit someone@example.test "$OK_ADDR")
@@ -157,7 +157,11 @@ addr_refused "$author_sha" "$ZERO"
 WENLAN_ALLOW_COMMIT_EMAIL=1 addr_push "$author_sha" "$ZERO" >/dev/null
 # A commit GitHub already has is not asked about again.
 next_sha=$(addr_commit "$OK_ADDR" "$OK_ADDR")
+addr_refused "$next_sha" "$ZERO"
+git -C "$ADDR_TMP" update-ref refs/remotes/origin/x "$author_sha"
 addr_push "$next_sha" "$author_sha" >/dev/null
+# A remote tip this clone never fetched does not break the hook.
+addr_push "$next_sha" 1111111111111111111111111111111111111111 >/dev/null
 committer_sha=$(addr_commit "$OK_ADDR" someone@example.test)
 addr_refused "$committer_sha" "$next_sha"
 lookalike_sha=$(addr_commit someone.noreply@example.test "$OK_ADDR")
