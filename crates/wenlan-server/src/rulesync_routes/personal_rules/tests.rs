@@ -1830,7 +1830,7 @@ fn personal_rule_plan_refuses_stale_tool_projection_without_mutating_rules_or_hi
     fixture.write(super::super::tests::CLAUDE, local_edit);
 
     let error = apply(&fixture, &plan).unwrap_err().to_string();
-    assert!(error.contains("changed after the preview"), "{error}");
+    assert!(error.contains("This change is still waiting."), "{error}");
     let after = fixture.setup.load().unwrap().unwrap();
     assert_eq!(after.master.shared, before.master.shared);
     assert_eq!(after.master.overlays, before.master.overlays);
@@ -2009,17 +2009,16 @@ fn personal_plan_refuses_a_forged_displayed_diff_without_writing_rules() {
     std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
 
     let error = apply(&fixture, &plan).unwrap_err().to_string();
-    assert!(
-        error.contains("The plan changed after it was shown. Propose the change again."),
-        "{error}"
-    );
+    assert!(error.contains("This change is still waiting."), "{error}");
     assert_eq!(fixture.text(super::super::tests::CLAUDE), claude_before);
     assert_eq!(fixture.text(super::super::tests::CODEX), codex_before);
     assert_eq!(fixture.text(SHARED_RULES), shared_before);
     let after = fixture.setup.load().unwrap().unwrap();
     assert_eq!(after.master.shared, before.master.shared);
     assert_eq!(after.master.overlays, before.master.overlays);
-    assert!(find_plan(&fixture.setup, &plan.id, false).is_err());
+    // What waits now shows the real change again.
+    let held = find_plan(&fixture.setup, &plan.id, false).unwrap().response;
+    assert_eq!(held.changes, plan.changes);
 }
 
 #[test]
@@ -2090,7 +2089,7 @@ fn a_change_waiting_since_before_an_update_still_applies() {
         .replace("Second rule.", "Another rule.");
     fixture.setup.save(&manifest).unwrap();
     let error = apply(&fixture, &plan).unwrap_err().to_string();
-    assert!(error.contains("Propose the change again"), "{error}");
+    assert!(error.contains("This change is still waiting."), "{error}");
     // The same rules are known as such whichever version signed them.
     assert!(same_signature("0.24.0:ab12", "ab12") && same_signature("0.24.0:ab12", "0.25.0:ab12"));
     assert!(!same_signature("0.24.0:ab12", "0.24.0:cd34"));
@@ -2117,7 +2116,7 @@ fn reloaded_plan_refuses_changed_shared_text() {
         )
         .unwrap_err()
         .to_string();
-    assert!(error.contains("changed after the preview"), "{error}");
+    assert!(error.contains("This change is still waiting."), "{error}");
 }
 
 #[test]

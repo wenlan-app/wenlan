@@ -5571,11 +5571,16 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   is no approve-all. Approving one card does not void the next: a waiting
   rule change is put onto today's rules when it still takes out, adds and
   rewords exactly the lines the person was shown, in the same places, under the
-  same headings and labels and for the same tools, and every other line keeps
+  same headings and labels and for the same tools or fewer (one was taken out or kept
+  its own version since, as when the person just answered its missing rules file),
+  and every other line keeps
   its place (a tool's own rules read on from the shared ones above them in its
   file, so a change on either side that could alter what the other means does
   not go on, unless the tool's own rules open with their own heading);
-  otherwise the answer is refused and it must be proposed again. Approved, a card reaches every connected AI tool and the
+  otherwise nothing changes, and the change stays on the list, made anew on today's
+  rules, with the reason where the person answered; the next yes counts only for the
+  text now shown. A yes that changed nothing is always said, also when the change left
+  the list. Approved, a card reaches every connected AI tool and the
   web app's next read shows the new version. Cards do not expire. While one
   waits, the web app keeps its copy and the person's files stay as they are.
   The web app replaces its edited copy only after the person declined that
@@ -5771,7 +5776,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Apply makes the change and puts the file back with the new rules, in one
   write that changes nothing if any part fails. "Apply without these" is
   UX-SKILL-39. If the tool changed after the plan was shown, Apply is refused
-  as out of date. Every other reason to review still skips the tool. Only the
+  and the change waits again as it is now (UX-SKILL-36). Every other reason to review still skips the tool. Only the
   person answers, in the terminal or the AI tool's question box. The steps run
   only for a client that says it showed them. The app shows them, one line
   each in the person's language ("Puts back Codex’s missing rules file", the

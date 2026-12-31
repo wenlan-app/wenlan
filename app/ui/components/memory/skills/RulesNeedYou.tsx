@@ -16,7 +16,7 @@ import { Button } from "../settings/primitives";
 import { FitText } from "./FitText";
 import { HOW_I_WORK_QUERY_KEYS } from "./howIWorkModel";
 import {
-  AlsoDoesLines, SkillProposalDetails, hidesPlainText, isSkillPreview, skillConsequences, toolsLine, type SkillPreview, PersonalRuleDetails, RulesSetupReviews, planAlsoTools, putsBackFile, planAnswers, planParts, planReachTools, reviewItemTitle, reviewItemTitles, reviewItemTools,
+  AlsoDoesLines, SkillProposalDetails, hidesPlainText, isSkillPreview, skillConsequences, toolsLine, type SkillPreview, PersonalRuleDetails, RulesSetupReviews, planAlsoTools, putsBackFile, planAnswers, planParts, planReachTools, leftTheList, reviewItemTitle, reviewItemTitles, reviewItemTools,
   planScopeChanges, reviewItemWhy, savedToolName, sharedChangeCount, skillProposalTitle, skillSavedLines, usePlanAnswer, type ReviewNote,
 } from "./RulesSetupReviews";
 import { ReviewToggle, Row } from "./NeedRow";
@@ -326,12 +326,12 @@ export function RulesNeedYou({ rows, review, focusTool, onFocused, openChange, o
         {rows.map((row) => {
           const isOpen = open === row.key;
           const onToggle = () => toggle(row.key);
-          if (row.kind === "plan") return <PlanRow key={row.key} rowKey={row.key} plan={row.plan} same={row.same} review={review} open={isOpen} onToggle={onToggle} saidElsewhere={saidElsewhere} />;
+          if (row.kind === "plan") return <PlanRow key={row.key} rowKey={row.key} plan={row.plan} same={row.same} review={review} open={isOpen} onToggle={onToggle} saidElsewhere={saidElsewhere} onNote={onNote} />;
           if (row.kind === "updates") return <UpdatesRow key={row.key} rowKey={row.key} items={row.items} open={isOpen} onToggle={onToggle} onNote={onNote} />;
           if (row.kind === "spaces") return <SpacesRow key={row.key} rowKey={row.key} spaces={row.spaces} open={isOpen} onToggle={onToggle} onNote={onNote} />;
           if (row.kind === "spacesRead") return <SpacesReadRow key={row.key} rowKey={row.key} read={row.read} />;
           if (row.kind === "tool") return <ToolRow key={row.key} rowKey={row.key} tool={row.tool} />;
-          if (row.kind === "move") return <MoveRow key={row.key} rowKey={row.key} item={row.item} review={review} open={isOpen} onToggle={onToggle} saidElsewhere={saidElsewhere} />;
+          if (row.kind === "move") return <MoveRow key={row.key} rowKey={row.key} item={row.item} review={review} open={isOpen} onToggle={onToggle} saidElsewhere={saidElsewhere} onNote={onNote} />;
           const { item } = row;
           if (review && item.kind === "tool_edit" && item.card.reason_code === "rule_file_removed" && item.card.files.length === 1) {
             return <RemovedRow key={row.key} rowKey={row.key} item={item} review={review} onNote={onNote} skipped={row.tools.some((tool) => skipping.has(tool))} />;
@@ -354,13 +354,13 @@ export function RulesNeedYou({ rows, review, focusTool, onFocused, openChange, o
 /** A plan an AI tool proposed: the tools it updates, its parts and "Also
  *  does" steps under it, See changes for the exact text, and Apply, which
  *  takes the steps too. */
-function PlanRow({ rowKey, plan, same, review, open, onToggle, saidElsewhere }: {
+function PlanRow({ rowKey, plan, same, review, open, onToggle, saidElsewhere, onNote }: {
   readonly rowKey: string; readonly plan: PersonalRulePlan; readonly same?: readonly string[]; readonly review: RulesReviewList | undefined; readonly open: boolean; readonly onToggle: () => void;
-  readonly saidElsewhere: ReadonlySet<string>;
+  readonly onNote: (note: ReviewNote) => void; readonly saidElsewhere: ReadonlySet<string>;
 }) {
   const { t, i18n } = useTranslation();
   const titleId = useId();
-  const { busy, failed, answer } = usePlanAnswer(plan, same);
+  const { busy, failed, answer } = usePlanAnswer(plan, same, onNote);
   const labels = planAnswers(t, plan, true);
   // A title that already counts the shared changes does not say them again,
   // unless plain text the count leaves out changed too.
@@ -402,14 +402,14 @@ function movedRules(plan: PersonalRulePlan): string[] {
 
 /** The move of page rules into the rules every tool gets: up to three rules
  *  are named on the row, more open with "See the N rules"; Move them answers. */
-function MoveRow({ rowKey, item, review, open, onToggle, saidElsewhere }: {
+function MoveRow({ rowKey, item, review, open, onToggle, saidElsewhere, onNote }: {
   readonly rowKey: string; readonly item: RulesReviewItem & { kind: "personal_plan" }; readonly review: RulesReviewList | undefined;
-  readonly open: boolean; readonly onToggle: () => void; readonly saidElsewhere: ReadonlySet<string>;
+  readonly open: boolean; readonly onToggle: () => void; readonly onNote: (note: ReviewNote) => void; readonly saidElsewhere: ReadonlySet<string>;
 }) {
   const { t } = useTranslation();
   const titleId = useId();
   const { plan } = item;
-  const { busy, failed, answer } = usePlanAnswer(plan);
+  const { busy, failed, answer } = usePlanAnswer(plan, undefined, onNote);
   const count = plan.page_merge?.rule_count ?? 0;
   const rules = movedRules(plan);
   // Lines left out for a key are listed only in the opened rules, so those stay behind See.
@@ -453,14 +453,17 @@ function RemovedRow({ rowKey, item, review, onNote, skipped }: {
   async function answer(action: PullbackAction) {
     setBusy(true);
     setFailed(null);
+    let message: string | undefined;
     try {
       const result = await applyRulesReview({ id: item.card.id, action });
       if (result.blocked.length) onNote({ failed: false, message: t("rulesSetup.reviewRemaining") });
       else await dropAnswered(client, (other) => other.id === item.id);
     } catch (error) {
-      setFailed(t(isRulesBusy(error) ? "rulesSetup.busyNothingChanged" : "rulesSetup.changeFailed"));
+      message = t(isRulesBusy(error) ? "rulesSetup.busyNothingChanged" : "rulesSetup.changeFailed");
+      setFailed(message);
     } finally {
       await refreshRulesSetup(client);
+      if (message && leftTheList(client, item.id)) onNote({ failed: true, message });
       setBusy(false);
     }
   }
@@ -536,6 +539,7 @@ function TwinSkillRow({ rowKey, item, open, onToggle, onNote }: {
   async function answer(tool: string | null) {
     setBusy(true);
     setFailed(null);
+    let message: string | undefined;
     try {
       if (tool === null) await reviewRulesSkill({ id: proposal.id, action: "dismiss" });
       else {
@@ -555,9 +559,11 @@ function TwinSkillRow({ rowKey, item, open, onToggle, onNote }: {
         if (!told) onNote({ failed: false, message: t("rulesSetup.need.skillTwinUsed", { name, tools: toolList(language, [twin.newer, ...twin.older].map(savedToolName)) }) });
       }
     } catch (error) {
-      setFailed(t(isRulesBusy(error) ? "rulesSetup.busyNothingChanged" : isSkillReviewStale(error) ? "rulesSetup.need.skillChanged" : "rulesSetup.changeFailed"));
+      message = t(isRulesBusy(error) ? "rulesSetup.busyNothingChanged" : isSkillReviewStale(error) ? "rulesSetup.need.skillChanged" : "rulesSetup.changeFailed");
+      setFailed(message);
     } finally {
       await refreshRulesSetup(client, true);
+      if (message && leftTheList(client, item.id)) onNote({ failed: true, message });
       setBusy(false);
     }
   }
@@ -653,6 +659,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
     setFailed(null);
     let answered = true;
     let dismissed = false;
+    let message: string | undefined;
     const sentBefore = new Set((review.sent ?? []).map((line) => line.id));
     try {
       let result: Awaited<ReturnType<typeof reviewRulesSkill>> | undefined;
@@ -688,10 +695,12 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
       if (!(agent && (action === "dismiss" || action === "all_tools"))) onNote({ failed: false, message: action === "dismiss" ? t(agent ? (othersWait ? "rulesSetup.need.skillLeftOutNext" : "rulesSetup.need.skillLeftOutAgent") : sameIn.length ? "rulesSetup.need.skillLeftOutSame" : "rulesSetup.need.skillLeftOut", { name, tool }) : t(update ? "rulesSetup.need.skillUpdated" : "rulesSetup.need.skillSaved", { name }) });
     } catch (error) {
       setKeep(null);
-      setFailed(t(isRulesBusy(error) ? "rulesSetup.busyNothingChanged" : isSkillReviewStale(error) ? "rulesSetup.need.skillChanged" : "rulesSetup.changeFailed"));
+      message = t(isRulesBusy(error) ? "rulesSetup.busyNothingChanged" : isSkillReviewStale(error) ? "rulesSetup.need.skillChanged" : "rulesSetup.changeFailed");
+      setFailed(message);
       void shared.refetch();
     } finally {
       if (answered) await refreshRulesSetup(client, true);
+      if (message && leftTheList(client, item.id)) onNote({ failed: true, message });
       if (dismissed) {
         const after = client.getQueryData<RulesReviewList>(RULES_REVIEW_QUERY_KEY);
         if (!after?.sent?.some((line) => line.name === proposal.name && line.answer === "dismissed" && !sentBefore.has(line.id))) onNote({ failed: false, message: t(othersWait ? "rulesSetup.need.skillLeftOutNext" : "rulesSetup.need.skillLeftOutAgent", { name }) });

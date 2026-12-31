@@ -8,6 +8,13 @@
 use super::*;
 use wenlan_types::personal_rules::{keeps_places, line_diff, rule_places, PersonalRulePlanChange};
 
+/// Said when a yes did not take effect because the rules changed since the
+/// change was shown. The web app tells it apart by [`STILL_WAITING`].
+const STILL_WAITING_CHANGED: &str = "Your rules changed after this was shown, so nothing was changed. This change is still waiting. Look at it again, then answer.";
+const STILL_WAITING: &str = "Nothing was changed. This change is still waiting.";
+const NOTHING_LEFT: &str =
+    "Your rules already say this, so there was nothing left to change. This change is no longer waiting.";
+
 impl Setup {
     /// `held` put onto today's rules, or as it was when it already fits them
     /// or can't be carried over safely (its commit then says so).
@@ -73,10 +80,7 @@ impl Setup {
                 .zip(&now.changes)
                 .all(|(shown, now)| does_the_same(shown, now))
             && shown.blocked_tools == now.blocked_tools
-            && shown.skipped_tools == now.skipped_tools
-            && shown.unmanaged_tools == now.unmanaged_tools
-            && shown.kept_tools == now.kept_tools
-            && shown.also_does == now.also_does;
+            && reaches_no_more(shown, now);
         let own_rules_stay = now
             .changes
             .iter()
@@ -91,6 +95,11 @@ impl Setup {
         Ok(HeldPlan {
             response: PersonalRulePlan {
                 changes: prepared.plan.changes,
+                skipped_tools: prepared.plan.skipped_tools,
+                also_does: prepared.plan.also_does,
+                needs_steps: prepared.plan.needs_steps,
+                unmanaged_tools: prepared.plan.unmanaged_tools,
+                kept_tools: prepared.plan.kept_tools,
                 ..held.response
             },
             edits,
@@ -98,11 +107,193 @@ impl Setup {
             ..held
         })
     }
+
+    /// The person answered `held`, but it no longer does what they were shown,
+    /// so nothing was changed. It stays on their list, put onto today's rules
+    /// so the next answer counts, and the refusal returned here says so. An
+    /// edit of lines that changed since shows that it replaces them.
+    pub(super) fn keep_waiting(
+        &self,
+        held: HeldPlan,
+        generated: &crate::skill_grow::ToolFileLines,
+        render: &impl Fn(&str, &str) -> Result<SkillFiles>,
+    ) -> anyhow::Error {
+        let id = held.response.id.clone();
+        let said = match self.onto_today(held, generated, render) {
+            Ok(Some(held)) => match replace_plan(self, held) {
+                Ok(()) => STILL_WAITING_CHANGED.to_owned(),
+                Err(error) => return error,
+            },
+            Ok(None) => match find_plan(self, &id, true) {
+                Ok(_) => NOTHING_LEFT.to_owned(),
+                Err(error) => return error,
+            },
+            // It can't be made now (a tool needs an answer first, say): it
+            // waits as it was shown, with the reason.
+            Err(error) => format!("{error:#} {STILL_WAITING}"),
+        };
+        tracing::warn!(plan = %id, "[rules] a yes changed nothing: {said}");
+        anyhow::anyhow!(said)
+    }
+
+    /// `held` made anew on today's rules, or `None` when they already say it.
+    fn onto_today(
+        &self,
+        held: HeldPlan,
+        generated: &crate::skill_grow::ToolFileLines,
+        render: &impl Fn(&str, &str) -> Result<SkillFiles>,
+    ) -> Result<Option<HeldPlan>> {
+        let manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
+        let master = materialize_confirmed_tool_overrides(&manifest, &self.home);
+        let mut edits = Vec::new();
+        let mut conflict = held.response.base_conflict;
+        for mut edit in held.edits {
+            let today = match &edit.layer {
+                PersonalRuleLayer::Shared => master.shared.clone(),
+                PersonalRuleLayer::Tool { tool } => {
+                    master.overlays.get(tool).cloned().unwrap_or_default()
+                }
+                PersonalRuleLayer::ReadWhenNeeded { name } => master
+                    .read_when_needed
+                    .get(name)
+                    .map(|rule| rule.document())
+                    .unwrap_or_default(),
+            };
+            let mut shown = held.response.changes.iter();
+            // An edit that changed nothing when it was shown would now undo
+            // what changed since.
+            let Some(shown) = shown.find(|change| change.layer == edit.layer) else {
+                continue;
+            };
+            if shown.before != today {
+                if edit.remove {
+                    if today.is_empty() {
+                        continue;
+                    }
+                    conflict = true;
+                } else {
+                    let mut one = vec![PersonalRuleEdit {
+                        layer: PersonalRuleLayer::Shared,
+                        text: shown.after.clone(),
+                        remove: false,
+                    }];
+                    let Ok(onto) = onto_todays_rules(&today, &shown.before, &mut one) else {
+                        // Today's rules already hold all of it.
+                        continue;
+                    };
+                    conflict |= onto.conflict;
+                    // Where both changed the same line, only that line is the
+                    // suggestion's; a line it takes out that was reworded
+                    // since leaves no such place, so its whole text shows.
+                    let merged = wenlan_core::shared_space::merge::merge3_or_theirs(
+                        &shown.before,
+                        &today,
+                        &shown.after,
+                    );
+                    edit.text = if !onto.conflict {
+                        one.swap_remove(0).text
+                    } else if today.is_empty() || merged == today {
+                        shown.after.clone()
+                    } else {
+                        merged
+                    };
+                }
+            }
+            edits.push(edit);
+        }
+        if edits.is_empty() || personal_rule_edit_diffs(&master, &edits)?.is_empty() {
+            return Ok(None);
+        }
+        let mut prepared = self.prepare_plan(
+            &manifest,
+            PlanEdits {
+                edits: &edits,
+                pages: None,
+                restore: None,
+                skip_also: false,
+                by_wenlan: false,
+            },
+            generated,
+            held.response.proposer.clone(),
+            render,
+        )?;
+        prepared.plan.id = held.response.id;
+        prepared.plan.expires_at = held.response.expires_at;
+        prepared.plan.told = held.response.told;
+        prepared.plan.base_changed = true;
+        prepared.plan.base_conflict = conflict;
+        Ok(Some(HeldPlan {
+            home: held.home,
+            data: held.data,
+            response: prepared.plan,
+            edits,
+            signature: prepared.signature,
+            restore: None,
+            pages: None,
+            auto: None,
+        }))
+    }
 }
 
-/// Whether `now` changes the same lines in the same places as `shown` did.
+impl HeldPlan {
+    /// A change to the person's rules that waits for their answer: not one of
+    /// Wenlan's own offers, which are made again when the list is read, nor a
+    /// restore or a change that goes on by itself.
+    pub(super) fn waits_for_an_answer(&self) -> bool {
+        self.pages.is_none() && self.restore.is_none() && self.auto.is_none()
+    }
+}
+
+/// Whether `now` gives the change to no AI tool the person was not shown: one
+/// may have been taken out or have kept its own version since, but none was
+/// added, and each step ("Also does") left out went with its tool.
+fn reaches_no_more(shown: &PersonalRulePlan, now: &PersonalRulePlan) -> bool {
+    let reached = |plan: &PersonalRulePlan| {
+        let tools = plan
+            .changes
+            .iter()
+            .flat_map(|change| &change.affected_tools);
+        tools.cloned().collect::<BTreeSet<_>>()
+    };
+    let (was, reached) = (reached(shown), reached(now));
+    let named = |tool: &String| {
+        was.contains(tool)
+            || shown
+                .skipped_tools
+                .iter()
+                .any(|skipped| skipped.tool == *tool)
+            || shown.unmanaged_tools.contains(tool)
+            || shown.kept_tools.contains(tool)
+    };
+    let step = |step: &AlsoStep| (step.tool.clone(), step.line.clone());
+    let steps: BTreeSet<_> = now.also_does.iter().map(step).collect();
+    // One whose rules file is gone by now has a card of its own that says so.
+    let gone = |tool: &SkippedTool| {
+        tool.reason_code == Some(RulesSetupCode::RuleFileRemoved) && was.contains(&tool.tool)
+    };
+    now.skipped_tools
+        .iter()
+        .all(|tool| shown.skipped_tools.contains(tool) || gone(tool))
+        && now.unmanaged_tools.iter().all(named)
+        && now.kept_tools.iter().all(named)
+        && now
+            .also_does
+            .iter()
+            .all(|now| shown.also_does.iter().any(|shown| step(shown) == step(now)))
+        && shown
+            .also_does
+            .iter()
+            .all(|was| steps.contains(&step(was)) || !reached.contains(&was.tool))
+}
+
+/// Whether `now` changes the same lines in the same places as `shown` did,
+/// for the same tools or fewer (`reaches_no_more`), but at least one.
 fn does_the_same(shown: &PersonalRulePlanChange, now: &PersonalRulePlanChange) -> bool {
-    if shown.layer != now.layer || shown.affected_tools != now.affected_tools {
+    let reached = |tool| shown.affected_tools.contains(tool);
+    if shown.layer != now.layer
+        || !now.affected_tools.iter().all(reached)
+        || now.affected_tools.is_empty() && !shown.affected_tools.is_empty()
+    {
         return false;
     }
     // A tool's own rules follow the shared ones in its file. Unless they open

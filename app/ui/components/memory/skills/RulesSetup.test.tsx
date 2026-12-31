@@ -9,6 +9,7 @@ import { resources } from "../../../i18n/resources";
 import type { PullbackAction, PullbackCard, RulesAdoptionPlan, RulesReviewItem, RulesReviewList, RulesSetupStatus } from "../../../lib/tauri";
 import { plainRulesSetupDiff, RulesSetupDiff, RulesSetupDiffArea, wordChanges } from "./RulesSetupDiff";
 import { planParts, reviewItemWhy, RulesSetupReviews } from "./RulesSetupReviews";
+import { RulesNeedYou, needRows } from "./RulesNeedYou";
 import { rulesSetupDiffParts, rulesSetupNotice, skillSummary, toolList } from "./rulesSetupText";
 import { RulesSetupSettings } from "./RulesSetupSettings";
 import { useRulesSetupReview } from "./useRulesSetup";
@@ -436,22 +437,35 @@ it("UX-SKILL-39: a tool held for a reason with no card says that reason, never t
   expect(card).toHaveTextContent("Cursor has a change waiting for your review. Review it first.");
 });
 
-it.each(["en", "zh-Hant"])("UX-SKILL-39: Apply after a tool was reviewed says the change must be proposed again (%s)", async (locale) => {
-  await i18n.changeLanguage(locale);
+const waitingPlan = (id: string) => ({ id, kind: "personal_plan", answers: [], plan: {
+  id, proposer: "claude-code", changes: [{ layer: { kind: "read_when_needed", name: id }, affected_tools: ["claudecode"],
+    before: `When: Before ${id}.\n\nOld.\n`, after: `When: Before ${id}.\n\nNew.\n`, diff: diff(id, "Old.", "New.") }],
+  blocked_tools: [], unmanaged_tools: [], skipped_tools: [],
+} });
+
+it.each([
+  ["Your rules changed after this was shown, so nothing was changed. This change is still waiting. Look at it again, then answer.", true, "changedLookAgain"],
+  ["Muse Code needs review first, so this change can't reach it. Nothing was changed. This change is still waiting.", true, "toolFirst"],
+  ["This change is no longer waiting: it was already answered, replaced, out of date or expired.", false, "notWaiting"],
+  ["Your rules already say this, so there was nothing left to change.", false, "alreadySo"],
+] as const)("UX-SKILL-36: a yes that changed nothing says so, on its row or after it left (%s)", async (error, stays, key) => {
+  let list = { items: [waitingPlan("acpx")], review_tools: {} };
   mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_review_list") return list;
     if (command === "rules_setup_apply_personal_plan") {
-      throw "HTTP POST /api/rules/personal/apply returned 409 Conflict: A tool was reviewed after this preview, so the change must be proposed again.";
+      if (!stays) list = { items: [], review_tools: {} };
+      throw `HTTP POST /api/rules/personal/apply returned 409 Conflict: ${error}`;
     }
     return undefined;
   });
-  mount(<RulesSetupReviews review={{ items: [{ id: "skip-plan", kind: "personal_plan", answers: [], plan: {
-    id: "skip-plan", proposer: null, changes: [{ layer: { kind: "shared" }, affected_tools: ["claudecode"], diff: diff("shared rules", "Before", "After") }],
-    blocked_tools: [], unmanaged_tools: [], skipped_tools: [{ tool: "codexcli", reason: "needs review" }],
-  } }], review_tools: {} } as never} />);
-  await userEvent.click(await screen.findByRole("button", { name: i18n.t("rulesSetup.applyPersonalRule") }));
-  const alert = await screen.findByRole("alert");
-  expect(alert).toHaveTextContent(i18n.t("rulesSetup.skippedChangedAfterPreview"));
-  expect(alert).not.toHaveTextContent(i18n.t("rulesSetup.changeFailed"));
+  function Page() {
+    const review = useRulesSetupReview(true).data;
+    return <RulesNeedYou rows={needRows(review, [], [])} review={review} focusTool={null} onFocused={() => undefined} onOpenPage={() => undefined} />;
+  }
+  mount(<Page />);
+  await userEvent.click(await screen.findByRole("button", { name: "Apply" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(i18n.t(`rulesSetup.${key}`));
+  expect(screen.queryAllByRole("button", { name: "Apply" })).toHaveLength(stays ? 1 : 0);
 });
 
 it.each([

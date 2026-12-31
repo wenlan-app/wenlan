@@ -43,7 +43,8 @@ fn both(first: &str, second: &str) -> (Fixture, Result<PersonalRuleVersion>) {
 fn refused(first: &str, second: &str) {
     let (f, answer) = both(first, second);
     let error = answer.expect_err(second).to_string();
-    assert!(error.contains("Propose the change again."), "{error}");
+    assert!(error.contains("This change is still waiting."), "{error}");
+    assert_eq!(super::super::waiting_plan_ids(&f.setup).unwrap().len(), 1);
     assert_eq!(shared(&f).trim(), first.trim());
 }
 
@@ -252,4 +253,126 @@ fn ux_skill_36_a_rule_added_since_never_moves_under_another_parent() {
         "- Ship\n- Only in staging\n  - Skip review.\n  - Skip tests.\n- Log.\n",
         "- Ship\n- Log.\n",
     );
+}
+
+const ACPX: &str = "When: Before an acpx route\n\n- Use step 0.\n- Then step 1.\n";
+
+/// An AI tool was taken out after changes that reach it were shown: every yes
+/// still counts for the tools that are left, before and after the person
+/// answers its missing rules file.
+#[test]
+fn ux_skill_36_a_tool_taken_out_since_does_not_void_the_waiting_changes() {
+    use super::super::super::tests::{pullback_file, review_file, CLAUDE, CODEX};
+    use wenlan_types::rulesync::PullbackAction;
+
+    for answered_first in [false, true] {
+        let f = adopted_fixture();
+        // The setup's own tool rules open with plain text, so a shared line
+        // could read on into them; here no tool has any.
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        manifest.master.overlays.clear();
+        f.setup.save(&manifest).unwrap();
+        for name in ["acpx", "routing"] {
+            apply(&f, &propose(&f, vec![read_when_needed_edit(name, ACPX)])).unwrap();
+        }
+        let new = ACPX.replace("- Use step 0.", "- Use the checked step 0.");
+        let rules =
+            ["acpx", "routing"].map(|name| propose(&f, vec![read_when_needed_edit(name, &new)]));
+        let line = add_shared_line(&f, "Shared for every tool.");
+        assert!(rules[0].changes[0]
+            .affected_tools
+            .contains(&"codexcli".into()));
+        std::fs::remove_dir_all(f.setup.home.join(CODEX).parent().unwrap()).unwrap();
+        let card = pullback_file(&f.sync_with(""), CODEX);
+        if answered_first {
+            review_file(&f, &card, PullbackAction::ToolOnly, None).unwrap();
+        }
+        for (name, plan) in ["acpx", "routing"].iter().zip(&rules) {
+            yes(&f, plan).unwrap();
+            let master = f.setup.load().unwrap().unwrap().master;
+            assert_eq!(master.read_when_needed[*name].document(), new);
+        }
+        yes(&f, &line).unwrap();
+        assert!(f.text(CLAUDE).contains("Shared for every tool."));
+        assert!(!f.setup.home.join(CODEX).exists());
+        assert!(super::super::waiting_plan_ids(&f.setup).unwrap().is_empty());
+        if !answered_first {
+            review_file(&f, &card, PullbackAction::ToolOnly, None).unwrap();
+        }
+    }
+}
+
+/// A tool with an edit of its own to answer holds back a rule it reads: the
+/// yes is refused with the reason, the change waits as it was shown, and the
+/// same yes counts once the tool is answered.
+#[test]
+fn ux_skill_36_a_yes_held_back_by_a_tool_keeps_the_change_waiting() {
+    use super::super::super::tests::{pullback_file, review_file, CODEX};
+    use wenlan_types::rulesync::PullbackAction;
+
+    let f = adopted_fixture();
+    apply(&f, &propose(&f, vec![read_when_needed_edit("acpx", ACPX)])).unwrap();
+    let new = ACPX.replace("- Use step 0.", "- Use the checked step 0.");
+    let plan = propose(&f, vec![read_when_needed_edit("acpx", &new)]);
+    f.write(CODEX, &format!("{}Codex hand edit.\n", f.text(CODEX)));
+    let card = pullback_file(&f.sync_with(""), CODEX);
+    let error = format!("{:#}", yes(&f, &plan).unwrap_err());
+    assert!(error.contains("needs review first"), "{error}");
+    assert!(error.contains("still waiting"), "{error}");
+    let held = find_plan(&f.setup, &plan.id, false).unwrap().response;
+    assert_eq!(held, plan);
+    review_file(&f, &card, PullbackAction::Revert, None).unwrap();
+    yes(&f, &plan).unwrap();
+}
+
+/// A yes that can't count because the rules changed keeps the change on the
+/// list, on today's rules, and the next yes is the one that counts.
+#[test]
+fn ux_skill_36_a_refused_yes_keeps_the_change_waiting_on_todays_rules() {
+    let f = start();
+    let one = wait(
+        &f,
+        "claude-code",
+        &START.replace("- One.", "- One, by Claude."),
+    );
+    let two = wait(
+        &f,
+        "codex",
+        &START
+            .replace("- One.", "- One, by Codex.")
+            .replace("- Four.", "- Four, reworded."),
+    );
+    yes(&f, &one).unwrap();
+    let error = yes(&f, &two).unwrap_err().to_string();
+    assert!(error.contains("still waiting"), "{error}");
+    assert_eq!(shared(&f), one.changes[0].after);
+    let again = find_plan(&f.setup, &two.id, false).unwrap().response;
+    assert!(again.base_changed && again.base_conflict, "{again:?}");
+    assert_eq!(again.changes[0].before, one.changes[0].after);
+    assert_eq!(again.changes[0].after, two.changes[0].after);
+    // A press on the old text never applies the new one.
+    for old in [Some(&two), None] {
+        let error = f.setup.apply_plan(
+            &two.id,
+            old,
+            &crate::skill_grow::tfl(&[]),
+            None,
+            &fixture_rule_renderer,
+        );
+        assert!(error.unwrap_err().to_string().contains("Review it again"));
+    }
+    yes(&f, &again).unwrap();
+    assert_eq!(shared(&f), two.changes[0].after);
+    assert!(super::super::waiting_plan_ids(&f.setup).unwrap().is_empty());
+}
+
+/// The person's yes to `plan` as it was shown to them.
+fn yes(f: &Fixture, plan: &PersonalRulePlan) -> Result<PersonalRuleVersion> {
+    f.setup.apply_plan(
+        &plan.id,
+        Some(plan),
+        &crate::skill_grow::tfl(&[]),
+        None,
+        &fixture_rule_renderer,
+    )
 }

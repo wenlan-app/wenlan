@@ -53,20 +53,16 @@ fn ux_skill_40_removed_card_answered_after_preview_refuses_apply() {
     assert_eq!(f.text(CODEX), codex);
 }
 
-/// Apply is refused because the plan no longer matches, and its card leaves.
+/// Apply is refused because the plan no longer matches, and its card waits
+/// again as it is now.
 fn refused_as_out_of_date(f: &Fixture, plan: &super::PersonalRulePlan) {
     let error = apply(f, plan).unwrap_err();
     assert!(
-        error
-            .downcast_ref::<super::super::PlanOutOfDate>()
-            .is_some(),
+        error.to_string().contains("This change is still waiting."),
         "{error:#}"
     );
-    assert!(
-        error.to_string().ends_with("Propose the change again."),
-        "{error:#}"
-    );
-    assert!(super::super::find_plan(&f.setup, &plan.id, false).is_err());
+    let held = super::super::find_plan(&f.setup, &plan.id, false).unwrap();
+    assert!(held.response.also_does.is_empty(), "{:?}", held.response);
 }
 
 /// The yes is bound to what was shown: a client shown the plan without its
@@ -536,21 +532,32 @@ fn ux_skill_39_stuck_tool_a_read_when_needed_item_it_points_to_is_kept() {
     assert_eq!(fs::read(super::body_file(&f, "pr-proof")).unwrap(), body);
 }
 
-/// Apply after the skipped tool was reviewed says so, in its own words.
+/// The skipped tool kept its own version after the preview, and the change
+/// could read on into another tool's own rules: it waits again, and the next
+/// yes counts.
 #[test]
-fn ux_skill_39_stuck_tool_reviewed_after_the_preview_must_be_proposed_again() {
+fn ux_skill_39_stuck_tool_that_kept_its_own_version_after_the_preview_loses_no_change() {
     let f = adopted_fixture();
     codex_needs_review(&f);
     let plan = add_shared_line(&f, LINE);
     assert!(!plan.skipped_tools.is_empty(), "{plan:?}");
     let card = pullback_file(&f.sync_with(""), CODEX);
     review_file(&f, &card, PullbackAction::ToolOnly, None).unwrap();
-    let error = apply(&f, &plan).expect_err("out of date");
-    assert_eq!(
-        error.to_string(),
-        "A tool was reviewed after this preview, so the change must be proposed again."
-    );
+    let error = apply(&f, &plan).unwrap_err().to_string();
+    assert!(error.contains("This change is still waiting."), "{error}");
     assert!(!f.text(CLAUDE).contains(LINE));
+    let held = super::super::find_plan(&f.setup, &plan.id, false).unwrap();
+    f.setup
+        .apply_plan(
+            &plan.id,
+            Some(&held.response),
+            &crate::skill_grow::tfl(&[]),
+            None,
+            &super::fixture_rule_renderer,
+        )
+        .unwrap();
+    assert!(f.text(CLAUDE).contains(LINE));
+    assert!(!f.text(CODEX).contains(LINE));
 }
 
 /// A shared change no tool would get, because every tool needs review, is
@@ -599,19 +606,18 @@ fn ux_skill_39_stuck_tool_a_shared_change_when_every_tool_needs_review_is_refuse
 }
 
 /// Apply after a tool started needing review since the preview (its file
-/// was edited) gives the generic refusal, not "a tool was reviewed".
+/// was edited) changes nothing, and the change waits again, naming that tool.
 #[test]
-fn ux_skill_39_stuck_tool_needing_review_after_the_preview_must_be_proposed_again() {
+fn ux_skill_39_stuck_tool_needing_review_after_the_preview_keeps_the_change_waiting() {
     let f = adopted_fixture();
     let plan = add_shared_line(&f, LINE);
     assert!(plan.skipped_tools.is_empty(), "{plan:?}");
     f.write(CODEX, &format!("{}Codex hand edit.\n", f.text(CODEX)));
     pullback_file(&f.sync_with(""), CODEX);
     let error = apply(&f, &plan).expect_err("out of date");
-    assert_eq!(
-        error.to_string(),
-        "The rules or tool files changed after the preview. Propose the change again."
-    );
+    assert!(error.to_string().contains("This change is still waiting."));
+    let held = super::super::find_plan(&f.setup, &plan.id, false).unwrap();
+    assert_eq!(held.response.skipped_tools[0].tool, "codexcli");
     assert!(!f.text(CLAUDE).contains(LINE));
 }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { Fragment, useId, useState } from "react";
 import { createPortal } from "react-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import i18next, { type TFunction } from "i18next";
 import {
@@ -11,7 +11,7 @@ import {
 } from "../../../lib/tauri";
 import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../settings/primitives";
-import { dropAnswered, isRulesBusy, refreshRulesSetup } from "./useRulesSetup";
+import { RULES_REVIEW_QUERY_KEY, dropAnswered, isRulesBusy, refreshRulesSetup } from "./useRulesSetup";
 import { RulesSetupDiff, RulesSetupDiffArea, RulesSetupPathText } from "./RulesSetupDiff";
 import { SkippedToolReasons } from "./SkippedToolReasons";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
@@ -20,8 +20,18 @@ import { postTeamFollowNotice, useRulesOverview } from "./RulesStoreList";
 import { isCommit } from "./SkillsNeedYou";
 import "./rulesSetup.css";
 
-/** The daemon's refusal when the skipped tools changed after the preview; it is shown in the person's language. */
-const SKIPPED_CHANGED_AFTER_PREVIEW = "A tool was reviewed after this preview";
+type PlanFailure = "changedLookAgain" | "toolFirst" | "alreadySo" | "notWaiting" | "changeFailed" | "busyNothingChanged";
+
+/** Why an answer changed nothing, by the daemon's own words (`keep_waiting`
+ *  and `PLAN_GONE` in personal_rules). `gone`: the change left the list. */
+function planFailure(error: unknown, gone: boolean): `rulesSetup.${PlanFailure}` {
+  const said = String(error);
+  if (isRulesBusy(error)) return "rulesSetup.busyNothingChanged";
+  if (said.includes("Your rules changed after this was shown")) return "rulesSetup.changedLookAgain";
+  if (said.includes("Your rules already say this")) return "rulesSetup.alreadySo";
+  if (/needs? review first/u.test(said) && !gone) return "rulesSetup.toolFirst";
+  return gone ? "rulesSetup.notWaiting" : "rulesSetup.changeFailed";
+}
 
 type OtherReviewItem = Exclude<RulesReviewItem, { kind: "tool_edit" | "personal_plan" }>;
 
@@ -419,14 +429,25 @@ function answeredWithPlan(plan: PersonalRulePlan, apply: boolean, item: RulesRev
     && item.card.files.every((file) => putsBackFile(plan, file, list.review_tools[file]?.id));
 }
 
-/** `same`: other waiting plans that say exactly the same; they are left out with the answer. */
-export function usePlanAnswer(plan: PersonalRulePlan, same: readonly string[] = []) {
+/** Whether a waiting item left the list as last read, its row and any line on
+ *  it with it. False while the list could not be read. */
+export function leftTheList(client: QueryClient, id: string): boolean {
+  const list = client.getQueryData<RulesReviewList>(RULES_REVIEW_QUERY_KEY);
+  return !!list && !list.items.some((item) => item.id === id);
+}
+
+/** `same`: other waiting plans that say exactly the same; they are left out with the answer.
+ *  `onNote`: the list's own line. A press that changed nothing is said on the
+ *  row, or there when the row left the list with it (UX-SKILL-36). */
+export function usePlanAnswer(plan: PersonalRulePlan, same: readonly string[] = [], onNote?: (note: ReviewNote) => void) {
+  const { t } = useTranslation();
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<"rulesSetup.skippedChangedAfterPreview" | "rulesSetup.changeFailed" | "rulesSetup.busyNothingChanged" | false>(false);
+  const [failed, setFailed] = useState<`rulesSetup.${PlanFailure}` | false>(false);
   async function answer(apply: boolean) {
     setBusy(true);
     setFailed(false);
+    let refused: { readonly error: unknown } | undefined;
     try {
       if (apply) postTeamFollowNotice(client, (await applyPersonalRulePlan(plan, true))?.team);
       else await declinePageRuleMerge(plan.id);
@@ -435,12 +456,15 @@ export function usePlanAnswer(plan: PersonalRulePlan, same: readonly string[] = 
       // Answered: the row leaves now, not after the next read.
       await dropAnswered(client, (item, list) => answeredWithPlan(plan, apply, item, list));
     } catch (error) {
-      // A tool reviewed after the preview changes who gets the change, so the
-      // card says that instead of the generic failure (UX-SKILL-39).
-      setFailed(String(error).includes(SKIPPED_CHANGED_AFTER_PREVIEW) ? "rulesSetup.skippedChangedAfterPreview"
-        : isRulesBusy(error) ? "rulesSetup.busyNothingChanged" : "rulesSetup.changeFailed");
+      refused = { error };
     } finally {
       await refreshRulesSetup(client);
+      if (refused) {
+        const gone = leftTheList(client, plan.id);
+        const key = planFailure(refused.error, gone);
+        setFailed(key);
+        if (gone) onNote?.({ failed: true, message: t(key) });
+      }
       setBusy(false);
     }
   }

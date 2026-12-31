@@ -348,7 +348,8 @@ fn show_layer_text(
 }
 
 /// The person's rules, or the plan itself, changed after the preview: this
-/// plan can never apply as shown.
+/// plan can never apply as shown. One that waits for an answer is put onto
+/// today's rules and waits again (`Setup::keep_waiting`).
 #[derive(Debug)]
 struct PlanOutOfDate(&'static str);
 
@@ -906,6 +907,30 @@ impl Setup {
                 .or_else(|| current_master.read_when_needed.get(name))
                 .is_some_and(|item| item.applies_to(target))
         };
+        // A tool whose rules file is gone reads no pointer, so a changed
+        // read-when-needed body never waits for it: it is listed as skipped,
+        // like for a shared change, and its own card still asks about the file.
+        for (path, receipt) in manifest.active_deliveries() {
+            let Kind::Rule { target, .. } = &receipt.kind else {
+                continue;
+            };
+            let listed = skipped.iter().any(|skipped| skipped.tool == *target)
+                || also_does.iter().any(|step| step.tool == *target);
+            if listed
+                || !items_changed.iter().any(|name| item_applies(name, target))
+                || !is_stuck(path, receipt, target)
+            {
+                continue;
+            }
+            let (reason_code, reason) = stuck_reason(&mut stuck, path);
+            if reason_code == Some(RulesSetupCode::RuleFileRemoved) {
+                skipped.push(SkippedTool {
+                    tool: target.clone(),
+                    reason,
+                    reason_code,
+                });
+            }
+        }
         for change in &mut changes {
             change.affected_tools = manifest
                 .active_deliveries()
@@ -956,6 +981,14 @@ impl Setup {
                 continue;
             }
             let reason = match skipped.iter().find(|skipped| skipped.tool == *target) {
+                Some(skipped)
+                    if skipped.reason_code == Some(RulesSetupCode::RuleFileRemoved)
+                        && !changes.iter().any(|change| {
+                            matches!(&change.layer, PersonalRuleLayer::Tool { tool } if tool == target)
+                        }) =>
+                {
+                    continue
+                }
                 Some(skipped) => skipped.reason.clone(),
                 // Only its step lets the change reach it: without the step
                 // this is the refusal below.
@@ -2723,6 +2756,15 @@ fn consume_applied(setup: &Setup, id: &str) -> Result<()> {
     save_plans(setup, &plans, &seen)
 }
 
+/// Puts `held` in the place of the waiting plan with its id.
+fn replace_plan(setup: &Setup, held: HeldPlan) -> Result<()> {
+    let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let (mut plans, seen) = load_plans(setup)?;
+    let place = plans.get_mut(&held.response.id).context(PLAN_GONE)?;
+    *place = held;
+    save_plans(setup, &plans, &seen)
+}
+
 /// Wenlan's own offers: the page move and the heading removal.
 fn is_offer(pages: &PagePlan) -> bool {
     pages.is_merge() || pages.is_heading_drop()
@@ -4005,24 +4047,41 @@ impl Setup {
                 || !answer.with_also && *expected == held.response.without_steps()),
             "The change waiting is not the one you reviewed. Review it again."
         );
+        // One put onto newer rules since it was shown (`keep_waiting`) is
+        // answered only by a client that says which text the person saw.
+        ensure!(
+            expected.is_some() || !held.response.base_changed || held.auto.is_some(),
+            "The change waiting is not the one you reviewed. Review it again."
+        );
         if held.pages.as_ref().is_some_and(PagePlan::is_merge) {
             held.pages = Some(PagePlan::Merge(
                 current_merge.context("Preview the page rules again.")?,
             ));
         }
         // Another change approved since this one was shown does not void it.
+        let shown = held.clone();
         let mut held = self.carried_over(held, generated, render)?;
         if held.auto.is_none() {
             let settings = wenlan_core::shared_space::settings_path();
             let hosts_a_team = wenlan_core::rulesync_team::hosts_a_team(&settings);
             held.auto = applied::approved_change(&held, &answer, hosts_a_team);
         }
-        let result = self.commit_rule_plan(&held, generated, answer, render);
-        self.settle_plan(id, true, result)
+        match self.commit_rule_plan(&held, generated, answer, render) {
+            // The person's answer did not take effect, so what they answered
+            // stays on their list and the refusal says so.
+            Err(error)
+                if shown.waits_for_an_answer()
+                    && error.downcast_ref::<PlanOutOfDate>().is_some() =>
+            {
+                Err(self.keep_waiting(shown, generated, render))
+            }
+            result => self.settle_plan(id, true, result),
+        }
     }
 
     /// How every plan ends: it leaves once applied, or with a refusal that
-    /// means it can never apply as shown (`PlanOutOfDate`). A waiting card
+    /// means it can never apply as shown (`PlanOutOfDate`), unless it could be
+    /// put onto today's rules (`keep_waiting`). A waiting card
     /// held back by a tool or a write stays for another try; a plan that was
     /// never a waiting card (a change the person already confirmed) leaves on
     /// any failure.
@@ -4034,6 +4093,9 @@ impl Setup {
             }
             Err(error) => {
                 if !waiting || error.downcast_ref::<PlanOutOfDate>().is_some() {
+                    if waiting {
+                        tracing::warn!(plan = id, %error, "[rules] a yes changed nothing");
+                    }
                     find_plan(self, id, true)?;
                 }
                 Err(error)
