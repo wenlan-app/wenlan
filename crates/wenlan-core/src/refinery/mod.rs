@@ -5017,12 +5017,11 @@ pub(crate) mod tests {
             warm.clone(),
         ));
         let prompts = PromptRegistry::default();
-        let recompiled =
-            re_distill_stale_pages(&db, Some(&llm), &prompts, None, &|| {
-                !warm.load(Ordering::SeqCst)
-            })
-            .await
-            .unwrap();
+        let recompiled = re_distill_stale_pages(&db, Some(&llm), &prompts, None, &|| {
+            !warm.load(Ordering::SeqCst)
+        })
+        .await
+        .unwrap();
 
         assert_eq!(recompiled, 1, "the page under way is finished");
         let still_stale = db.list_stale_pages("source_updated").await.unwrap();

@@ -442,8 +442,12 @@ pub(crate) fn requested_steep_stop_reason(route_uses_on_device: bool) -> Option<
     if cfg!(test) {
         return None;
     }
-    requested_steep_stop_words(sample_memory(), sample_host_activity(), route_uses_on_device)
-        .map(str::to_string)
+    requested_steep_stop_words(
+        sample_memory(),
+        sample_host_activity(),
+        route_uses_on_device,
+    )
+    .map(str::to_string)
 }
 
 /// UX-QUIET-1: only a warm computer or one short of memory holds back work
@@ -454,13 +458,12 @@ fn requested_steep_stop_words(
     host_activity: HostActivitySnapshot,
     route_uses_on_device: bool,
 ) -> Option<&'static str> {
-    let policy = ResourcePolicy::conservative().with_additional_memory_headroom(
-        if route_uses_on_device {
+    let policy =
+        ResourcePolicy::conservative().with_additional_memory_headroom(if route_uses_on_device {
             ON_DEVICE_INFERENCE_HEADROOM_BYTES
         } else {
             0
-        },
-    );
+        });
     if matches!(
         policy.block_reason(memory),
         Some(ResourceBlockReason::MemoryPressure)

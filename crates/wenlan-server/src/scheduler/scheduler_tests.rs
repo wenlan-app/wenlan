@@ -5214,7 +5214,10 @@ fn ux_quiet_1_a_stopped_steep_says_whether_it_was_heat_or_memory() {
     };
     // Free and cool: asked-for work runs, also while the person is typing
     // and the processor is busy.
-    assert_eq!(requested_steep_stop_words(memory(8 * GIB), cool, true), None);
+    assert_eq!(
+        requested_steep_stop_words(memory(8 * GIB), cool, true),
+        None
+    );
     let busy = ResourceSnapshot {
         cpu_usage_percent: 95.0,
         ..memory(8 * GIB)
@@ -5241,7 +5244,10 @@ fn ux_quiet_1_a_stopped_steep_says_whether_it_was_heat_or_memory() {
         HostActivitySnapshot::Unsupported,
         HostActivitySnapshot::Unavailable,
     ] {
-        assert_eq!(requested_steep_stop_words(memory(8 * GIB), unread, true), None);
+        assert_eq!(
+            requested_steep_stop_words(memory(8 * GIB), unread, true),
+            None
+        );
         assert_eq!(
             requested_steep_stop_words(memory(GIB), unread, true),
             Some("this computer is low on memory")
