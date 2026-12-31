@@ -66,8 +66,7 @@ const SHARE: SharedStatus = {
   devices: [{ id: "d1", name: "MacBook" }, { id: "d2", name: "Windows PC" }], main_device: "d1", this_device: "d1",
 };
 
-function show() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function show(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return render(<QueryClientProvider client={client}><AccountSection /></QueryClientProvider>);
 }
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
@@ -308,6 +307,20 @@ describe("Settings › Account", () => {
     expect(screen.queryByRole("button", { name: /Keep it in GitHub/ })).toBeNull();
     expect(screen.queryByRole("switch")).toBeNull();
     expect(screen.queryByText("Next steps")).toBeNull();
+  });
+
+  it("UX-SIGN-15: a sign-in that could not be read says so, also while it is asked again", async () => {
+    now({ library: KEPT, account: ACCOUNT });
+    vi.mocked(githubSignIn).mockRejectedValueOnce(new Error("Wenlan is busy")).mockReturnValue(new Promise(() => {}));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    show(client);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Wenlan is busy");
+    void client.invalidateQueries({ queryKey: ["github-sign-in"] });
+    await waitFor(() => expect(githubSignIn).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(screen.getByRole("alert")).toBeVisible();
+    expect(screen.getByText("alex/wenlan")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
   });
 
   it("changes which computer organizes the pages, with no account too", async () => {

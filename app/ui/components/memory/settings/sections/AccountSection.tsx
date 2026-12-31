@@ -99,11 +99,12 @@ export default function AccountSection() {
     );
   }
 
-  const problem = failed ?? (signIn.isError ? daemonErrorMessage(signIn.error) ?? t("account.unavailable") : null);
+  const unread = notRead(signIn) === "unavailable";
+  const problem = failed ?? (signIn.isError || unread ? daemonErrorMessage(signIn.error) ?? t("account.unavailable") : null);
 
   return (
     <>
-      <div className="account-head" hidden={signIn.isError && !who}>
+      <div className="account-head" hidden={unread}>
         {(signedIn || again) && <AccountPicture signIn={who} size={56} />}
         <div className="account-head-copy">
           {who && (

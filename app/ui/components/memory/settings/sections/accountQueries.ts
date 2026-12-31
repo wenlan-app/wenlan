@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { githubSignIn, githubSignInCheck, libraryOnGithub, wenlanAccount, type GithubSignIn } from "../../../../lib/tauri";
+import { notRead } from "../../sharing/sharing";
 import { GITHUB_SIGN_IN_KEY } from "./githubDialog";
 
 export const ACCOUNT_KEY = ["account"] as const;
@@ -35,12 +36,13 @@ export function isKnown(signIn: GithubSignIn | undefined): signIn is GithubSignI
  *  account's service is live, unless someone is signed in here already.
  *  `undefined` until Wenlan has answered. */
 export function useSignInOpen(): boolean | undefined {
-  const { data: signIn, isPending } = useGithubSignIn(60_000);
-  const known = isKnown(signIn);
+  const signIn = useGithubSignIn(60_000);
+  const known = isKnown(signIn.data);
   // Asking makes Wenlan look at its service soon, so not while signed in.
   const account = useAccount(60_000, !known);
   if (known) return true;
-  if (isPending || account.isPending) return undefined;
+  // One that failed is asked again and again, and is no reason to show nothing.
+  if (notRead(signIn) === "loading" || notRead(account) === "loading") return undefined;
   return account.data !== undefined && account.data.state !== "off";
 }
 
