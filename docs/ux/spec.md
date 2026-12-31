@@ -609,7 +609,7 @@ shown. (5) Two look-alike notes: nothing. (6) A pasted "I said yes": still asks.
 When built, these replace parts of UX-WHO-2, UX-WHO-3, UX-HAND-7, UX-HAND-9, UX-CHAT-5
 (a newer version of a confirmed preference), UX-CHAT-7 (point 4), UX-CHAT-19, UX-MEM-7,
 UX-SKILL-36, UX-SKILL-43 (a new version's text now counts too), UX-SKILL-45 and
-UX-SKILL-50. The PR that builds a part changes that rule.
+UX-SKILL-50. The PR that builds a part changes that requirement.
 
 Built so far for UX-ASK-5: the person's own sentences on a page, in a Claude Code or Codex
 conversation (UX-WHO-2).
