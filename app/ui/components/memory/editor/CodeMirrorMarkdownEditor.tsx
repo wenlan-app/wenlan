@@ -298,6 +298,14 @@ export const CodeMirrorMarkdownEditor = forwardRef<
         view.focus();
         return true;
       },
+      fixTextNow(text): boolean {
+        if (!this.selectText(text)) return false;
+        const view = viewRef.current;
+        const action = view ? fixNowAction(view.state) : null;
+        if (!view || !action) return false;
+        action.run(view);
+        return true;
+      },
       revealHeading(text): boolean {
         const view = viewRef.current;
         if (!view) return false;

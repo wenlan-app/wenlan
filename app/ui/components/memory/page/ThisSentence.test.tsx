@@ -29,11 +29,11 @@ const READABLE: SentenceCitation = {
   occurrence: 1, marker: 1, source_kind: "memory", locator: "mem-1", status: "unverified", cited_version: 1, current_version: 2, stale: true,
 };
 
-function renderIt(value: PageSentence | null, onFixMyself = vi.fn()) {
+function renderIt(value: PageSentence | null, onFixMyself = vi.fn(), onFixNow?: (text: string) => boolean) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <ThisSentence pageId="page-1" sentence={value} onFixMyself={onFixMyself} disabled={false} />
+      <ThisSentence pageId="page-1" sentence={value} onFixMyself={onFixMyself} onFixNow={onFixNow} disabled={false} />
     </QueryClientProvider>,
   );
   return { onFixMyself };
@@ -113,7 +113,7 @@ describe("ThisSentence", () => {
     renderIt(sentence({ citations: [READABLE] }));
     fireEvent.click(screen.getByRole("button", { name: "Not right" }));
     fireEvent.click(screen.getByRole("button", { name: "Let AI fix it" }));
-    await waitFor(() => expect(flagPageSentence).toHaveBeenCalledWith("page-1", "h3", true, undefined));
+    await waitFor(() => expect(flagPageSentence).toHaveBeenCalledWith("page-1", "h3", true));
     expect(await screen.findByText(/Nothing changes until you accept/)).toBeTruthy();
   });
 
@@ -124,15 +124,25 @@ describe("ThisSentence", () => {
     expect(await screen.findByText("No AI model is set up to fix it. You can fix it yourself.")).toBeTruthy();
   });
 
-  it("UX-WHO-3: without a source the AI can read, asks what is wrong first and sends those words", async () => {
-    vi.mocked(flagPageSentence).mockResolvedValue({ page_id: "page-1", version: 2, sentence_hash: "h3", seq: 1, ai_fix_queued: true });
-    renderIt(sentence({ author: "person", protected: true, evidence: "none", weak: [], citations: [{ ...READABLE, current_version: undefined }] }));
+  it("UX-WHO-3: without a source the AI can read, Let AI fix it opens Fix now on the sentence and promises nothing", () => {
+    const onFixNow = vi.fn(() => true);
+    renderIt(sentence({ author: "person", protected: true, evidence: "none", weak: [], citations: [{ ...READABLE, current_version: undefined }] }), vi.fn(), onFixNow);
     fireEvent.click(screen.getByRole("button", { name: "Not right" }));
-    const ask = screen.getByRole("button", { name: "Let AI fix it" });
-    expect(ask).toBeDisabled();
-    fireEvent.change(screen.getByLabelText(/^AI has no source to check for this sentence/), { target: { value: " It stops at two. " } });
-    fireEvent.click(ask);
-    await waitFor(() => expect(flagPageSentence).toHaveBeenCalledWith("page-1", "h3", true, "It stops at two."));
+    expect(screen.queryByRole("textbox")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Let AI fix it" }));
+    expect(onFixNow).toHaveBeenCalledWith("Tram 28 runs all night.");
+    expect(flagPageSentence).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Nothing changes until you accept/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Not right" })).toBeEnabled();
+  });
+
+  it("UX-WHO-3: without a source and where Fix now cannot open, says so and leaves fixing it yourself", () => {
+    renderIt(sentence({ evidence: "none", weak: [], citations: [] }), vi.fn(), vi.fn(() => false));
+    fireEvent.click(screen.getByRole("button", { name: "Not right" }));
+    fireEvent.click(screen.getByRole("button", { name: "Let AI fix it" }));
+    expect(screen.getByText(/^AI has no source to check this sentence against/)).toBeTruthy();
+    expect(flagPageSentence).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "I’ll fix it" })).toBeEnabled();
   });
 
   it("UX-WHO-3: when no fix comes, says so and lets the person ask again", async () => {

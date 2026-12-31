@@ -4166,6 +4166,7 @@ export default function PageDetail({
               pageId={page.id}
               sentence={cursorSentence}
               onFixMyself={(text) => { editorRef.current?.selectText(text); }}
+              onFixNow={(text) => editorRef.current?.fixTextNow(text) ?? false}
               disabled={storedActionBlocked}
             />
           <div className="flex flex-wrap gap-2">

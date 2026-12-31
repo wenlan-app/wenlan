@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -16,6 +16,8 @@ interface ThisSentenceProps {
   readonly sentence: PageSentence | null;
   /** Put the cursor on the sentence so the person can fix it themselves. */
   readonly onFixMyself: (text: string) => void;
+  /** Open Fix now on the sentence; false when it could not open here. */
+  readonly onFixNow?: (text: string) => boolean;
   readonly disabled: boolean;
 }
 
@@ -65,22 +67,22 @@ function evidenceKey(sentence: PageSentence) {
 /**
  * Info's "this sentence": who said it, what backs it, and 「不對」 (fix it
  * yourself, or ask the AI, whose fix is still a proposal). The AI works from
- * the sentence's sources and from what the person says is wrong, so without a
- * source it can read, the person has to say it. A sentence that can't be
+ * the sentence's sources. Without a source it can read, "Let AI fix it" opens
+ * Fix now on the sentence, where the person says what should change: one
+ * way to say it, not a second box here. A sentence that can't be
  * backed up can be rechecked alone (docs/ux/spec.md, UX-WHO-1,
  * UX-WHO-3, UX-WHO-4).
  */
-export function ThisSentence({ pageId, sentence, onFixMyself, disabled }: ThisSentenceProps) {
+export function ThisSentence({ pageId, sentence, onFixMyself, onFixNow, disabled }: ThisSentenceProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [choosing, setChoosing] = useState(false);
-  const [note, setNote] = useState("");
   const [noFixCame, setNoFixCame] = useState(false);
-  const noteId = useId();
+  const [noFixNow, setNoFixNow] = useState(false);
   const shares = useShares();
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["page-sentences", pageId] });
   const flag = useMutation({
-    mutationFn: ({ hash, why }: { hash: string; why: string }) => flagPageSentence(pageId, hash, true, why || undefined),
+    mutationFn: (hash: string) => flagPageSentence(pageId, hash, true),
     onMutate: () => setNoFixCame(false),
     onSuccess: () => { setChoosing(false); void refresh(); },
   });
@@ -88,7 +90,7 @@ export function ThisSentence({ pageId, sentence, onFixMyself, disabled }: ThisSe
     mutationFn: (hash: string) => recheckPageSentence(pageId, hash),
     onSuccess: () => void refresh(),
   });
-  const askedAi = !!sentence && flag.isSuccess && flag.variables.hash === sentence.hash;
+  const askedAi = !!sentence && flag.isSuccess && flag.variables === sentence.hash;
   const aiQueued = askedAi && flag.data?.ai_fix_queued === true;
   const proposalCount = sentence?.proposals?.length ?? 0;
   // The AI's fix arrives a few seconds after the flag, off the request; look
@@ -115,7 +117,7 @@ export function ThisSentence({ pageId, sentence, onFixMyself, disabled }: ThisSe
   if (!sentence) return null;
   const said = askedAi || sentence.flagged;
   const waiting = aiQueued && proposalCount === 0 && !noFixCame;
-  // Sources the AI can read now; the daemon asks it nothing without one or a note.
+  // Sources the AI can read now; the daemon asks it nothing without one.
   const hasSource = (sentence.citations ?? []).some((citation) => citation.locator && citation.current_version != null);
   // An imported text is the person's to change; the AI only adds a note to it (UX-ART-3).
   const askable = sentence.author !== "original";
@@ -179,20 +181,7 @@ export function ThisSentence({ pageId, sentence, onFixMyself, disabled }: ThisSe
       ) : null}
       {waiting || (said && proposalCount > 0) ? null : choosing ? (
         <div className="this-sentence-actions" role="group" aria-label={t("thisSentence.notRight")}>
-          {askable ? <>
-            <label htmlFor={noteId} className="this-sentence-hint">
-              {t(hasSource ? "thisSentence.noteOptional" : "thisSentence.noteNeeded")}
-            </label>
-            <textarea
-              id={noteId}
-              className="this-sentence-note"
-              rows={2}
-              maxLength={1000}
-              value={note}
-              disabled={disabled || flag.isPending}
-              onChange={(event) => setNote(event.target.value)}
-            />
-          </> : null}
+          {askable && noFixNow ? <span className="this-sentence-hint" role="status">{t("thisSentence.noSourceFixYourself")}</span> : null}
           <button
             type="button"
             className="this-sentence-button"
@@ -205,8 +194,13 @@ export function ThisSentence({ pageId, sentence, onFixMyself, disabled }: ThisSe
             <button
               type="button"
               className="this-sentence-button"
-              disabled={disabled || flag.isPending || (!hasSource && !note.trim())}
-              onClick={() => flag.mutate({ hash: sentence.hash, why: note.trim() })}
+              disabled={disabled || flag.isPending}
+              onClick={() => {
+                if (hasSource) { flag.mutate(sentence.hash); return; }
+                // Nothing to check it against: the person says what should change, in Fix now.
+                if (onFixNow?.(sentence.text)) setChoosing(false);
+                else setNoFixNow(true);
+              }}
             >
               {t("thisSentence.askAi")}
             </button>

@@ -39,6 +39,8 @@ export interface MarkdownEditorHandle {
   /** Select `text` where it first appears and put the cursor there, so the
    *  person can fix a sentence themselves. False when it is not in the page. */
   selectText(text: string): boolean;
+  /** Selects the text and opens Fix now on it; false where neither can be done. */
+  fixTextNow(text: string): boolean;
   /** Scroll so the heading whose words are `text` sits at the top, without
    *  moving the cursor. False when the page has no such heading. */
   revealHeading(text: string): boolean;
@@ -216,6 +218,9 @@ const MarkdownEditorSession = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
         },
         applyExternalEdits(edits): boolean {
           return editorRef.current?.applyExternalEdits(edits) ?? false;
+        },
+        fixTextNow(text): boolean {
+          return editorRef.current?.fixTextNow(text) ?? false;
         },
         selectText(text): boolean {
           return editorRef.current?.selectText(text) ?? false;
