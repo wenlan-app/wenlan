@@ -350,7 +350,10 @@ describe("personal rules setup in the section lists", () => {
     const list = await screen.findByRole("region", { name: "To review" });
     expect(await within(list).findByText("1 skill has a new version")).toBeInTheDocument();
     const tiles = within(await screen.findByRole("region", { name: "Skills" }));
-    expect(await tiles.findByRole("button", { name: "Open Release notes" })).not.toHaveTextContent(/version|update/i);
+    // The whole line of the skill, not only its Open button: a state badge sits beside the button.
+    const line = (await tiles.findByRole("button", { name: "Open Release notes" })).closest("li");
+    expect(line).not.toBeNull();
+    expect(line).not.toHaveTextContent(/version|update/i);
     // The old list of updates is not read: the review list carries them.
     expect(invoke).not.toHaveBeenCalledWith("rules_setup_skill_updates");
   });
