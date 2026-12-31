@@ -506,63 +506,7 @@ impl MemoryDB {
         conn.execute("BEGIN", ())
             .await
             .map_err(db_err("forget_memory begin"))?;
-        let result = async {
-            let rows = Self::forget_rows(&conn, source_id).await?;
-            if !person && rows.iter().any(|row| row.held) {
-                return Err(WenlanError::Conflict(HELD_NEEDS_PERSON.into()));
-            }
-            if rows.is_empty() {
-                return Ok(ForgetOutcome::NotFound);
-            }
-            let live: Vec<ForgetRow> = rows
-                .into_iter()
-                .filter(|row| row.mode.as_deref() != Some("evicted"))
-                .collect();
-            if live.is_empty() {
-                return Ok(ForgetOutcome::AlreadyForgotten);
-            }
-            conn.execute(
-                "DELETE FROM preference_seen_again WHERE memory_id = ?1",
-                libsql::params![source_id],
-            )
-            .await
-            .map_err(db_err("forget_memory repeats"))?;
-            let now = chrono::Utc::now().timestamp();
-            for mut row in live {
-                let version = row.version + 1;
-                row.changelog.push(serde_json::json!({
-                    "version": version,
-                    "at": now,
-                    "delta": "Forgotten; restore brings it back",
-                    "source_agent": agent,
-                    "previous_supersede_mode": row.mode,
-                    "retirement": FORGET_RETIREMENT,
-                }));
-                let changelog = serde_json::to_string(&row.changelog)
-                    .map_err(|e| WenlanError::VectorDb(format!("forget changelog: {e}")))?;
-                conn.execute(
-                    "UPDATE memories SET supersede_mode = 'evicted', version = ?1, changelog = ?2 \
-                     WHERE id = ?3",
-                    libsql::params![version, changelog, row.id.as_str()],
-                )
-                .await
-                .map_err(db_err("forget_memory row"))?;
-            }
-            Self::mark_pages_depending_on_memory_source(&conn, "memory", source_id).await?;
-            Self::log_agent_activity_on_connection(
-                &conn,
-                agent,
-                "forget",
-                std::slice::from_ref(&source_id.to_string()),
-                None,
-                detail,
-                now,
-            )
-            .await
-            .map_err(db_err("forget_memory activity"))?;
-            Ok(ForgetOutcome::Forgotten)
-        }
-        .await;
+        let result = Self::forget_in_transaction(&conn, source_id, agent, detail, person).await;
         let outcome = Self::finish_removal_transaction(&conn, result, "forget_memory").await;
         match &outcome {
             Ok(ForgetOutcome::Forgotten) => {
@@ -572,6 +516,70 @@ impl MemoryDB {
             Err(error) => log::warn!("[forget] memory {source_id} by {agent} failed: {error}"),
         }
         outcome
+    }
+
+    /// [`Self::forget_memory_by_caller`] inside a transaction the caller holds.
+    pub(super) async fn forget_in_transaction(
+        conn: &libsql::Connection,
+        source_id: &str,
+        agent: &str,
+        detail: &str,
+        person: bool,
+    ) -> Result<ForgetOutcome, WenlanError> {
+        let rows = Self::forget_rows(conn, source_id).await?;
+        if !person && rows.iter().any(|row| row.held) {
+            return Err(WenlanError::Conflict(HELD_NEEDS_PERSON.into()));
+        }
+        if rows.is_empty() {
+            return Ok(ForgetOutcome::NotFound);
+        }
+        let live: Vec<ForgetRow> = rows
+            .into_iter()
+            .filter(|row| row.mode.as_deref() != Some("evicted"))
+            .collect();
+        if live.is_empty() {
+            return Ok(ForgetOutcome::AlreadyForgotten);
+        }
+        conn.execute(
+            "DELETE FROM preference_seen_again WHERE memory_id = ?1",
+            libsql::params![source_id],
+        )
+        .await
+        .map_err(db_err("forget_memory repeats"))?;
+        let now = chrono::Utc::now().timestamp();
+        for mut row in live {
+            let version = row.version + 1;
+            row.changelog.push(serde_json::json!({
+                "version": version,
+                "at": now,
+                "delta": "Forgotten; restore brings it back",
+                "source_agent": agent,
+                "previous_supersede_mode": row.mode,
+                "retirement": FORGET_RETIREMENT,
+            }));
+            let changelog = serde_json::to_string(&row.changelog)
+                .map_err(|e| WenlanError::VectorDb(format!("forget changelog: {e}")))?;
+            conn.execute(
+                "UPDATE memories SET supersede_mode = 'evicted', version = ?1, changelog = ?2 \
+                 WHERE id = ?3",
+                libsql::params![version, changelog, row.id.as_str()],
+            )
+            .await
+            .map_err(db_err("forget_memory row"))?;
+        }
+        Self::mark_pages_depending_on_memory_source(conn, "memory", source_id).await?;
+        Self::log_agent_activity_on_connection(
+            conn,
+            agent,
+            "forget",
+            std::slice::from_ref(&source_id.to_string()),
+            None,
+            detail,
+            now,
+        )
+        .await
+        .map_err(db_err("forget_memory activity"))?;
+        Ok(ForgetOutcome::Forgotten)
     }
 
     /// Put back memory `source_id` after [`Self::forget_memory`]: each row

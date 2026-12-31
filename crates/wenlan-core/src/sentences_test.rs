@@ -1977,6 +1977,50 @@ async fn ux_who_9_an_ai_sentence_whose_tool_was_not_kept_names_none() {
         .all(|s| s.author == SentenceAuthor::Ai && s.writer_tool.is_none()));
 }
 
+/// When the new decision took the old one's place in the page's sources, it has
+/// the old one's number, also where another sentence still cites the old one.
+#[tokio::test]
+async fn ux_hand_7_a_corrected_sentence_takes_the_replaced_decisions_number() {
+    let (db, _dir) = test_db().await;
+    let mut page = ai_page(&db, "page_shared_cite", None).await;
+    page.content = "Launch is in March [1]. Tickets are free [1].".into();
+    page.citations = [1, 2]
+        .map(|occurrence: u32| {
+            serde_json::from_value(serde_json::json!({
+                "occurrence": occurrence, "marker": 1, "source_kind": "memory",
+                "locator": "march", "score": 1.0, "status": "verified"
+            }))
+            .unwrap()
+        })
+        .into();
+    let hash = authorship::sentence_units(&page.content)[0].hash.clone();
+    let corrected = |sources: &[&str], replaced: &[&str]| {
+        let owned = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        body_with_replaced_sentence(
+            &page,
+            &hash,
+            "Launch is in April.",
+            &owned(sources),
+            "april",
+            &owned(replaced),
+        )
+        .unwrap()
+    };
+
+    let (body, citations) = corrected(&["april"], &["march"]);
+    assert_eq!(body, "Launch is in April [1]. Tickets are free [1].");
+    let records: Vec<PageCitation> = serde_json::from_str(&citations.unwrap().0).unwrap();
+    let seen: Vec<_> = records
+        .iter()
+        .map(|c| (c.occurrence, c.marker, c.locator.as_str()))
+        .collect();
+    assert_eq!(seen, [(1, 1, "april"), (2, 1, "march")]);
+
+    // Another source that is gone keeps its number to itself.
+    let (body, _) = corrected(&["april"], &[]);
+    assert_eq!(body, "Launch is in April. Tickets are free [1].");
+}
+
 /// A decision the page did not cite yet joins its sources at the end, and the
 /// corrected sentence cites it there; the others keep their records.
 #[tokio::test]
@@ -2001,7 +2045,7 @@ async fn ux_hand_7_a_corrected_sentence_cites_a_decision_new_to_the_page() {
 
     let after = "Launch is in April.";
     let (body, citations) =
-        body_with_replaced_sentence(&page, &hash, after, &sources, "april").unwrap();
+        body_with_replaced_sentence(&page, &hash, after, &sources, "april", &[]).unwrap();
 
     assert_eq!(
         body,
@@ -2031,6 +2075,7 @@ async fn ux_hand_7_a_corrected_sentence_cites_a_decision_new_to_the_page() {
     let sources = ["april", "tea"].map(String::from);
     page.content = "Tea is hot [1]. Launch is in March [2].".into();
     let hash = authorship::sentence_units(&page.content)[1].hash.clone();
-    let (body, _) = body_with_replaced_sentence(&page, &hash, after, &sources, "april").unwrap();
+    let (body, _) =
+        body_with_replaced_sentence(&page, &hash, after, &sources, "april", &[]).unwrap();
     assert_eq!(body, "Tea is hot [1]. Launch is in April.");
 }

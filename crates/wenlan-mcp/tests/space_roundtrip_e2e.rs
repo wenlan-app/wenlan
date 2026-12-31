@@ -118,6 +118,7 @@ fn store_response(source_id: &str) -> StoreMemoryResponse {
         space_source: None,
         write_outcome: None,
         earlier_decisions: Vec::new(),
+        earlier_brief_lines: Vec::new(),
     }
 }
 

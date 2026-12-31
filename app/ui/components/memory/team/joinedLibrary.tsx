@@ -14,9 +14,10 @@ import type { TeamGroup } from "./TeamPage";
 
 export const JOINED_TEAM_LIBRARY_QUERY_KEY = ["team-joined-library"] as const;
 
-export function useJoinedTeamLibrary({ enabled = true }: { readonly enabled?: boolean } = {}) {
+export function useJoinedTeamLibrary({ enabled = true, refetchInterval }: { readonly enabled?: boolean; readonly refetchInterval?: number } = {}) {
   return useQuery({
     enabled,
+    refetchInterval,
     queryKey: JOINED_TEAM_LIBRARY_QUERY_KEY,
     queryFn: async () => {
       if (typeof teamJoinedLibrary !== "function") return { teams: [] };

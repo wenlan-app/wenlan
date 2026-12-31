@@ -1017,7 +1017,9 @@ impl Document {
             .filter_map(move |(entry, _)| entry.mcp_name(tool))
     }
 
-    /// The servers that stay in their own tool and, when safe to show, their names.
+    /// The servers that stay in their own tool and, when safe to show, their
+    /// names. Wenlan's own entry is in every tool already, so it is not one of
+    /// them, also when the person added a value of their own to its `env`.
     pub fn refused_servers<'a>(
         &'a self,
         tool: &'a str,
@@ -1026,6 +1028,13 @@ impl Document {
             .values()
             .flatten()
             .filter_map(move |(entry, _)| {
+                let mut plain = entry.value.clone();
+                if let Some(fields) = plain.as_object_mut() {
+                    fields.remove("env");
+                }
+                if wenlan_own_mcp(tool, &plain) {
+                    return None;
+                }
                 let refusal = mcp_refusal(tool, entry)?;
                 // A token prefix can follow a hyphen inside an otherwise plain name.
                 let name = entry.mcp_name(tool).filter(|name| !text_risky(tool, name));
@@ -3606,6 +3615,12 @@ mod tests {
         let bytes = br#"{"mcpServers":{"wenlan":{"command":"wenlan-mcp","args":["--agent-name","claude-code"],"env":{"TOKEN":"fixture-marker"}}}}"#;
         let doc = claude.document(Some(bytes)).unwrap();
         assert_eq!(doc.refused_entries(claude.tool).count(), 1);
+        // The value is still guarded, but nobody has to move it: Wenlan is in
+        // every tool already (UX-SKILL-27).
+        assert_eq!(doc.refused_servers(claude.tool).count(), 0);
+        let bytes = br#"{"mcpServers":{"wenlan":{"command":"npx","args":["-y","other-mcp"],"env":{"TOKEN":"fixture-marker"}}}}"#;
+        let doc = claude.document(Some(bytes)).unwrap();
+        assert_eq!(doc.refused_servers(claude.tool).count(), 1);
     }
 
     #[test]
