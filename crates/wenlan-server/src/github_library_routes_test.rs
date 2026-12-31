@@ -7,6 +7,7 @@ use crate::github_folder_routes::github_folder_routes_test::send;
 use crate::github_sign_in_routes::github_sign_in_routes_test::{ask, daemon_of};
 use axum::http::StatusCode;
 use serde_json::{json, Value};
+use wenlan_types::requests::{CALLER_HEADER, PERSON_CALLER_VALUE, PERSON_KEY_HEADER};
 
 const LIBRARY: &str = "/api/library/github";
 const SYNC: &str = "/api/library/github/sync";
@@ -270,6 +271,20 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
     settled().await;
     let same = first_time().as_ref().unwrap().number == number;
     assert!(same, "the person has to allow it first");
+    // They set up another repository, which GitHub does not let them use yet:
+    // the old one stays away until they sign in again.
+    let mut person = HeaderMap::new();
+    person.insert(CALLER_HEADER, PERSON_CALLER_VALUE.parse().unwrap());
+    let key = crate::person_key::test_key().parse().unwrap();
+    person.insert(PERSON_KEY_HEADER, key);
+    let other = serde_json::from_value(json!({"repository": "alex/other"})).unwrap();
+    let picked = connect(State(alex.clone()), person, Json(other)).await;
+    let answer = serde_json::to_value(picked.unwrap().0).unwrap();
+    assert!(tried(&answer), "{answer}");
+    come_back(&alex).await;
+    assert!(!tried(&settled().await), "the old one came back");
+    sign_out(&alex).await;
+    assert!(tried(&sign_in(&alex).await), "signed in again");
     *first_time() = None;
     come_back(&alex).await;
     assert!(tried(&settled().await), "Wenlan started again");

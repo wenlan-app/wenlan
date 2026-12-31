@@ -10,7 +10,7 @@
 //! text or a token.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -58,6 +58,9 @@ static STOPS: AtomicU64 = AtomicU64::new(0);
 /// on GitHub. It can end long after the box that started it was closed, and
 /// Settings says it then. Nothing after a [`stop`].
 static FIRST_TIME: Mutex<Option<FirstTime>> = Mutex::new(None);
+/// The person is setting up another repository than the one kept here before.
+/// Only signing in again brings that one back then.
+static ANOTHER_CHOSEN: AtomicBool = AtomicBool::new(false);
 
 struct FirstTime {
     repository: String,
@@ -319,6 +322,11 @@ fn repository_before(login: &str) -> Option<String> {
 /// The person signed in just now: keep the library where it was kept when
 /// they signed out here. The answer does not wait for it, but says it starts.
 pub(crate) async fn signed_in(state: &SharedState) {
+    ANOTHER_CHOSEN.store(false, Ordering::SeqCst);
+    bring_back(state).await;
+}
+
+async fn bring_back(state: &SharedState) {
     let sign_in = state.read().await.github_sign_in.clone();
     let login = sign_in.and_then(|sign_in| sign_in.status().login);
     let before = login.and_then(|login| repository_before(&login));
@@ -341,8 +349,8 @@ pub(crate) async fn come_back(state: &SharedState) {
         Some(sign_in) => sign_in.status().state == GithubSignInState::SignedIn,
         None => false,
     };
-    if !waits && signed_in_here {
-        signed_in(state).await;
+    if !waits && signed_in_here && !ANOTHER_CHOSEN.load(Ordering::SeqCst) {
+        bring_back(state).await;
     }
 }
 
@@ -438,6 +446,9 @@ pub async fn connect(
     } else {
         not_beside_another(&repository)?;
     }
+    let before = library_before_at(&settings_path()).ok().flatten();
+    let another = before.is_some_and(|it| !it.repository.eq_ignore_ascii_case(&repository));
+    ANOTHER_CHOSEN.store(another, Ordering::SeqCst);
     let problem = start(&state, repository.clone(), By::ThePerson)
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))??;

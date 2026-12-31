@@ -7410,10 +7410,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   the same repository by itself, unless they had stopped it, also when GitHub
   cannot be reached just then or Wenlan restarts. While it waits, Settings and
   `wenlan github` say it is tried again, and it can be stopped, which comes
-  before picking another repository. After a stop no upload starts; one that is
-  already going out finishes. AI tools can see
-  where the library is kept and how it stands, in `wenlan github`, and cannot
-  change it.
+  before picking another repository. While they set up another one, the old one
+  stays away until they sign in again. After a stop no upload starts; one that
+  is already going out finishes. AI tools can see where the library is kept and
+  how it stands, in `wenlan github`, and cannot change it.
   原文：「simple one's better」（2026-12-27 06:53Z，對象：儲存庫名字）；選擇卡「In your own Google or GitHub」（2026-12-27 16:56Z）
 - **UX-SIGN-10** `planned` The Wenlan account knows how a person signs in, where
   their library is and which computers they use, and never holds a page. On a
