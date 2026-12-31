@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 # One line, filled in: "Same cause: searched <what>; also in <each place, or none>; ..."
-SAME_CAUSE = re.compile(r"^(?![^\n]*<(?:what|each place|fixed here))[ \t>*+\-\d.]*Same cause\**:\**[ \t]*searched[ \t]+[^\s<][^\n]*\balso in:?[ \t]+[^\s<]", re.M | re.I)
+SAME_CAUSE = re.compile(r"^(?![^\n]*(?:<what>|<each place|<fixed here|;[ \t]*$))[ \t>*+\-\d.]*Same cause\**:\**[ \t]*searched[ \t]+[^\s<][^\n]*\balso in:?[ \t]+[^\s<]", re.M | re.I)
 
 
 def intent_ids():

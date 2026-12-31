@@ -63,7 +63,9 @@ class PrBodyCheck(unittest.TestCase):
 
     def test_a_fix_says_where_else_its_cause_was_looked_for(self):
         good = "Same cause: searched `open(`; also in a.rs and b.rs; both fixed here."
-        for text, count in [(good, 0), ("- " + good, 0), ("1. " + good, 0), ("+ " + good, 0), (good.replace("Same cause:", "**Same cause**:"), 0),
+        for text, count in [(good, 0), ("- " + good, 0), ("1. " + good, 0), ("+ " + good, 0),
+                            ("Same cause: searched `skills search <what your AI tools should do>`; also in none", 0),
+                            ("Same cause: searched save callers; also in cache.rs;", 1), (good.replace("Same cause:", "**Same cause**:"), 0),
                             ("- **Same cause:** searched every caller of `save`; also in none", 0),
                             ("Same cause: searched save callers; also in cache.rs; <fixed here, or why not>", 1),
                             ("None", 1), ("Same cause:\n- None", 1), ("Same cause:\nsearched x; also in y", 1), ("Same cause: x", 1),
