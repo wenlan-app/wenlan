@@ -7700,13 +7700,20 @@ impl WenlanMcpServer {
                 held,
             });
         }
+        let put_back = if resp.write.gated || (stayed && held.0 > 0) {
+            "not put back yet: it waits for the person"
+        } else if stayed {
+            "nothing was put back"
+        } else {
+            "put back as a new version; history lists it as restored"
+        };
         let text = format_update_page_response(&page_id, resp.write);
         let text = match text.strip_prefix("Refreshed page ") {
             Some(rest) => format!("Restored version {restored_from} of page {rest}"),
             None => text,
         };
         Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-            "{text}\nrestored_from: {restored_from} (put back as a new version; history lists it as restored)"
+            "{text}\nrestored_from: {restored_from} ({put_back})"
         ))]))
     }
 
@@ -21011,6 +21018,43 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("restored_from: 2"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn a_version_that_was_not_put_back_is_not_said_to_be() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        for (write, says) in [
+            (
+                serde_json::json!({"ok": true, "write_outcome": "unchanged"}),
+                "nothing was put back",
+            ),
+            (
+                serde_json::json!({"ok": true, "gated": true, "revision_card_id": "card_1"}),
+                "waits for the person",
+            ),
+        ] {
+            let mock = MockServer::start().await;
+            Mock::given(method("POST"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!({"restored_from": 2, "write": write})),
+                )
+                .mount(&mock)
+                .await;
+            let params = RestorePageVersionParams {
+                page_id: "page_x".into(),
+                version: 2,
+                expected_version: 5,
+                person_asked: None,
+                session: None,
+            };
+            let server = stdio_server(mock.uri());
+            let text = text_of(&server.restore_page_version_impl(params).await.unwrap());
+            assert!(text.contains(says), "{text}");
+            assert!(!text.contains("as a new version"), "{text}");
+        }
     }
 
     /// Each typed refusal reaches the agent as a fixed sentence it can act

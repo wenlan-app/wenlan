@@ -35,10 +35,16 @@ pub async fn run(
 ) -> Result<()> {
     if matches!(args.command, Some(HandoffCommand::ImportPending)) {
         let notes = import_pending(client, effective_space, &std::env::current_dir()?).await?;
+        let (kept, told): (Vec<_>, Vec<_>) = notes
+            .into_iter()
+            .partition(|note| note.starts_with("Kept "));
         if !quiet {
-            for note in notes {
+            for note in told {
                 println!("{note}");
             }
+        }
+        if !kept.is_empty() {
+            bail!("{}", kept.join("\n"));
         }
         return Ok(());
     }
@@ -244,7 +250,22 @@ where
                     continue;
                 }
                 match archive_claimed(&claimed, &imported, &file_name) {
-                    Ok(destination) => notes.push(format!("Imported {}", destination.display())),
+                    Ok(destination) => {
+                        // Counted, not quoted: these notes reach an AI tool as they are.
+                        let there = receipt
+                            .warnings
+                            .iter()
+                            .filter(|warning| warning.starts_with("Already on this Brief"))
+                            .count();
+                        let left_out = match there {
+                            0 => String::new(),
+                            _ => format!(
+                                " ({there} of its lines were already on the Brief and were not \
+                                 added again, nor their details)"
+                            ),
+                        };
+                        notes.push(format!("Imported {}{left_out}", destination.display()));
+                    }
                     Err(reason) => notes.push(restore_claimed(&claimed, &path, &reason)),
                 }
             }

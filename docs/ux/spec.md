@@ -729,7 +729,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `brief_omits_details_by_default_and_returns_only_requested_item_details`.
 - **UX-HAND-6** `shipped` A failed save is never reported as saved. When the Brief
   changed since it was read, the terminal says what of a handoff or Brief update was not
-  saved and what to do, and ends as a failure, also when only a part was refused. If the
+  saved and what to do, and ends as a failure, also when only a part was refused. One
+  refused while it waited in the queue is kept, also when it is sent again. If the
   daemon is unreachable, the terminal says the handoff is in the project
   folder and names the file. SessionStart imports pending files from that
   project root only after resolving the same project Space, preserving
@@ -737,8 +738,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   written while the request is in flight stays pending. Successful or duplicate
   claims move without overwrite into a real, non-symlink `imported/` directory;
   malformed, mismatched, conflicting, or symlink files stay pending with a
-  one-line note.
+  one-line note, and the import ends as a failure. It says how many lines the Brief
+  already had.
   Tests `ux_hand_6_a_refused_change_is_never_reported_as_saved`,
+  `ux_hand_6_a_waiting_handoff_that_was_not_taken_ends_as_a_failure`,
   `ux_hand_6_offline_file_is_project_local_and_same_operation_is_stable`,
   `import_pending_moves_success_replays_once_and_keeps_bad_file`,
   `import_pending_requires_the_resolved_matching_space`,

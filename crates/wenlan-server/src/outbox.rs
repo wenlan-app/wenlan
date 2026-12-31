@@ -258,10 +258,17 @@ async fn replay(
         .is_some_and(|value| value == "duplicate");
     let body = response.text().await.context("read replay response")?;
     if status.is_success() {
-        if duplicate {
+        let is_brief = matches!(&envelope.payload, OutboxPayload::BriefUpdate(_));
+        // Sent before and refused then: the first answer was lost, not the refusal.
+        let refused_before = || {
+            is_brief
+                && serde_json::from_str::<BriefUpdateReceipt>(&body)
+                    .is_ok_and(|receipt| !receipt.conflicts.is_empty())
+        };
+        if duplicate && !refused_before() {
             return Ok(ReplayOutcome::Duplicate);
         }
-        if matches!(&envelope.payload, OutboxPayload::BriefUpdate(_)) {
+        if is_brief {
             let receipt: BriefUpdateReceipt =
                 serde_json::from_str(&body).context("parse Brief replay receipt")?;
             return Ok(ReplayOutcome::Applied {

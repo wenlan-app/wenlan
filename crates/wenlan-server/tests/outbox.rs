@@ -254,17 +254,26 @@ async fn drain_replays_both_kinds_and_handles_duplicates_and_malformed_files() {
         }),
         ..brief.clone()
     };
-    envelope_file(&stale, 5);
-    let conflict: OutboxDrainReport = client
-        .post(format!("http://127.0.0.1:{port}/api/outbox/drain"))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(conflict.applied, 0, "{conflict:?}");
-    assert_eq!(conflict.failed, 1, "{conflict:?}");
+    // Sent twice, as when the first answer got lost: refused both times.
+    for _ in 0..2 {
+        envelope_file(&stale, 5);
+        let conflict: OutboxDrainReport = client
+            .post(format!("http://127.0.0.1:{port}/api/outbox/drain"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(conflict.applied, 0, "{conflict:?}");
+        assert_eq!(conflict.duplicate, 0, "{conflict:?}");
+        assert_eq!(conflict.failed, 1, "{conflict:?}");
+        let kept = wenlan_core::config::outbox_dir()
+            .join("failed")
+            .join(stale.file_name(5));
+        assert!(kept.is_file(), "{}", kept.display());
+        std::fs::remove_file(kept).unwrap();
+    }
     assert_eq!(
         db.get_brief_by_space_name("demo")
             .await

@@ -5,9 +5,9 @@ use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use std::path::{Path, PathBuf};
 use wenlan_types::{
-    Brief, BriefHistoryResponse, BriefItem, BriefPlainView, BriefReadRequest, BriefReadResponse,
-    BriefReadState, BriefUpdateReceipt, BriefUpdateRequest, BriefVersionResponse, OutboxEnvelope,
-    OutboxPayload, OUTBOX_SCHEMA,
+    Brief, BriefConflictReason, BriefHistoryResponse, BriefItem, BriefPlainView, BriefReadRequest,
+    BriefReadResponse, BriefReadState, BriefUpdateReceipt, BriefUpdateRequest,
+    BriefVersionResponse, OutboxEnvelope, OutboxPayload, OUTBOX_SCHEMA,
 };
 
 use crate::client::WenlanClient;
@@ -406,10 +406,24 @@ pub(super) fn refuse_unsaved(what: &str, receipt: &BriefUpdateReceipt) -> Result
         0 => format!("The {what} was not saved"),
         applied => format!("The {what} was saved only in part ({applied} saved, {refused} not)"),
     };
+    let mut lines = String::new();
+    for conflict in &receipt.conflicts {
+        let change = conflict
+            .mutation_index
+            .map_or(String::new(), |index| format!("change {}, ", index + 1));
+        let on = conflict.item_id.as_deref().unwrap_or("the summary");
+        let why = match (&conflict.reason, conflict.current_version) {
+            (BriefConflictReason::ItemNotFound, _) => "is not on this Brief".to_string(),
+            (_, Some(version)) => format!("changed after it was read, now version {version}"),
+            (_, None) => "changed after it was read".to_string(),
+        };
+        lines.push_str(&format!("\n  - {change}{on}: {why}"));
+    }
     bail!(
-        "{saved}: the Brief for Space '{}' changed after it was read. Run `wenlan brief`, put what \
-         was not saved into the words it shows now, and send only that, with a new operation_id.",
-        receipt.space
+        "{saved} on the Brief for Space '{space}'. Not saved:{lines}\nRead every line and version \
+         with `wenlan --space '{space}' --format json brief`, then send only what was not saved, \
+         with a new operation_id.",
+        space = receipt.space
     )
 }
 
