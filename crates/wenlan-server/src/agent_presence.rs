@@ -652,9 +652,18 @@ mod route_tests {
         assert!(status.is_success(), "search should succeed, got {status}");
         // `source_agent` only filtered whose memories came back; nobody
         // named themselves as the searcher, so no tool was seen. The
-        // presence write runs on a spawned task when one is due.
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        assert!(db.list_agents().await.unwrap().is_empty());
+        // presence write runs on a spawned task, so a later named search
+        // shows that an earlier write would have landed by now.
+        let status = post(
+            &app,
+            "/api/memory/search",
+            Some("later-reader"),
+            r#"{"query":"hello"}"#,
+        )
+        .await;
+        assert!(status.is_success(), "search should succeed, got {status}");
+        assert!(wait_for_agent(&db, "later-reader").await.is_some());
+        assert!(db.get_agent("body-reader").await.unwrap().is_none());
     }
 
     #[tokio::test]
