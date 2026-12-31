@@ -875,10 +875,6 @@ async fn handle_store_memory_inner(
         }
         _ => CaptureEntity::None,
     };
-    let resolved_entity_id = match &entity_plan {
-        CaptureEntity::Existing(id) => Some(id.clone()),
-        _ => None,
-    };
 
     // Phase 3: Confidence + auto-confirm + supersede gating
     let memory_type = Some(memory_type_str.clone());
@@ -1127,7 +1123,9 @@ async fn handle_store_memory_inner(
         stability: Some(stability.to_string()),
         supersedes: final_supersedes,
         pending_revision,
-        entity_id: resolved_entity_id.clone(),
+        // Set by `link_capture_entity`, which keeps a memory from being filed
+        // under an archived or too common topic (UX-GRAPH-8).
+        entity_id: None,
         quality: classified_quality.clone(),
         importance: None,
         is_recap: false,
@@ -4468,6 +4466,93 @@ mod store_scheduler_handoff_tests {
             .unwrap()
             .0;
         assert_eq!(chosen.entity_id.as_deref(), Some(dana_two.as_str()));
+    }
+
+    /// UX-GRAPH-8: a capture that names an archived topic, or one linked to a
+    /// large share of everything, is linked to it but never filed under it.
+    #[tokio::test]
+    async fn ux_graph_8_a_capture_is_never_filed_under_an_archived_or_too_common_topic() {
+        let _lock = crate::TEST_DATA_DIR_LOCK
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        let _env = DataDirGuard::new();
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(
+            wenlan_core::db::MemoryDB::new(dir.path(), Arc::new(wenlan_core::events::NoopEmitter))
+                .await
+                .unwrap(),
+        );
+        let specific = db
+            .store_entity("Harbor", "project", None, None, None)
+            .await
+            .unwrap();
+        let archived = db
+            .store_entity("Lantern", "project", None, None, None)
+            .await
+            .unwrap();
+        assert!(db.archive_entity(&archived).await.unwrap());
+        let common = db
+            .store_entity("Everything", "project", None, None, None)
+            .await
+            .unwrap();
+        for index in 0..200 {
+            db.link_memory_entities(&format!("filler-{index}"), &[&common])
+                .await
+                .unwrap();
+        }
+        let gate = wenlan_core::quality_gate::QualityGate::new(wenlan_core::tuning::GateConfig {
+            enabled: false,
+            ..Default::default()
+        });
+        let state = Arc::new(RwLock::new(ServerState {
+            db: Some(db.clone()),
+            quality_gate: gate,
+            ..Default::default()
+        }));
+
+        for (content, entity, filed_under) in [
+            (
+                "Harbor ships its tide tables on Monday.",
+                &specific,
+                Some(&specific),
+            ),
+            ("Lantern kept its lamp oil in the cellar.", &archived, None),
+            ("Everything needs a label before the move.", &common, None),
+        ] {
+            let stored = handle_store_memory(
+                State(state.clone()),
+                HeaderMap::new(),
+                crate::space_header::SpaceHeader(None),
+                Json(StoreMemoryRequest {
+                    content: content.to_string(),
+                    memory_type: Some("fact".to_string()),
+                    space: (None).into(),
+                    source_agent: Some("test-agent".to_string()),
+                    title: None,
+                    confidence: None,
+                    supersedes: None,
+                    entity: None,
+                    entity_type: None,
+                    entity_id: Some(entity.clone()),
+                    structured_fields: None,
+                    retrieval_cue: None,
+                    said: None,
+                }),
+            )
+            .await
+            .unwrap()
+            .0;
+            assert_eq!(stored.entity_id.as_ref(), Some(entity), "{content}");
+            assert_eq!(
+                db.get_memory_entity_id(&stored.source_id)
+                    .await
+                    .unwrap()
+                    .as_ref(),
+                filed_under,
+                "{content}"
+            );
+        }
     }
 
     /// A Space-locked capture links only entities in its own Space: an entity

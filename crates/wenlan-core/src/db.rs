@@ -40838,6 +40838,23 @@ impl MemoryDB {
                     .await
                     .map_err(|e| WenlanError::VectorDb(format!("merge_entities obs: {e}")))?;
 
+                // UX-GRAPH-8: every move of a main topic is recorded.
+                conn.execute(
+                    "INSERT INTO memory_topic_changes
+                         (memory_id, old_entity_id, new_entity_id, writer, reason, created_at)
+                     SELECT DISTINCT source_id, ?2, ?1, ?3, ?4, ?5
+                       FROM memories WHERE entity_id = ?2",
+                    libsql::params![
+                        canonical_id,
+                        alias_id,
+                        topic_filing::writer::MERGE,
+                        topic_filing::reason::MERGED,
+                        chrono::Utc::now().timestamp()
+                    ],
+                )
+                .await
+                .map_err(|e| WenlanError::VectorDb(format!("merge_entities topic log: {e}")))?;
+
                 conn.execute(
                     "UPDATE memories SET entity_id = ?1 WHERE entity_id = ?2",
                     libsql::params![canonical_id, alias_id],
@@ -43191,9 +43208,10 @@ impl MemoryDB {
 
     /// [`Self::update_memory_entity_id`] naming the writer recorded on the
     /// link (UX-GRAPH-8). The link is always written; the entity becomes
-    /// the memory's main topic only when it is shown (active) once the link
-    /// is in -- an archived topic is never a main topic. A move off an
-    /// earlier main topic is logged in `memory_topic_changes`.
+    /// the memory's main topic only when it is shown (active) and not a hub
+    /// once the link is in -- an archived or too common topic is never a main
+    /// topic. A move off an earlier main topic is logged in
+    /// `memory_topic_changes`.
     pub async fn update_memory_entity_id_as(
         &self,
         source_id: &str,
@@ -43237,7 +43255,9 @@ impl MemoryDB {
                     min_memories,
                 )
                 .await?;
-                if Self::entity_is_active_on(&conn, entity_id).await? {
+                if Self::entity_is_active_on(&conn, entity_id).await?
+                    && Self::hub_subset_on(&conn, &[entity_id]).await?.is_empty()
+                {
                     Self::set_primary_topic_on(
                         &conn,
                         source_id,
