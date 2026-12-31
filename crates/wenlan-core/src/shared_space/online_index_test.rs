@@ -519,18 +519,16 @@ async fn half_written_temp_does_not_block_write() {
     assert!(!f.engine().join(TEMP).exists());
 }
 
-// Catches following a temporary symlink during either index write.
-#[cfg(unix)]
+// Catches writing through a temp file that is a second name of another file
+// (a hard link, which every system has), during either index write.
 #[tokio::test]
-async fn temp_symlink_does_not_modify_target() {
-    use std::os::unix::fs::symlink;
-
+async fn temp_link_does_not_modify_target() {
     let f = Fixture::new().await;
     f.sync().await;
     let target = f.dir.path().join("other");
     let temp = f.engine().join(TEMP);
     std::fs::write(&target, b"other bytes").unwrap();
-    symlink(&target, &temp).unwrap();
+    std::fs::hard_link(&target, &temp).unwrap();
     f.page("authored").await;
     f.enable().await;
     assert_eq!(std::fs::read(&target).unwrap(), b"other bytes");
@@ -543,7 +541,7 @@ async fn temp_symlink_does_not_modify_target() {
     let prepared = std::fs::read(&temp).unwrap();
     std::fs::write(&target, &prepared).unwrap();
     std::fs::remove_file(&temp).unwrap();
-    symlink(&target, &temp).unwrap();
+    std::fs::hard_link(&target, &temp).unwrap();
     finish_index(&f.settings(), &settings, &f.engine(), vec![], 1).unwrap();
     assert_eq!(std::fs::read(&target).unwrap(), prepared);
     assert!(f.read().pages.is_empty());
