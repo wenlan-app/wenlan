@@ -19,6 +19,12 @@ pub(crate) mod startup;
 pub mod store;
 
 pub const RELAY_ORIGIN: &str = "https://relay.wenlan.app";
+/// The Muse directory's own host on the same relay. This app never talks
+/// to it: the device connects, approves and is reached through the relay
+/// host alone. It is named here only so a pairing consented through the
+/// directory can be recognized and approved, capped there by the relay;
+/// any other resource is still refused.
+pub const MUSE_ORIGIN: &str = "https://muse.wenlan.app";
 /// The saved scope for "every Space, plus everything not in a Space". The daemon
 /// refuses it as a Space name, so a one-Space choice can never mean it.
 pub const WHOLE_LIBRARY_SPACE: &str = "*";
@@ -420,8 +426,15 @@ impl RelayClient {
         }
     }
 
-    /// The same checks for a request found by id or by code: it must be for this
-    /// relay's fixed resource and query-only scope, and not already expired.
+    /// Whether a pairing is for one of this relay's two fixed resources:
+    /// the person's own host, or the Muse directory's.
+    fn known_resource(&self, resource: &str) -> bool {
+        resource == self.mcp_url() || resource == format!("{MUSE_ORIGIN}/mcp")
+    }
+
+    /// The same checks for a request found by id or by code: it must be for
+    /// one of this relay's fixed resources and query-only scope, and not
+    /// already expired.
     fn accept_view(
         &self,
         mut view: PairingView,
@@ -430,7 +443,7 @@ impl RelayClient {
         if expected_id.map_or(!valid_id(&view.pairing_id, 32), |id| view.pairing_id != id)
             || view.client_id.is_empty()
             || view.client_id.len() > 2048
-            || view.resource != self.mcp_url()
+            || !self.known_resource(&view.resource)
             || view.scopes != [QUERY_SCOPE]
             || view.expires_at <= now_ms()
         {
@@ -453,7 +466,7 @@ impl RelayClient {
         if !valid_id(&view.pairing_id, 32)
             || view.client_id.is_empty()
             || view.client_id.len() > 2048
-            || view.resource != self.mcp_url()
+            || !self.known_resource(&view.resource)
             || view.scopes != [QUERY_SCOPE]
             || view.expires_at <= now_ms()
             || !valid_space(space)

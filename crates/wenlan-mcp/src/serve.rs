@@ -216,6 +216,15 @@ pub async fn run_serve_with_profile_and_parent_shutdown(
                             "tool_profile": profile_name,
                             "space": space,
                             "authentication": "bearer",
+                            // Additive, for the relay's version gate: which
+                            // build this is, and which narrower surfaces it
+                            // can hold. A daemon from before this field
+                            // reports neither, which is how the relay knows
+                            // it would list its whole profile to Muse and
+                            // refuses the connection with an upgrade prompt
+                            // instead. Older relays ignore both fields.
+                            "version": env!("CARGO_PKG_VERSION"),
+                            "surfaces": crate::tools::muse_surface::CAPABILITIES,
                         })),
                     )
                 }

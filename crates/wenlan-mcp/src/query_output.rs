@@ -228,11 +228,11 @@ pub(crate) fn hit_excerpt(hit: &SearchResult, query: &str) -> (String, bool) {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct QueryHit {
-    /// Opaque tool identifier for follow-up calls. Preserve it verbatim; it
-    /// may contain a local path, so never use it as a citation label and
-    /// never invent a URL for it. Cite `title` instead.
+    /// Opaque tool identifier for follow-up calls, exact as returned. It may
+    /// contain a local path and is not a citation label or a URL; `title` is
+    /// the human-readable name.
     pub source_id: String,
-    /// Human-readable source title. Cite this value when referencing the hit.
+    /// Human-readable source title, the name a citation uses.
     pub title: String,
     pub content: String,
     pub is_archived: bool,
@@ -246,9 +246,9 @@ pub struct QueryHit {
     /// no longer true. Left out otherwise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waiting_for_update: bool,
-    /// True for a memory that only says what the person asked or left open. It
-    /// is not a fact and nothing was decided: never state it, or what it takes
-    /// for granted, as true. Left out otherwise.
+    /// True for a memory that only says what the person asked or left open:
+    /// an open question, not a decided fact, and what it takes for granted is
+    /// not established either. Left out otherwise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub open_question: bool,
     /// Another AI tool that saved this memory, such as "Claude Code". Left out
@@ -643,7 +643,7 @@ pub fn project_brief(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct QuerySourceMemory {
-    /// Human-readable source title. Cite this value when referencing the source.
+    /// Human-readable source title, the name a citation uses.
     pub title: String,
     pub content: String,
     pub is_archived: bool,
@@ -670,9 +670,9 @@ impl From<&wenlan_types::MemoryItem> for QuerySourceMemory {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct QueryPageSource {
-    /// Opaque tool identifier for follow-up calls. Preserve it verbatim; it
-    /// may contain a local path, so never use it as a citation label and
-    /// never invent a URL for it. Cite the memory `title` instead.
+    /// Opaque tool identifier for follow-up calls, exact as returned. It may
+    /// contain a local path and is not a citation label or a URL; the memory
+    /// `title` is the human-readable name.
     pub source_id: String,
     pub memory: Option<QuerySourceMemory>,
 }
@@ -732,7 +732,7 @@ pub struct QuerySpaceRulesOutput {
     pub rules_page_id: Option<String>,
     pub lines: Vec<QuerySpaceRuleLine>,
     /// The repository's own AGENTS.md for a Space tied to one, as its people
-    /// wrote it. Follow it in this project with the lines above.
+    /// wrote it, returned as part of the person's saved content.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo_rules: Option<String>,
 }
