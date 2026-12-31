@@ -12,6 +12,7 @@ use wenlan_types::personal_rules::{keeps_places, line_diff, rule_places, Persona
 /// change was shown. The web app tells it apart by [`STILL_WAITING`].
 const STILL_WAITING_CHANGED: &str = "Your rules changed after this was shown, so nothing was changed. This change is still waiting. Look at it again, then answer.";
 const STILL_WAITING: &str = "Nothing was changed. This change is still waiting.";
+const LINES_CHANGED: &str = "The lines this change is about were changed since it was shown. Say no to it, or have it suggested again.";
 const NOTHING_LEFT: &str =
     "Your rules already say this, so there was nothing left to change. This change is no longer waiting.";
 
@@ -136,6 +137,14 @@ impl Setup {
         anyhow::anyhow!(said)
     }
 
+    /// Whether all of it is in today's rules already, or a part it takes out is
+    /// gone.
+    pub(super) fn does_nothing_now(&self, held: &HeldPlan) -> Result<bool> {
+        let manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
+        let today = materialize_confirmed_tool_overrides(&manifest, &self.home);
+        Ok(personal_rule_edit_diffs(&today, &held.edits).map_or(true, |diffs| diffs.is_empty()))
+    }
+
     /// `held` made anew on today's rules, or `None` when they already say it.
     fn onto_today(
         &self,
@@ -182,20 +191,12 @@ impl Setup {
                         continue;
                     };
                     conflict |= onto.conflict;
-                    // Where both changed the same line, only that line is the
-                    // suggestion's; a line it takes out that was reworded
-                    // since leaves no such place, so its whole text shows.
-                    let merged = wenlan_core::shared_space::merge::merge3_or_theirs(
-                        &shown.before,
-                        &today,
-                        &shown.after,
-                    );
                     edit.text = if !onto.conflict {
                         one.swap_remove(0).text
-                    } else if today.is_empty() || merged == today {
+                    } else if today.is_empty() {
                         shown.after.clone()
                     } else {
-                        merged
+                        only_its_lines(shown, &today).context(LINES_CHANGED)?
                     };
                 }
             }
@@ -233,6 +234,43 @@ impl Setup {
             auto: None,
         }))
     }
+}
+
+/// `shown` on `today`'s rules where both changed the same lines: those lines
+/// become what the suggestion says, and one it takes out goes also when it was
+/// reworded since. `None` when anything else changed since would go with them.
+fn only_its_lines(shown: &PersonalRulePlanChange, today: &str) -> Option<String> {
+    let merged =
+        wenlan_core::shared_space::merge::merge3_or_theirs(&shown.before, today, &shown.after);
+    let (asked, since) = (
+        line_diff(&shown.before, &shown.after),
+        line_diff(&shown.before, today),
+    );
+    let text = if merged == today {
+        let reworded: Vec<&str> = since
+            .replaced
+            .iter()
+            .filter(|(old, _)| asked.removed.contains(old))
+            .map(|(_, new)| new.as_str())
+            .collect();
+        let once = |line: &&str| today.lines().filter(|other| other == line).count() == 1;
+        if reworded.is_empty() || !reworded.iter().all(once) {
+            return None;
+        }
+        today
+            .split_inclusive('\n')
+            .filter(|line| !reworded.contains(&line.trim_end_matches(['\n', '\r'])))
+            .collect()
+    } else {
+        merged
+    };
+    let touched = |old: &String| {
+        asked.removed.contains(old) || asked.replaced.iter().any(|(line, _)| line == old)
+    };
+    let newer = since.replaced.iter().filter(|(old, _)| !touched(old));
+    let mut stay = since.added.iter().chain(newer.map(|(_, new)| new));
+    stay.all(|line| text.lines().any(|other| other == line))
+        .then_some(text)
 }
 
 impl HeldPlan {

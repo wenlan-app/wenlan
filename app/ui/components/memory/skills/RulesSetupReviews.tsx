@@ -20,7 +20,7 @@ import { postTeamFollowNotice, useRulesOverview } from "./RulesStoreList";
 import { isCommit } from "./SkillsNeedYou";
 import "./rulesSetup.css";
 
-type PlanFailure = "changedLookAgain" | "toolFirst" | "alreadySo" | "notWaiting" | "changeFailed" | "busyNothingChanged";
+type PlanFailure = "changedLookAgain" | "linesChanged" | "toolFirst" | "alreadySo" | "notWaiting" | "changeFailed" | "busyNothingChanged";
 
 /** Why an answer changed nothing, by the daemon's own words (`keep_waiting`
  *  and `PLAN_GONE` in personal_rules). `gone`: the change left the list. */
@@ -28,6 +28,7 @@ function planFailure(error: unknown, gone: boolean): `rulesSetup.${PlanFailure}`
   const said = String(error);
   if (isRulesBusy(error)) return "rulesSetup.busyNothingChanged";
   if (said.includes("Your rules changed after this was shown")) return "rulesSetup.changedLookAgain";
+  if (said.includes("lines this change is about were changed")) return "rulesSetup.linesChanged";
   if (said.includes("Your rules already say this")) return "rulesSetup.alreadySo";
   if (/needs? review first/u.test(said) && !gone) return "rulesSetup.toolFirst";
   return gone ? "rulesSetup.notWaiting" : "rulesSetup.changeFailed";

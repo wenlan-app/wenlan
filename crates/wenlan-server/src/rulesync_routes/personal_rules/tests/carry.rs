@@ -366,6 +366,72 @@ fn ux_skill_36_a_refused_yes_keeps_the_change_waiting_on_todays_rules() {
     assert!(super::super::waiting_plan_ids(&f.setup).unwrap().is_empty());
 }
 
+/// Part of it is done already: the rest stays answerable instead of being
+/// refused for good.
+#[test]
+fn ux_skill_36_a_change_half_done_already_keeps_the_other_half() {
+    let f = start();
+    let layer = PersonalRuleLayer::ReadWhenNeeded {
+        name: "release".into(),
+    };
+    let edit = |layer: &PersonalRuleLayer, text: &str, remove| PersonalRuleEdit {
+        layer: layer.clone(),
+        text: text.into(),
+        remove,
+    };
+    let rule = "When: Before a release\n\n- Check the version.\n";
+    let ask = |edits| propose_with_origin(&f, edits, Some("codex".into()), None);
+    yes(&f, &ask(vec![edit(&layer, rule, false)])).unwrap();
+    let more = format!("{START}- Six.\n");
+    let two = ask(vec![
+        edit(&layer, "", true),
+        edit(&PersonalRuleLayer::Shared, &more, false),
+    ]);
+    let one = ask(vec![edit(&layer, "", true)]);
+    let same = wait(&f, "claude-code", &more);
+    yes(&f, &one).unwrap();
+    let error = yes(&f, &two).unwrap_err().to_string();
+    assert!(error.contains("still waiting"), "{error}");
+    let again = find_plan(&f.setup, &two.id, false).unwrap().response;
+    assert_eq!(again.changes.len(), 1);
+    yes(&f, &again).unwrap();
+    assert_eq!(shared(&f), more);
+    // Nothing of this one is left, so it goes and says why.
+    let error = yes(&f, &same).unwrap_err().to_string();
+    assert!(error.contains("already say this"), "{error}");
+    assert!(super::super::waiting_plan_ids(&f.setup).unwrap().is_empty());
+}
+
+/// A line it takes out was reworded since: only that line goes, never a rule
+/// added since.
+#[test]
+fn ux_skill_36_a_renewed_change_never_takes_out_a_newer_rule() {
+    let f = start();
+    let two = wait(&f, "codex", &START.replace("- Two.\n", ""));
+    let now = format!("{}- Newer.\n", START.replace("- Two.", "- Two, reworded."));
+    yes(&f, &wait(&f, "claude-code", &now)).unwrap();
+    let error = yes(&f, &two).unwrap_err().to_string();
+    assert!(error.contains("still waiting"), "{error}");
+    let again = find_plan(&f.setup, &two.id, false).unwrap().response;
+    assert!(again.base_conflict);
+    assert_eq!(
+        again.changes[0].after,
+        now.replace("- Two, reworded.\n", "")
+    );
+
+    // Not certain which line it is by now: it stays as it was shown.
+    let f = start();
+    let two = wait(&f, "codex", &START.replace("- Two.\n", ""));
+    let now = START.replace("- Two.", "- Two, reworded.\n- Newer.");
+    yes(&f, &wait(&f, "claude-code", &now)).unwrap();
+    let error = yes(&f, &two).unwrap_err().to_string();
+    assert!(error.contains("still waiting"), "{error}");
+    assert!(error.contains("were changed since"), "{error}");
+    let again = find_plan(&f.setup, &two.id, false).unwrap().response;
+    assert_eq!(again, two);
+    assert_eq!(shared(&f), now);
+}
+
 /// The person's yes to `plan` as it was shown to them.
 fn yes(f: &Fixture, plan: &PersonalRulePlan) -> Result<PersonalRuleVersion> {
     f.setup.apply_plan(

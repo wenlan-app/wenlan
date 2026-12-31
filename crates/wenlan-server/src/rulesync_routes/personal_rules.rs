@@ -4060,6 +4060,11 @@ impl Setup {
         }
         // Another change approved since this one was shown does not void it.
         let shown = held.clone();
+        // What it changes is gone, or is there already: that part comes out, so
+        // the rest can still be answered.
+        if shown.waits_for_an_answer() && self.does_nothing_now(&shown)? {
+            return Err(self.keep_waiting(shown, generated, render));
+        }
         let mut held = self.carried_over(held, generated, render)?;
         if held.auto.is_none() {
             let settings = wenlan_core::shared_space::settings_path();
