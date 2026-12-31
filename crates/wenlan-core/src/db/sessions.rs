@@ -1313,6 +1313,7 @@ impl MemoryDB {
             "m.source = 'memory'".to_string(),
             "m.pending_revision = 0".to_string(),
             "m.session_id IS NOT NULL".to_string(),
+            super::not_self_archived("m"),
         ];
         let mut cited_values = vec![libsql::Value::Text(page_id.to_string())];
         push_read_scope_filter_folded(scope, "m.space", &mut conditions, &mut cited_values);

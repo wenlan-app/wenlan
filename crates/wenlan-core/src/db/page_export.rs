@@ -265,7 +265,19 @@ async fn source_presentation(
     let matches = current
         .as_ref()
         .is_some_and(|s| expected.is_none_or(|d| d == s.snapshot.text_digest));
-    if !matches {
+    let forgotten = if kind == "memory" && previous.is_some() {
+        let mut rows = conn
+            .query(
+                "SELECT 1 FROM memories WHERE source_id = ?1 AND source = 'memory' AND supersede_mode = 'evicted' LIMIT 1",
+                [locator],
+            )
+            .await
+            .map_err(sql)?;
+        rows.next().await.map_err(sql)?.is_some()
+    } else {
+        false
+    };
+    if !matches && !forgotten {
         if let Some((bundle, source)) = previous {
             let mut source = source.clone();
             source.historical |= historical;

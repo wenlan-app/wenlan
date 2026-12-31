@@ -21043,8 +21043,13 @@ impl MemoryDB {
                         ON m.source_id = json_extract(e.payload, '$.source_memory_id')
                        AND +m.source = 'memory'
                        AND m.chunk_index = 0
+                       AND COALESCE(m.supersede_mode, '') <> 'evicted'
                  WHERE e.edge_type = 'relates'
                    AND e.src_kind = 'entity' AND e.dst_kind = 'entity'
+                   AND NOT EXISTS (SELECT 1 FROM memories forgotten
+                       WHERE forgotten.source_id = json_extract(e.payload, '$.source_memory_id')
+                         AND forgotten.source = 'memory'
+                         AND forgotten.supersede_mode = 'evicted')
                    AND e.rowid > ?1
                  ORDER BY e.rowid
                  LIMIT ?2";
@@ -28476,6 +28481,7 @@ impl MemoryDB {
              FROM vector_top_k('memories_vec_idx', vector32(?1), 8) AS vt
              CROSS JOIN memories c ON c.rowid = vt.id
              WHERE c.source = 'memory' AND c.pending_revision = 0
+               AND COALESCE(c.supersede_mode, '') <> 'evicted'
                AND (?2 IS NULL OR c.source_id != ?2)
                AND {hidden_by_superseder}
              ORDER BY 2 ASC LIMIT 1"
@@ -28541,6 +28547,7 @@ impl MemoryDB {
              FROM vector_top_k('memories_vec_idx', vector32(?1), 8) AS vt
              CROSS JOIN memories c ON c.rowid = vt.id
              WHERE c.source = 'memory' AND c.pending_revision = 0
+               AND COALESCE(c.supersede_mode, '') <> 'evicted'
                AND (?2 IS NULL OR c.source_id != ?2)
                AND {hidden_by_superseder}
              ORDER BY 2 ASC LIMIT 1"
@@ -33294,7 +33301,8 @@ impl MemoryDB {
                         c.importance, c.event_date, c.content_hash
                  FROM vector_top_k('memories_vec_idx', vector32(?1), ?2) AS vt
                  CROSS JOIN memories c ON c.rowid = vt.id
-                 WHERE c.pending_revision = 0 AND c.space = ?3"
+                 WHERE c.pending_revision = 0 AND c.space = ?3
+                   AND COALESCE(c.supersede_mode, '') <> 'evicted'"
                     .to_string(),
                 vec![
                     libsql::Value::Text(vec_str.clone()),
@@ -33315,7 +33323,8 @@ impl MemoryDB {
                         c.importance, c.event_date, c.content_hash
                  FROM vector_top_k('memories_vec_idx', vector32(?1), ?2) AS vt
                  CROSS JOIN memories c ON c.rowid = vt.id
-                 WHERE c.pending_revision = 0"
+                 WHERE c.pending_revision = 0
+                   AND COALESCE(c.supersede_mode, '') <> 'evicted'"
                     .to_string(),
                 vec![
                     libsql::Value::Text(vec_str.clone()),
@@ -33395,7 +33404,7 @@ impl MemoryDB {
              FROM memories_fts fts
              JOIN memories c ON fts.rowid = c.rowid
              WHERE memories_fts MATCH ?1
-               AND c.pending_revision = 0 {}
+               AND c.pending_revision = 0 AND COALESCE(c.supersede_mode, '') <> 'evicted' {}
              ORDER BY fts.rank
              LIMIT ?2",
             space_clause
@@ -34290,7 +34299,7 @@ impl MemoryDB {
                 "SELECT {select}, vector_distance_cos(s.embedding, vector32(?1)) AS dist \
                  FROM vector_top_k('idx_summary_nodes_embedding', vector32(?1), ?2) AS vt \
                  CROSS JOIN summary_nodes s ON s.rowid = vt.id \
-                 WHERE s.level = 0 AND s.status = 'active'"
+                 WHERE s.level = 0 AND s.status = 'active' {vector_guard}"
             )
         } else {
             format!(
@@ -38751,6 +38760,7 @@ impl MemoryDB {
             "SELECT {columns}
              FROM memories
              WHERE source = 'memory' AND memory_type = ?1 AND confirmed != 0
+             AND COALESCE(memories.supersede_mode, '') <> 'evicted'
              {supersedes_exclusion} {space_clause}
              GROUP BY source_id
              ORDER BY last_modified DESC
@@ -45643,6 +45653,7 @@ impl MemoryDB {
                 "source = 'memory'".to_string(),
                 "source_id = ?".to_string(),
                 "chunk_index = 0".to_string(),
+                not_self_archived("memories"),
             ];
             let mut values = vec![libsql::Value::Text(source_id.to_string())];
             push_read_scope_filter_folded(scope, "space", &mut conditions, &mut values);
@@ -48008,6 +48019,7 @@ impl MemoryDB {
                         MAX(CAST(confirmed AS INTEGER)), MAX(supersedes), MAX(last_modified)
                  FROM memories
                  WHERE source_id = ?1 AND source = 'memory' {scope_sql}
+                   AND COALESCE(supersede_mode, '') <> 'evicted'
                  GROUP BY source_id"
             );
             let params = match &scope_value {
@@ -48031,36 +48043,37 @@ impl MemoryDB {
                         last_modified: row.get::<i64>(6).unwrap_or(0),
                     })
             };
-            let Some(mut item) = item else {
-                break;
-            };
-            if let Some(predecessor) = item.supersedes.clone() {
-                let predecessor_sql = format!(
-                    "SELECT 1 FROM memories
-                     WHERE source_id = ?1 AND source = 'memory' AND chunk_index = 0 {scope_sql}
-                     LIMIT 1"
-                );
-                let params = match &scope_value {
-                    Some(value) => {
-                        vec![libsql::Value::Text(predecessor), value.clone()]
+            if let Some(mut item) = item {
+                if let Some(predecessor) = item.supersedes.clone() {
+                    let predecessor_sql = format!(
+                        "SELECT 1 FROM memories
+                         WHERE source_id = ?1 AND source = 'memory' AND chunk_index = 0 {scope_sql}
+                         LIMIT 1"
+                    );
+                    let params = match &scope_value {
+                        Some(value) => {
+                            vec![libsql::Value::Text(predecessor), value.clone()]
+                        }
+                        None => vec![libsql::Value::Text(predecessor)],
+                    };
+                    let mut rows = conn.query(&predecessor_sql, params).await.map_err(|e| {
+                        WenlanError::VectorDb(format!("version_chain_scoped predecessor: {e}"))
+                    })?;
+                    if rows
+                        .next()
+                        .await
+                        .map_err(|e| {
+                            WenlanError::VectorDb(format!(
+                                "version_chain_scoped predecessor row: {e}"
+                            ))
+                        })?
+                        .is_none()
+                    {
+                        item.supersedes = None;
                     }
-                    None => vec![libsql::Value::Text(predecessor)],
-                };
-                let mut rows = conn.query(&predecessor_sql, params).await.map_err(|e| {
-                    WenlanError::VectorDb(format!("version_chain_scoped predecessor: {e}"))
-                })?;
-                if rows
-                    .next()
-                    .await
-                    .map_err(|e| {
-                        WenlanError::VectorDb(format!("version_chain_scoped predecessor row: {e}"))
-                    })?
-                    .is_none()
-                {
-                    item.supersedes = None;
                 }
+                chain.push(item);
             }
-            chain.push(item);
 
             let next_sql = format!(
                 "SELECT source_id FROM memories
@@ -50012,7 +50025,8 @@ impl MemoryDB {
                 let conn = self.conn.lock().await;
                 let mut rows = conn
                     .query(
-                        "SELECT embedding FROM memories WHERE source_id = ?1 AND chunk_index = ?2",
+                        "SELECT embedding FROM memories WHERE source_id = ?1 AND chunk_index = ?2
+                         AND COALESCE(memories.supersede_mode, '') <> 'evicted'",
                         libsql::params![item_source_id, item_chunk_index],
                     )
                     .await
@@ -52844,11 +52858,15 @@ impl MemoryDB {
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
-                "SELECT source_id, content FROM memories
+                &format!(
+                    "SELECT source_id, content FROM memories
                  WHERE source = 'memory'
                    AND chunk_index = 0
                    AND is_recap = 0
+                   AND {}
                  ORDER BY rowid ASC",
+                    not_self_archived("memories")
+                ),
                 (),
             )
             .await
@@ -58571,6 +58589,7 @@ impl MemoryDB {
                     "SELECT 1 FROM memories
                      WHERE source_id=?1 AND source='memory' AND chunk_index=0
                        AND version=?2 AND COALESCE(pending_revision, 0)=0
+                       AND COALESCE(memories.supersede_mode, '') <> 'evicted'
                        AND EXISTS (SELECT 1 FROM pages p WHERE p.id=?3
                            AND (memories.space IS NULL OR memories.space=p.space OR (memories.space=?4 AND p.space IS NULL)))
                        AND NOT EXISTS (
@@ -59316,6 +59335,7 @@ impl MemoryDB {
                     .query(
                         "SELECT 1 FROM memories
                          WHERE source='memory' AND source_id=?1 AND pending_revision=1
+                           AND COALESCE(memories.supersede_mode, '') <> 'evicted'
                          LIMIT 1",
                         libsql::params![revision_id],
                     )
@@ -59355,6 +59375,7 @@ impl MemoryDB {
                             NULLIF(m.space,?3) IS NULLIF(p.workspace,?3)
                        FROM memories m JOIN pages p ON p.id=?2
                       WHERE m.source='memory' AND m.source_id=?1 AND m.pending_revision=1
+                        AND COALESCE(m.supersede_mode, '') <> 'evicted'
                         AND m.chunk_index=0 AND m.supersedes=?2",
                         libsql::params![revision_id, id, UNFILED_SPACE_ID],
                     )
@@ -67501,6 +67522,7 @@ impl MemoryDB {
               ON memory.source_id = chain.source_id
              AND memory.source = 'memory'
              AND memory.chunk_index = 0
+             AND COALESCE(memory.supersede_mode, '') <> 'evicted'
              {result_scope}
             ORDER BY chain.depth ASC"
         );

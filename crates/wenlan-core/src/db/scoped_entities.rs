@@ -909,6 +909,10 @@ impl MemoryDB {
                      FROM edges \
                      WHERE edge_type = 'relates' AND valid_until IS NULL \
                        AND semantic_type IS NOT NULL {from_space} \
+                       AND NOT EXISTS (SELECT 1 FROM memories forgotten \
+                           WHERE forgotten.source_id = json_extract(edges.payload, '$.source_memory_id') \
+                             AND forgotten.source = 'memory' \
+                             AND forgotten.supersede_mode = 'evicted') \
                      ORDER BY asserted_ts DESC, edge_id ASC"
                 ),
                 libsql::params_from_iter(relation_params),
