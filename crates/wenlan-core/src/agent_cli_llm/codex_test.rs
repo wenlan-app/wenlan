@@ -149,14 +149,20 @@ fn a_failed_self_test_holds_codex_back_only_until_a_new_version_login_or_hour() 
         at,
         on_disk,
     };
-    assert!(still_refused(&refused(Instant::now(), disk), disk));
+    let tried = Instant::now();
+    assert!(still_refused(&refused(tried, disk), disk, tried));
     let new_file = Some((3, 2, None, None));
-    assert!(!still_refused(&refused(Instant::now(), disk), new_file));
-    let hour_ago = Instant::now().checked_sub(RETRY_AFTER).unwrap();
-    assert!(!still_refused(&refused(hour_ago, disk), disk));
+    assert!(!still_refused(&refused(tried, disk), new_file, tried));
+    // Ask an hour later instead of dating the try an hour back: on Windows the
+    // clock starts at boot, and a fresh runner has no hour behind it.
+    assert!(!still_refused(
+        &refused(tried, disk),
+        disk,
+        tried + RETRY_AFTER
+    ));
     let no_answer = Verdict {
         outcome: Outcome::NoAnswer,
-        ..refused(Instant::now(), disk)
+        ..refused(tried, disk)
     };
-    assert!(!still_refused(&no_answer, disk));
+    assert!(!still_refused(&no_answer, disk, tried));
 }
