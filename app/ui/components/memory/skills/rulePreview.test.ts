@@ -37,6 +37,22 @@ describe("rulePreview", () => {
   });
 });
 
+describe("UX-SKILL-19: rulePreview with a search", () => {
+  const rules = "## Git\n\n- Rebase before merging.\n- Ask before a force push,\n  also on your own branch.\n\nNever skip a hook.";
+  it("shows the rule holding the most of the words, its wrapped end and a plain paragraph too", () => {
+    expect(rulePreview(rules, "own branch")).toBe("Ask before a force push, also on your own branch.");
+    expect(rulePreview(rules, "HOOK")).toBe("Never skip a hook.");
+  });
+  it("keeps the first rule when it answers as well, or when no rule holds a word", () => {
+    expect(rulePreview(rules, "before")).toBe("Rebase before merging.");
+    expect(rulePreview(rules, "zzz")).toBe("Rebase before merging.");
+  });
+  it("starts a long rule a little before the word, since a tile shows only its start", () => {
+    const long = `- ${"Read the plan and say what is still open. ".repeat(6)}Then stop the daemon you started.`;
+    expect(rulePreview(long, "daemon")).toBe("…is still open. Then stop the daemon you started.");
+  });
+});
+
 describe("pageRulePreview", () => {
   const stored = "- [decision] Keep the weekly review short — Source: Weekly notes (Notes) r3 at 1700000000 — Quote: Keep the weekly review short <!-- wenlan-rule:abc123 -->";
   it("reads a stored How I work line as its rule, without tag, source or marker", () => {

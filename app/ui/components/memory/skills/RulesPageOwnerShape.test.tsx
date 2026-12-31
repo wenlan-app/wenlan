@@ -104,6 +104,18 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(chip).toHaveTextContent(/^research$/);
     expect(chip).toHaveAttribute("data-where", "space");
   });
+  it("UX-SKILL-19: a tile found by a rule further down shows that rule, and its first one again without a search", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const page = { id: "p1", title: "How I work — garden", content: "- Water in the morning.\n- Label every tray.\n- Never use peat, whatever the bag says about it.", space: null } as unknown as Page;
+    render(<QueryClientProvider client={client}><RulesStoreList onOpen={() => {}} showStore={false} spacePages={[{ page, label: "garden", space: "garden" }]} pages={[]} openPage={() => {}} openMenu={() => {}} /></QueryClientProvider>);
+    const line = () => document.querySelector('[data-page-id="p1"] .skills-tile-description')?.textContent;
+    expect(line()).toBe("Water in the morning.");
+    await userEvent.type(screen.getByRole("searchbox"), "PEAT");
+    expect(line()).toBe("Never use peat, whatever the bag says about it.");
+    await userEvent.clear(screen.getByRole("searchbox"));
+    await userEvent.type(screen.getByRole("searchbox"), "garden");
+    expect(line()).toBe("Water in the morning.");
+  });
   it("UX-SKILL-19: a chosen Space that no longer has rules falls back to All", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const page = (id: string, content: string) => ({ id, title: `How I work — ${id}`, content, space: null }) as unknown as Page;

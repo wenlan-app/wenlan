@@ -16,7 +16,7 @@ import { showRulesAppliedAgain } from "./RulesAppliedLine";
 import { howIWorkSpaceName, isHowIWorkPage, parseHowIWorkLines } from "./howIWorkModel";
 import { BUSY_RETRY, RULES_OVERVIEW_QUERY_KEY, readHealth } from "./useRulesSetup";
 import { ALL_PLACES, inPlace, reachOf, ToolFilterChips, type WhereFilter } from "./ToolFilterChips";
-import { matchesQuery, TileSearch } from "./TileSearch";
+import { matchesQuery, firstWordAt, TileSearch, wordsIn } from "./TileSearch";
 import { WhereChip, type Where } from "./WhereChip";
 import { ToolMarks } from "./ToolMarks";
 import { useTileListState } from "./tileListMemory";
@@ -475,8 +475,12 @@ export function plainWikiLinks(text: string): string {
   return text.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target: string, label?: string) => (label ?? target).trim());
 }
 
-/** A short, path-free plain-text excerpt for a tile. */
-export function rulePreview(text: string): string {
+/** A list item, heading, quote or table row, which starts a line of its own. */
+const LINE_START = /^\s*(?:[-*+]|\d+[.)]|#{1,6}|>|\|)\s/;
+
+/** A short, path-free plain-text excerpt for a tile: the first rule, or with a
+ *  search the one that holds the most of its words. */
+export function rulePreview(text: string, query = ""): string {
   const lines = text.replace(/<!--[\s\S]*?(?:-->|$)/g, "").split(/\r?\n/);
   const prose: string[] = [];
   let fence: string | null = null;
@@ -491,13 +495,36 @@ export function rulePreview(text: string): string {
   }
   let start = prose.findIndex((item) => /^\s*(?:[-*+]|\d+[.)])\s+\S/.test(item));
   if (start < 0) start = prose.findIndex((item) => item.trim());
-  // A hard-wrapped rule goes on in the next lines until a blank line or the next item.
-  let line = start < 0 ? "" : prose[start];
-  for (let next = start + 1; start >= 0 && next < prose.length; next++) {
-    const item = prose[next];
-    if (!item.trim() || /^\s*(?:[-*+]|\d+[.)]|#{1,6}|>|\|)\s/.test(item)) break;
-    line += ` ${item.trim()}`;
+  let shown = start < 0 ? "" : plainRule(ruleAt(prose, start));
+  let most = wordsIn(query, shown);
+  for (let at = 0; query.trim() && at < prose.length; at++) {
+    if (!prose[at].trim() || (at > 0 && prose[at - 1].trim() && !LINE_START.test(prose[at]))) continue;
+    const rule = plainRule(ruleAt(prose, at));
+    if (wordsIn(query, rule) > most) { shown = rule; most = wordsIn(query, rule); }
   }
+  return fromTheWord(query, shown);
+}
+
+/** A tile shows only the start of a long rule, so one whose searched word
+ *  comes later starts a little before it. */
+function fromTheWord(query: string, rule: string): string {
+  const at = firstWordAt(query, rule);
+  if (at < 60) return rule;
+  const from = rule.lastIndexOf(" ", at - 30);
+  return from > 0 ? `…${rule.slice(from + 1)}` : rule;
+}
+
+/** The rule that starts on this line: a hard-wrapped one goes on until a blank line or the next item. */
+function ruleAt(prose: readonly string[], start: number): string {
+  let line = prose[start];
+  for (let next = start + 1; next < prose.length; next++) {
+    if (!prose[next].trim() || LINE_START.test(prose[next])) break;
+    line += ` ${prose[next].trim()}`;
+  }
+  return line;
+}
+
+function plainRule(line: string): string {
   return plainWikiLinks(line).replace(/!?\[([^\]]*)\]\([^)]*\)/g, (_, label: string) => /[\\/]/.test(label) ? "" : label)
     .replace(/!?\[([^\]]+)\]\[[^\]]*\]/g, "$1")
     .replace(/<(?:(?:https?:\/\/|mailto:)[^>]*|[^>\s]+@[^>\s]+)>/gi, "")
@@ -517,10 +544,12 @@ export function rulePreview(text: string): string {
 
 /** A tile's excerpt for a page: a How I work page reads as its first rule, without the
  *  stored line's tag, its "Source" tail or its hidden marker. */
-export function pageRulePreview(page: Pick<Page, "id" | "title" | "content">, firstRule?: string): string {
-  if (firstRule !== undefined) return rulePreview(firstRule);
-  const first = isHowIWorkPage(page) ? parseHowIWorkLines(page.content ?? "", page)[0] : undefined;
-  return rulePreview(first ? first.text : page.content ?? "");
+export function pageRulePreview(page: Pick<Page, "id" | "title" | "content">, firstRule?: string, query = ""): string {
+  const lines = isHowIWorkPage(page) ? parseHowIWorkLines(page.content ?? "", page).map((line) => line.text) : [];
+  const first = rulePreview(firstRule ?? lines[0] ?? page.content ?? "");
+  if (!query.trim()) return first;
+  const found = rulePreview(lines.length ? lines.join("\n\n") : page.content ?? "", query);
+  return wordsIn(query, found) > wordsIn(query, first) ? found : first;
 }
 
 
@@ -1220,8 +1249,10 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
       {received && shownTeams.size > 0 && <ReceivedStateLines received={received} teams={shownTeams} />}
       <ul className="skills-list-tiles">
         {visible.map((entry) => {
-          const preview = entry.page ? pageRulePreview(entry.page, entry.firstRule) : rulePreview(entry.body);
           const title = rulePreview(entry.title);
+          // A search that the name alone answers leaves the tile as it is.
+          const looked = matchesQuery(query, title) ? "" : query;
+          const preview = entry.page ? pageRulePreview(entry.page, entry.firstRule, looked) : rulePreview(entry.body, looked);
           return <FragmentTile key={entry.key} entry={entry} title={title} preview={preview}
             open={() => onOpen(entry.key, title)} openPage={openPage} openMenu={openMenu} />;
         })}
