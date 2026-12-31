@@ -720,22 +720,31 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `a_refused_team_page_write_sends_the_ai_back_to_read`.
 - **UX-HAND-5** `shipped` Starting a Claude Code or Codex session
   automatically brings in each Brief item's one line and id, capped at about
-  2,000 tokens. If Wenlan is down, the hook prints nothing and exits
-  successfully. A normal `brief` read omits every item's details; passing an
+  2,000 tokens. If Wenlan is down, the hook exits successfully and prints
+  nothing, except one line when a handoff file waits in the project
+  (UX-HAND-6). A normal `brief` read omits every item's details; passing an
   item id returns details for that item only.
   Test `ux_hand_5_session_start_brief_is_wired_to_its_behavioral_test` and
   `plugin/hooks/test-brief-context.sh`; server test
   `brief_omits_details_by_default_and_returns_only_requested_item_details`.
-- **UX-HAND-6** `shipped` A failed save is never reported as saved. If the
-  daemon is unreachable, the terminal says the handoff is in the project
+- **UX-HAND-6** `shipped` A failed save is never reported as saved. When the Brief
+  changed since it was read, the terminal says what of a handoff or Brief update was not
+  saved and what to do, and ends as a failure, also when only a part was refused. One
+  refused while it waited in the queue is kept, also when it is sent again. An add
+  left out as already present with non-empty details is reported as unsaved, and a
+  waiting request that contains it is kept. If the daemon is unreachable, the terminal
+  says the handoff is in the project
   folder and names the file. SessionStart imports pending files from that
   project root only after resolving the same project Space, preserving
   operation ids. Each file is atomically claimed before posting; a replacement
   written while the request is in flight stays pending. Successful or duplicate
   claims move without overwrite into a real, non-symlink `imported/` directory;
   malformed, mismatched, conflicting, or symlink files stay pending with a
-  one-line note.
-  Tests `ux_hand_6_offline_file_is_project_local_and_same_operation_is_stable`,
+  one-line note, and the import ends as a failure. It says how many lines the Brief
+  already had.
+  Tests `ux_hand_6_a_refused_change_is_never_reported_as_saved`,
+  `ux_hand_6_a_waiting_handoff_that_was_not_taken_ends_as_a_failure`,
+  `ux_hand_6_offline_file_is_project_local_and_same_operation_is_stable`,
   `import_pending_moves_success_replays_once_and_keeps_bad_file`,
   `import_pending_requires_the_resolved_matching_space`,
   `import_pending_claims_before_posting_and_leaves_a_replacement_pending`, and
@@ -1045,7 +1054,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   closed) it goes to Docs, never reopening a page you just left. A refresh
   keeps exactly what the browser tab showed: whatever screen it was (a list,
   a page, a new page being written, a skill or rule tab, a Space, Settings,
-  Review, a topic) and the tabs open beside it, with the same one active, not
+  Review, a topic, a project open in Memories), the tabs open beside it, with the same one active,
+  and the screens Back goes to, not
   Docs or the page read last ("refresh, taking me back to docs page, which is
   wrong", 2026-12-09; reported again 2026-12-12). The sidebar
   has no Home row; while a library still has a home, it opens from the button
@@ -1122,9 +1132,15 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   could not save are kept in that browser for 30 days and come back, saved, when the page
   is opened there again; if the same paragraph changed meanwhile it asks. A
   change from elsewhere never takes the caret out of the text (both proposed
-  by an agent, 2026-12-30, not yet settled by the maintainer). Tests:
+  by an agent, 2026-12-30, not yet settled by the maintainer). Lines added
+  directly above and below one paragraph count as the same paragraph and ask. A memory
+  edited in its own editor is sent when its tab closes, and is still refused if the
+  memory changed elsewhere (both proposed by an agent, 2026-12-31, not yet settled by
+  the maintainer). Tests:
   `pageAutosave.test.ts`, `PageDetail.test.tsx`,
-  `UX-SAVE-1 a tab closed right after an AI tool changed the page`.
+  `UX-SAVE-1 a tab closed right after an AI tool changed the page`,
+  `UX-SAVE-1 asks about lines added on both sides of one paragraph`,
+  `sends the memory save before unload even with no read answer`.
 - **UX-SAVE-2** `shipped` When Wenlan stops and is back, an open screen reads
   again by itself what it could not load; nobody has to reload it. Proposed by
   an agent (2026-12-29), not yet settled by the maintainer. Test
@@ -2543,7 +2559,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   done it says so and makes no page elsewhere. A page picked from a list
   opens in the group of pages that has focus. Recent (最近) lists the last three
   pages opened on this computer that are neither starred nor open in a tab; the
-  one just clicked keeps its row until the person opens something else. It looks
+  one just clicked keeps its row until the person opens something else. On a team's side it also
+  lists the pages published to the team that were opened here, and Search lists them under Recently
+  opened; one the team took back leaves both. It looks
   like the list below it, folds, and is left out when empty. "Changed by" and a name
   shows under one only when someone else changed it since it was last read.
   There is no Library (檔案) or Wiki layer.
@@ -3009,7 +3027,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   memories came from each tool, how many were kept once and how many are on hold,
   with Manage for everything else. Manage shows the same number for each tool.
   Filters cover all memories; each memory
-  shows where it comes from. What was left out is shown in counts, never text or names.
+  shows where it comes from, also one an AI tool saved itself. What was left out is shown in counts, never text or names.
   It is its own page in Settings, right after Sources; that is the only way in.
   原文：選擇卡「Yes, build it as sketched」（2026-12-15 22:51Z，問「Build the Memories view as in the sketch?」）。「memories can be one tab/page of the setting there」（2026-12-16 04:44Z）。選擇卡「Yes, one summary line」（2026-12-16 05:09Z，問「Shrink the three boxes on top of Memories to one summary line?」）。
 
@@ -3047,7 +3065,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   one now, and only the person can. Opening a sorted project shows one tile per topic, most memories first and
   "Not filed yet" last, each with its count and the first line of its two newest
   memories; a tile opens that topic's list, with one way back to the project. The
-  tool filters work in both, and typing searches the whole project. Later memories
+  tool filters work in both, and typing searches the whole project. Back at the top of the window
+  goes up the same way, one step at a time. Later memories
   join the topics already there. "Sort again" asks first, then rebuilds them. When
   no AI is ready or it fails, the page says what to do and nothing changes. The memories
   are never rewritten, and one on hold or with personal details is never shown to
@@ -6839,6 +6858,32 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   it, and says to connect again from the same tool afterwards. Proposed by the
   agents, not yet confirmed by Qi-Xuan.
   Test: `relay/tests/pairing-page.test.ts` ("UX-CLOUD-6").
+- **UX-CLOUD-10** `planned` A person who has Claude through their company gets
+  Wenlan too, or is told plainly who has to allow what. In a Claude organization
+  only an Owner can add Wenlan to Claude on the web, once for everyone; each
+  person then connects their own library from their own computer. Where Wenlan
+  shows how to connect Claude, a small "Using Claude at work?" gives the steps and
+  offers a message for the Owner to copy. Copying it is never needed to go on, so
+  UX-CLOUD-5 holds. An AI tool and the terminal give the same steps
+  and the same message when the person asks, or when setup sees that the company
+  blocks Wenlan. Nobody else is shown any of it. Wenlan never works around what a
+  company set.
+  Proposed by the agents, not yet confirmed by Qi-Xuan: the words "Using Claude at
+  work?" and the message for the Owner.
+  Test to write:
+  `ux_cloud_10_a_setup_the_company_blocks_names_who_can_allow_it`.
+  原文：「What we need to do is support the organization access to the Claude. Otherwise, we only have individual to use it, which isn't sufficient for the team's use case.」（2026-12-31 01:43Z）；「They're not only running on the desktop but also claude.ai」（2026-12-31 01:55Z）；「Should this document in our uiux for both AI chat and the web?」（2026-12-31 01:59Z）
+- **UX-CLOUD-11** `planned` The screen where a person connects AI apps on the web
+  and phone reads at a glance: a name that says what it is for, no "Experimental"
+  tag, and one card per app that shows whether it is connected. Every app gets the
+  same short numbered steps, "Using Claude at work?" among them: one action a step,
+  the button to press shown as a button, and the copy or open button inside the step
+  that needs it. Claude can be added both ways, as the plugin from Claude's directory
+  or as the connector. Proposed by the agents, not yet confirmed by Qi-Xuan: the name
+  "Web and phone", the cards, and the plugin offered first.
+  Test to write:
+  `ux_cloud_11_every_app_gets_the_same_short_steps`.
+  原文：「Things like step by step, should be more ux readable」（2026-12-31 03:00Z）；「not only under at work, but also add to claude, add to chatgpt...」（2026-12-31 03:00Z）；「Make sure the web access's uiux is more sleek and modern. and also claude's on plugin directory besides the current add to claude flow.」（2026-12-31 03:02Z）；「Maybe better name and remove experimental tag」（2026-12-31 03:04Z）
 
 ## Your library from anywhere
 
@@ -6855,10 +6900,14 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **Not built:** everything a web AI tool does while the computer is asleep,
   signing in with Google, and the online service using Google Drive (today it is
   only a synced folder on the computer).
-- **Open, waiting for Qi-Xuan:** whether the online service may hold lasting
-  access to a person's library, read the pages that pass through it, and write
-  there when a web AI tool saves. The account plan in #2120 says the service never
-  holds a page. Nothing below that needs it is built before their yes.
+- **Settled 2026-12-31:** for a person who switches it on, the online service may
+  read the copy of their library while their computer is off, and never changes it.
+  It is part of 0.25. It is not tied to one place: GitHub comes first, and another
+  place is added without changing the reader or the screens, which say "your online
+  copy" (「Not always github, can be other backend」, 2026-12-31 03:12Z). Everyone else's library stays out of its reach, and it keeps
+  no page.
+- **Open, waiting for Qi-Xuan:** saving from a web AI tool while the computer is
+  off. It comes after reading and is not built before their yes.
 - **Open:** how good search is without the computer, and whether iCloud can be
   used at all while the computer is asleep.
 
@@ -6873,12 +6922,13 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Test to write:
   `ux_anywhere_1_a_change_made_while_a_computer_sleeps_meets_its_own_and_nothing_is_lost`,
   and the same tried by hand on two real computers and one real web AI tool.
-  原文：「it lets the web AI tools and or other local app or the web or the CLI, whatever on another device can also access the shared data on the cloud, even when their own device, the first device, is not woken up. That's the whole point.」（2026-12-29 05:45Z）；「With gh/gdrive, WHY can't we support the mcp access even when local Mac sleep」（2026-12-29 05:27Z）
+  原文：「it lets the web AI tools and or other local app or the web or the CLI, whatever on another device can also access the shared data on the cloud, even when their own device, the first device, is not woken up. That's the whole point.」（2026-12-29 05:45Z）；「With gh/gdrive, WHY can't we support the mcp access even when local Mac sleep」（2026-12-29 05:27Z）；「maybe the chatgpt.com or claude.ai or muse personal agent can access wenlan even the computer is off.」（2026-12-31 03:08Z）；選擇卡「Yes, make it part of 0.25」（2026-12-31 03:10Z）
 - **UX-ANYWHERE-2** `planned` What makes this work is one small online service:
-  signing in and out, the account and its devices, syncing, and reading and saving
+  signing in and out, the account and its devices, syncing, and reading
   for web AI tools. It is never the full Wenlan running in the cloud. Its host, the
   storage and its other parts can each be swapped. Proposed by the agents, not yet
-  confirmed by Qi-Xuan: the person never has to set anything up again for that.
+  confirmed by Qi-Xuan: saving for web AI tools through it, and that the person
+  never has to set anything up again for that.
   Test to write:
   `ux_anywhere_2_the_same_checks_pass_on_every_storage_and_on_a_second_host`.
   原文：「we just need like a service that can handle the log in, log out, the metadata and sync to the storage backend […] it's like a much smaller footprint than the full app.」（2026-12-29 05:39Z）；「make sure it's like well-designed interface, so we can swap the backend, the storage, and everything's whenever we need it」（2026-12-29 05:35Z）
@@ -7309,6 +7359,12 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   locks and source imports keep their own output; undoing a change is
   UX-CLI-19. Tests
   `ux_cli_18_receipts_have_one_wording` and `ux_cli_18_terminal_receipts_match_the_ai_tool`.
+  A page command says what actually changed, including when nothing changed
+  or a file could not be updated, and a command that did nothing ends as a
+  failure, also with `--quiet` (proposed by the agents, not yet confirmed by
+  Qi-Xuan). Tests `unchanged_page_and_folder_moves_and_renames_say_so`,
+  `page_writers_do_not_claim_a_write_that_did_not_happen` and
+  `unsuccessful_page_delete_and_memory_confirm_fail_even_when_quiet`.
   原文：「Sounds good, let's go build, you as the lead」（2026-12-16，經協調者轉述）。
 
 - **UX-CLI-19** `shipped` A receipt ends with `Undo wenlan undo CODE` when that
@@ -7505,9 +7561,13 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   the library syncs, and never syncs a notes folder with that repository. Edits
   on two computers come together, and signing out leaves every page here and on
   GitHub. When the same person signs in again here, the library comes back to
-  the same repository by itself, unless they had stopped it. AI tools can see
-  where the library is kept and how it stands, in `wenlan github`, and cannot
-  change it.
+  the same repository by itself, unless they had stopped it, also when GitHub
+  cannot be reached just then or Wenlan restarts. While it waits, Settings and
+  `wenlan github` say it is tried again, and it can be stopped, which comes
+  before picking another repository. While they set up another one, the old one
+  stays away until they sign in again. After a stop no upload starts; one that
+  is already going out finishes. AI tools can see where the library is kept and
+  how it stands, in `wenlan github`, and cannot change it.
   原文：「simple one's better」（2026-12-27 06:53Z，對象：儲存庫名字）；選擇卡「In your own Google or GitHub」（2026-12-27 16:56Z）
 - **UX-SIGN-10** `planned` The Wenlan account knows how a person signs in, where
   their library is and which computers they use, and never holds a page. On a
@@ -7553,6 +7613,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   key. The same for rules and skills from another computer that could not be
   saved here yet. It asks nothing, and goes away when it no longer holds. A
   skill meant for only some tools, or installed from an author, is not listed.
+  Test: `a_picture_that_does_not_fit_stays_and_nothing_is_written_over` (also a
+  synced picture drawn over outside Wenlan).
   原文：（尚無本人原話；2026-12-28 夜間由協調者提出「Nothing stays behind silently」，待本人看過）
 - **UX-SIGN-16** `shipped` The person's own order of the sidebar (UX-FIND-4)
   comes along with the library, once people can sign in (UX-SIGN-17): Spaces,

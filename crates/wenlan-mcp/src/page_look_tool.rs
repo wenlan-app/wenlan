@@ -242,6 +242,8 @@ impl WenlanMcpServer {
             Ok(current) => current,
             Err(error) => return Ok(tool_error(error, "read page look")),
         };
+        // Indented on purpose, unlike the other replies: the AI reads this
+        // shape to write the look's HTML, as it would a file of sample data.
         let data_json = serde_json::to_string_pretty(&trimmed(&data))
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         let home = page_id == HOME_LOOK_ID;

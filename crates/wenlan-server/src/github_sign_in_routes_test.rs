@@ -2,6 +2,7 @@
 //! The GitHub sign-in answers the person only, and never says a token.
 
 use super::*;
+use crate::person_key::person_key_test::private_data_dir;
 use axum::body::Body;
 use axum::http::{Request as HttpRequest, StatusCode};
 use axum::routing;
@@ -138,7 +139,7 @@ async fn a_daemon_open_to_the_network_takes_no_sign_in_but_ends_one() {
 
 #[tokio::test]
 async fn ux_sign_1_the_person_signs_in_and_out() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_data_dir();
     let state = daemon(dir.path()).await;
     let mut answers = String::new();
     for (route, expected) in [
