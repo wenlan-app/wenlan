@@ -138,6 +138,39 @@ use crate::rulesync_team::{self, TeamRuleLayer};
 use crate::store::format::page::{Basis, Citation, PageFile, PageKind};
 use version::{Author, AuthorKind, PageVersion, VersionMeta};
 
+/// A daemon can observe the library pass without changing the sync files.
+/// The observer only queues work; it must not block or affect the pass.
+pub struct LibraryPassEvent {
+    pub database: usize,
+    pub folder: PathBuf,
+    pub device_id: String,
+    /// None is the start of a pass. Some contains the page versions the
+    /// successful pass actually left in step with the folder.
+    pub synced: Option<HashMap<String, i64>>,
+}
+
+static LIBRARY_PASS_OBSERVER: std::sync::OnceLock<fn(LibraryPassEvent)> =
+    std::sync::OnceLock::new();
+
+pub fn observe_library_passes(observer: fn(LibraryPassEvent)) {
+    let _ = LIBRARY_PASS_OBSERVER.set(observer);
+}
+
+fn notify_library_pass(
+    db: &MemoryDB,
+    settings: &ShareSettings,
+    synced: Option<HashMap<String, i64>>,
+) {
+    if let Some(observer) = LIBRARY_PASS_OBSERVER.get() {
+        observer(LibraryPassEvent {
+            database: db as *const MemoryDB as usize,
+            folder: PathBuf::from(&settings.folder),
+            device_id: settings.device_id.clone(),
+            synced,
+        });
+    }
+}
+
 /// The folder format this code reads and writes.
 pub const FORMAT: u32 = 1;
 /// The file at the folder's top that names the Space and its members.
@@ -2266,7 +2299,10 @@ async fn run_pass(
         .as_ref()
         .map(|(_, listed)| listed.deleted_pages.as_slice())
         .unwrap_or_default();
-    let counts = pass(
+    if matches!(scope, Scope::Library) {
+        notify_library_pass(db, &settings, None);
+    }
+    let (counts, synced) = pass(
         db,
         scope,
         &settings,
@@ -2292,6 +2328,9 @@ async fn run_pass(
             clear_rule_layer_if_refused(settings_path, &host, &reason)?;
             return Ok(Err(reason.into()));
         }
+    }
+    if matches!(scope, Scope::Library) {
+        notify_library_pass(db, &settings, Some(synced));
     }
     Ok(Ok(counts))
 }
@@ -2764,7 +2803,7 @@ async fn pass(
     knowledge_path: Option<&Path>,
     pace: Pace,
     deleted_pages: &[String],
-) -> Result<SharedSyncCounts, WenlanError> {
+) -> Result<(SharedSyncCounts, HashMap<String, i64>), WenlanError> {
     let (edit_settle, turn) = match pace {
         Pace::Asked => (0, None),
         Pace::ByItself { turn } => (EDIT_SETTLE_SECS, turn),
@@ -2990,6 +3029,7 @@ async fn pass(
         .collect();
     let empty = Vec::new();
     let mut unsaved = false;
+    let mut synced = HashMap::new();
     let mut failed: Option<WenlanError> = None;
     // Applying the folder must not archive most of the library at once (a
     // damaged database or an emptied folder on the other computer): then
@@ -3057,7 +3097,7 @@ async fn pass(
             counts.waiting += 1;
             continue;
         }
-        let (exported, applied) = (counts.exported, counts.applied);
+        let (exported, applied, skipped) = (counts.exported, counts.applied, counts.skipped);
         let began = std::time::Instant::now();
         let now = match local.get(id) {
             Some(page) => {
@@ -3080,6 +3120,11 @@ async fn pass(
                 None
             }
         };
+        if ctx.library && counts.skipped == skipped {
+            if let Some(version) = now.as_ref().and_then(|held| held.version) {
+                synced.insert(id.to_string(), version);
+            }
+        }
         if let Some(now) = now.filter(|now| before.as_ref() != Some(now)) {
             held.insert(id.to_string(), now);
             unsaved = true;
@@ -3234,7 +3279,7 @@ async fn pass(
     }
     match failed {
         Some(error) => Err(error),
-        None => Ok(counts),
+        None => Ok((counts, synced)),
     }
 }
 

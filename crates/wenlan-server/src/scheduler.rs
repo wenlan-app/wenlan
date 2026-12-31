@@ -1604,6 +1604,7 @@ pub fn spawn_scheduler(
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
+        crate::online_snapshot::register(&shared);
         let import_wake = write_signal.import_wake();
         let resource_policy = ResourcePolicy::conservative();
         let thermal_policy = ThermalPolicy::between_laps();

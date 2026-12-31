@@ -107,6 +107,8 @@ pub struct ServerState {
     /// Port of this daemon's bound listener for loopback durable workers.
     pub bound_port: u16,
     pub db: Option<Arc<MemoryDB>>,
+    /// Internal only until an online service is ready to use the snapshot.
+    pub online_snapshot_enabled: crate::online_snapshot::SnapshotSetting,
     pub topic_sorts: Arc<crate::memory_topics::TopicSorts>,
     /// Team questions live only for this daemon's lifetime.
     pub team_questions: Arc<crate::team_routes::TeamQuestions>,
@@ -257,6 +259,7 @@ impl Default for ServerState {
             runtime_instance_id: uuid::Uuid::new_v4().to_string(),
             bound_port: 0,
             db: None,
+            online_snapshot_enabled: crate::online_snapshot::SnapshotSetting::default(),
             topic_sorts: Arc::default(),
             team_questions: Arc::default(),
             tool_switched_off: Arc::default(),
@@ -304,6 +307,11 @@ impl Default for ServerState {
 }
 
 impl ServerState {
+    #[cfg(test)]
+    pub(crate) fn set_online_snapshot_for_test(&self, enabled: bool) {
+        self.online_snapshot_enabled.set_for_test(enabled);
+    }
+
     pub fn new() -> Self {
         Self {
             lint_config: LintServerConfig::capture(),

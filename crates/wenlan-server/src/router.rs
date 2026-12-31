@@ -36,6 +36,7 @@ pub fn build_router(state: SharedState) -> AppRouter {
 /// Build the router with an out-of-band lifecycle handle. The daemon uses this
 /// form so `/api/shutdown` never waits behind the workload-state lock.
 pub fn build_router_with_shutdown(state: SharedState, shutdown: ShutdownHandle) -> AppRouter {
+    crate::online_snapshot::register(&state);
     // Reflect CORS only for Wenlan's own page and desktop app so they can read
     // responses; every other origin is refused. The real protection
     // is `security::guard_local_only` below — this just stops browsers from
