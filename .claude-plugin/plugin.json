@@ -20,5 +20,6 @@
     "llm-wiki",
     "mcp",
     "local-first"
-  ]
+  ],
+  "version": "1.0.1"
 }
