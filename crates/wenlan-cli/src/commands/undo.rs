@@ -508,8 +508,10 @@ fn rule_changes(review: RulesReviewList) -> Vec<Candidate> {
             &line.id.clone(),
             line.at,
             UNDO_KEPT_SECS,
-            if line.from_ai_tool && line.added {
+            if line.from_ai_tool && line.added || line.answer.as_deref() == Some("added") {
                 "skill added"
+            } else if line.answer.as_deref() == Some("dismissed") {
+                "skill change left out"
             } else {
                 "skill change sent"
             },
@@ -711,14 +713,26 @@ async fn undo(
                         return Ok(None);
                     }
                     let undone = client.undo_rules_skill_update(&line.id).await?;
-                    let said = rulesync::sent_undone(line.from_ai_tool, line.added, &undone);
-                    let item = if line.from_ai_tool && line.added {
+                    let said = rulesync::sent_undone(line, &undone);
+                    let item = match line.answer.as_deref() {
+                        // Only the suggestion is back; no tool changed.
+                        Some("dismissed") => None,
                         // The skill is gone, so there is nothing to open.
-                        receipt(UpdatedKind::Skill, undone.name.clone(), "removed", None)
-                    } else {
-                        skill(&undone.name)
+                        Some("added") => Some(receipt(
+                            UpdatedKind::Skill,
+                            undone.name.clone(),
+                            "removed",
+                            None,
+                        )),
+                        None if line.from_ai_tool && line.added => Some(receipt(
+                            UpdatedKind::Skill,
+                            undone.name.clone(),
+                            "removed",
+                            None,
+                        )),
+                        _ => Some(skill(&undone.name)),
                     };
-                    (Some(item), said)
+                    (item, said)
                 }
                 Change::SkillRemoved(line) => {
                     if !rulesync::confirm(&rulesync::removed_undo_question(line))? {
