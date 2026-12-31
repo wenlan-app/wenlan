@@ -30,7 +30,8 @@
 #                                       not from midnight until the nightly one ends);
 #                                       `release-check release` compares that branch's
 #                                       build. Run it in the background: a time limit
-#                                       that stops it mid-build frees the lock too early
+#                                       that stops it mid-build frees the lock too early.
+#                                       Not from an AI tool: its team checks are refused
 #
 # Live testing happens in the browser at http://localhost:7878/, not in the
 # desktop app.
@@ -1502,8 +1503,13 @@ same_library() {
 # release's published build and then on main's build, which gets the result. With
 # `release` it is that branch's build, made here for the check only: main stays live.
 cmd_release_check() {
-  local line=${1:-main} bin sha last out before embed made missing same=()
+  local line=${1:-main} bin sha last out before embed made missing name same=()
   [[ $line == main || $line == release ]] || die "a release is made from main or release, not from $line"
+  # The check makes practice teams, and Wenlan refuses that from an AI tool's shell
+  # (AI_TOOL_SHELLS in wenlan-cli), so say so now, not after 45 minutes.
+  for name in CLAUDECODE CODEX_SANDBOX CODEX_CI CURSOR_AGENT GEMINI_CLI; do
+    [[ -z ${!name:-} ]] || die "an AI tool runs this ($name is set), so its team checks would all be refused; the nightly check at 2 AM makes the same comparison, or start this from a terminal window you opened yourself"
+  done
   [[ $line == main ]] || { require_macos; require_tools; }
   # The build itself, not the link: main may be updated during the hour.
   bin="$BUILDS/$(link_name current)"
