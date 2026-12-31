@@ -798,8 +798,11 @@ mod tests {
             why_no_space(top, None),
             "this repository is in a temporary folder"
         );
+        // A home folder exists, and on macOS a temporary folder is behind a link.
+        let home = top.join("me");
+        std::fs::create_dir(&home).unwrap();
         assert_eq!(
-            why_no_space(top, Some(&top.join("me"))),
+            why_no_space(top, Some(&home)),
             "this repository holds your home folder"
         );
     }
