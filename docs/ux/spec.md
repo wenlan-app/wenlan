@@ -1194,7 +1194,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   原文：「那些如果想要手動做基本的還是允許啊？除非是進階複雜操作」「要能刪除」（2026-11-11）
   「就把之前的先合併，之後的繼續做完，因為這些都蠻基本的」（2026-11-11）
 - **UX-VIEW-9** `shipped` A `[[link]]` to a page is a door on the mind map,
-  drawn under the heading it was written in. Opening it grows only that page's
+  drawn under the heading it was written in, or right under the page when it
+  was written above the first heading or on a page with no headings (UX-VIEW-4). Opening it grows only that page's
   headings in place, read-only and on a tinted band; links inside it are grey
   and one hop only (a click makes that page the center, with a way back). A
   link back to the center never expands, and the same page written twice is a
