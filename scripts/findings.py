@@ -30,12 +30,14 @@ DAYS = {("open", "serious"): 3, ("open", "small"): 14, ("fixed", "serious"): 7, 
 # Passing it on through the coordinator is how findings lost their owner in December.
 NOBODY = re.compile(r"^(via|unowned)\b|coordinator\W*\w|\w\W*coordinator", re.I)
 WAIT = 31  # days a finding may wait before someone looks again; a guess too
-BUILD = re.compile(r"(?<![\d.])v?\d+\.\d+\.\d+(?!\.?\d)|#[1-9]\d*")
-FIX = re.compile(r"#[1-9]\d*|^outside the repository: *\S")
+PR = r"(?:#|/pull/)[1-9]\d*\b"
+BUILD = re.compile(r"(?<![\d.])v?\d+\.\d+\.\d+(?!\.?\d)|" + PR)
+FIX = re.compile(PR + r"|^outside the repository: *\S")
 
 
 # What people write in a field they mean to fill in later.
-LATER = re.compile(r"\W*(todo|tbd|none|unknown|n/?a|not (yet|tried|done)\b.*|(nobody|never)\b.*)?\W*", re.I | re.S)
+LATER = re.compile(r"\W*(todo|tbd|none|nobody|unknown|n/?a)?\W*", re.I)
+UNTRIED = re.compile(r"\W*(not (yet|tried|done)|nobody|never)\b", re.I)
 
 
 def text(row, key):
@@ -82,6 +84,8 @@ def stuck(row, today, holds):
             out.append(f"open for {late} days with no fix" if stage == "open" else f"fixed {late} days ago and never closed")
     elif stage == "closed":
         held, tried = text(row, "held_by"), text(row, "tried")
+        if not day(row, "closed_on") or not text(row, "owner"):
+            out.append("closed needs closed_on and owner")
         if not FIX.search(text(row, "fix")):
             out.append("closed without a fix (the PR, or outside the repository: what changed)")
         if held.lower().startswith("none:"):
@@ -91,7 +95,7 @@ def stuck(row, today, holds):
             out.append("closed, but no test or check is named that would catch it coming back")
         elif not holds(held):
             out.append(f"closed, but nothing called {held} exists")
-        if weight == "serious" and not (BUILD.search(tried) and re.search(r"[^\W\d]{2}", BUILD.sub("", tried))):
+        if weight == "serious" and (UNTRIED.match(tried) or not BUILD.search(tried) or len(re.findall(r"[^\W\d]{2,}", re.sub(r"https?://\S+", "", BUILD.sub("", tried)))) < 3):
             out.append("serious, closed without a real try (tried: where, which version or PR, what came back)")
     else:
         again = day(row, "look_again")
@@ -178,11 +182,20 @@ def main(argv):
         rows = json.loads(args.file.read_text())
         if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
             raise ValueError("the list is empty or is not a list of findings")
-        lines, count = report(rows, date.today(), in_repo, last_night() if args.nightly else ())
+        red, unread = (), None
+        if args.nightly:
+            try:
+                red = last_night()
+            except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+                unread = error  # the rest of the list still has to be told
+        lines, count = report(rows, date.today(), in_repo, red)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         print(f"Not checked: {error}")
         return 2
     print("\n".join(lines))
+    if unread:
+        print(f"The night was not checked: {unread}")
+        return 2
     return 1 if count else 0
 
 
