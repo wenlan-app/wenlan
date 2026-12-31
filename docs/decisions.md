@@ -12,6 +12,9 @@ already public.
 
 ## 2026-12-31: Proven parts carry sync, our own code only says what a page version is
 
+Planned, not built. Today Git carries a library to GitHub, Google's and Apple's own apps
+carry a synced folder, and the line merge is our own.
+
 - **Chosen:** Git keeps carrying a library to GitHub. Every other storage place (Google
   Drive first, then OneDrive and Dropbox) and the online service reach storage through
   [Apache OpenDAL](https://github.com/apache/opendal), built into Wenlan. One file per
@@ -24,8 +27,7 @@ already public.
   with no second program. It is proven and maintained, and its license can ship in an
   open-source app. It covers the places people use. Running on Cloudflare is wanted,
   not required.
-- **Why:** the sync repairs were nearly all in our own layer, so less of it should be
-  ours.
+- **Why:** less of sync should be code only we keep alive.
 - **Turned down:** rclone (a second program to ship, sign and update), Syncthing
   (computer to computer, nothing in the person's GitHub or Drive), a CRDT library (the
   stored file would be its format, not readable Markdown), one adapter of our own per
@@ -37,7 +39,7 @@ already public.
 ## 2026-12-29: A small online service, not Wenlan in the cloud
 
 Planned, not built. For reading it ends "the computer must be online" in "Web access goes
-through our own relay" (2026-09-23). 
+through our own relay" (2026-09-23).
 
 - **Chosen:** one small online service handles sign-in, the account and its devices,
   syncing, and reading and saving for AI tools on the web. The library stays in the
@@ -52,8 +54,9 @@ through our own relay" (2026-09-23).
   this on, and never change it. Turned down: letting each AI tool read the
   repository with its own GitHub connection. It would have to be added to every chat
   in Claude, and rules and limits per Space would not come along.
-- **Decided 2026-12-31:** saving while the computer is off is part of it too. How a
-  save behaves for the person is not settled yet. The other open points are in the spec.
+- **Decided 2026-12-31:** saving while the computer is off is planned with reading. The
+  service still never changes the library itself. How a save behaves for the person is
+  not settled yet. The other open points are in the spec.
 - **Source:** [UX spec](ux/spec.md#your-library-from-anywhere), UX-ANYWHERE-1 to 4.
 
 ## 2026-12-28: About you is one file, not a page of the library
