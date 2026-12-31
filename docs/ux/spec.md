@@ -1417,10 +1417,12 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   may make it: an AI tool, only the person, or it depends on what it touches. A new
   request without an answer there does not pass our tests. What only the person may
   do is refused before anything runs, with one sentence that says to ask them.
-  Deleting for good is the person's (UX-WHO-7). Tests
+  Deleting for good is the person's (UX-WHO-7), and so is replacing a memory's words
+  with no way back. Tests
   `ux_who_17_every_change_says_who_may_make_it`,
-  `ux_who_17_only_the_person_makes_the_persons_changes` and
-  `ux_who_17_an_ai_tool_does_not_delete_for_good`.
+  `ux_who_17_only_the_person_makes_the_persons_changes`,
+  `ux_who_17_an_ai_tool_does_not_delete_for_good` and
+  `ux_who_17_an_ai_tool_does_not_save_over_a_memory`.
   Asked by Qi-Xuan on 2026-12-30: "address and prevent this issues".
 - **UX-WHO-8** `shipped` An AI write never leaves a page broken: cut off,
   half a link, broken characters, or a background pass losing the Chinese

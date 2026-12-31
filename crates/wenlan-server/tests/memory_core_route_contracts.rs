@@ -144,7 +144,14 @@ async fn request_bytes(
     marked: bool,
     space: Option<&str>,
 ) -> (StatusCode, Vec<u8>) {
-    let mut request = Request::builder().method(case.method.clone()).uri(case.uri);
+    // A correction replaces the memory's words, so it is the person's own.
+    let mut request = if case.uri.ends_with("/correct") {
+        common::person_request()
+    } else {
+        Request::builder()
+    }
+    .method(case.method.clone())
+    .uri(case.uri);
     if case.body.is_some() {
         request = request.header("content-type", "application/json");
     }

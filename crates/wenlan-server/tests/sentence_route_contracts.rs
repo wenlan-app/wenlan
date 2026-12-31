@@ -829,7 +829,42 @@ async fn ux_who_17_an_ai_tool_does_not_delete_for_good() {
     }
     let (status, body) = delete("/api/documents/memory/mem_harbour", Caller::Person).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    let saved = json!({"url": "https://example.com", "title": "Harbour", "content": "The harbour opens at nine."});
+    let (status, body) = call(
+        &router,
+        Method::POST,
+        "/api/ingest/webpage",
+        Some(saved),
+        Caller::Agent("codex"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     let link = "/api/documents/webpage/https%3A%2F%2Fexample.com";
-    let (status, body) = delete(link, Caller::Agent("codex")).await;
+    for expected in [StatusCode::OK, StatusCode::NOT_FOUND] {
+        let (status, body) = delete(link, Caller::Agent("codex")).await;
+        assert_eq!(status, expected, "{body}");
+    }
+}
+
+/// UX-WHO-17: saving under a memory's id would replace its words for good.
+#[tokio::test]
+async fn ux_who_17_an_ai_tool_does_not_save_over_a_memory() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let (router, _tmp, db) = common::test_app_no_gate().await;
+    let save = |uri: &'static str, content: &'static str, caller| {
+        let body = json!({"source": "memory", "source_id": "mem_harbour", "title": "Harbour", "content": content});
+        call(&router, Method::POST, uri, Some(body), caller)
+    };
+    let first = "The harbour opens at nine.";
+    let (status, body) = save("/api/ingest/memory", first, Caller::Agent("codex")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for uri in ["/api/ingest/memory", "/api/ingest/text"] {
+        let (status, body) = save(uri, "The harbour is closed.", Caller::Agent("codex")).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {body}");
+        let kept = db.get_memory_detail("mem_harbour").await.unwrap().unwrap();
+        assert_eq!(kept.content, first);
+    }
+    let (status, body) = save("/api/ingest/memory", "It opens at ten now.", Caller::Person).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }

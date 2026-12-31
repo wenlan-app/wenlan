@@ -55,7 +55,7 @@ async fn request_bytes(
     marked: bool,
 ) -> (StatusCode, Vec<u8>) {
     // Deleting for good is the person's own.
-    let mut request = if uri.ends_with("/delete") {
+    let mut request = if method == Method::DELETE {
         common::person_request()
     } else {
         Request::builder()
@@ -113,13 +113,17 @@ async fn request_typed_with_space<T>(
 where
     T: DeserializeOwned,
 {
-    let request = Request::builder()
-        .method(method.clone())
-        .uri(uri)
-        .header("content-type", "application/json")
-        .header("X-Wenlan-Space", space)
-        .body(body)
-        .unwrap();
+    let request = if method == Method::DELETE {
+        common::person_request()
+    } else {
+        Request::builder()
+    }
+    .method(method.clone())
+    .uri(uri)
+    .header("content-type", "application/json")
+    .header("X-Wenlan-Space", space)
+    .body(body)
+    .unwrap();
     let response = router.clone().oneshot(request).await.unwrap();
     let status = response.status();
     let bytes = axum::body::to_bytes(response.into_body(), 256 * 1024)

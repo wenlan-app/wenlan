@@ -6436,6 +6436,14 @@ mod missing_memory_correction_tests {
                 Request::builder()
                     .method("POST")
                     .uri("/api/memory/does-not-exist/correct")
+                    .header(
+                        wenlan_types::requests::CALLER_HEADER,
+                        wenlan_types::requests::PERSON_CALLER_VALUE,
+                    )
+                    .header(
+                        wenlan_types::requests::PERSON_KEY_HEADER,
+                        crate::person_key::test_key(),
+                    )
                     .header("content-type", "application/json")
                     .body(Body::from(body.to_string()))
                     .unwrap(),

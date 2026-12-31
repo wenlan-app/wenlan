@@ -544,7 +544,7 @@ async fn whole_library_steps_by_raw_id_are_refused_inside_one_space() {
         ),
     ];
     for (method, path, body) in steps {
-        let (status, reply) = call(&app, WORK, method, path, body).await;
+        let (status, reply) = call_as_the_person(&app, WORK, method, path, body).await;
         assert_eq!(status, 422, "{path}: {reply}");
         assert!(
             reply.to_string().contains("limited to one Space"),

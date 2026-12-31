@@ -2504,7 +2504,7 @@ pub async fn update_chunk(
     let client = daemon_client(&state).await;
     let req = requests::UpdateChunkRequest { content };
     let _resp: responses::SuccessResponse = client
-        .put_json(
+        .put_json_as_person(
             &format!("/api/chunks/{}/update", percent_encode_path_segment(&id)),
             &req,
         )
@@ -5897,7 +5897,7 @@ async fn correct_memory_response(
     req: &requests::CorrectMemoryRequest,
 ) -> Result<CorrectMemoryResponse, String> {
     client
-        .post_json(
+        .post_json_as_person(
             &format!(
                 "/api/memory/{}/correct",
                 percent_encode_path_segment(source_id)

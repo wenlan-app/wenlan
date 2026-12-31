@@ -8,7 +8,7 @@
 # handler  It depends on what the request touches or on the person's yes in
 #          Wenlan's question box, so the handler checks.
 put|/api/about-you|handler
-post|/api/about-you/change|free
+post|/api/about-you/change|handler
 post|/api/about-you/undo|handler
 delete|/api/account|handler
 delete|/api/account/computers/{id}|handler
@@ -23,9 +23,9 @@ post|/api/brief|free
 post|/api/changes/told|free
 post|/api/check|free
 post|/api/check/context|free
-post|/api/chunks/delete-bulk|handler
-delete|/api/chunks/time-range|handler
-put|/api/chunks/{id}/update|handler
+post|/api/chunks/delete-bulk|person
+delete|/api/chunks/time-range|person
+put|/api/chunks/{id}/update|person
 put|/api/config|free
 post|/api/context|free
 post|/api/distill|free
@@ -47,8 +47,8 @@ post|/api/import/ai-memory/undo-tool|handler
 post|/api/import/chat-export|free
 post|/api/import/chat-export/upload|free
 post|/api/import/memories|free
-post|/api/ingest/memory|free
-post|/api/ingest/text|free
+post|/api/ingest/memory|handler
+post|/api/ingest/text|handler
 post|/api/ingest/webpage|free
 post|/api/ingest/webpage/create|free
 post|/api/knowledge/folders|free
@@ -97,7 +97,7 @@ post|/api/memory/revision/{id}/dismiss|handler
 post|/api/memory/search|handler
 post|/api/memory/sort-topics|handler
 post|/api/memory/store|handler
-post|/api/memory/{id}/correct|handler
+post|/api/memory/{id}/correct|person
 post|/api/memory/{id}/pin|free
 put|/api/memory/{id}/stability|handler
 post|/api/memory/{id}/unpin|free
@@ -152,7 +152,7 @@ post|/api/pages/{id}/move|free
 post|/api/pages/{id}/rename|free
 post|/api/pages/{id}/restore|handler
 post|/api/pages/{id}/restore-version|free
-post|/api/pages/{id}/review|free
+post|/api/pages/{id}/review|handler
 put|/api/pages/{id}/review-required|handler
 post|/api/pages/{id}/sentences/flag|handler
 post|/api/pages/{id}/sentences/proposals/{proposal_id}/accept|handler
@@ -196,8 +196,8 @@ post|/api/research/runs|free
 post|/api/research/runs/{id}|free
 post|/api/research/runs/{id}/read-source|free
 post|/api/research/source-lifecycle|free
-post|/api/rules/personal/ai-tool/answer|free
-post|/api/rules/personal/ai-tool/undo|free
+post|/api/rules/personal/ai-tool/answer|handler
+post|/api/rules/personal/ai-tool/undo|handler
 post|/api/rules/personal/applied/{id}/undo|handler
 post|/api/rules/personal/apply|handler
 post|/api/rules/personal/history/{id}/propose|free
@@ -206,17 +206,17 @@ post|/api/rules/personal/merge-pages|handler
 post|/api/rules/personal/propose|free
 post|/api/rules/personal/show|handler
 post|/api/rules/personal/skills/read|handler
-post|/api/rules/review/ai-tool/answer|free
+post|/api/rules/review/ai-tool/answer|handler
 post|/api/rules/setup/adopt|handler
 post|/api/rules/setup/adopt/preview|handler
 post|/api/rules/setup/checkout|handler
 post|/api/rules/setup/restore|handler
 post|/api/rules/setup/review|handler
-post|/api/rules/setup/review/dismiss-update|free
+post|/api/rules/setup/review/dismiss-update|handler
 post|/api/rules/setup/review/preview|handler
-post|/api/rules/setup/review/take-update|free
-post|/api/rules/setup/review/undo-update|free
-post|/api/rules/setup/review/update-plan|free
+post|/api/rules/setup/review/take-update|handler
+post|/api/rules/setup/review/undo-update|handler
+post|/api/rules/setup/review/update-plan|handler
 post|/api/rules/setup/settings/apply|handler
 post|/api/rules/setup/settings/preview|handler
 post|/api/rules/setup/share|handler
@@ -226,8 +226,8 @@ post|/api/rules/setup/skill-updates|handler
 post|/api/rules/setup/sync|handler
 post|/api/rules/setup/use-shared-again|handler
 post|/api/rules/setup/use-shared-again/preview|handler
-post|/api/rules/web/suggest|free
-post|/api/rules/web/withdraw|free
+post|/api/rules/web/suggest|handler
+post|/api/rules/web/withdraw|handler
 post|/api/search|handler
 post|/api/sessions|free
 post|/api/sessions/{id}/saved-in|free
@@ -302,8 +302,8 @@ post|/api/steep/new/tasks|free
 post|/api/steep/sentences/next|free
 delete|/api/tags/{name}|free
 put|/api/team|handler
-post|/api/team/ai-tool/answer|free
-post|/api/team/ai-tool/question|free
+post|/api/team/ai-tool/answer|handler
+post|/api/team/ai-tool/question|handler
 post|/api/team/invites|handler
 post|/api/team/join|free
 post|/api/team/library/terminal|handler
@@ -320,12 +320,12 @@ delete|/api/team/membership|handler
 post|/api/team/membership|handler
 delete|/api/team/my-tools/{id}|handler
 put|/api/team/rules/everywhere|handler
-post|/api/team/rules/locks|free
+post|/api/team/rules/locks|handler
 post|/api/team/rules/offer|handler
 post|/api/team/rules/offer/{id}/withdraw|handler
 post|/api/team/rules/proposals|handler
 post|/api/team/rules/proposals/{id}/decision|handler
-post|/api/team/rules/propose|free
+post|/api/team/rules/propose|handler
 post|/api/team/rules/share|handler
 post|/api/team/rules/unlock|handler
 post|/api/team/rules/unshare|handler
