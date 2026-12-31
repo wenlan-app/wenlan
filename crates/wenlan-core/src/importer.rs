@@ -560,6 +560,14 @@ async fn import_memories_no_llm_inner(
             Some(chunk) => format!("import_{}_{}_{}", batch_id, chunk, i),
             None => format!("import_{}_{}", batch_id, i),
         };
+        // A new import never replaces the words of an earlier one.
+        let there = db.get_memory_details("memory", &source_id, 0).await?;
+        if there.is_some() {
+            return Err(WenlanError::Validation(format!(
+                "This part of import '{batch_id}' was saved before with other words. Nothing was \
+                 imported. Start a new import."
+            )));
+        }
 
         docs.push(RawDocument {
             source: "memory".to_string(),
@@ -1553,6 +1561,24 @@ mod tests {
             assert_eq!(result.imported, 2);
             assert_eq!(result.skipped, 0);
         }
+
+        // Sending a part again adds nothing; other words under it are refused.
+        let again = |content: &'static str| {
+            import_memories_no_llm_in_batch(
+                &db,
+                content,
+                "other",
+                None,
+                &cfg,
+                &space,
+                Some("core-batch"),
+                Some(0),
+            )
+        };
+        let same = "- core chunk zero alpha memory content\n- core chunk zero beta memory content";
+        assert_eq!(again(same).await.unwrap().skipped, 2);
+        let refused = again("- quite different words about harbour opening hours").await;
+        assert!(matches!(refused, Err(WenlanError::Validation(_))));
 
         let status = db
             .import_batch_status("core-batch")

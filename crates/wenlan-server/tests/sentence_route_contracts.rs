@@ -820,12 +820,26 @@ async fn a_flag_that_asks_the_ai_with_no_model_is_just_a_flag() {
 async fn ux_who_17_an_ai_tool_does_not_delete_for_good() {
     let _guard = data_dir_lock().lock().await;
     let _vault = ScratchVault::new();
-    let (router, _tmp, _db) = common::test_app_no_gate().await;
+    let (router, _tmp, db) = common::test_app_no_gate().await;
+    let harbour = "The harbour opens at nine.";
+    common::insert_memory(
+        &db,
+        "mem_harbour",
+        harbour,
+        "memory",
+        None,
+        None,
+        false,
+        100,
+    )
+    .await;
     let delete = |uri: &'static str, caller| call(&router, Method::DELETE, uri, None, caller);
     for caller in [Caller::Agent("codex"), Caller::Unmarked] {
         let (status, body) = delete("/api/documents/memory/mem_harbour", caller).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
         assert!(body.to_string().contains("needs_the_person"), "{body}");
+        let kept = db.get_memory_detail("mem_harbour").await.unwrap().unwrap();
+        assert_eq!(kept.content, harbour);
     }
     let (status, body) = delete("/api/documents/memory/mem_harbour", Caller::Person).await;
     assert_eq!(status, StatusCode::OK, "{body}");

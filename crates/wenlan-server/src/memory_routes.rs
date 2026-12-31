@@ -3249,6 +3249,11 @@ pub async fn handle_update_memory(
     // An AI tool changes nothing on a held memory, not its words either:
     // the person chooses between the two versions as they stand.
     refuse_ai_deciding_hold(&db, &headers, &id).await?;
+    // New words here leave no copy of the old ones, so they are the person's
+    // (UX-WHO-17). An AI tool saves a memory that replaces this one instead.
+    if req.content.is_some() {
+        crate::who_may::only_the_person(&headers)?;
+    }
     if req.confirmed == Some(true) {
         refuse_ai_confirming_working_memory(&db, &headers, &id).await?;
     }
@@ -3407,6 +3412,14 @@ mod update_memory_endpoint_tests {
                 Request::builder()
                     .method("PUT")
                     .uri("/api/memory/invalid-update/update")
+                    .header(
+                        wenlan_types::requests::CALLER_HEADER,
+                        wenlan_types::requests::PERSON_CALLER_VALUE,
+                    )
+                    .header(
+                        wenlan_types::requests::PERSON_KEY_HEADER,
+                        crate::person_key::test_key(),
+                    )
                     .header("Content-Type", "application/json")
                     .body(Body::from(
                         serde_json::json!({
@@ -3461,6 +3474,14 @@ mod update_memory_endpoint_tests {
                 Request::builder()
                     .method("PUT")
                     .uri("/api/memory/stale-expected-content/update")
+                    .header(
+                        wenlan_types::requests::CALLER_HEADER,
+                        wenlan_types::requests::PERSON_CALLER_VALUE,
+                    )
+                    .header(
+                        wenlan_types::requests::PERSON_KEY_HEADER,
+                        crate::person_key::test_key(),
+                    )
                     .header("Content-Type", "application/json")
                     .body(Body::from(
                         serde_json::json!({
@@ -3512,27 +3533,36 @@ mod update_memory_endpoint_tests {
             ..Default::default()
         }));
 
-        let response = crate::router::build_router(state)
-            .oneshot(
-                Request::builder()
-                    .method("PUT")
-                    .uri("/api/memory/legacy-update-memory/update")
-                    .header("Content-Type", "application/json")
-                    .body(Body::from(r#"{"content":"Legacy edit still succeeds."}"#))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
+        let router = crate::router::build_router(state);
+        let edit = |person: bool| {
+            let mut request = Request::builder()
+                .method("PUT")
+                .uri("/api/memory/legacy-update-memory/update")
+                .header("Content-Type", "application/json");
+            if person {
+                request = request
+                    .header(
+                        wenlan_types::requests::CALLER_HEADER,
+                        wenlan_types::requests::PERSON_CALLER_VALUE,
+                    )
+                    .header(
+                        wenlan_types::requests::PERSON_KEY_HEADER,
+                        crate::person_key::test_key(),
+                    );
+            }
+            let body = Body::from(r#"{"content":"An edit with no expected words."}"#);
+            router.clone().oneshot(request.body(body).unwrap())
+        };
+        let words = || async {
+            let memory = db.get_memory_detail("legacy-update-memory").await.unwrap();
+            memory.unwrap().content
+        };
 
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(
-            db.get_memory_detail("legacy-update-memory")
-                .await
-                .unwrap()
-                .unwrap()
-                .content,
-            "Legacy edit still succeeds."
-        );
+        // UX-WHO-17: the old words are not kept, so only the person changes them.
+        assert_eq!(edit(false).await.unwrap().status(), StatusCode::FORBIDDEN);
+        assert_eq!(words().await, "Original content from a legacy caller.");
+        assert_eq!(edit(true).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(words().await, "An edit with no expected words.");
     }
 
     #[tokio::test]
@@ -3553,6 +3583,14 @@ mod update_memory_endpoint_tests {
                 Request::builder()
                     .method("PUT")
                     .uri("/api/memory/missing-update-head/update")
+                    .header(
+                        wenlan_types::requests::CALLER_HEADER,
+                        wenlan_types::requests::PERSON_CALLER_VALUE,
+                    )
+                    .header(
+                        wenlan_types::requests::PERSON_KEY_HEADER,
+                        crate::person_key::test_key(),
+                    )
                     .header("Content-Type", "application/json")
                     .body(Body::from(r#"{"content":"replacement content"}"#))
                     .unwrap(),

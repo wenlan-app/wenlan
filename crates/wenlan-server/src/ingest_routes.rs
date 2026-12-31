@@ -100,7 +100,7 @@ pub async fn handle_ingest_text(
 
 /// Saving under the id of a memory that is there replaces its words for good,
 /// so only the person may (UX-WHO-17). An AI tool saves a new one instead.
-async fn refuse_ai_replacing_memory(
+pub(crate) async fn refuse_ai_replacing_memory(
     state: &Arc<RwLock<ServerState>>,
     headers: &HeaderMap,
     source: &str,
@@ -113,7 +113,9 @@ async fn refuse_ai_replacing_memory(
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
-    if db.get_memory_detail(source_id).await?.is_some() {
+    // One waiting for the person's yes counts too.
+    let there = db.get_memory_details(source, source_id, 0).await?;
+    if there.is_some() {
         crate::who_may::only_the_person(headers)?;
     }
     Ok(())

@@ -144,8 +144,8 @@ async fn request_bytes(
     marked: bool,
     space: Option<&str>,
 ) -> (StatusCode, Vec<u8>) {
-    // A correction replaces the memory's words, so it is the person's own.
-    let mut request = if case.uri.ends_with("/correct") {
+    // Replacing a memory's words is the person's own.
+    let mut request = if case.uri.ends_with("/correct") || case.uri.ends_with("/update") {
         common::person_request()
     } else {
         Request::builder()
