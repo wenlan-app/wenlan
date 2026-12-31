@@ -23,7 +23,7 @@ import tempfile
 MARK = "product-check/release"
 YES = "product-check/release-exception"
 NOT_RUN = "the check did not run at all"
-RUN_IT = "Run it on the maintainer's Mac: ~/.wenlan-dev/dev-channel.sh release-check (or: release-check release)"
+RUN_IT = "The maintainer's Mac runs it by itself during a merge hold, once main is live there; for a release branch: dev-channel.sh release-check release (docs/RELEASING.md)"
 
 
 def git(*args):
