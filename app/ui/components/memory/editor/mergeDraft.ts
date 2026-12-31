@@ -44,8 +44,6 @@ function hunks(before: readonly string[], after: readonly string[]): Hunk[] | nu
   return found;
 }
 
-const listItem = /^\s*([-*+]|\d+[.)])\s/;
-
 /**
  * Whether a paragraph, list item or heading ends before each line, so a change
  * to one side of it leaves the other side's sentence whole. A code block is one
@@ -66,7 +64,7 @@ function boundaries(lines: readonly string[]): boolean[] {
       return;
     }
     const next = lines[index + 1];
-    between.push(blank(line) || blank(next) || listItem.test(next) || /^\s*#{1,6}\s/.test(next) || /^#{1,6}\s/.test(line));
+    between.push(blank(line) || blank(next) || /^\s*([-*+]|\d+[.)]|#{1,6})\s/.test(next) || /^#{1,6}\s/.test(line));
   });
   between[lines.length] = true;
   return between;
@@ -74,7 +72,7 @@ function boundaries(lines: readonly string[]): boolean[] {
 
 /**
  * The edits that carry the change from `base` to `theirs` into `mine`, or null
- * when both changed the same piece or their lines would meet, so no paragraph is
+ * when both changed the same or neighbouring pieces, so that no paragraph is
  * ever put together from two people's words.
  */
 export function mergeEdits(base: string, theirs: string, mine: string): TextEdit[] | null {
@@ -85,48 +83,34 @@ export function mergeEdits(base: string, theirs: string, mine: string): TextEdit
   const their = hunks(baseLines, theirLines);
   const own = hunks(baseLines, mineLines);
   if (!their || !own) return null;
-  const before = boundaries(baseLines);
-  const whole = (changes: Hunk[], changed: string[], mine: boolean) => {
+  const between = boundaries(baseLines);
+  const whole = (changes: Hunk[], changed: string[]) => {
     const edges = boundaries(changed);
     let shift = 0;
-    return changes.map(hunk => {
-      const at = hunk.from + shift;
-      shift += hunk.lines.length - (hunk.to - hunk.from);
-      // Keep the attachment to a neighbour even if the other side deletes it.
-      let start = edges[at] ? hunk.from : hunk.from - 1;
-      let end = edges[at + hunk.lines.length] ? hunk.to : hunk.to + 1;
-      while (!before[start]) start -= 1;
-      while (!before[end]) end += 1;
-      return { ...hunk, mine, start, end };
+    return changes.map(({ from, to, lines }) => {
+      const at = from + shift;
+      shift += lines.length - (to - from);
+      // An insertion can join a paragraph across a former boundary.
+      if (from === to) {
+        if (!edges[at]) from -= 1;
+        if (!edges[at + lines.length]) to += 1;
+      }
+      while (!between[from]) from -= 1;
+      while (!between[to]) to += 1;
+      return { from, to };
     });
   };
-  const changes = [...whole(own, mineLines, true), ...whole(their, theirLines, false)]
-    .sort((a, b) => a.from - b.from || a.to - b.to);
-  const joined: string[] = [];
-  const gaps: [number, number][] = [];
+  const ownWhole = whole(own, mineLines);
+  const theirWhole = whole(their, theirLines);
   const offsets = [0];
   for (const line of mineLines) offsets.push(offsets[offsets.length - 1] + line.length);
   const edits: TextEdit[] = [];
-  let at = 0;
-  let shift = 0;
-  for (const [index, hunk] of changes.entries()) {
-    const previous = changes[index - 1];
-    if (hunk.from < at || (previous?.from === hunk.from && previous.to === hunk.to)) return null;
-    if (previous && previous.mine !== hunk.mine) {
-      if (previous.end > hunk.start) return null;
-      // Keep the existing conflict for edits to neighbouring list items.
-      if (previous.from < at && at === hunk.from && hunk.to > at &&
-          listItem.test(baseLines[at - 1]) && listItem.test(baseLines[at])) return null;
-      gaps.push([joined.length, joined.length + hunk.from - at]);
-    }
-    while (at < hunk.from) joined.push(baseLines[at++]);
-    for (const line of hunk.lines) joined.push(line);
-    at = hunk.to;
-    if (hunk.mine) shift += hunk.lines.length - (hunk.to - hunk.from);
-    else edits.push({ from: offsets[hunk.from + shift], to: offsets[hunk.to + shift], insert: hunk.lines.join("") });
+  for (const [index, hunk] of their.entries()) {
+    const piece = theirWhole[index];
+    if (ownWhole.some((other) => other.from <= piece.to && piece.from <= other.to)) return null;
+    const shift = own.reduce((sum, other) =>
+      other.to < hunk.from ? sum + other.lines.length - (other.to - other.from) : sum, 0);
+    edits.push({ from: offsets[hunk.from + shift], to: offsets[hunk.to + shift], insert: hunk.lines.join("") });
   }
-  while (at < baseLines.length) joined.push(baseLines[at++]);
-  const after = boundaries(joined);
-  if (gaps.some(([from, to]) => !after.slice(from, to + 1).includes(true))) return null;
   return edits;
 }
