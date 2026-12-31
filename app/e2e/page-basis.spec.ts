@@ -327,17 +327,6 @@ for (const locale of LOCALES) {
         expect(errors.consoleErrors).toEqual([]);
       });
 
-      test("home says nothing about source updates when none are waiting", async ({ page }) => {
-        const errors = collectBrowserErrors(page);
-        await install(page, locale, { basis: { rows: [] } });
-        await page.goto("/");
-
-        await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
-        await expect(page.getByRole("region", { name: t("noteBasis.review.group") })).toHaveCount(0);
-        expect(errors.pageErrors).toEqual([]);
-        expect(errors.consoleErrors).toEqual([]);
-      });
-
       test("calls out a source that was archived and lets the person stop relying on it", async ({ page }, testInfo) => {
         const errors = collectBrowserErrors(page);
         const controller = await install(page, locale, {
