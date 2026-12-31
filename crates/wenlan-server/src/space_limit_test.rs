@@ -309,7 +309,13 @@ async fn a_memory_is_changed_by_id_only_from_its_space() {
     ] {
         let path = format!("/api/memory/{path}");
         for (space, wanted) in [(WORK, 404), (CLINIC, 200), (None, 200)] {
-            let (status, reply) = call(&app, space, method, &path, body.clone()).await;
+            let body = body.clone();
+            // New words for a memory are the person's (UX-WHO-17).
+            let (status, reply) = if path.ends_with("/update") {
+                call_as_the_person(&app, space, method, &path, body).await
+            } else {
+                call(&app, space, method, &path, body).await
+            };
             assert_eq!(status, wanted, "{space:?} {path}: {reply}");
         }
     }

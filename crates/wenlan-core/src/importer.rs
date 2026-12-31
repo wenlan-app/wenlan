@@ -561,10 +561,9 @@ async fn import_memories_no_llm_inner(
             None => format!("import_{}_{}", batch_id, i),
         };
         // A new import never replaces the words of an earlier one.
-        let there = db.get_memory_details("memory", &source_id, 0).await?;
-        if there.is_some() {
+        if db.source_id_exists(&source_id).await? {
             return Err(WenlanError::Validation(format!(
-                "This part of import '{batch_id}' was saved before with other words. Nothing was \
+                "This part of import '{batch_id}' was saved before. Nothing was \
                  imported. Start a new import."
             )));
         }

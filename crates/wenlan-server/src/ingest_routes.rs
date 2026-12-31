@@ -114,8 +114,7 @@ pub(crate) async fn refuse_ai_replacing_memory(
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
     // One waiting for the person's yes counts too.
-    let there = db.get_memory_details(source, source_id, 0).await?;
-    if there.is_some() {
+    if db.source_id_exists(source_id).await? {
         crate::who_may::only_the_person(headers)?;
     }
     Ok(())
