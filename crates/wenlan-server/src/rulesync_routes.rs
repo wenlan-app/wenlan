@@ -7895,18 +7895,21 @@ impl Setup {
                             .catch_up
                             .get(&target.tool)
                             .into_iter()
-                            .flat_map(|source| source.files.iter())
-                            .filter(|(name, _)| {
-                                target.skill_roots().any(|folder| {
-                                    matches!(
-                                        root.read(
-                                            &Path::new(folder).join(name).join("SKILL.md"),
-                                            false
-                                        ),
-                                        Ok(Snapshot::File { .. })
-                                    )
-                                })
-                            }),
+                            .flat_map(|source| {
+                                source.files.iter().map(move |skill| (skill, &source.modes))
+                            })
+                            // Only a plain change to the copy it holds is
+                            // written unasked.
+                            .filter(|((name, files), modes)| {
+                                rulesync_registry::catch_up_is_plain(
+                                    &scanner,
+                                    target.tool,
+                                    name,
+                                    files,
+                                    modes.get(*name),
+                                ) == Some(true)
+                            })
+                            .map(|(skill, _)| skill),
                     )
                     .collect(),
                 RegistryInputs::Review { .. } => {

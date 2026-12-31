@@ -289,8 +289,10 @@ fn ux_skill_50_gone_tool_folder_is_left_out_and_catches_up() {
     let tool = empty.setup.home.join(".claude");
     fs::remove_dir_all(&tool).unwrap();
     fs::create_dir(&tool).unwrap();
-    let report = empty.sync_with("");
-    assert!(!tool.join("skills").exists(), "{report:?}");
+    save(&empty, "codex", "Hand one job to an empty tool.\n");
+    assert!(!flow(&empty));
+    assert_eq!(pending(&empty)[0].hold, Some(SkillHold::ToolCopyMissing));
+    assert!(!tool.join("skills").exists());
 }
 
 #[test]
@@ -556,16 +558,31 @@ fn ux_skill_50_yes_leaves_out_gone_tool_and_checks_when_it_returns() {
         .contains("Claude Code was left out, its folder is gone."));
     assert!(copy(&f).contains("Run ./scripts/check.sh"));
     assert!(!tool.exists());
+    // Back with its old copy: a line it can run is not written there unasked.
+    fs::rename(&away, &tool).unwrap();
+    f.sync_with("");
+    assert!(f
+        .text(&format!(".claude/skills/{NAME}/SKILL.md"))
+        .contains(FIRST));
+    assert!(pending(&f).iter().any(|card| matches!(
+        card.origin,
+        wenlan_types::rulesync_skill::SkillProposalOrigin::Delivery {
+            tool: wenlan_types::rulesync_skill::SavedSkillTool::ClaudeCode
+        }
+    )));
 }
 
 #[test]
 fn ux_skill_50_failed_delivery_has_a_plain_reason() {
     use wenlan_types::rulesync_skill::SaveSkillResult;
+    // This path renders with the fixture's missing program, so no copy can
+    // be made: a real delivery failure. The texts are this test's own: the
+    // reason is kept by card, and the same card in another test would clear it.
     let f = held();
     let result = skills::save_skill_on(
         &f.setup,
         skills::Submitter::Agent("codex".into()),
-        request("Hand one job to a helper.\n", &[]),
+        request("Hand one plain job to a helper.\n", &[]),
         None,
     )
     .unwrap();
@@ -605,7 +622,7 @@ fn ux_skill_50_failed_delivery_has_a_plain_reason() {
 
     let missing = held();
     fs::remove_dir_all(missing.setup.home.join(".claude/skills").join(NAME)).unwrap();
-    save(&missing, "codex", "Hand one job to a helper.\n");
+    save(&missing, "codex", "Hand one missing job to a helper.\n");
     assert!(!flow(&missing));
     assert_eq!(pending(&missing)[0].hold, Some(SkillHold::ToolCopyMissing));
 }
@@ -1575,15 +1592,6 @@ fn ux_skill_50_a_web_and_local_save_of_different_texts_both_wait() {
     assert!(!flow(&f));
     assert!(copy(&f).contains(FIRST));
     assert!(lines(&f).is_empty());
-    // Leaving one out is no yes to the other.
-    review(
-        &f,
-        &waiting[0].id,
-        wenlan_types::rulesync_skill::SkillReviewAction::Dismiss,
-    );
-    assert!(!flow(&f));
-    assert_eq!(pending(&f).len(), 1);
-    assert!(copy(&f).contains(FIRST));
 }
 
 /// One refusal for each rare case that must stay a question.

@@ -722,13 +722,13 @@ pub(super) fn left_out(
 ) -> Result<Vec<ToolLeftOut>> {
     let enrolled = setup.enrolled_target_ids()?;
     let home = SkillHome::open(&setup.home)?;
-    let root = setup.home_files()?;
+    let gone = setup.skill_tools_gone()?;
     let mut out = Vec::new();
     for target in rulesync_personal::PERSONAL_TARGETS {
         if !enrolled.contains(target.id) || got_it.contains(&target.tool) {
             continue;
         }
-        if root.read(target.folder(), false).ok() == Some(Snapshot::Absent) {
+        if gone.contains(&target.tool) {
             out.push(ToolLeftOut {
                 tool: target.tool.display_name().to_owned(),
                 why: LeftOutReason::FolderGone,
@@ -953,15 +953,10 @@ pub(crate) fn send_tool_edits_left_for(
                 } else {
                     None
                 };
-                if content_hold.is_none()
-                    && (for_all || error.downcast_ref::<DeliveryFailure>().is_some())
-                {
-                    if for_all && error.downcast_ref::<DeliveryFailure>().is_none() {
-                        remember_failure(&card, &delivery_error(error));
-                    } else {
-                        remember_failure(&card, &error);
-                    }
+                if content_hold.is_none() && error.downcast_ref::<DeliveryFailure>().is_some() {
+                    remember_failure(&card, &error);
                 } else {
+                    tracing::debug!(%error, "A tool's skill edit stays a question");
                     remember_hold(&card);
                 }
             }
@@ -1060,7 +1055,7 @@ fn send(
         prepared,
         tools,
         connected,
-        absent,
+        ..
     } = plan_for_holders(
         setup,
         &mut store,
@@ -1082,13 +1077,8 @@ fn send(
         "the edit would reach no other tool"
     );
     // The tools without the skill are not asked about it either.
-    let mut reviewed = connected;
     if let Some(skill) = store.state.kept.get_mut(&name) {
-        skill
-            .shared_reviewed
-            .extend(reviewed.difference(&absent).copied());
-        // A gone tool never given this text is still asked, also after Undo.
-        reviewed.retain(|tool| skill.shared_reviewed.contains(tool));
+        skill.shared_reviewed = connected.clone();
     }
     // With nothing sent there is nothing to list or undo.
     if !tools.is_empty() {
@@ -1104,7 +1094,7 @@ fn send(
             before,
             before_modes,
             before_by,
-            reviewed,
+            reviewed: connected,
             after,
             after_modes,
             at,
@@ -1554,12 +1544,7 @@ fn plan_for_holders(
         render,
         None,
     )?;
-    let home = setup.home_files()?;
-    let absent: BTreeSet<_> = rulesync_personal::PERSONAL_TARGETS
-        .iter()
-        .filter(|target| home.read(target.folder(), false).ok() == Some(Snapshot::Absent))
-        .map(|target| target.tool)
-        .collect();
+    let absent: BTreeSet<_> = setup.skill_tools_gone()?.into_iter().collect();
     let without: BTreeSet<SavedSkillTool> = connected
         .iter()
         .copied()
@@ -1648,7 +1633,6 @@ fn plan_for_holders(
             "no other tool holds this skill"
         );
     }
-    let absent = connected.intersection(&absent).copied().collect();
     Ok(Planned {
         prepared,
         tools,
@@ -2371,13 +2355,12 @@ pub(super) fn save_hold(
             return Ok(Some(SkillHold::ToolHasOwnVersion));
         }
         let enrolled = setup.enrolled_target_ids()?;
-        let home = setup.home_files()?;
+        let gone = setup.skill_tools_gone()?;
         let given = rulesync_personal::PERSONAL_TARGETS
             .iter()
             .filter(|target| enrolled.contains(target.id))
             .all(|target| {
-                home.read(target.folder(), false).ok() == Some(Snapshot::Absent)
-                    || skill.shared_reviewed.contains(&target.tool)
+                gone.contains(&target.tool) || skill.shared_reviewed.contains(&target.tool)
             });
         if !given {
             return Ok(Some(SkillHold::ToolNeverHadIt));

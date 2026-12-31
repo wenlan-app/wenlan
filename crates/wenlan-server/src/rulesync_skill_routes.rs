@@ -325,15 +325,11 @@ fn agent_saves(
                 // Why it asks is for the person's list: the AI tool
                 // that saved is only told a question waits.
                 let mut shown = shown;
-                let failed = error.downcast_ref::<sent::DeliveryFailure>().is_some();
-                if failed || shown.hold.is_none_or(|hold| hold.is_delivery()) {
-                    if shown.scope == SavedSkillScope::Shared && !failed {
-                        sent::remember_failure(&shown.id, &sent::delivery_error(error));
-                    } else {
-                        sent::remember_failure(&shown.id, &error);
-                    }
+                if error.downcast_ref::<sent::DeliveryFailure>().is_some() {
+                    sent::remember_failure(&shown.id, &error);
                     shown.hold = sent::delivery_hold(&shown.id);
                 } else {
+                    tracing::debug!(%error, "An AI tool's skill save stays a question");
                     sent::remember_hold(&shown.id);
                     shown.hold = None;
                 }
@@ -2050,6 +2046,36 @@ impl SkillState<Vec<u8>> {
         deliveries: &mut BTreeMap<PathBuf, String>,
         unqueued: &mut BTreeSet<PathBuf>,
     ) -> Result<()> {
+        // A tool that is back gets the text it missed by itself only as a
+        // plain change. Any other is asked, like a tool never given the skill.
+        let scanner = SkillHome::open(home)?;
+        for (name, variants) in &mut self.kept {
+            let Some(shared) = &variants.shared else {
+                continue;
+            };
+            if self.review_holds.contains_key(name) {
+                continue;
+            }
+            let asked: Vec<SavedSkillTool> = variants
+                .missed_tools
+                .iter()
+                .copied()
+                .filter(|&tool| {
+                    !variants.tools.contains_key(&tool)
+                        && catch_up_is_plain(
+                            &scanner,
+                            tool,
+                            name,
+                            shared,
+                            Some(&variants.shared_modes),
+                        ) == Some(false)
+                })
+                .collect();
+            for tool in asked {
+                variants.missed_tools.remove(&tool);
+                variants.shared_reviewed.remove(&tool);
+            }
+        }
         for (name, variants) in &self.kept {
             if self.review_holds.contains_key(name) {
                 continue;
@@ -3496,6 +3522,47 @@ pub(crate) fn saved_skill_deliveries(data: &Path) -> Result<SavedSkillDeliveries
         names,
         catch_up,
     })
+}
+
+/// Whether the copy of `name` a returned tool holds may get the shared text
+/// it missed without a question: no file comes or goes away that it can run,
+/// and the text adds nothing that runs, the checks a plain save passes for
+/// the tools that were there. `None` when it holds no copy to give it to.
+pub(crate) fn catch_up_is_plain(
+    home: &SkillHome,
+    tool: SavedSkillTool,
+    name: &str,
+    shared: &SkillFiles,
+    modes: Option<&SkillModes>,
+) -> Option<bool> {
+    let mut plain = None;
+    for root in rulesync_personal::PERSONAL_TARGETS
+        .iter()
+        .filter(|target| target.tool == tool)
+        .flat_map(|target| target.skill_roots())
+    {
+        let Ok(Some(current)) = home.package(&Path::new(root).join(name), tool) else {
+            continue;
+        };
+        let before = current.files();
+        let held = current.modes();
+        let same = current.files.len() == before.len()
+            && before.keys().all(|path| shared.contains_key(path))
+            && !crate::rulesync_routes::skill_text_adds_a_command(&before, shared)
+            && crate::rulesync_routes::web_suggestions::plain_skill_files(name, &before, shared)
+                .is_ok()
+            && shared.iter().all(|(path, bytes)| {
+                let was = held.files.get(path);
+                let will = modes.and_then(|modes| modes.files.get(path));
+                (before.get(path) == Some(bytes) && (will.is_none() || will == was))
+                    || !was.into_iter().chain(will).any(|mode| mode.can_run())
+            });
+        if !same {
+            return Some(false);
+        }
+        plain = Some(true);
+    }
+    plain
 }
 
 /// These tools hold the shared text they missed while their folder was gone.
