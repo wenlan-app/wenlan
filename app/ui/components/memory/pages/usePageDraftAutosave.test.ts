@@ -386,6 +386,22 @@ describe("usePageDraftAutosave", () => {
     expect(result.current.status).toBe("saved");
   });
 
+  it("UX-SAVE-5 tries a save again by itself when Wenlan was away, a restart long", async () => {
+    vi.mocked(createPageDraft)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockRejectedValueOnce(new Error("HTTP POST /api/pages/drafts: error sending request"))
+      .mockResolvedValueOnce(page({ id: "draft-1", title: "Garden plan", content: "Sow peas", version: 1 }));
+    const snapshot = { title: "Garden plan", content: "Sow peas", space: null };
+    const { result } = renderHook(() => usePageDraftAutosave({ initial: EMPTY, snapshot }), { wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+    expect(result.current.status).toBe("error");
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(result.current.status).toBe("error");
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(result.current.status).toBe("saved");
+    expect(createPageDraft).toHaveBeenCalledTimes(3);
+  });
+
   it("stops autosaving after a Space validation rejection until explicitly retried", async () => {
     const validation = new Error('Space "missing" is not registered');
     vi.mocked(createPageDraft).mockRejectedValue(validation);

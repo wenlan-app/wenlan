@@ -638,6 +638,31 @@ fn ux_sign_12_a_removed_rule_stays_removed_when_the_removal_was_lost() {
 }
 
 #[test]
+fn ux_sign_12_the_last_rule_taken_out_stays_out_when_the_other_computer_added_one() {
+    for lost in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut mac = Computer::new(dir.path(), "mac").with("- One\n");
+        mac.set(when("release"), "When: Before a release\n\nAsk first.\n");
+        let mut pc = Computer::new(dir.path(), "pc");
+        settle(&mut mac, &mut pc);
+        let sent = all_files(dir.path());
+        mac.set(SHARED, "");
+        mac.sync();
+        if lost {
+            lose_all_but(dir.path(), &sent);
+            pc.set(SHARED, "- One\n- Two\n");
+            pc.sync();
+        } else {
+            // The other computer was off, and writes its own beside it.
+            pc.set(SHARED, "- One\n- Two\n");
+        }
+        settle(&mut mac, &mut pc);
+        assert_eq!(mac.shared().trim(), "- Two", "lost: {lost}");
+        assert_eq!(pc.shared(), mac.shared());
+    }
+}
+
+#[test]
 fn a_removal_lost_right_after_two_versions_came_together_stays() {
     let dir = tempfile::tempdir().unwrap();
     let mut mac = Computer::new(dir.path(), "mac").with("- One\n");

@@ -7,6 +7,7 @@ import {
   updatePageDraft,
   type Page,
 } from "../../../lib/tauri";
+import { isDaemonUnreachableError } from "../../../lib/setupErrors";
 import { followFolder, onFolderMove } from "./folderMoves";
 
 export type PageDraftSnapshot = {
@@ -55,6 +56,8 @@ type UsePageDraftAutosaveOptions = {
 const SAVE_PAUSE_MS = 700;
 /** Nonstop typing never waits longer than this for a save. */
 const MAX_WAIT_MS = 5000;
+/** The pause before a save that Wenlan did not answer is tried again. */
+const SAVE_AGAIN_MS = 10_000;
 
 const INVENTORY_QUERY_KEYS = [
   ["pages"],
@@ -377,6 +380,15 @@ export function usePageDraftAutosave({
     if (conflictRef.current) return false;
     return flush();
   }, [flush]);
+
+  // Wenlan was away, for a restart say: nobody has to press Retry or type on.
+  // What it refused waits for the person.
+  useEffect(() => {
+    // A browser says it with a TypeError.
+    if (status !== "error" || !(error instanceof TypeError || isDaemonUnreachableError(error))) return;
+    const timer = setTimeout(() => { if (!goneRef.current) void flush(); }, SAVE_AGAIN_MS);
+    return () => clearTimeout(timer);
+  }, [error, flush, status]);
 
   const adoptRemote = useCallback((remote: RemoteDraft) => {
     if (timerRef.current) {

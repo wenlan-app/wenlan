@@ -452,12 +452,16 @@ fn joined(part: &Part, base: &str, theirs: &str, mine: &str) -> Option<String> {
         let all: BTreeSet<&str> = theirs.lines().chain(mine.lines()).collect();
         return Some(all.into_iter().map(|line| format!("{line}\n")).collect());
     }
-    // A part one side removed and the other changed stays, as changed.
-    if theirs.is_empty() || mine.is_empty() {
-        return Some(format!("{theirs}{mine}"));
-    }
-    if !part.has_header() {
+    let one_is_empty = theirs.is_empty() || mine.is_empty();
+    // Taking out the last rule takes out that rule, not what was added beside
+    // it meanwhile.
+    if !(part.has_header() || one_is_empty && base.is_empty()) {
         return Some(joined_texts(base, theirs, mine));
+    }
+    // A rule read when needed that one side removed and the other changed
+    // stays, as changed.
+    if one_is_empty {
+        return Some(format!("{theirs}{mine}"));
     }
     // When it applies is one answer: the one that changed, and the other
     // computer's when both did.
