@@ -2719,25 +2719,32 @@ pub fn keep_source_numbers(
             result.lost += 1;
         }
     }
-    // From the end, each one tried together with those already back: every
-    // number that stood outside code has to stand there again.
+    // From the end, each one tried together with those already back: its own
+    // numbers have to stand outside code again, and every other one stays
+    // where it stood, in code or out of it.
     back.sort_unstable_by_key(|(start, ..)| std::cmp::Reverse(*start));
-    let mut standing = outside_code(content).len();
     for (start, end, was) in back {
+        let text = &page.body[was.start..was.end];
         let mut trial = result.content.clone();
-        trial.replace_range(start..end, &page.body[was.start..was.end]);
+        trial.replace_range(start..end, text);
+        let grew = text.len() - (end - start);
         let own = old_outside
             .iter()
             .filter(|(from, to)| was.start <= *from && *to <= was.end)
-            .count();
-        if outside_code(&trial).len() == standing + own {
+            .map(|(from, to)| (from - was.start + start, to - was.start + start));
+        let mut expected: Vec<_> = outside_code(&result.content)
+            .into_iter()
+            .map(|(from, to)| if from >= end { (from + grew, to + grew) } else { (from, to) })
+            .chain(own)
+            .collect();
+        expected.sort_unstable();
+        let own = old_outside
+            .iter()
+            .any(|(from, to)| was.start <= *from && *to <= was.end);
+        if own && outside_code(&trial) == expected {
             result.content = trial;
             result.kept += 1;
-            standing += own;
-        } else if !code_ranges(content)
-            .iter()
-            .any(|range| range.contains(&start))
-        {
+        } else if own {
             result.lost += 1;
         }
     }
