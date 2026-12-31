@@ -59,6 +59,17 @@ class PrBodyCheck(unittest.TestCase):
             with self.subTest(text=text, numbers=numbers):
                 self.assertEqual(len(check.problems(body.replace("## Overlaps checked", "## Overlaps checked\n" + text), IDS, numbers)), count)
 
+    def test_a_fix_says_where_else_its_cause_was_looked_for(self):
+        good = "Same cause: searched `open(`; also in a.rs and b.rs; both fixed here."
+        for text, count in [(good, 0), ("- " + good, 0), ("1. " + good, 0), (good.replace("Same cause:", "**Same cause**:"), 0),
+                            ("- **Same cause:** searched every caller of `save`; also in none", 0),
+                            ("None", 1), ("Same cause:\n- None", 1), ("Same cause:\nsearched x; also in y", 1), ("Same cause: x", 1),
+                            ("Same cause: searched <what>; also in <each place, or none>", 1), (f"<!-- {good} -->", 1)]:
+            with self.subTest(text=text):
+                body = filled("none", "ran it").replace("## Overlaps checked", "## Overlaps checked\n" + text)
+                self.assertEqual(len(check.problems(body, IDS, fix=True)), count)
+                self.assertEqual(check.problems(body, IDS), [])
+
     def test_the_commit_that_lands_was_reviewed(self):
         head = "abcdef1234567890abcdef1234567890abcdef12"
         for text, ok in [

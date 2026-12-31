@@ -1,0 +1,109 @@
+# Which lane owns a shared part (agreed on 2026-12-30). scripts/pr_open_overlaps.py names
+# the owner when two open PRs meet there: the other lane agrees with the owner first.
+# One part a line: a path pattern or the start of a rule id, then the lane. The last line
+# that fits wins, so broad lines come first. "shared" means every lane adds to that file.
+app/ui/*                                                         Screens
+app/src/search.rs                                                Screens
+plugin/*                                                         Your yes
+plugin-codex/*                                                   Your yes
+tooling/plugin-agents/*                                          Your yes
+scripts/*                                                        Checks and releases
+.github/*                                                        Checks and releases
+docs/ux/spec.md                                                  shared
+docs/threat-model.md                                             shared
+crates/wenlan-core/contracts/m5-reader-manifest-inventory.md     shared
+crates/wenlan-core/src/db/main_tests.rs                          shared
+crates/wenlan-cli/tests/cli_integration.rs                       shared
+crates/wenlan-server/tests/space_scoping/case_runner.rs          shared
+crates/wenlan-mcp/src/client.rs                                  shared
+crates/wenlan-cli/src/commands/page_tools.rs                     shared
+crates/wenlan-server/src/memory_routes.rs                        shared
+crates/wenlan-core/src/lint/*                                    Still right
+crates/wenlan-types/src/lint*                                    Still right
+crates/wenlan-types/src/steep.rs                                 Still right
+crates/wenlan-core/src/contradiction_fix*                        Still right
+crates/wenlan-core/src/db/removal*                               Still right
+crates/wenlan-server/src/knowledge_routes.rs                     Found, for less
+crates/wenlan-mcp/src/change_card*                               Screens
+crates/wenlan-mcp/src/message_card*                              Screens
+crates/wenlan-mcp/src/updated_tool*                              Screens
+crates/wenlan-core/src/page_files*                               Screens
+crates/wenlan-types/src/page_files.rs                            Screens
+crates/wenlan-core/src/about_you*                                Screens
+crates/wenlan-server/src/folder_routes*                          Screens
+crates/wenlan-server/src/rulesync_*                              Your yes
+crates/wenlan-types/src/personal_rules.rs                        Your yes
+crates/wenlan-mcp/src/personal_rule*                             Your yes
+crates/wenlan-mcp/src/skills_tool*                               Your yes
+crates/wenlan-mcp/src/start_read*                                Your yes
+crates/wenlan-server/src/untold_routes.rs                        Your yes
+crates/wenlan-types/src/untold.rs                                Your yes
+crates/wenlan-types/src/undo.rs                                  Your yes
+crates/wenlan-cli/src/commands/undo.rs                           Your yes
+crates/wenlan-cli/src/commands/rulesync.rs                       Your yes
+crates/wenlan-cli/tests/rules_cli.rs                             Your yes
+crates/wenlan-server/src/sensitive_read_routes/*                 Connected
+crates/wenlan-cli/src/commands/github*                           Connected
+crates/wenlan-cli/src/commands/setup_report.rs                   Connected
+app/ui/components/memory/settings/*                              Connected
+docs/product/sign-in.md                                          Connected
+crates/wenlan-remote-link/*                                      Connected
+crates/wenlan-core/src/db.rs                                     Still right
+crates/wenlan-core/src/truth_manifest*                           Your yes
+crates/wenlan-types/src/responses.rs                             shared
+crates/wenlan-types/src/requests.rs                              shared
+app/ui/i18n/resources.ts                                         shared
+app/ui/lib/tauri.ts                                              shared
+crates/wenlan-cli/src/main.rs                                    shared
+crates/wenlan-cli/src/client.rs                                  shared
+crates/wenlan-server/src/page_routes.rs                          shared
+crates/wenlan-mcp/src/tools.rs                                   shared
+crates/wenlan-core/src/sentences.rs                              Still right
+crates/wenlan-core/src/citations.rs                              Still right
+crates/wenlan-core/src/steep*                                    Still right
+crates/wenlan-core/src/post_write/*                              Still right
+crates/wenlan-core/src/retrieval/*                               Found, for less
+crates/wenlan-server/src/person_key.rs                           Your yes
+crates/wenlan-server/src/route_registry*                         Your yes
+crates/wenlan-server/src/rulesync_routes*                        Your yes
+crates/wenlan-mcp/src/rule_answer*                               Your yes
+crates/wenlan-mcp/src/plan_answer*                               Your yes
+app/src/agent_skills_bundle.rs                                   Your yes
+crates/wenlan-core/src/shared_space/*                            Connected
+crates/wenlan-cli/src/commands/setup.rs                          Connected
+crates/wenlan-cli/src/commands/init.rs                           Connected
+app/ui/components/memory/ActivityFeed*                           Screens
+app/ui/components/memory/Main.tsx                                Screens
+app/ui/components/memory/PageDetail.tsx                          Screens
+app/ui/components/memory/team/joinedLibrary*                     Screens
+app/ui/web/live-invoke.ts                                        Your yes
+UX-WHO-                                                          Still right
+UX-HAND-                                                         Still right
+UX-ASK-                                                          Still right
+UX-MEM-                                                          Found, for less
+UX-SKILL-                                                        Your yes
+UX-RULE-                                                         Your yes
+UX-CHAT-                                                         Your yes
+UX-CLI-                                                          Connected
+UX-SIGN-                                                         Connected
+UX-CLOUD-                                                        Connected
+UX-ANYWHERE-                                                     Connected
+UX-FIND-                                                         Screens
+UX-ACT-                                                          Screens
+UX-HOME-                                                         Screens
+UX-LOOK-                                                         Screens
+UX-YOU-                                                          Screens
+UX-TEAM-                                                         Screens
+UX-SHARE-                                                        Screens
+UX-HIST-                                                         Still right
+UX-REVIEW-                                                       Still right
+UX-THING-                                                        Found, for less
+UX-QUIET-                                                        Found, for less
+UX-SAVE-                                                         Screens
+UX-VIEW-                                                         Screens
+UX-MATERIAL-                                                     Screens
+UX-GRAPH-                                                        Screens
+UX-SPACE-                                                        Screens
+UX-ADD-                                                          Screens
+UX-ART-                                                          Screens
+UX-WORDS-                                                        Screens
