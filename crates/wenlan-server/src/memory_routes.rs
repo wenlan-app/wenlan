@@ -1766,7 +1766,10 @@ pub async fn handle_search_memory(
         let s = state.read().await;
         (s.telemetry.clone(), s.db.clone())
     };
-    let agent = extract_agent_name(&headers, req.source_agent.as_deref());
+    // The header alone names who searched. The body's `source_agent` filters
+    // whose memories come back: crediting it would make a person looking at
+    // one tool's memories count as that tool searching.
+    let agent = extract_agent_name(&headers, None);
     let result = handle_search_memory_inner(
         State(state),
         headers,
@@ -1882,12 +1885,8 @@ async fn handle_search_memory_inner(
     }
 
     {
-        // Resolve attribution from x-agent-name header, falling back to the
-        // deprecated body `source_agent` field. Previously this passed `None`
-        // for the body fallback, so requests that sent only body `source_agent`
-        // (no header) were logged to `agent_activity` as "unknown", producing
-        // the `agent_name="unknown"` rows visible in `/api/retrievals/recent`.
-        let agent = extract_agent_name(&headers, req.source_agent.as_deref());
+        // The header alone, as above: with none, the search is "unknown".
+        let agent = extract_agent_name(&headers, None);
         let detail = format!("found {} results", results.len());
         if let Err(e) = db
             .log_agent_activity(
@@ -6622,12 +6621,8 @@ mod recent_memory_endpoint_tests {
 
 /// Agent attribution regression tests for `/api/memory/search`.
 ///
-/// Locks in that both the `x-agent-name` header path and the deprecated body
-/// `source_agent` fallback correctly write the resolved agent name into
-/// `agent_activity.agent_name`. Previously the search handler passed `None`
-/// for the body fallback, so requests that sent only body `source_agent` (no
-/// header) were logged as `agent_name="unknown"` — producing the "unknown"
-/// rows surfaced by `/api/retrievals/recent` in the home-v2 delta feed.
+/// Only the `x-agent-name` header names who searched; the body's
+/// `source_agent` is a filter and credits nobody.
 #[cfg(test)]
 mod search_agent_attribution_tests {
     use axum::body::Body;
@@ -6710,15 +6705,32 @@ mod search_agent_attribution_tests {
     }
 
     #[tokio::test]
-    async fn search_with_body_source_agent_persists_attribution() {
-        // Regression: before the fix, the search handler resolved attribution
-        // via `extract_agent_name(&headers, None)` — discarding
-        // the body `source_agent` field entirely. Result: requests that sent
-        // body `source_agent` but no `x-agent-name` header were attributed to
-        // "unknown" in `agent_activity`, masking real callers in
-        // `/api/retrievals/recent`.
+    async fn search_filtered_by_body_source_agent_credits_nobody() {
+        // `source_agent` in a search body is a filter, not the caller: with
+        // no `x-agent-name` header the search is "unknown" in
+        // `agent_activity` and no first-recall milestone fires for the tool
+        // whose memories were looked at, while the filter still returns
+        // only that tool's memories.
         let (state, _tmp) = build_state_with_db().await;
+        let db = state.read().await.db.clone().unwrap();
+        let memory = |source_id: &str, agent: &str| wenlan_types::sources::RawDocument {
+            source: "memory".to_string(),
+            source_id: source_id.to_string(),
+            title: format!("memory-{source_id}"),
+            content: format!("The zorblax lantern {agent} kept is in the blue workshop cupboard."),
+            memory_type: Some("fact".to_string()),
+            source_agent: Some(agent.to_string()),
+            confirmed: Some(true),
+            ..Default::default()
+        };
+        db.upsert_documents(vec![
+            memory("m_body_agent", "body-agent"),
+            memory("m_other_agent", "other-agent"),
+        ])
+        .await
+        .unwrap();
         let app = crate::router::build_router(state);
+        let before = crate::agent_presence::test_tasks::alive_tasks();
 
         let resp = app
             .clone()
@@ -6728,29 +6740,53 @@ mod search_agent_attribution_tests {
                     .uri("/api/memory/search")
                     .header("content-type", "application/json")
                     .body(Body::from(
-                        r#"{"query":"hello","source_agent":"body-agent"}"#,
+                        r#"{"query":"zorblax lantern","source_agent":"body-agent"}"#,
                     ))
                     .unwrap(),
             )
             .await
             .unwrap();
+        let status = resp.status();
         assert!(
-            resp.status().is_success(),
-            "search request should succeed, got {}",
-            resp.status()
+            status.is_success(),
+            "search request should succeed, got {status}"
+        );
+        let bytes = axum::body::to_bytes(resp.into_body(), 1_048_576)
+            .await
+            .unwrap();
+        let search: wenlan_types::responses::SearchMemoryResponse =
+            serde_json::from_slice(&bytes).expect("parse SearchMemoryResponse");
+        assert_eq!(
+            search
+                .results
+                .iter()
+                .map(|r| r.source_id.clone())
+                .collect::<Vec<_>>(),
+            vec!["m_body_agent".to_string()],
+            "the filter still returns only body-agent's memories"
         );
 
         let activities = fetch_activities(app).await;
+        let searches: Vec<_> = activities
+            .iter()
+            .filter(|a| a.action == "search")
+            .map(|a| a.agent_name.clone())
+            .collect();
+        assert_eq!(
+            searches,
+            vec!["unknown".to_string()],
+            "a headerless search is credited to nobody by name"
+        );
+
+        // The milestone write runs on a spawned task when one is due.
+        crate::agent_presence::test_tasks::background_tasks_done(before).await;
         assert!(
-            activities
+            db.list_milestones()
+                .await
+                .unwrap()
                 .iter()
-                .any(|a| a.action == "search" && a.agent_name == "body-agent"),
-            "expected a search activity attributed to body-agent (from body `source_agent`), \
-             got: {:?}",
-            activities
-                .iter()
-                .map(|a| (a.action.clone(), a.agent_name.clone()))
-                .collect::<Vec<_>>()
+                .all(|m| m.id != wenlan_core::onboarding::MilestoneId::FirstRecall),
+            "looking at a tool's memories is not that tool's first recall"
         );
     }
 }
