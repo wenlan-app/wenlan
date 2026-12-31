@@ -6819,7 +6819,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   only a synced folder on the computer).
 - **Settled 2026-12-31:** for a person who switches it on, the online service may
   read the copy of their library while their computer is off, and never changes it.
-  It is part of 0.25. Everyone else's library stays out of its reach, and it keeps
+  It is part of 0.25. It is not tied to one place: GitHub comes first, and another
+  place is added without changing the reader or the screens, which say "your online
+  copy" (「Not always github, can be other backend」, 2026-12-31 03:12Z). Everyone else's library stays out of its reach, and it keeps
   no page.
 - **Open, waiting for Qi-Xuan:** saving from a web AI tool while the computer is
   off. It comes after reading and is not built before their yes.
