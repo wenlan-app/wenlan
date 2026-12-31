@@ -3485,8 +3485,9 @@ fn steep_new_text(new_total: u32, transport: &TransportMode) -> Option<String> {
     Some(match transport {
         TransportMode::Stdio => format!(
             "Steep: {new_total} items (imported notes, chats, files, saved memories) are in \
-             no page yet. Write pages from them with the `steep` tool (new, claim_new, write), \
-             or leave them for a later run. If you do it, name the pages in one short line. If \
+             no page yet. The user's own request comes first: leave them for a later run, unless it \
+             is longer work on their subject. Then write pages from them with the `steep` tool \
+             (new, claim_new, write) before you answer. If you do it, name the pages in one short line. If \
              not, mention it only when the user asks, and never ask them to run it."
         ),
         TransportMode::Http => format!(
@@ -21168,6 +21169,16 @@ mod tests {
         let remote = steep_new_text(45, &TransportMode::Http).unwrap();
         assert!(!remote.contains("claim_new"), "{remote}");
         assert!(remote.contains("automatic steep"), "{remote}");
+    }
+
+    #[test]
+    fn ux_hand_13_what_waits_for_a_page_comes_after_the_persons_request() {
+        let text = steep_new_text(45, &TransportMode::Stdio).unwrap();
+        assert!(text.contains("own request comes first"), "{text}");
+        assert!(
+            text.contains("unless it is longer work on their subject"),
+            "{text}"
+        );
     }
 
     #[test]

@@ -815,12 +815,23 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_hand_9_a_page_changed_twice_has_one_way_back` and
   `ux_hand_9_a_check_names_each_page_it_changed_and_the_way_back`.
   原文："Sounds good, so eli5 the chmages"（2026-12-26 03:43Z，回答：I'd build it and use that test to judge it. OK to start?）；"I like the idea, so keep going"（2026-12-26 03:46Z，看過開關怎麼分工之後）
-- **UX-HAND-13** `shipped` With automatic Steep off, Claude Code may write up
-  to three new pages from saved material that is in no page yet, and one when
-  the request is short: just before its answer, with one line about them under
-  it, or nothing about it when it wrote none. The answer to the person's own request always comes last, so no helper works
-  on after it. `wenlan steep in-chat off` turns it off. Test (what it is told)
-  `plugin/hooks/test-session-pages.sh`.
+- **UX-HAND-13** `shipped` When you ask for something small, the AI tool answers
+  that first. Pages that wait to be written from your other saved material come
+  later, in a quiet moment or in a chat on the same subject. So with automatic
+  Steep off, Claude Code writes up to three new pages only during longer work on
+  the subject of what waits, just before its answer, with one line about them
+  under it, or nothing when it wrote none. A question, a small fix, or work on
+  another subject is only answered, and a line about waiting material in any other
+  AI tool says the same. No helper works on after the answer.
+  `wenlan steep in-chat off` turns it off. Correcting a page that a changed
+  decision made wrong is UX-HAND-9 and 17, and does not wait.
+  Proposed by the agents, not yet confirmed by Qi-Xuan: so that someone who never has
+  a quiet moment still gets their pages, once something has waited over a week,
+  longer work on any subject writes one page from the oldest, at most once a day.
+  Not built yet: the quiet moment itself, when nobody has typed for a while after
+  an answer. Tests (what the AI tool is told) `plugin/hooks/test-session-pages.sh` and
+  `ux_hand_13_what_waits_for_a_page_comes_after_the_persons_request`.
+  選擇："Yes"（2026-12-31 00:27Z，問題：Should it answer you first? … You wait less, and the page still gets written later.）
 - **UX-HAND-17** `planned` When a Claude Code or Codex chat saves a decision that
   replaces an earlier one, that same chat brings the pages
   it made wrong up to date, before it writes its answer and without being asked. The
