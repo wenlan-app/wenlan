@@ -336,6 +336,33 @@ fn pages_delete_without_a_terminal_refuses_unless_yes() {
         .success()
         .stdout(predicate::str::contains("archived"));
     assert_eq!(calls(dir.path())[1]["name"], "delete_page");
+    for mode in ["table", "json", "quiet"] {
+        let dir = tempfile::tempdir().unwrap();
+        let page = text(&json!({ "page": { "id": "page_a", "title": "Install notes", "version": 1 }, "sources": [] }).to_string());
+        let warning = "warning: The page's file could not be updated: file is locked";
+        let mcp = stand_in(
+            dir.path(),
+            &[page, text(&format!("Page page_a archived.\n{warning}"))],
+        );
+        let mut cmd = cli(&mcp);
+        cmd.env("HOME", dir.path());
+        if mode == "quiet" {
+            cmd.arg("--quiet");
+        } else {
+            cmd.args(["--format", mode]);
+        }
+        let output = cmd
+            .args(["pages", "delete", "page_a", "--yes"])
+            .assert()
+            .success();
+        let stdout = String::from_utf8_lossy(&output.get_output().stdout);
+        let stderr = String::from_utf8_lossy(&output.get_output().stderr);
+        assert!(!stdout.contains(warning), "{mode}: {stdout}");
+        assert_eq!(stderr.matches(warning).count(), 1, "{mode}: {stderr}");
+        if mode == "quiet" {
+            assert!(stdout.is_empty());
+        }
+    }
 }
 
 /// `--yes` or a Space goes as an AI tool does, which may not delete a page the

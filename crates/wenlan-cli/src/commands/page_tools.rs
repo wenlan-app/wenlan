@@ -911,9 +911,16 @@ pub fn run_pages(
                         "Only a person can delete a page that may hold their own writing. Run it again without {without}, in your own terminal. Nothing was changed."
                     )
                 })?;
+            eprint!("{}", warnings_in(&text));
+            let text: String = text
+                .split_inclusive('\n')
+                .filter(|line| !line.starts_with("warning: "))
+                .collect();
             // The reply starts with the page's title, so only its end tells.
-            if text.ends_with(" is not active; nothing was archived.")
-                || text.ends_with(" is already archived.")
+            if text
+                .trim_end()
+                .ends_with(" is not active; nothing was archived.")
+                || text.trim_end().ends_with(" is already archived.")
             {
                 if format == ResolvedFormat::Json {
                     show(format, quiet, &text)?;
@@ -927,7 +934,6 @@ pub fn run_pages(
                     "{}",
                     removed_receipt(caller_host(caller), &id, title_of(&current), code)
                 );
-                print!("{}", warnings_in(&text));
                 if !undoable && text.contains("Its history is kept") {
                     println!("Its history is kept; you can restore it from the archive.");
                 }
@@ -1642,7 +1648,10 @@ async fn delete_page_as_person(
         if format == ResolvedFormat::Json {
             show(format, quiet, &serde_json::to_string(&removed)?)?;
         }
-        bail!("Page \"{title}\" is already archived.");
+        if removed.restorable {
+            bail!("Page \"{title}\" is already archived.");
+        }
+        bail!("Page \"{title}\" is not active; nothing was archived.");
     }
     if let Some(error) = &removed.projection_error {
         eprintln!("warning: The page's file could not be updated: {error}");

@@ -9092,6 +9092,11 @@ impl WenlanMcpServer {
             }
             Err(error) => return Ok(tool_error(error, "set_page_space")),
         };
+        if moved.version == request.expected_version {
+            return Ok(CallToolResult::success(vec![ContentBlock::text(
+                "The page is already in that Space. Nothing changed.",
+            )]));
+        }
         crate::updated::note_change(crate::updated::CardNote::MovedToSpace {
             space: moved.space.clone(),
             version: moved.version,
@@ -11265,15 +11270,17 @@ impl WenlanMcpServer {
         let before = self.page_for_card(&id, None).await;
         let (result, note) = crate::updated::with_card_note(self.set_page_space_impl(params)).await;
         let mut result = result?;
-        self.show_page_call(
-            &peer,
-            &mut result,
-            &id,
-            "moved between Spaces",
-            before,
-            note,
-        )
-        .await?;
+        if note.is_some() || result.is_error == Some(true) {
+            self.show_page_call(
+                &peer,
+                &mut result,
+                &id,
+                "moved between Spaces",
+                before,
+                note,
+            )
+            .await?;
+        }
         Ok(result)
     }
 
@@ -21014,6 +21021,10 @@ mod tests {
                 } else {
                     "Page not updated: page_x"
                 }),
+                "{outcome}: {restored}"
+            );
+            assert!(
+                !restored.contains("put back as a new version"),
                 "{outcome}: {restored}"
             );
         }

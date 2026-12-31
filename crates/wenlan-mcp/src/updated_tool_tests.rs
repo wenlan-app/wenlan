@@ -2607,6 +2607,14 @@ async fn ux_chat_31_what_did_not_happen_is_never_told_as_done() {
         )
         .mount(&mock)
         .await;
+    Mock::given(method("POST"))
+        .and(path("/api/pages/page_1/space"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "page_id":"page_1", "space":"work", "version":4,
+            "unreadable_source_positions":[], "projection_status":"synced"
+        })))
+        .mount(&mock)
+        .await;
     let (mut client, task) = claude_code(&mock).await;
     for (tool, arguments, why) in [
         (
@@ -2646,9 +2654,19 @@ async fn ux_chat_31_what_did_not_happen_is_never_told_as_done() {
             "rename_page",
             json!({"page_id":"page_1", "title":"Budget", "expected_version":4}),
         ),
+        (
+            "set_page_space",
+            json!({"page_id":"page_1", "space":"work", "expected_version":4}),
+        ),
     ] {
         let reply = client.call_tool(tool, args).await;
         assert_eq!(reply["result"]["isError"], false, "{tool}: {reply}");
+        if tool == "set_page_space" {
+            assert_eq!(
+                said(&reply),
+                "The page is already in that Space. Nothing changed."
+            );
+        }
         assert_eq!(
             reply["result"]["_meta"]["wenlan/updated"]["items"],
             json!([]),

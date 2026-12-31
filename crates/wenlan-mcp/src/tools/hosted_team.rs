@@ -330,7 +330,6 @@ struct MemberRemovalReceipt {
     restorable: bool,
     version: Option<i64>,
     projection_status: Option<wenlan_types::responses::PageProjectionStatus>,
-    projection_error: Option<String>,
 }
 
 enum MemberWriteResult {
@@ -562,12 +561,8 @@ fn render_archive(receipt: &MemberRemovalReceipt) -> String {
         }
         (wenlan_types::responses::PageRemovalStatus::Deleted, _, _) => "Page deleted.".to_owned(),
     };
-    if let Some(error) = &receipt.projection_error {
-        text.push_str(&super::file_warning(error));
-    } else if receipt.projection_status
-        == Some(wenlan_types::responses::PageProjectionStatus::Pending)
-    {
-        text.push_str(&super::file_warning("the reason was not provided"));
+    if receipt.projection_status == Some(wenlan_types::responses::PageProjectionStatus::Pending) {
+        text.push_str("\nwarning: The page's file could not be updated.");
     }
     text
 }
@@ -938,13 +933,10 @@ mod tests {
             render_rename(&rename, 3),
             "Page already has the name \"Notes\". Nothing changed."
         );
-        let archived: MemberRemovalReceipt = serde_json::from_value(serde_json::json!({"status":"archived", "restorable":true, "version":4, "projection_error":"file is locked"})).unwrap();
-        assert!(render_archive(&archived)
-            .contains("warning: The page's file could not be updated: file is locked"));
         let pending: MemberRemovalReceipt = serde_json::from_value(serde_json::json!({"status":"archived", "restorable":true, "version":4, "projection_status":"pending"})).unwrap();
-        assert!(render_archive(&pending).contains(
-            "warning: The page's file could not be updated: the reason was not provided"
-        ));
+        assert!(
+            render_archive(&pending).contains("\nwarning: The page's file could not be updated.")
+        );
         let again: MemberRemovalReceipt =
             serde_json::from_value(serde_json::json!({"status":"archived", "restorable":true}))
                 .unwrap();

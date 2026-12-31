@@ -140,6 +140,33 @@ fn ux_who_2_in_the_persons_terminal_their_own_page_can_be_deleted() {
             assert!(text.contains("Nothing deleted."), "{text}");
         }
     }
+    for (restorable, expected) in [
+        (true, "Page \"Project Atlas\" is already archived."),
+        (
+            false,
+            "Page \"Project Atlas\" is not active; nothing was archived.",
+        ),
+    ] {
+        let data = tempfile::tempdir().unwrap();
+        let mut routes = vec![("GET /api/health", health(data.path())); 6];
+        routes.extend([
+            (
+                "GET /api/pages/page_atlas",
+                with_key(json!({"page": page(CONTENT)}).to_string()),
+            ),
+            (
+                "DELETE /api/pages/page_atlas",
+                with_key(json!({"status":"archived", "restorable":restorable}).to_string()),
+            ),
+        ]);
+        let (host, _) = common::spawn_stub(routes);
+        let text = common::in_terminal(
+            &person(&host, data.path()),
+            &["pages", "delete", "page_atlas"],
+            "y\n",
+        );
+        assert!(text.contains(expected), "{text}");
+    }
 }
 
 /// A terminal alone is not the person: an AI tool or its session, one Space, or
