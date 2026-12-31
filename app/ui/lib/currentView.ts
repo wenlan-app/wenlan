@@ -3,7 +3,8 @@ import type { View } from "../components/memory/navigation/viewState";
 import { PAGE_SECTIONS, type PageSection } from "../components/memory/pages/pageSections";
 import type { SettingsSection } from "../components/memory/settings/SettingsSidebar";
 import type { WikiInventoryScope } from "../components/memory/pages/pageInventory";
-import type { TabView } from "../components/memory/pages/noteTabState";
+import type { NoteView, TabView } from "../components/memory/pages/noteTabState";
+import { exampleWikiActive } from "./exampleWiki/mode";
 import type { IndexedFileInfo, MemoryProject, MemoryTopic } from "./tauri";
 
 // A Record, so a new Settings section that is not listed here fails the type check.
@@ -19,6 +20,8 @@ const SETTINGS_SECTIONS = Object.keys(SETTINGS_SECTION_SET) as SettingsSection[]
  *  (sessionStorage): a new window still opens where UX-HOME-8 says. */
 export const CURRENT_VIEW_STORAGE_KEY = "wenlan:current-view:v1";
 export const OPEN_TABS_STORAGE_KEY = "wenlan:open-tabs:v1";
+/** The right-hand group's tabs, and which of them is showing. */
+export const RIGHT_GROUP_STORAGE_KEY = "wenlan:right-group:v1";
 /** With the new sidebar each side keeps its own tabs: the sides set aside, and
  *  which side the open tabs belong to, so a refresh gives every side its own. */
 export const PARKED_SIDES_STORAGE_KEY = "wenlan:parked-sides:v1";
@@ -336,16 +339,78 @@ export function readOpenTabs(store: Store | null = sessionStore()): KeptTab[] {
   }
 }
 
-/** A side set aside in this browser tab: the screen it showed, its tabs, and
- *  where Back ends on it. History and the right-hand group are not kept. */
-export type KeptSide = { readonly view: View; readonly tabs: KeptTab[]; readonly tab: "home" | "pages" | "activity" };
+/** The right-hand group as kept: page tabs only, and a group with tabs shows one. */
+export type KeptRightTab = { readonly view: NoteView; readonly title: string; readonly preview?: boolean };
+export type KeptRightGroup = { readonly tabs: KeptRightTab[]; readonly view: NoteView | null };
+
+function isNote(view: View | null): view is NoteView {
+  return view?.kind === "page" || view?.kind === "page-draft";
+}
+
+/** A kept note's identity; a new page not saved yet has none to reopen it by. */
+function noteKey(view: NoteView): string | null {
+  return view.kind === "page" ? `page:${view.pageId}` : view.draftId ? `draft:${view.draftId}` : null;
+}
+
+function sameNote(a: NoteView, b: NoteView): boolean {
+  const key = noteKey(a);
+  return key !== null && key === noteKey(b);
+}
+
+/** A new page not saved yet is left out, as in the main group; had it been
+ * showing, the first kept tab shows instead. */
+function storableRightGroup(group: KeptRightGroup): KeptRightGroup {
+  const tabs = keptTabs(group.tabs).filter((tab): tab is KeptRightTab => isNote(tab.view));
+  const showing = group.view ? storableView(group.view) : null;
+  const view = isNote(showing) ? tabs.find((tab) => sameNote(tab.view, showing))?.view : undefined;
+  return { tabs, view: view ?? tabs[0]?.view ?? null };
+}
+
+function parseRightGroup(raw: unknown): KeptRightGroup {
+  if (typeof raw !== "object" || raw === null) return { tabs: [], view: null };
+  const value = raw as Record<string, unknown>;
+  const tabs = parseTabs(value.tabs).filter((tab): tab is KeptRightTab => isNote(tab.view));
+  const showing = parse(value.view);
+  const view = isNote(showing) ? tabs.find((tab) => sameNote(tab.view, showing))?.view : undefined;
+  return { tabs, view: view ?? tabs[0]?.view ?? null };
+}
+
+/** Keeps the right-hand group. The example wiki keeps nothing, and what the
+ * person's own library kept stays. */
+export function rememberRightGroup(group: KeptRightGroup, store: Store | null = sessionStore()): void {
+  if (!store || exampleWikiActive()) return;
+  try {
+    store.setItem(RIGHT_GROUP_STORAGE_KEY, JSON.stringify(storableRightGroup(group)));
+  } catch {
+    // A full store keeps nothing rather than tabs under the wrong side.
+    forgetCurrentView(store);
+  }
+}
+
+/** The right-hand group this browser tab had open before a refresh; empty for a new window. */
+export function readRightGroup(store: Store | null = sessionStore()): KeptRightGroup {
+  if (!store) return { tabs: [], view: null };
+  try {
+    const raw = store.getItem(RIGHT_GROUP_STORAGE_KEY);
+    return parseRightGroup(raw ? JSON.parse(raw) : null);
+  } catch {
+    return { tabs: [], view: null };
+  }
+}
+
+/** A side set aside in this browser tab: the screen it showed, its tabs, its
+ * right-hand group, and where Back ends on it. History is not kept. */
+export type KeptSide = { readonly view: View; readonly tabs: KeptTab[]; readonly right?: KeptRightGroup; readonly tab: "home" | "pages" | "activity" };
 export type KeptSides = { readonly shown: string | null; readonly sides: ReadonlyMap<string, KeptSide> };
 export const NO_KEPT_SIDES: KeptSides = { shown: null, sides: new Map() };
 
 /** Keeps which side the open tabs belong to and every side set aside. */
 export function rememberParkedSides(shown: string | null, sides: ReadonlyMap<string, KeptSide>, store: Store | null = sessionStore()): void {
   if (!store) return;
-  const kept = Object.fromEntries([...sides].map(([key, side]) => [key, { view: storableView(side.view), tabs: keptTabs(side.tabs), tab: side.tab }]));
+  const kept = Object.fromEntries([...sides].map(([key, side]) => {
+    const right = side.right ? storableRightGroup(side.right) : undefined;
+    return [key, { view: storableView(side.view), tabs: keptTabs(side.tabs), ...(right?.tabs.length ? { right } : {}), tab: side.tab }];
+  }));
   try {
     store.setItem(PARKED_SIDES_STORAGE_KEY, JSON.stringify({ shown, sides: kept }));
   } catch {
@@ -373,7 +438,8 @@ export function readParkedSides(store: Store | null = sessionStore()): KeptSides
       const tabs = parseTabs(side.tabs);
       const view = parse(side.view);
       const screen: View = !view || (view.kind === "page-draft" && !view.draftId) ? tabs[0]?.view ?? { kind: "home" } : view;
-      kept.set(key, { view: screen, tabs, tab: isBackEnd(side.tab) ? side.tab : "home" });
+      const right = parseRightGroup(side.right);
+      kept.set(key, { view: screen, tabs, ...(right.tabs.length ? { right } : {}), tab: isBackEnd(side.tab) ? side.tab : "home" });
     }
     return { shown: isText(shown) ? shown : null, sides: kept };
   } catch {
@@ -391,6 +457,17 @@ export function pruneStalePages<T extends { readonly view: View }>(
   return { tabs: tabs.filter((tab) => !stale(tab.view)), view: stale(view) ? { kind: "pages" } : view };
 }
 
+/** The same for the right-hand group: the tab that took a gone page's place
+ * shows, and a group with no tabs closes. */
+export function pruneStaleRightGroup<T extends { readonly view: NoteView }>(
+  tabs: readonly T[], view: NoteView | null, restoredPageIds: ReadonlySet<string>, livePageIds: ReadonlySet<string>,
+): { tabs: T[]; view: NoteView | null } {
+  const left = pruneStalePages(tabs, view ?? { kind: "pages" }, restoredPageIds, livePageIds);
+  if (!view || left.view === view) return { tabs: left.tabs, view };
+  const at = Math.max(tabs.findIndex((tab) => sameNote(tab.view, view)), 0);
+  return { tabs: left.tabs, view: left.tabs[Math.min(at, left.tabs.length - 1)]?.view ?? null };
+}
+
 /** Forgets the sides set aside only: the old sidebar keeps none. */
 export function forgetParkedSides(store: Store | null = sessionStore()): void {
   try {
@@ -406,6 +483,7 @@ export function forgetCurrentView(store: Store | null = sessionStore()): void {
     store?.removeItem(CURRENT_VIEW_STORAGE_KEY);
     store?.removeItem(BACK_STORAGE_KEY);
     store?.removeItem(OPEN_TABS_STORAGE_KEY);
+    store?.removeItem(RIGHT_GROUP_STORAGE_KEY);
     store?.removeItem(PARKED_SIDES_STORAGE_KEY);
   } catch {
     // Nothing kept.

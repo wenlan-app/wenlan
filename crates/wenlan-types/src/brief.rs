@@ -298,6 +298,44 @@ impl BriefUpdateReceipt {
             })
             .collect()
     }
+
+    /// One sentence on those adds, the same in every place that reports them.
+    pub fn unsaved_add_details_message(&self, request: &BriefUpdateRequest) -> Option<String> {
+        let details = self.unsaved_add_details(request);
+        if details.is_empty() {
+            return None;
+        }
+        let names = details
+            .iter()
+            .take(3)
+            .map(|text| {
+                let line = text.replace(['\n', '\r'], " ");
+                let mut chars = line.chars();
+                let mut clipped: String = chars.by_ref().take(80).collect();
+                if chars.next().is_some() {
+                    clipped.push_str("...");
+                }
+                format!("\"{}\"", clipped.replace('"', "\\\""))
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let remaining = if details.len() > 3 {
+            format!(" and {} more", details.len() - 3)
+        } else {
+            String::new()
+        };
+        let subject = if details.len() == 1 {
+            "the line was"
+        } else {
+            "the lines were"
+        };
+        let item = if details.len() == 1 {
+            "item's"
+        } else {
+            "items'"
+        };
+        Some(format!("The details were not saved because {subject} already on the Brief: {names}{remaining}. Read the {item} details, put your change into them, and send an edit."))
+    }
 }
 
 /// The write contract exposed as `handoff` over HTTP, CLI, and MCP.
@@ -373,6 +411,36 @@ pub struct BriefVersionResponse {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn unsaved_add_details_message_limits_and_quotes_lines() {
+        let long = "a".repeat(81);
+        let request = BriefUpdateRequest {
+            space: "work".into(),
+            caller_id: "test".into(),
+            operation_id: "op".into(),
+            summary: None,
+            mutations: ["A \"quote\"\nline", &long, "Third", "Fourth", "Fifth"]
+                .into_iter()
+                .map(|text| BriefMutation::Add {
+                    text: text.into(),
+                    details: Some("details".into()),
+                    state: BriefItemState::Active,
+                    added_at: None,
+                    gate: None,
+                })
+                .collect(),
+        };
+        let receipt = BriefUpdateReceipt {
+            space: "work".into(),
+            brief_version: 1,
+            applied: vec![],
+            conflicts: vec![],
+            projection_path: None,
+            warnings: vec![],
+        };
+        assert_eq!(receipt.unsaved_add_details_message(&request), Some(format!("The details were not saved because the lines were already on the Brief: \"A \\\"quote\\\" line\", \"{}...\", \"Third\" and 2 more. Read the items' details, put your change into them, and send an edit.", "a".repeat(80))));
+    }
 
     #[test]
     fn brief_read_states_are_explicit_on_the_wire() {

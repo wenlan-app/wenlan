@@ -12,6 +12,7 @@ import type { MarkdownEditorSelection } from "../editor/MarkdownEditor";
 import { ReferenceNavigationProvider } from "../links/ReferenceNavigationContext";
 import { useViewScroll } from "../navigation/useViewScroll";
 import { exampleWikiActive, useExampleWikiActive } from "../../../lib/exampleWiki/mode";
+import { pruneStaleRightGroup } from "../../../lib/currentView";
 import { recordRecentPageVisit, renameRecentPage } from "../../../lib/recentPages";
 import { useTeamAccess } from "../../../web/teamAccess";
 import { scopeBlocked, useScope } from "../team/scope";
@@ -40,12 +41,18 @@ export interface SecondaryNoteGroupHandle {
   reorder: (key: string, beforeKey: string | null) => void;
   move: (key: string, beforeKey: string | null) => Promise<void>;
   removePage: (pageId: string) => void;
+  /** Drops the restored tabs whose page the loaded page list no longer holds. */
+  pruneRestoredPages: (restoredPageIds: ReadonlySet<string>, livePageIds: ReadonlySet<string>) => void;
   renamePage: (pageId: string, title: string) => void;
   /** Archive a page this group shows, through its editor. "not-open" when it shows something else. */
   archiveOpenPage: (pageId: string) => Promise<"handled" | "busy" | "not-open">;
 }
 interface Props {
   host: HTMLElement | null;
+  /** What a refresh kept, first mount only; a later mount starts empty. */
+  initial?: ParkedNoteGroup;
+  /** Tabs or showing changed here, where main-group changes never see it. */
+  onTabStateChange?: () => void;
   onPresenceChange: (present: boolean) => void;
   onFocus: () => void;
   onNavigationIntent: () => void;
@@ -62,7 +69,7 @@ interface Props {
 }
 
 /** An independent editor owner; moving its portal never recreates its draft. */
-export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(function SecondaryNoteGroup({ host, onPresenceChange, onFocus, onNavigationIntent, onNavigate, onNewPage, onOpenNote, onMove, onPageDeleted, movingNote = false, allocateDraftSession, readingPositions, selections: sharedSelections }, ref) {
+export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(function SecondaryNoteGroup({ host, initial, onTabStateChange, onPresenceChange, onFocus, onNavigationIntent, onNavigate, onNewPage, onOpenNote, onMove, onPageDeleted, movingNote = false, allocateDraftSession, readingPositions, selections: sharedSelections }, ref) {
   const { t } = useTranslation();
   const exampleWiki = useExampleWikiActive();
   const teamAccess = useTeamAccess();
@@ -71,9 +78,9 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
   const [mount] = useState(() => document.createElement("div"));
   mount.className = "secondary-note-group-mount";
   const root = useRef<HTMLDivElement>(null);
-  const [tabs, setTabs] = useState<PageTab[]>([]);
+  const [tabs, setTabs] = useState<PageTab[]>(() => initial?.tabs ?? []);
   const tabsRef = useRef(tabs);
-  const [view, setView] = useState<NoteView | null>(null);
+  const [view, setView] = useState<NoteView | null>(() => initial?.view ?? null);
   const viewRef = useRef(view);
   const [ready, setReady] = useState<NoteView | null>(null);
   const pageFlush = useRef<(() => Promise<boolean>) | null>(null);
@@ -83,7 +90,9 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
     else if (pageArchive.current?.pageId === pageId) pageArchive.current = null;
   }, []);
   const draft = useRef<PageDraftEditorHandle>(null);
-  const draftIdentityByTab = useRef(new Map<string, string>());
+  const draftIdentityByTab = useRef(new Map(initial?.drafts));
+  const tabStateChange = useRef(onTabStateChange);
+  tabStateChange.current = onTabStateChange;
   const dirty = useRef(false);
   const saving = useRef(false);
   const intent = useRef<symbol | null>(null);
@@ -109,6 +118,9 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
     else mount.remove();
     return () => mount.remove();
   }, [host, mount]);
+  // A group a refresh brought back is open before anything shows it.
+  useLayoutEffect(() => { onPresenceChange(viewRef.current !== null); }, [onPresenceChange]);
+  useEffect(() => { tabStateChange.current?.(); }, [tabs, view]);
   const reportDirty = useCallback((value: boolean) => { dirty.current = value; }, []);
   const reportSaving = useCallback((value: boolean) => { saving.current = value; }, []);
   const registerFlush = useCallback((flush: (() => Promise<boolean>) | null) => { pageFlush.current = flush; }, []);
@@ -118,6 +130,8 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
   const reportDraftIdentity = useCallback((draftId: string) => {
     if (activeDraftTabKey && tabsRef.current.some(item => item.key === activeDraftTabKey)) {
       draftIdentityByTab.current.set(activeDraftTabKey, draftId);
+      // The new page can be reopened by this identity now, and no tab changed.
+      tabStateChange.current?.();
     }
   }, [activeDraftTabKey]);
   const findTab = (next: NoteView) => tabsRef.current.find(item =>
@@ -197,6 +211,21 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
       show(remaining[Math.min(index, remaining.length - 1)]?.view ?? null);
     }
   };
+  // A page deleted since the refresh leaves no tab. The editor showing is
+  // left alone unless its page is gone, so typed words are never dropped.
+  const pruneRestoredPages = (restoredPageIds: ReadonlySet<string>, livePageIds: ReadonlySet<string>) => {
+    const left = pruneStaleRightGroup(tabsRef.current, viewRef.current, restoredPageIds, livePageIds);
+    if (left.tabs.length === tabsRef.current.length && left.view === viewRef.current) return;
+    const kept = new Set(left.tabs.map(tab => tab.key));
+    for (const key of draftIdentityByTab.current.keys()) if (!kept.has(key)) draftIdentityByTab.current.delete(key);
+    updateTabs(left.tabs);
+    if (left.view !== viewRef.current) {
+      pageFlush.current = null;
+      dirty.current = false;
+      saving.current = false;
+      show(left.view);
+    }
+  };
   const restore = (parked?: ParkedNoteGroup) => {
     intent.current = null;
     dirty.current = false;
@@ -218,7 +247,7 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
     }, contains: next => !!findTab(next),
     reorder: (key, beforeKey) => updateTabs(reorderNoteTab(tabsRef.current, key, beforeKey)),
     move: async (key, beforeKey) => { const tab = tabsRef.current.find(item => item.key === key); if (tab) await transfer(tab, beforeKey); },
-    removePage,
+    removePage, pruneRestoredPages,
     renamePage: (pageId, title) => updateTabs(tabsRef.current.map(tab => tab.view.kind === "page" && tab.view.pageId === pageId ? { ...tab, title } : tab)),
     archiveOpenPage: async pageId => {
       if (viewRef.current?.kind !== "page" || viewRef.current.pageId !== pageId) return "not-open";

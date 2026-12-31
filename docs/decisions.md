@@ -10,13 +10,68 @@ reversed, add a new entry and mark the old one "Replaced by"; do not delete it.
 Leave out private notes, names of people outside the project and anything not
 already public.
 
+## 2026-12-31: Five rules of simple design, and a check before a rule
+
+- **Chosen:** five rules for every change, in `AGENTS.md` under "Writing changes":
+  build only what is needed today; pick the simplest thing that works; do not
+  generalize before the third case; use something proven before writing our own,
+  and prefer deleting to adding; one home for every fact or rule. And for instructions to agents: a machine for
+  what must never go wrong, a short rule with its reason for what needs judgment
+  ([how we check](how-we-check.md#a-check-or-a-rule)).
+- **Why:** the maintainer wants "only the sufficiently and necessary custom code"
+  on our side, so the project stays safe and easy to maintain.
+- **Sources:** "You aren't gonna need it" is from Extreme Programming, and it
+  "does not apply to effort to make the software easier to modify"
+  ([Fowler, Yagni](https://www.martinfowler.com/bliki/Yagni.html)). The order of
+  the second rule is Kent Beck's rules of simple design
+  ([Fowler, Beck Design Rules](https://www.martinfowler.com/bliki/BeckDesignRules.html)).
+  The third is the
+  [rule of three](https://en.wikipedia.org/wiki/Rule_of_three_(computer_programming)),
+  which Fowler's *Refactoring* (1999) credits to Don Roberts; it speaks of repeated code. The fourth follows Dan McKinley's
+  [Choose Boring Technology](https://mcfunley.com/choose-boring-technology) (2015)
+  for "proven"; "prefer deleting to adding" is the maintainer's own.
+  The fifth is "Don't repeat yourself" from Hunt and Thomas, *The Pragmatic
+  Programmer* (1999): "Every piece of knowledge must have a single, unambiguous,
+  authoritative representation within a system"
+  ([summary](https://en.wikipedia.org/wiki/Don%27t_repeat_yourself)). It is about
+  knowledge, so it does not ask for joining two pieces of code that only look
+  alike; the third rule covers those.
+- **Turned down:** a longer list. A dependency is also a cost, so "proven" does
+  not mean "always add a library".
+
+## 2026-12-31: Proven parts carry sync, our own code only says what a page version is
+
+Planned, not built. Today Git carries a library to GitHub, Google's and Apple's own apps
+carry a synced folder, and the line merge is our own.
+
+- **Chosen:** Git keeps carrying a library to GitHub. Every other storage place (Google
+  Drive first, then OneDrive and Dropbox) and the online service reach storage through
+  [Apache OpenDAL](https://github.com/apache/opendal), built into Wenlan. One file per
+  page version stays the one format in every place. Our own line merge is replaced by a
+  proven merge library, and a true clash still keeps both pages. One test plays random
+  edits, deletes, power cuts and restarts between three copies for pages, memories,
+  rules, skills, pictures and order.
+- **The standard a storage library is picked by:** pages stay plain Markdown in the
+  person's own storage. It runs inside Wenlan on Mac, Windows, Linux and the web version
+  with no second program. It is proven and maintained, and its license can ship in an
+  open-source app. It covers the places people use. Running on Cloudflare is wanted,
+  not required.
+- **Why:** less of sync should be code only we keep alive.
+- **Turned down:** rclone (a second program to ship, sign and update), Syncthing
+  (computer to computer, nothing in the person's GitHub or Drive), a CRDT library (the
+  stored file would be its format, not readable Markdown), one adapter of our own per
+  place.
+- **Not yet shown:** OpenDAL's Google Drive on all three systems and in the web version.
+  A try comes before anything is built on it.
+- **Source:** the maintainer, 2026-12-31.
+
 ## 2026-12-29: A small online service, not Wenlan in the cloud
 
 Planned, not built. For reading it ends "the computer must be online" in "Web access goes
-through our own relay" (2026-09-23). Saving waits for the question under "Not decided".
+through our own relay" (2026-09-23).
 
 - **Chosen:** one small online service handles sign-in, the account and its devices,
-  syncing, and reading for AI tools on the web (saving is not decided, see below). The library stays in the
+  syncing, and reading and saving for AI tools on the web. The library stays in the
   person's own GitHub or Google Drive, and the app and the web version run on their
   computer. The host, the storage and the other parts can each be swapped. It
   should start on Cloudflare's free version.
@@ -28,9 +83,13 @@ through our own relay" (2026-09-23). Saving waits for the question under "Not de
   this on, and never change it. Turned down: letting each AI tool read the
   repository with its own GitHub connection. It would have to be added to every chat
   in Claude, and rules and limits per Space would not come along.
-- **Not decided:** saving while the computer is off. The other open points are in the
-  spec.
-- **Source:** [UX spec](ux/spec.md#your-library-from-anywhere), UX-ANYWHERE-1 to 4.
+- **Decided 2026-12-31:** saving while the computer is off is planned with reading. The
+  service still never changes the library itself. Settled the same day: such a save
+  can be read by the person's AI tools at once, and end-to-end encryption is a setting
+  for people who want it, with its limit said. Where a save waits, what the tool
+  answers and how a computer takes it in are not settled yet. The other open points
+  are in the spec.
+- **Source:** [UX spec](ux/spec.md#your-library-from-anywhere), UX-ANYWHERE-1 to 6.
 
 ## 2026-12-28: About you is one file, not a page of the library
 
