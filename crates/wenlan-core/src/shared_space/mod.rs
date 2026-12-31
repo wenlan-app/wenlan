@@ -5480,6 +5480,10 @@ mod tests;
 mod sync_tests;
 
 #[cfg(test)]
+#[path = "three_copies_test.rs"]
+mod three_copies_test;
+
+#[cfg(test)]
 mod member_sync_guard_test;
 
 #[cfg(test)]

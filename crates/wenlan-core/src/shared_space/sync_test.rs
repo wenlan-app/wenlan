@@ -14,212 +14,297 @@ use crate::events::NoopEmitter;
 
 const SPACE: &str = "Wedding";
 
-pub(super) struct Member {
-    name: &'static str,
-    pub(super) db: MemoryDB,
-    dir: tempfile::TempDir,
+pub(super) mod helpers {
+    use super::*;
+
+    pub(in crate::shared_space) struct Member {
+        pub(in crate::shared_space) name: &'static str,
+        pub(in crate::shared_space) db: MemoryDB,
+        pub(in crate::shared_space) dir: tempfile::TempDir,
+    }
+
+    impl Member {
+        pub(in crate::shared_space) async fn new(name: &'static str) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let db = Self::open(dir.path(), "wenlan.db").await;
+            Self { name, db, dir }
+        }
+
+        pub(in crate::shared_space) async fn open(dir: &Path, file: &str) -> MemoryDB {
+            let db = MemoryDB::new(&dir.join(file), Arc::new(NoopEmitter))
+                .await
+                .unwrap();
+            db.create_space(SPACE, None, false).await.unwrap();
+            db.create_space("Private", None, false).await.unwrap();
+            db
+        }
+
+        pub(in crate::shared_space) fn settings(&self) -> PathBuf {
+            self.dir.path().join(SETTINGS_FILE)
+        }
+
+        /// This computer's pages folder; there only once a test makes it.
+        pub(in crate::shared_space) fn pages(&self) -> PathBuf {
+            self.dir.path().join("pages")
+        }
+
+        pub(in crate::shared_space) fn member_id(&self) -> String {
+            share_settings_at(&self.settings(), &space())
+                .unwrap()
+                .unwrap()
+                .member_id
+        }
+
+        pub(in crate::shared_space) async fn sync(&self, folder: &Path) -> SharedSyncCounts {
+            Box::pin(sync_space(
+                &self.db,
+                SyncTarget {
+                    scope: &space(),
+                    folder,
+                    member_name: self.name,
+                    settings_path: &self.settings(),
+                    knowledge_path: None,
+                    member_id: None,
+                    host: None,
+                    rules_edit_proposals: &[],
+                },
+            ))
+            .await
+            .unwrap()
+        }
+
+        pub(in crate::shared_space) async fn share(
+            &self,
+            scope: &Scope,
+            folder: &Path,
+        ) -> Result<SharedSyncCounts, WenlanError> {
+            Box::pin(sync_space(
+                &self.db,
+                SyncTarget {
+                    scope,
+                    folder,
+                    member_name: self.name,
+                    settings_path: &self.settings(),
+                    knowledge_path: None,
+                    member_id: None,
+                    host: None,
+                    rules_edit_proposals: &[],
+                },
+            ))
+            .await
+        }
+
+        /// Joins `folder` as `member_id`: this person's own other computer.
+        pub(in crate::shared_space) async fn join_as(
+            &self,
+            folder: &Path,
+            member_id: &str,
+        ) -> Result<SharedSyncCounts, WenlanError> {
+            Box::pin(sync_space(
+                &self.db,
+                SyncTarget {
+                    scope: &space(),
+                    folder,
+                    member_name: self.name,
+                    settings_path: &self.settings(),
+                    knowledge_path: None,
+                    member_id: Some(member_id),
+                    host: None,
+                    rules_edit_proposals: &[],
+                },
+            ))
+            .await
+        }
+
+        /// Every automatic pass, by scope key.
+        pub(in crate::shared_space) async fn auto_all(
+            &self,
+            person_name: Option<&str>,
+        ) -> Vec<(String, SharedSyncRun)> {
+            sync_shared_spaces(&self.db, &self.settings(), None, person_name, &[], None).await
+        }
+
+        pub(in crate::shared_space) async fn write(
+            &self,
+            title: &str,
+            content: &str,
+            space: WriteSpaceTarget,
+        ) -> String {
+            crate::post_write::create_page(
+                &self.db,
+                CreateConceptRequest {
+                    title: title.to_string(),
+                    content: content.to_string(),
+                    summary: None,
+                    entity_id: None,
+                    space,
+                    source_memory_ids: Vec::new(),
+                    creation_kind: Some("authored".to_string()),
+                    workspace: None,
+                },
+                "unknown",
+                None,
+            )
+            .await
+            .unwrap()
+            .id
+        }
+
+        /// An edit by the person's AI tool.
+        pub(in crate::shared_space) async fn ai_edit(&self, id: &str, content: &str) {
+            let page = self.page(id).await.unwrap();
+            let result = crate::post_write::update_page(
+                &self.db,
+                id,
+                UpdatePageRequest {
+                    content: content.to_string(),
+                    source_memory_ids: Vec::new(),
+                    expected_version: Some(page.version),
+                    caller_id: None,
+                    operation_id: None,
+                },
+                "agent_refresh",
+                false,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+            assert!(result.wrote, "AI edit of {id} did not land");
+        }
+
+        pub(in crate::shared_space) async fn edit(&self, id: &str, content: &str) {
+            let result = crate::post_write::update_page_preserving_sources(
+                &self.db,
+                id,
+                UpdatePageRequest {
+                    content: content.to_string(),
+                    source_memory_ids: Vec::new(),
+                    expected_version: None,
+                    caller_id: None,
+                    operation_id: None,
+                },
+                "manual_edit",
+                None,
+            )
+            .await
+            .unwrap();
+            assert!(result.wrote, "edit of {id} did not land");
+        }
+
+        /// The daemon's pass of every shared Space, as the scheduler runs it.
+        pub(in crate::shared_space) async fn auto(&self) -> SharedSyncRun {
+            sync_shared_spaces(&self.db, &self.settings(), None, None, &[], None)
+                .await
+                .into_iter()
+                .find(|(space, _)| space == SPACE)
+                .expect("the shared Space had a pass")
+                .1
+        }
+
+        pub(in crate::shared_space) async fn page(&self, id: &str) -> Option<Page> {
+            self.db.get_page(id).await.unwrap()
+        }
+
+        pub(in crate::shared_space) async fn rename(&self, id: &str, title: &str) {
+            let page = self.page(id).await.unwrap();
+            self.db
+                .rename_page(id, title, page.version, &ReadScope::Global, None)
+                .await
+                .unwrap();
+        }
+
+        pub(in crate::shared_space) async fn restore(&self, id: &str) {
+            let page = self.page(id).await.unwrap();
+            self.db
+                .restore_page(id, None, page.version, &ReadScope::Global)
+                .await
+                .unwrap();
+        }
+
+        pub(in crate::shared_space) async fn content(&self, id: &str) -> String {
+            self.db.get_page(id).await.unwrap().unwrap().content
+        }
+
+        pub(in crate::shared_space) async fn history(
+            &self,
+            id: &str,
+        ) -> Vec<crate::db::PageHistoryEntry> {
+            self.db.list_page_history(id, 100).await.unwrap()
+        }
+    }
+
+    impl Member {
+        /// The person deletes page `id` for good.
+        pub(in crate::shared_space) async fn delete_for_good(&self, id: &str) {
+            let audit = crate::db::PageRemovalAudit {
+                agent: "person",
+                title: "",
+            };
+            self.db.delete_page_recorded(id, Some(audit)).await.unwrap();
+        }
+
+        pub(in crate::shared_space) async fn lib_sync(
+            &self,
+            folder: &Path,
+            member_id: Option<&str>,
+        ) -> Result<SharedSyncCounts, WenlanError> {
+            Box::pin(sync_space(
+                &self.db,
+                SyncTarget {
+                    scope: &library(),
+                    folder,
+                    member_name: self.name,
+                    settings_path: &self.settings(),
+                    knowledge_path: Some(&self.pages())
+                        .filter(|pages| pages.is_dir())
+                        .map(|pages| pages.as_path()),
+                    member_id,
+                    host: None,
+                    rules_edit_proposals: &[],
+                },
+            ))
+            .await
+        }
+
+        pub(in crate::shared_space) fn library_member_id(&self) -> String {
+            share_settings_at(&self.settings(), &library())
+                .unwrap()
+                .unwrap()
+                .member_id
+        }
+
+        pub(in crate::shared_space) async fn archive(&self, id: &str) {
+            let page = self.page(id).await.unwrap();
+            self.db
+                .archive_page_at_version(id, page.version)
+                .await
+                .unwrap()
+                .unwrap();
+        }
+    }
+
+    /// Every file in the folder, path and bytes.
+    pub(in crate::shared_space) fn folder_files(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut out = Vec::new();
+        let mut stack = vec![folder.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else {
+                    let bytes = std::fs::read(&path).unwrap();
+                    out.push((path, bytes));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
 }
 
-impl Member {
-    pub(super) async fn new(name: &'static str) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let db = Self::open(dir.path(), "wenlan.db").await;
-        Self { name, db, dir }
-    }
-
-    async fn open(dir: &Path, file: &str) -> MemoryDB {
-        let db = MemoryDB::new(&dir.join(file), Arc::new(NoopEmitter))
-            .await
-            .unwrap();
-        db.create_space(SPACE, None, false).await.unwrap();
-        db.create_space("Private", None, false).await.unwrap();
-        db
-    }
-
-    pub(super) fn settings(&self) -> PathBuf {
-        self.dir.path().join(SETTINGS_FILE)
-    }
-
-    /// This computer's pages folder; there only once a test makes it.
-    pub(super) fn pages(&self) -> PathBuf {
-        self.dir.path().join("pages")
-    }
-
-    fn member_id(&self) -> String {
-        share_settings_at(&self.settings(), &space())
-            .unwrap()
-            .unwrap()
-            .member_id
-    }
-
-    async fn sync(&self, folder: &Path) -> SharedSyncCounts {
-        Box::pin(sync_space(
-            &self.db,
-            SyncTarget {
-                scope: &space(),
-                folder,
-                member_name: self.name,
-                settings_path: &self.settings(),
-                knowledge_path: None,
-                member_id: None,
-                host: None,
-                rules_edit_proposals: &[],
-            },
-        ))
-        .await
-        .unwrap()
-    }
-
-    async fn share(&self, scope: &Scope, folder: &Path) -> Result<SharedSyncCounts, WenlanError> {
-        Box::pin(sync_space(
-            &self.db,
-            SyncTarget {
-                scope,
-                folder,
-                member_name: self.name,
-                settings_path: &self.settings(),
-                knowledge_path: None,
-                member_id: None,
-                host: None,
-                rules_edit_proposals: &[],
-            },
-        ))
-        .await
-    }
-
-    /// Joins `folder` as `member_id`: this person's own other computer.
-    async fn join_as(
-        &self,
-        folder: &Path,
-        member_id: &str,
-    ) -> Result<SharedSyncCounts, WenlanError> {
-        Box::pin(sync_space(
-            &self.db,
-            SyncTarget {
-                scope: &space(),
-                folder,
-                member_name: self.name,
-                settings_path: &self.settings(),
-                knowledge_path: None,
-                member_id: Some(member_id),
-                host: None,
-                rules_edit_proposals: &[],
-            },
-        ))
-        .await
-    }
-
-    /// Every automatic pass, by scope key.
-    async fn auto_all(&self, person_name: Option<&str>) -> Vec<(String, SharedSyncRun)> {
-        sync_shared_spaces(&self.db, &self.settings(), None, person_name, &[], None).await
-    }
-
-    pub(super) async fn write(
-        &self,
-        title: &str,
-        content: &str,
-        space: WriteSpaceTarget,
-    ) -> String {
-        crate::post_write::create_page(
-            &self.db,
-            CreateConceptRequest {
-                title: title.to_string(),
-                content: content.to_string(),
-                summary: None,
-                entity_id: None,
-                space,
-                source_memory_ids: Vec::new(),
-                creation_kind: Some("authored".to_string()),
-                workspace: None,
-            },
-            "unknown",
-            None,
-        )
-        .await
-        .unwrap()
-        .id
-    }
-
-    /// An edit by the person's AI tool.
-    async fn ai_edit(&self, id: &str, content: &str) {
-        let page = self.page(id).await.unwrap();
-        let result = crate::post_write::update_page(
-            &self.db,
-            id,
-            UpdatePageRequest {
-                content: content.to_string(),
-                source_memory_ids: Vec::new(),
-                expected_version: Some(page.version),
-                caller_id: None,
-                operation_id: None,
-            },
-            "agent_refresh",
-            false,
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-        assert!(result.wrote, "AI edit of {id} did not land");
-    }
-
-    pub(super) async fn edit(&self, id: &str, content: &str) {
-        let result = crate::post_write::update_page_preserving_sources(
-            &self.db,
-            id,
-            UpdatePageRequest {
-                content: content.to_string(),
-                source_memory_ids: Vec::new(),
-                expected_version: None,
-                caller_id: None,
-                operation_id: None,
-            },
-            "manual_edit",
-            None,
-        )
-        .await
-        .unwrap();
-        assert!(result.wrote, "edit of {id} did not land");
-    }
-
-    /// The daemon's pass of every shared Space, as the scheduler runs it.
-    async fn auto(&self) -> SharedSyncRun {
-        sync_shared_spaces(&self.db, &self.settings(), None, None, &[], None)
-            .await
-            .into_iter()
-            .find(|(space, _)| space == SPACE)
-            .expect("the shared Space had a pass")
-            .1
-    }
-
-    pub(super) async fn page(&self, id: &str) -> Option<Page> {
-        self.db.get_page(id).await.unwrap()
-    }
-
-    async fn rename(&self, id: &str, title: &str) {
-        let page = self.page(id).await.unwrap();
-        self.db
-            .rename_page(id, title, page.version, &ReadScope::Global, None)
-            .await
-            .unwrap();
-    }
-
-    async fn restore(&self, id: &str) {
-        let page = self.page(id).await.unwrap();
-        self.db
-            .restore_page(id, None, page.version, &ReadScope::Global)
-            .await
-            .unwrap();
-    }
-
-    pub(super) async fn content(&self, id: &str) -> String {
-        self.db.get_page(id).await.unwrap().unwrap().content
-    }
-
-    async fn history(&self, id: &str) -> Vec<crate::db::PageHistoryEntry> {
-        self.db.list_page_history(id, 100).await.unwrap()
-    }
-}
+pub(super) use helpers::{folder_files, Member};
 
 /// The active page titled `title`.
 pub(super) async fn titled(member: &Member, title: &str) -> Option<Page> {
@@ -238,25 +323,6 @@ fn space() -> Scope {
 
 fn zero() -> SharedSyncCounts {
     SharedSyncCounts::default()
-}
-
-/// Every file in the folder, path and bytes.
-fn folder_files(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
-    let mut out = Vec::new();
-    let mut stack = vec![folder.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                stack.push(path);
-            } else {
-                let bytes = std::fs::read(&path).unwrap();
-                out.push((path, bytes));
-            }
-        }
-    }
-    out.sort();
-    out
 }
 
 fn version_count(folder: &Path) -> usize {
@@ -1146,15 +1212,6 @@ async fn a_page_deleted_here_is_not_made_again_and_is_archived_for_the_others() 
 }
 
 impl Member {
-    /// The person deletes page `id` for good.
-    pub(super) async fn delete_for_good(&self, id: &str) {
-        let audit = crate::db::PageRemovalAudit {
-            agent: "person",
-            title: "",
-        };
-        self.db.delete_page_recorded(id, Some(audit)).await.unwrap();
-    }
-
     /// As a rebuilt database: what was last in step is forgotten.
     async fn forget_held(&self) {
         self.db
@@ -1658,36 +1715,6 @@ fn library() -> Scope {
 }
 
 impl Member {
-    pub(super) async fn lib_sync(
-        &self,
-        folder: &Path,
-        member_id: Option<&str>,
-    ) -> Result<SharedSyncCounts, WenlanError> {
-        Box::pin(sync_space(
-            &self.db,
-            SyncTarget {
-                scope: &library(),
-                folder,
-                member_name: self.name,
-                settings_path: &self.settings(),
-                knowledge_path: Some(&self.pages())
-                    .filter(|pages| pages.is_dir())
-                    .map(|pages| pages.as_path()),
-                member_id,
-                host: None,
-                rules_edit_proposals: &[],
-            },
-        ))
-        .await
-    }
-
-    pub(super) fn library_member_id(&self) -> String {
-        share_settings_at(&self.settings(), &library())
-            .unwrap()
-            .unwrap()
-            .member_id
-    }
-
     async fn space_of(&self, id: &str) -> Option<String> {
         self.page(id).await.unwrap().space
     }
@@ -1697,15 +1724,6 @@ impl Member {
         self.db
             .set_page_space(id, space, page.version, &ReadScope::Global)
             .await
-            .unwrap();
-    }
-
-    async fn archive(&self, id: &str) {
-        let page = self.page(id).await.unwrap();
-        self.db
-            .archive_page_at_version(id, page.version)
-            .await
-            .unwrap()
             .unwrap();
     }
 }
