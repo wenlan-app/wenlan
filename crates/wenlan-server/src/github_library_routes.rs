@@ -526,19 +526,27 @@ async fn first(
     let Some(sign_in) = state.read().await.github_sign_in.clone() else {
         return Ok(Some(FolderSyncProblem::SignInAgain));
     };
-    let _turn = turn().await;
-    let current = if by == By::SigningIn {
-        state.read().await.github_sign_in.clone()
-    } else {
-        None
+    let Some(login) = sign_in.status().login else {
+        return Ok(Some(FolderSyncProblem::SignInAgain));
     };
+    let _turn = turn().await;
+    let current = state.read().await.github_sign_in.clone();
     // A linked folder can hold the turn for long, and nothing may leave this
     // computer after a stop.
     let wanted = || STOPS.load(Ordering::SeqCst) == since;
     if !wanted() {
         return Ok(None);
     }
-    let sign_in = if by == By::SigningIn {
+    let current_login = current.as_ref().and_then(|sign_in| {
+        let status = sign_in.status();
+        (status.state == GithubSignInState::SignedIn)
+            .then_some(status.login)
+            .flatten()
+    });
+    if !current_login.is_some_and(|current| login.eq_ignore_ascii_case(&current)) {
+        return Ok(None);
+    }
+    if by == By::SigningIn {
         let before = current
             .as_ref()
             .and_then(|sign_in| sign_in.status().login)
@@ -546,12 +554,9 @@ async fn first(
         if !before.is_some_and(|before| before.eq_ignore_ascii_case(repository)) {
             return Ok(None);
         }
-        let Some(current) = current else {
-            return Ok(None);
-        };
-        current
-    } else {
-        sign_in
+    }
+    let Some(sign_in) = current else {
+        return Ok(None);
     };
     let root = wenlan_core::config::data_root();
     let sync = |which| {

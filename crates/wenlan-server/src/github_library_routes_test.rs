@@ -473,6 +473,45 @@ async fn ux_sign_9_waiting_for_a_folder_does_not_connect_another_persons_library
     assert!(library_folder().is_none());
 }
 
+#[tokio::test]
+async fn ux_sign_9_manual_start_waiting_for_a_folder_does_not_connect_another_persons_library() {
+    let scratch = tempfile::tempdir().unwrap();
+    if !crate::person_key::person_key_test::in_isolated_child(
+        "github_library_routes::github_library_routes_test::ux_sign_9_manual_start_waiting_for_a_folder_does_not_connect_another_persons_library",
+        &[("WENLAN_NO_AUTOSTART", "1")],
+        scratch.path(),
+    ) {
+        return;
+    }
+    let alex_root = scratch.path().join("alex");
+    let sam_root = scratch.path().join("sam");
+    std::fs::create_dir_all(&alex_root).unwrap();
+    std::fs::create_dir_all(&sam_root).unwrap();
+    let alex = daemon_of(&alex_root, "alex").await;
+    let sam = daemon_of(&sam_root, "sam").await;
+    sign_in(&alex).await;
+    sign_in(&sam).await;
+    let alex_sign_in = alex.read().await.github_sign_in.clone();
+    let sam_sign_in = sam.read().await.github_sign_in.clone();
+
+    for replacement in [sam_sign_in, None] {
+        alex.write().await.github_sign_in = alex_sign_in.clone();
+        let folders = turn().await;
+        let waits = start(
+            &alex,
+            "alex/notes".into(),
+            By::ThePerson,
+            STOPS.load(Ordering::SeqCst),
+        );
+        tokio::task::yield_now().await;
+        alex.write().await.github_sign_in = replacement;
+        drop(folders);
+        assert!(waits.await.unwrap().unwrap().is_none());
+        assert!(first_time().is_none(), "nothing said or planned again");
+        assert!(library_folder().is_none());
+    }
+}
+
 #[test]
 fn ux_sign_9_no_retry_after_a_failed_read_or_for_another_persons_library() {
     let scratch = tempfile::tempdir().unwrap();
