@@ -368,16 +368,19 @@ fn blocks(text: &str) -> Vec<&str> {
             }
             continue;
         }
-        let item = ["- ", "* ", "+ "].iter().any(|mark| bare.starts_with(mark))
-            || bare
-                .trim_start_matches(|c: char| c.is_ascii_digit())
-                .starts_with(". ");
-        if words.is_empty() || item || is_heading(bare) {
+        // A label heads the list under it. In the middle of a paragraph, or
+        // with plain text right under it, it is part of that text.
+        let next = text[at..].lines().next().unwrap_or_default();
+        let heading = is_heading(bare)
+            && (bare.starts_with('#')
+                || start.is_none_or(|from| is_item(&text[from..]))
+                    && (next.trim().is_empty() || is_item(next)));
+        if words.is_empty() || is_item(bare) || heading {
             if let Some(from) = start.take() {
                 found.push(&text[from..here]);
             }
         }
-        if is_heading(bare) {
+        if heading {
             found.push(&text[here..at]);
         } else if !words.is_empty() {
             start.get_or_insert(here);
@@ -403,6 +406,8 @@ fn placed(text: &str, untitled: bool) -> Vec<(Vec<&str>, &str)> {
             if is_heading(block) {
                 above.retain(|heading| level(heading) < level(block));
                 above.push(block.trim());
+            } else if !is_item(block) {
+                above.retain(|heading| heading.starts_with('#'));
             }
             let under = above.iter().filter(|heading| Some(**heading) != title);
             (under.copied().collect(), block)
@@ -430,13 +435,30 @@ fn titles_agree(one: &str, other: &str) -> bool {
     }
 }
 
+/// A label stands under every heading.
 fn level(heading: &str) -> usize {
-    heading.len() - heading.trim_start_matches('#').len()
+    match heading.len() - heading.trim_start_matches('#').len() {
+        0 => usize::MAX,
+        level => level,
+    }
 }
 
-fn is_heading(line: &str) -> bool {
+/// `## Mail`, or a label such as `Staging:` by itself.
+fn is_heading(block: &str) -> bool {
+    let line = block.trim_end();
     let rest = line.trim_start_matches('#');
-    rest.len() < line.len() && rest.starts_with(' ')
+    let label = line.ends_with(':') && !line.contains('\n') && !is_item(line);
+    (rest.len() < line.len() && rest.starts_with(' '))
+        || label && !line.starts_with(char::is_whitespace)
+}
+
+fn is_item(line: &str) -> bool {
+    let after_number = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    ["- ", "* ", "+ "].iter().any(|mark| line.starts_with(mark))
+        || after_number.len() < line.len()
+            && [". ", ") "]
+                .iter()
+                .any(|mark| after_number.starts_with(mark))
 }
 
 /// `theirs` with what `mine` changed since `base`, when both changed. Line by
