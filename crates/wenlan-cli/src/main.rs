@@ -659,7 +659,10 @@ fn main() -> anyhow::Result<ExitCode> {
                             eprintln!("Error: {line}");
                             Ok(ExitCode::FAILURE)
                         }
-                        None => Err(error),
+                        None => Err(client::for_a_person(
+                            error,
+                            std::io::IsTerminal::is_terminal(&std::io::stderr()),
+                        )),
                     }
                 })
         })?

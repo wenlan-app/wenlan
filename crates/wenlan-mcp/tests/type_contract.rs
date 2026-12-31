@@ -1224,7 +1224,7 @@ async fn list_pending_imports_envelope_guard() {
         result.is_error.unwrap_or(false),
         "wrong response shape must surface as a tool error; got: {text}"
     );
-    assert!(text.contains("Failed to parse"), "got: {text}");
+    assert!(text.contains("could not be read"), "got: {text}");
 }
 
 // ===== list_rejections =====
@@ -1287,7 +1287,7 @@ async fn list_rejections_envelope_guard() {
         result.is_error.unwrap_or(false),
         "envelope-wrapped response must surface as tool error; got: {text}"
     );
-    assert!(text.contains("Failed to parse"), "got: {text}");
+    assert!(text.contains("could not be read"), "got: {text}");
 }
 
 #[tokio::test]
@@ -1396,7 +1396,7 @@ async fn list_pending_revisions_envelope_guard() {
         "wrong key 'target' instead of 'target_source_id' must surface as tool error; got: {text}"
     );
     assert!(
-        text.contains("Failed to parse"),
+        text.contains("could not be read"),
         "error message must mention parse failure; got: {text}"
     );
 }
