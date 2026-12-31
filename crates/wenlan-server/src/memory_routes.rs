@@ -2428,23 +2428,6 @@ async fn confirm_memory_as(
     refuse_ai_deciding_hold(&db, &headers, &source_id).await?;
     let preference = crate::skill_grow::is_person_preference(&db, &source_id).await;
     let moved = preference && crate::rulesync_routes::personal_rules::page_rules_merged()?;
-    if moved && confirmed && !caller_is_person(&headers) {
-        // After the move a tool's confirm of a preference is a proposal: the
-        // memory stays unconfirmed and the person confirms the rule plan.
-        let rule_plan = crate::skill_grow::preference_rule_on_confirm(
-            &db,
-            preference_page_root(&state).await.as_deref(),
-            &headers,
-            &source_id,
-            None,
-        )
-        .await?;
-        return Ok(Json(ConfirmResponse {
-            confirmed: false,
-            updated: true,
-            rule_plan,
-        }));
-    }
     refuse_ai_confirming_working_memory(&db, &headers, &source_id).await?;
     if moved && confirmed {
         // Refuse before the memory changes when shared rules cannot follow.

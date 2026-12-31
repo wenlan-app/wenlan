@@ -75,6 +75,8 @@ pub(super) enum Until {
 #[derive(Debug, Clone)]
 pub(super) struct Candidate {
     pub(super) code: String,
+    /// Another code this change was given, which undoes it too.
+    pub(super) also: Option<String>,
     pub(super) what: &'static str,
     pub(super) name: String,
     /// Who made the change, as the daemon names it.
@@ -281,6 +283,7 @@ fn page_changes(page: &PageChange, revisions: &ListPageRevisionsResponse) -> Vec
         .max();
     let candidate = |change, what, item: &PageHistoryItem, until, closed, code| Candidate {
         code,
+        also: None,
         what,
         name: page.title.clone(),
         by: match item.edited_by.as_deref() {
@@ -455,6 +458,7 @@ fn memory_changes(rows: &[wenlan_types::AgentActivityRow]) -> Vec<Candidate> {
         }
         found.push(Candidate {
             code: undo_code("memory", id, 0),
+            also: None,
             what: "memory forgotten",
             name: match said {
                 "a memory" => "A memory".into(),
@@ -481,6 +485,7 @@ fn rule_changes(review: RulesReviewList) -> Vec<Candidate> {
                 Change::RuleShared(line) => shared_rule_code(id, line.at),
                 _ => undo_code("rules", id, 0),
             },
+            also: None,
             what,
             name,
             by,
@@ -508,8 +513,10 @@ fn rule_changes(review: RulesReviewList) -> Vec<Candidate> {
             &line.id.clone(),
             line.at,
             UNDO_KEPT_SECS,
-            if line.from_ai_tool && line.added {
+            if line.from_ai_tool && line.added || line.answer.as_deref() == Some("added") {
                 "skill added"
+            } else if line.answer.as_deref() == Some("dismissed") {
+                "skill change left out"
             } else {
                 "skill change sent"
             },
@@ -567,6 +574,15 @@ fn rule_changes(review: RulesReviewList) -> Vec<Candidate> {
             Change::RuleApplied(line),
         );
     }
+    // The person may have either code: the AI tool's reply gave its own, and
+    // the list shows that one.
+    for change in &mut found {
+        if let Change::SkillSent(line) = &change.change {
+            if let Some(code) = line.undo_code.clone() {
+                change.also = Some(std::mem::replace(&mut change.code, code));
+            }
+        }
+    }
     found
 }
 
@@ -581,9 +597,10 @@ fn rule_names(lines: &[String]) -> String {
 /// The one change `code` names, if it can still be undone.
 fn pick<'a>(found: &'a [Candidate], code: &str, not_read: &[String]) -> Result<&'a Candidate> {
     let code = one_line(code.trim());
-    let mut matches = found
-        .iter()
-        .filter(|change| change.code.eq_ignore_ascii_case(&code));
+    let mut matches = found.iter().filter(|change| {
+        let given = std::iter::once(&change.code).chain(&change.also);
+        given.into_iter().any(|own| own.eq_ignore_ascii_case(&code))
+    });
     let Some(change) = matches.next() else {
         let mut said = format!("No change that can still be undone has the code {code}. It may be mistyped, too old, or already undone. Run `wenlan undo` to see what can be undone.");
         for part in not_read {
@@ -709,14 +726,26 @@ async fn undo(
                         return Ok(None);
                     }
                     let undone = client.undo_rules_skill_update(&line.id).await?;
-                    let said = rulesync::sent_undone(line.from_ai_tool, line.added, &undone);
-                    let item = if line.from_ai_tool && line.added {
+                    let said = rulesync::sent_undone(line, &undone);
+                    let item = match line.answer.as_deref() {
+                        // Only the suggestion is back; no tool changed.
+                        Some("dismissed") => None,
                         // The skill is gone, so there is nothing to open.
-                        receipt(UpdatedKind::Skill, undone.name.clone(), "removed", None)
-                    } else {
-                        skill(&undone.name)
+                        Some("added") => Some(receipt(
+                            UpdatedKind::Skill,
+                            undone.name.clone(),
+                            "removed",
+                            None,
+                        )),
+                        None if line.from_ai_tool && line.added => Some(receipt(
+                            UpdatedKind::Skill,
+                            undone.name.clone(),
+                            "removed",
+                            None,
+                        )),
+                        _ => Some(skill(&undone.name)),
                     };
-                    (Some(item), said)
+                    (item, said)
                 }
                 Change::SkillRemoved(line) => {
                     if !rulesync::confirm(&rulesync::removed_undo_question(line))? {
@@ -1033,5 +1062,24 @@ mod tests {
             none.contains("Nothing that can be undone matches"),
             "{none}"
         );
+    }
+
+    /// The code an AI tool's reply gave for its skill save is the one listed,
+    /// and the one other receipts print undoes the same change.
+    #[test]
+    fn ux_cli_19_a_skill_save_is_undone_by_the_code_its_reply_gave() {
+        let id = "sent:skill:save:pack-light";
+        let line = serde_json::json!({
+            "id": id, "undo_code": "qd4yha", "name": "pack-light", "tool": "",
+            "tools": ["Codex"], "from_ai_tool": true, "added": true, "at": 1,
+        });
+        let found = super::rule_changes(wenlan_types::rulesync::RulesReviewList {
+            sent: vec![serde_json::from_value(line).unwrap()],
+            ..Default::default()
+        });
+        assert_eq!(found[0].code, "qd4yha");
+        for code in ["qd4yha", &super::undo_code("rules", id, 0)] {
+            assert_eq!(super::pick(&found, code, &[]).unwrap().name, "pack-light");
+        }
     }
 }

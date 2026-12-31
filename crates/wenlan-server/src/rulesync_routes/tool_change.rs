@@ -96,6 +96,7 @@ pub(super) fn sent_lines(manifest: &Manifest) -> Vec<ToolChangeSentLine> {
         })
         .map(|sent| ToolChangeSentLine {
             id: sent.id.clone(),
+            undo_code: None,
             name: sent.name.clone(),
             tool: sent.tool.clone(),
             tools: sent.tools.clone(),

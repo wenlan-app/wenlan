@@ -440,7 +440,10 @@ pub const DAILY_TOOL_NAMES: &[&str] = &[
     "handoff",
     "write_page",
     "rename_page",
+    "get_page_revisions",
+    "restore_page_version",
     "delete_page",
+    "delete_folder",
     "forget",
     "read_page_look",
     "set_page_look",
@@ -448,7 +451,7 @@ pub const DAILY_TOOL_NAMES: &[&str] = &[
     "distill",
 ];
 /// Tools the plugin skills name that `daily` does not list: curation, lint and
-/// its repair steps, entities, folders, page history and moves, and the
+/// its repair steps, entities, folders, page moves, and the
 /// pending-review reads. `accept_refinement` and `accept_revision` are not here
 /// (they always refuse; a person accepts in the Wenlan app), nor is
 /// `update_brief` or any tool no skill names. Guarded by
@@ -462,7 +465,6 @@ pub const PLUGIN_EXTRA_TOOL_NAMES: &[&str] = &[
     "doc_fix",
     "get_memory_revisions",
     "get_page_links",
-    "get_page_revisions",
     "lint",
     "lint_repair_apply",
     "lint_repair_prepare",
@@ -479,9 +481,7 @@ pub const PLUGIN_EXTRA_TOOL_NAMES: &[&str] = &[
     "page_code_basis",
     "read_entity",
     "reject_refinement",
-    "delete_folder",
     "rename_folder",
-    "restore_page_version",
     "set_page_space",
     "theme",
 ];
@@ -2297,7 +2297,7 @@ pub enum SavedRuleKind {
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 pub struct AddRuleParams {
     #[schemars(
-        description = "The rule: one whole sentence of person_asked that says only the rule. 300 characters at most."
+        description = "The rule: one whole sentence of person_asked, word for word. Only the words that ask for the save, such as \"add a rule:\", may stay out. 300 characters at most."
     )]
     pub text: String,
     #[schemars(
@@ -2305,7 +2305,7 @@ pub struct AddRuleParams {
     )]
     pub person_asked: String,
     #[schemars(
-        description = "Space the rule is for. If omitted, WENLAN_SPACE then the configured default is used; with none, the save is refused."
+        description = "Space the rule is for. If omitted, WENLAN_SPACE then the configured default is used; with none, the person is asked whether it holds in every Space."
     )]
     pub space: Option<String>,
     #[schemars(
@@ -6417,6 +6417,7 @@ impl WenlanMcpServer {
             // still reads as success (mirrors forget_impl's flag branch).
             Ok(resp) => Ok(CallToolResult::success(vec![ContentBlock::text(
                 if let Some(plan) = resp.rule_plan {
+                    // Wenlan before 0.24.9 answers this way.
                     format!(
                         "Memory {memory_id} is not confirmed: a preference is the person's to \
                          confirm. It was proposed as a rule instead (plan {plan}), which waits \
@@ -10836,7 +10837,7 @@ impl WenlanMcpServer {
     ) -> Result<CallToolResult, McpError> {
         let rule_text = params.text.trim().to_string();
         let mut result = self.add_rule_impl(params).await?;
-        if let Some(response) = typed_structured::<wenlan_types::SaveRuleResponse>(&result) {
+        if let Some(mut response) = typed_structured::<wenlan_types::SaveRuleResponse>(&result) {
             let mut item = wenlan_types::receipt::rule_saved(
                 &rule_text,
                 &response,
@@ -10845,7 +10846,41 @@ impl WenlanMcpServer {
             );
             item.undo = response
                 .rule_id
+                .clone()
                 .map(|id| wenlan_types::undo::UndoStep::SavedRule { id });
+            // A rule for every Space waits for the person: ask them right here
+            // (UX-SKILL-14).
+            let answer = match &response.waiting_plan {
+                Some(plan) => self.ask_about_proposed_change(&peer, plan).await,
+                None => None,
+            };
+            if let Some(answer) = answer {
+                let (words, made) = match answer {
+                    Ok(said) => said,
+                    Err(words) => (words, None),
+                };
+                if rule_answer_tool::CHANGE_APPLIED_WORDS.contains(&words) {
+                    response.status = wenlan_types::SavedRuleStatus::Saved;
+                    response.waiting_plan = None;
+                    (item.waiting, item.waits_as, item.open_line) = (false, None, None);
+                    if let Some(rule_answer_tool::Accepted::Rules(id)) = made {
+                        item.undo = Some(wenlan_types::undo::UndoStep::Rules(
+                            AiToolUndoRequest::RuleVersion { id },
+                        ));
+                    }
+                } else if words == rule_answer_tool::MAY_HAVE_CHANGED {
+                    change_card::may_have_happened(&mut item);
+                }
+                let replaced = response
+                    .message
+                    .contains(wenlan_types::rulesync::REPLACED_OLDER);
+                response.message = words.to_string();
+                if replaced {
+                    response.message =
+                        format!("{words} {}", wenlan_types::rulesync::REPLACED_OLDER);
+                }
+                result = query_success(response)?;
+            }
             self.show_receipt(&mut result, vec![item])?;
         }
         Ok(result)
@@ -10899,7 +10934,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Search skills.sh for a skill that could help with a task. Returns owner/repo, skill id, install count and safety verdict; skills that fail a check are never returned, and ones with warnings only with include_warnings. Read-only: you cannot install. Tell the person which one fits; they look at it and install it with `wenlan skills install <owner/repo/skill>` or in the Wenlan app. Local stdio only.",
+        description = "Search the public site skills.sh for a skill. Never send the name of one of the person's own skills: use list_skills. Returns ids and safety verdicts; ones that fail a check are never returned, ones with warnings only with include_warnings. You cannot install: tell the person which one fits; they install it with `wenlan skills install <owner/repo/skill>` or in the Wenlan app. Local stdio only.",
         annotations(
             title = "Search skills",
             read_only_hint = true,
@@ -12996,6 +13031,35 @@ mod tests {
     use crate::types::{
         SearchMemoryRequest, SearchResult, StoreMemoryRequest, StoreMemoryResponse,
     };
+
+    /// What the spec lets the person ask for in a chat, with the tool that does
+    /// it. A normal setup lists only the everyday tools, so a promise whose
+    /// tool is missing there is one the AI tool can't keep. A new promise adds
+    /// a row.
+    #[test]
+    fn ux_chat_35_what_the_spec_promises_in_the_chat_has_its_everyday_tool() {
+        let spec = include_str!("../../../docs/ux/spec.md");
+        for (rule, tools) in [
+            // Restoring an earlier version of a page, and finding it.
+            (
+                "UX-WHO-2",
+                &["get_page_revisions", "restore_page_version"][..],
+            ),
+            // Deleting a page or a folder, after a question.
+            ("UX-CHAT-35", &["delete_page", "delete_folder"]),
+            ("UX-CHAT-17", &["ask_to_sync_rules"]),
+            ("UX-CHAT-18", &["add_rule", "remove_rule"]),
+            ("UX-CHAT-19", &["propose_personal_rules"]),
+            ("UX-CHAT-20", &["save_skill", "withdraw_skill"]),
+            ("UX-CHAT-23", &["ask_to_sync_rules"]),
+            ("UX-CHAT-33", &["ai_memory", "decide_held_memory"]),
+        ] {
+            assert!(spec.contains(&format!("**{rule}**")), "{rule} is gone");
+            for tool in tools {
+                assert!(DAILY_TOOL_NAMES.contains(tool), "{rule} needs {tool}");
+            }
+        }
+    }
 
     #[test]
     fn the_daily_profile_lists_exactly_the_everyday_tools() {
@@ -17262,33 +17326,6 @@ mod tests {
         resp.memory_type = "preference".into();
         resp.space = Some("work".into());
         assert!(!format_capture_success(&resp).contains("waiting_for_person"));
-    }
-
-    #[tokio::test]
-    async fn confirm_memory_of_a_preference_names_the_terminal_step() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-        let mock = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/api/memory/confirm/mem_pref"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "confirmed": false, "updated": true, "rule_plan": "plan_1"
-            })))
-            .mount(&mock)
-            .await;
-        let server = WenlanMcpServer::new(
-            WenlanClient::new(mock.uri()),
-            TransportMode::Stdio,
-            "claude".into(),
-            None,
-        );
-        let text = text_of(&server.confirm_memory_impl("mem_pref").await.unwrap());
-        assert!(
-            text.contains("`wenlan rules shared apply plan_1`"),
-            "{text}"
-        );
-        assert!(text.contains("Wenlan app's Rules screen"), "{text}");
-        assert!(!text.contains("confirms it in the Wenlan app."), "{text}");
     }
 
     #[tokio::test]
