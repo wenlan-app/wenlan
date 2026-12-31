@@ -664,12 +664,20 @@ fn ux_sign_12_the_last_rule_taken_out_stays_out_when_the_other_computer_added_on
 
 #[test]
 fn ux_sign_12_a_rule_added_beside_the_last_one_keeps_its_heading() {
-    let base = "# For work\n- Old\n";
-    for added in ["# For work\n- Old\n- New\n", "# For work\n- New\n- Old\n"] {
+    let base = "# Work\n- Old\n";
+    for (added, stays) in [
+        ("# Work\n- Old\n- New\n", vec!["# Work", "- New"]),
+        ("# Work\n- New\n- Old\n", vec!["# Work", "- New"]),
+        ("# Work\n- Old\n# Home\n- New\n", vec!["# Home", "- New"]),
+        (
+            "# Job\n- Old\n\n## Mail\n- New\n",
+            vec!["# Job", "## Mail", "- New"],
+        ),
+    ] {
         for (theirs, mine) in [("", added), (added, "")] {
             let text = joined_texts(base, theirs, mine);
             let lines: Vec<_> = text.lines().filter(|line| !line.is_empty()).collect();
-            assert_eq!(lines, ["# For work", "- New"], "{theirs:?} {mine:?}");
+            assert_eq!(lines, stays, "{theirs:?} {mine:?}");
         }
     }
 }
