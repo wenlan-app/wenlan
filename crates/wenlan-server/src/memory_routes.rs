@@ -5983,6 +5983,14 @@ mod gated_store_tests {
             assert_eq!(saved.supersedes, Some(old.source_id), "{kind}");
             old = new;
         }
+        // A plain fact brings nothing along unless it is much like one.
+        let fact = save("The office kitchen closes at five", "fact", None).await;
+        assert!(ids(&fact).is_empty());
+        // What the person confirmed as a way of working is not an AI tool's to
+        // replace, so it is not offered either.
+        db.confirm_memory(&old.source_id).await.unwrap();
+        let new = save("Reports switch to Italian this spring", "decision", None).await;
+        assert_eq!(ids(&new), [fact.source_id]);
         // Not one in another Space, nor a line of the person's own files.
         for (id, space, agent) in [
             ("mem_far", Some("travel"), None),
@@ -6007,14 +6015,6 @@ mod gated_store_tests {
                 .await
                 .unwrap();
         }
-        // A plain fact brings nothing along unless it is much like one.
-        let fact = save("The office kitchen closes at five", "fact", None).await;
-        assert!(ids(&fact).is_empty());
-        // What the person confirmed as a way of working is not an AI tool's to
-        // replace, so it is not offered either.
-        db.confirm_memory(&old.source_id).await.unwrap();
-        let new = save("Reports switch to Italian this spring", "decision", None).await;
-        assert_eq!(ids(&new), [fact.source_id]);
     }
 
     /// Two AI tools read the same fact and each saves its own correction. Both
