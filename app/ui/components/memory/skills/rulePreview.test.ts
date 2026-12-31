@@ -52,6 +52,8 @@ describe("UX-SKILL-19: rulePreview with a search", () => {
     expect(rulePreview(long, "daemon")).toBe("…is still open. Then stop the daemon you started.");
     expect(pageRulePreview({ id: "p1", title: "How I work — Team", content: long }, undefined, "daemon")).toBe("…is still open. Then stop the daemon you started.");
     expect(rulePreview(`- ${"先讀計畫再動手。".repeat(8)}最後關掉你開的服務。`, "服務")).toBe("…畫再動手。最後關掉你開的服務。");
+    // Also when the word stands early enough that no space could come before it.
+    expect(rulePreview(`- ${"先讀計畫再動手。".repeat(5)}最後關掉你開的服務。`, "服務")).toBe("…畫再動手。最後關掉你開的服務。");
   });
   it("finds a rule by a path in it, though the tile leaves the path out", () => {
     expect(rulePreview("- Rebase before merging.\n- Never commit `app/.env` here.", ".env")).toBe("Never commit here.");

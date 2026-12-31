@@ -527,7 +527,7 @@ function fromTheWord(query: string, rule: string): string {
   const wide = (text: string) => text.length + (text.match(/[\u3000-\u9fff\uf900-\uff60]/gu)?.length ?? 0);
   if (at < 0 || wide(rule.slice(0, at)) < 60) return rule;
   const space = rule.lastIndexOf(" ", at - 30);
-  return `…${rule.slice(space > at - 60 ? space + 1 : at - 12)}`;
+  return `…${rule.slice(space >= 0 && space > at - 60 ? space + 1 : at - 12)}`;
 }
 
 /** The rule that starts on this line: a hard-wrapped one goes on until a blank line or the next item. */
