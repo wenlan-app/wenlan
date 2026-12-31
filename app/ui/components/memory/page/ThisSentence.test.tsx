@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { flagPageSentence, recheckPageSentence, type PageSentence } from "../../../lib/tauri";
+import { flagPageSentence, recheckPageSentence, type PageSentence, type SentenceCitation } from "../../../lib/tauri";
 import { ThisSentence, sentenceDisplayText } from "./ThisSentence";
 
 vi.mock("../../../lib/tauri", async (importOriginal) => ({
@@ -23,6 +23,11 @@ function sentence(overrides: Partial<PageSentence> = {}): PageSentence {
     ...overrides,
   };
 }
+
+/** A source the AI can read now. */
+const READABLE: SentenceCitation = {
+  occurrence: 1, marker: 1, source_kind: "memory", locator: "mem-1", status: "unverified", cited_version: 1, current_version: 2, stale: true,
+};
 
 function renderIt(value: PageSentence | null, onFixMyself = vi.fn()) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -105,17 +110,57 @@ describe("ThisSentence", () => {
 
   it("UX-WHO-3: 「不對」 asks the AI, whose fix is still a proposal", async () => {
     vi.mocked(flagPageSentence).mockResolvedValue({ page_id: "page-1", version: 2, sentence_hash: "h3", seq: 1, ai_fix_queued: true });
-    renderIt(sentence());
+    renderIt(sentence({ citations: [READABLE] }));
     fireEvent.click(screen.getByRole("button", { name: "Not right" }));
     fireEvent.click(screen.getByRole("button", { name: "Let AI fix it" }));
-    await waitFor(() => expect(flagPageSentence).toHaveBeenCalledWith("page-1", "h3", true));
+    await waitFor(() => expect(flagPageSentence).toHaveBeenCalledWith("page-1", "h3", true, undefined));
     expect(await screen.findByText(/Nothing changes until you accept/)).toBeTruthy();
   });
 
   it("UX-WHO-3: says so when no AI model can fix it", async () => {
-    renderIt(sentence());
+    renderIt(sentence({ citations: [READABLE] }));
     fireEvent.click(screen.getByRole("button", { name: "Not right" }));
     fireEvent.click(screen.getByRole("button", { name: "Let AI fix it" }));
     expect(await screen.findByText("No AI model is set up to fix it. You can fix it yourself.")).toBeTruthy();
+  });
+
+  it("UX-WHO-3: without a source the AI can read, asks what is wrong first and sends those words", async () => {
+    vi.mocked(flagPageSentence).mockResolvedValue({ page_id: "page-1", version: 2, sentence_hash: "h3", seq: 1, ai_fix_queued: true });
+    renderIt(sentence({ author: "person", protected: true, evidence: "none", weak: [], citations: [{ ...READABLE, current_version: undefined }] }));
+    fireEvent.click(screen.getByRole("button", { name: "Not right" }));
+    const ask = screen.getByRole("button", { name: "Let AI fix it" });
+    expect(ask).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/^AI has no source to check for this sentence/), { target: { value: " It stops at two. " } });
+    fireEvent.click(ask);
+    await waitFor(() => expect(flagPageSentence).toHaveBeenCalledWith("page-1", "h3", true, "It stops at two."));
+  });
+
+  it("UX-WHO-3: when no fix comes, says so and lets the person ask again", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(flagPageSentence).mockResolvedValue({ page_id: "page-1", version: 2, sentence_hash: "h3", seq: 1, ai_fix_queued: true });
+      renderIt(sentence({ citations: [READABLE] }));
+      fireEvent.click(screen.getByRole("button", { name: "Not right" }));
+      fireEvent.click(screen.getByRole("button", { name: "Let AI fix it" }));
+      await act(() => vi.advanceTimersByTimeAsync(4_000));
+      expect(screen.getByText(/^AI is looking for a fix/)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Not right" })).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(screen.getByText(/^AI has not proposed a fix/)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Not right" })).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("UX-WHO-3: an imported sentence has 「不對」 too, for the person to fix", () => {
+    renderIt(sentence({ author: "original", protected: true, evidence: "none", weak: [] }));
+    expect(screen.getByText("Original text")).toBeTruthy();
+    expect(screen.queryByText("no source")).toBeNull();
+    expect(screen.queryByText(/let AI propose a fix/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Not right" }));
+    expect(screen.getByRole("button", { name: "I’ll fix it" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Let AI fix it" })).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
   });
 });
