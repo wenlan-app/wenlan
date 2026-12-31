@@ -1673,6 +1673,15 @@ async fn ux_who_8_a_source_number_is_not_put_into_code() {
         let (status, body) = page.write(&page.full, &ids, None, Caller::Agent).await;
         assert_eq!(status, StatusCode::OK, "{body}");
     }
+
+    // A number that stood after the code goes back there.
+    let coded = page.full.replacen(line, &format!("`{bare}` [1]"), 1);
+    let sent = coded.replacen(" [1]", "", 1);
+    for text in [&coded, &sent] {
+        let (status, body) = page.write(text, &ids, None, Caller::Agent).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(page.now().await.content, coded);
+    }
 }
 
 #[tokio::test]

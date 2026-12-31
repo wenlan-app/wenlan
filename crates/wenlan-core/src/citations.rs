@@ -2612,8 +2612,8 @@ pub struct KeptNumbers {
 /// A sentence an AI tool sends back word for word, only without its `[n]`,
 /// still rests on the source it had: put the numbers back where the page keeps
 /// that source under the same number. One that is on either side twice is left
-/// as sent, because nobody can tell which one is meant, and so is one that was
-/// text and is code now, where a number would be part of the code.
+/// as sent, because nobody can tell which one is meant, and so is one whose
+/// number would now stand in code and be part of it.
 pub fn keep_source_numbers(
     content: &str,
     source_ids: &[String],
@@ -2643,20 +2643,15 @@ pub fn keep_source_numbers(
         at
     };
     let in_new = once(&new);
-    let (old_code, new_code) = (code_ranges(page.body), code_ranges(content));
-    let in_code = |code: &[std::ops::Range<usize>], unit: &crate::authorship::SentenceUnit| {
-        code.iter()
-            .any(|range| range.start <= unit.start && unit.end <= range.end)
-    };
+    let old_code = code_ranges(page.body);
+    let in_code =
+        |code: &[std::ops::Range<usize>], at: usize| code.iter().any(|range| range.contains(&at));
     let mut back: Vec<(usize, usize, &str)> = Vec::new();
     for (text, at) in once(&old) {
         let (Some(at), Some(Some(to))) = (at, in_new.get(&text)) else {
             continue;
         };
         let (was, now) = (&old[at], &new[*to]);
-        if in_code(&new_code, now) && !in_code(&old_code, was) {
-            continue;
-        }
         let cites: Vec<_> = old_markers
             .iter()
             .zip(1..)
@@ -2672,6 +2667,19 @@ pub fn keep_source_numbers(
                 .and_then(|index| source_ids.get(index))
                 == Some(&cite.locator)
         });
+        // As the page would read with the numbers back.
+        let mut trial = content.to_string();
+        trial.replace_range(now.start..now.end, &page.body[was.start..was.end]);
+        let new_code = code_ranges(&trial);
+        let into_code = old_markers
+            .iter()
+            .filter(|(start, end)| was.start <= *start && *end <= was.end)
+            .any(|(start, _)| {
+                !in_code(&old_code, *start) && in_code(&new_code, start - was.start + now.start)
+            });
+        if into_code {
+            continue;
+        }
         if same_number {
             back.push((now.start, now.end, &page.body[was.start..was.end]));
             result.kept += 1;
