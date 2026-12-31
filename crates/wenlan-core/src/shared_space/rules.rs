@@ -355,6 +355,13 @@ pub(super) fn that_joins(leaves: &[&RuleVersion], text: String) -> Written {
 
 // ===== Putting two texts together =====
 
+fn is_item(block: &str) -> bool {
+    let line = block.lines().next().unwrap_or_default().trim_end();
+    let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    ["- ", "* ", "+ "].iter().any(|mark| line.starts_with(mark))
+        || (rest.len() < line.len() && rest.starts_with(". "))
+}
+
 /// The text in blocks that stand by themselves: a list item with the lines
 /// that belong to it, a paragraph, a fenced block, or a heading.
 fn blocks(text: &str) -> Vec<&str> {
@@ -371,19 +378,12 @@ fn blocks(text: &str) -> Vec<&str> {
             }
             continue;
         }
-        // A label heads the list under it. In the middle of a paragraph, or
-        // with plain text right under it, it is part of that text.
-        let next = text[at..].lines().next().unwrap_or_default();
-        let heading = is_heading(bare)
-            && (bare.starts_with('#')
-                || start.is_none_or(|from| is_item(&text[from..]))
-                    && (next.trim().is_empty() || is_item(next)));
-        if words.is_empty() || is_item(bare) || heading {
+        if words.is_empty() || is_item(bare) || is_heading(bare) {
             if let Some(from) = start.take() {
                 found.push(&text[from..here]);
             }
         }
-        if heading {
+        if is_heading(bare) {
             found.push(&text[here..at]);
         } else if !words.is_empty() {
             start.get_or_insert(here);
@@ -409,8 +409,6 @@ fn placed(text: &str, untitled: bool) -> Vec<(Vec<&str>, &str)> {
             if is_heading(block) {
                 above.retain(|heading| level(heading) < level(block));
                 above.push(block.trim());
-            } else if !is_item(block) {
-                above.retain(|heading| heading.starts_with('#'));
             }
             let under = above.iter().filter(|heading| Some(**heading) != title);
             (under.copied().collect(), block)
@@ -438,30 +436,13 @@ fn titles_agree(one: &str, other: &str) -> bool {
     }
 }
 
-/// A label stands under every heading.
 fn level(heading: &str) -> usize {
-    match heading.len() - heading.trim_start_matches('#').len() {
-        0 => usize::MAX,
-        level => level,
-    }
+    heading.len() - heading.trim_start_matches('#').len()
 }
 
-/// `## Mail`, or a label such as `Staging:` by itself.
-fn is_heading(block: &str) -> bool {
-    let line = block.trim_end();
+fn is_heading(line: &str) -> bool {
     let rest = line.trim_start_matches('#');
-    let label = line.ends_with(':') && !line.contains('\n') && !is_item(line);
-    (rest.len() < line.len() && rest.starts_with(' '))
-        || label && !line.starts_with(char::is_whitespace)
-}
-
-fn is_item(line: &str) -> bool {
-    let after_number = line.trim_start_matches(|c: char| c.is_ascii_digit());
-    ["- ", "* ", "+ "].iter().any(|mark| line.starts_with(mark))
-        || after_number.len() < line.len()
-            && [". ", ") "]
-                .iter()
-                .any(|mark| after_number.starts_with(mark))
+    rest.len() < line.len() && rest.starts_with(' ')
 }
 
 /// `theirs` with what `mine` changed since `base`, when both changed. Line by
@@ -576,14 +557,20 @@ fn joined_by_blocks(base: &str, theirs: &str, mine: &str) -> String {
     text
 }
 
-/// `text` without the rules of `base`, whatever heading they stand under now:
-/// the other computer took all of those out. A heading stays with what is new
-/// under it.
+/// Take out only the list items of `base`, whatever heading they stand under now.
+/// Keep what we cannot tell apart from the person's own text. A removed rule
+/// may come back, but none of that text is dropped. A heading stays with what
+/// remains under it.
 fn only_new(base: &str, text: &str) -> String {
     let words = |block: &str| block.split_whitespace().collect::<Vec<_>>().join(" ");
-    let gone: HashSet<String> = blocks(base).into_iter().map(words).collect();
+    let gone: HashSet<String> = blocks(base)
+        .into_iter()
+        .filter(|block| is_item(block))
+        .map(words)
+        .collect();
     let all = placed(text, false);
-    let is_new = |block: &str| !is_heading(block) && !gone.contains(&words(block));
+    let is_new =
+        |block: &str| !is_heading(block) && (!is_item(block) || !gone.contains(&words(block)));
     let new: Vec<_> = all.iter().filter(|(_, block)| is_new(block)).collect();
     let (mut kept, mut at) = (String::new(), 0);
     for (under, block) in &all {

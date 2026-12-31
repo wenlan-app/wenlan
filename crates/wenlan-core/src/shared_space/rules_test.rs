@@ -664,27 +664,34 @@ fn ux_sign_12_the_last_rule_taken_out_stays_out_when_the_other_computer_added_on
 
 #[test]
 fn ux_sign_12_a_rule_added_beside_the_last_one_keeps_its_heading() {
-    let bullet = "# Work\n- Old\n";
-    let number = "# Work\n1) Old\n";
-    let numbers = "# Work\n## Mail\n1) Old\n2) New\n";
+    let base = "# Work\n- Old\n";
     for (base, added, stays) in [
-        (number, numbers, vec!["# Work", "## Mail", "2) New"]),
+        (base, "# Work\n- Old\n- New\n", vec!["# Work", "- New"]),
+        (base, "# Work\n- New\n- Old\n", vec!["# Work", "- New"]),
         (
-            "Staging:\n1) Old\n",
-            "Staging:\n1) Old\n2) New\n",
-            vec!["Staging:", "2) New"],
-        ),
-        (bullet, "# Work\n- Old\n- New\n", vec!["# Work", "- New"]),
-        (bullet, "# Work\n- New\n- Old\n", vec!["# Work", "- New"]),
-        (
-            bullet,
+            base,
             "# Work\n- Old\n# Home\n- New\n",
             vec!["# Home", "- New"],
         ),
         (
-            bullet,
+            base,
             "# Job\n- Old\n\n## Mail\n- New\n",
             vec!["# Job", "## Mail", "- New"],
+        ),
+        (
+            "Staging:\n- Old\n",
+            "Staging:\n- Old\n- New\n",
+            vec!["Staging:", "- New"],
+        ),
+        (
+            "Be kind.\n- Old\n",
+            "Be kind.\n- Old\n- New\n",
+            vec!["Be kind.", "- New"],
+        ),
+        (
+            "# Work\n1) Old\n",
+            "# Work\n## Git\n1) Old\n2) New\n",
+            vec!["# Work", "## Git", "1) Old", "2) New"],
         ),
     ] {
         for (theirs, mine) in [("", added), (added, "")] {
@@ -693,25 +700,6 @@ fn ux_sign_12_a_rule_added_beside_the_last_one_keeps_its_heading() {
             assert_eq!(lines, stays, "{theirs:?} {mine:?}");
         }
     }
-}
-
-#[test]
-fn ux_sign_12_the_same_rule_under_two_labels_stays_under_both() {
-    let staging = "Staging:\n1) Run tests\n";
-    let production = "Production:\n1) Run tests\n\nBe kind.\n";
-    let text = joined_texts("", staging, production);
-    let lines: Vec<_> = text.lines().filter(|line| !line.is_empty()).collect();
-    let runs = "1) Run tests";
-    assert_eq!(
-        lines,
-        ["Be kind.", "Staging:", runs, "Production:", runs],
-        "{text:?}"
-    );
-    // Both added one to the same list, and a label with plain text is that text.
-    let list = "Staging:\n- Run tests\n";
-    let text = joined_texts("", &format!("{list}- One\n"), &format!("{list}- Two\n"));
-    assert_eq!(text, "Staging:\n- Run tests\n- One\n- Two\n");
-    assert_eq!(blocks("Always:\nask first.\n").len(), 1);
 }
 
 #[test]
