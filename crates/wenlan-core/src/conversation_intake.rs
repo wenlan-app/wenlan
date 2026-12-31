@@ -871,7 +871,7 @@ const OPENING_CHARS: usize = 600;
 const LATEST_CHARS: usize = 300;
 /// Characters of the AI's last reply it reads.
 const REPLY_CHARS: usize = 500;
-/// Longest stored title, about and status, in characters. A title is kept
+/// Longest stored title, in characters; about and status follow. A title is kept
 /// whole (UX-HOME-6), up to the longest a thing's title may be.
 pub const MAX_TITLE_CHARS: usize = crate::db::things::MAX_THING_TITLE_CHARS;
 pub const MAX_ABOUT_CHARS: usize = 200;
