@@ -30708,22 +30708,22 @@ fn changelog_keeps_person_requests_only_with_words() {
 
 #[test]
 fn changelog_cap_zero_keeps_user_edits() {
-    // cap=0: all non-protected should be dropped, protected retained.
+    // cap=0: earlier non-protected entries are dropped, but the newest stays.
     let mut json = "[]".to_string();
     json = append_changelog_entry(&json, make_protected("keep_me", "manual_edit"), 100).unwrap();
     json = append_changelog_entry(&json, make_entry("drop_me"), 100).unwrap();
     json = append_changelog_entry(&json, make_protected("keep_me2", "fs_edit"), 100).unwrap();
     // Now enforce cap=0 via one more push of a plain entry.
-    json = append_changelog_entry(&json, make_entry("also_dropped"), 0).unwrap();
+    json = append_changelog_entry(&json, make_entry("newest"), 0).unwrap();
     let arr: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
-    // Only the 2 protected entries should survive; plain ones dropped.
-    assert_eq!(arr.len(), 2, "expected 2 protected; got {}", arr.len());
-    assert!(arr.iter().all(|e| {
-        e.get("edited_by")
-            .and_then(|v| v.as_str())
-            .map(|s| s == "manual_edit" || s == "fs_edit")
-            .unwrap_or(false)
-    }));
+    assert_eq!(
+        arr,
+        vec![
+            make_protected("keep_me", "manual_edit"),
+            make_protected("keep_me2", "fs_edit"),
+            make_entry("newest")
+        ]
+    );
 }
 
 #[test]

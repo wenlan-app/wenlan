@@ -67702,12 +67702,12 @@ pub(crate) fn compute_memory_delta_summary(
 pub const PAGE_CHANGELOG_CAP: usize = 20;
 
 /// Append a changelog entry to a JSON array string, trimming oldest non-protected
-/// entries to stay within `cap`.
+/// entries to stay within `cap`, while always retaining the new entry.
 ///
 /// Protect file and manual edits, plus person-requested edits that carry
 /// the person's words as rule evidence.
-/// If the number of protected entries alone exceeds `cap`, the final array will
-/// be longer than `cap` — protect always wins.
+/// If protected entries and the new entry exceed `cap`, the final array will
+/// be longer than `cap`.
 ///
 /// Invalid or empty `existing_json` is treated as an empty array (defensive
 /// default, not an error).
@@ -67727,7 +67727,7 @@ pub fn append_changelog_entry(
     // Iterate from the front; drop non-protected entries until len <= cap.
     if entries.len() > cap {
         let mut i = 0;
-        while entries.len() > cap && i < entries.len() {
+        while entries.len() > cap && i + 1 < entries.len() {
             let protected = match entries[i].get("edited_by").and_then(|v| v.as_str()) {
                 Some("fs_edit" | "manual_edit") => true,
                 Some(crate::post_write::PERSON_ASKED) => entries[i]

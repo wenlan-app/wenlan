@@ -27,6 +27,106 @@ async fn edit(db: &MemoryDB, id: &str, content: &str, edited_by: &str) {
         .unwrap();
 }
 
+async fn edit_with_changelog(db: &MemoryDB, id: &str, edited_by: &str) {
+    let page = db.get_page(id).await.unwrap().unwrap();
+    let version = page.version + 1;
+    let entry = serde_json::json!({
+        "version": version,
+        "at": version * 1_000,
+        "edited_by": edited_by,
+    });
+    let existing = db.get_page_changelog(id).await.unwrap();
+    let changelog = crate::db::append_changelog_entry(&existing, entry, 20).unwrap();
+    assert!(db
+        .try_update_page_content_with_changelog(
+            id,
+            &format!("Text at version {version}"),
+            &[],
+            edited_by,
+            false,
+            &changelog,
+            None,
+            Some(page.version),
+            None,
+        )
+        .await
+        .unwrap());
+}
+
+async fn history_from_stored_changelog(db: &MemoryDB, id: &str) -> Vec<PageHistoryItem> {
+    let note = db.get_page(id).await.unwrap().unwrap();
+    let raw = db.get_page_changelog(id).await.unwrap();
+    let mut entries = PageChangelogEntry::parse_changelog(&raw).unwrap();
+    build_page_history(db, &note, &mut entries, &HashSet::new(), true, None)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn newest_ai_edit_survives_twenty_person_edits() {
+    let (db, _dir) = test_db().await;
+    page(&db, "newest", "Newest", "Initial text").await;
+    for _ in 0..20 {
+        edit_with_changelog(&db, "newest", "manual_edit").await;
+    }
+    edit_with_changelog(&db, "newest", "agent_refresh").await;
+
+    let history = history_from_stored_changelog(&db, "newest").await;
+    assert!(
+        history.iter().any(|item| {
+            item.version == Some(22)
+                && item.kind == PageHistoryKind::AiEdit
+                && item.text.as_deref() == Some("Text at version 22")
+        }),
+        "{history:#?}"
+    );
+}
+
+#[tokio::test]
+async fn undo_history_after_two_ai_edits_at_protected_cap() {
+    let (db, _dir) = test_db().await;
+    page(&db, "undo", "Undo", "Initial text").await;
+    for _ in 0..20 {
+        edit_with_changelog(&db, "undo", "manual_edit").await;
+    }
+    let raw = db.get_page_changelog("undo").await.unwrap();
+    let entries = PageChangelogEntry::parse_changelog(&raw).unwrap();
+    assert_eq!(entries.len(), 20);
+    assert!(entries.iter().all(|entry| entry.edited_by == "manual_edit"));
+    let newest_older = |history: &[PageHistoryItem], version| {
+        history
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item.kind,
+                    PageHistoryKind::PersonEdit | PageHistoryKind::AiEdit
+                )
+            })
+            .filter(|item| item.text.is_some())
+            .filter_map(|item| item.version)
+            .filter(|older| *older < version)
+            .max()
+    };
+    edit_with_changelog(&db, "undo", "agent_refresh").await;
+    let history = history_from_stored_changelog(&db, "undo").await;
+    assert_eq!(newest_older(&history, 22), Some(21));
+    assert!(
+        history
+            .iter()
+            .any(|item| item.version == Some(21)
+                && item.text.as_deref() == Some("Text at version 21"))
+    );
+
+    edit_with_changelog(&db, "undo", "agent_refresh").await;
+    let history = history_from_stored_changelog(&db, "undo").await;
+    // Version 22 is evicted to retain the second AI edit alongside all 20 person edits.
+    assert_eq!(newest_older(&history, 23), Some(21));
+    assert!(!history.iter().any(|item| item.version == Some(22)));
+    assert!(history.iter().any(|item| item.version == Some(23)
+        && item.kind == PageHistoryKind::AiEdit
+        && item.text.as_deref() == Some("Text at version 23")));
+}
+
 async fn exec(db: &MemoryDB, sql: &str) {
     let session = db.test_primary_session().await;
     session.execute(sql, ()).await.unwrap();
