@@ -2494,8 +2494,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   Rules page still list their pages. On a team's side, Rules lists that
   team's rules and Skills its skills, for the owner and for a teammate, and none
   of the person's own; "No rules yet" shows only once the team was read. Two
-  questions about the person's whole library, the new rules their pages in every
-  Space hold and whether to arrange folders by Space, wait on the private side.
+  questions about the person's whole library wait on the private side: the new
+  rules found in their pages across all Spaces, and whether to arrange folders
+  by Space.
   A Space's own screen still asks about that Space's new rules. Test
   `UX-FIND-4: every screen with a team chosen shows that team's things and none
   of the person's own` opens every screen that has a team's side. An
