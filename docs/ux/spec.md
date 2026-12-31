@@ -744,6 +744,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   one-line note, and the import ends as a failure. It says how many lines the Brief
   already had.
   Tests `ux_hand_6_a_refused_change_is_never_reported_as_saved`,
+  `dropped_add_details_are_named_with_next_steps_even_with_conflicts`,
   `ux_hand_6_a_waiting_handoff_that_was_not_taken_ends_as_a_failure`,
   `ux_hand_6_offline_file_is_project_local_and_same_operation_is_stable`,
   `import_pending_moves_success_replays_once_and_keeps_bad_file`,
@@ -5676,7 +5677,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   its place (a tool's own rules read on from the shared ones above them in its
   file, so a change on either side that could alter what the other means does
   not go on, unless the tool's own rules open with their own heading);
-  otherwise the answer is refused and it must be proposed again. Approved, a card reaches every connected AI tool and the
+  otherwise the answer is refused and it may be proposed again. A yes that can't count changes
+  nothing, and the change stays on the list and says why. Approved, a card reaches every connected AI tool and the
   web app's next read shows the new version. Cards do not expire. While one
   waits, the web app keeps its copy and the person's files stay as they are.
   The web app replaces its edited copy only after the person declined that
@@ -6342,7 +6344,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   原文：待 Qi-Xuan 確認。交辦內容（2026-12-09）：他核可了一個修正，讓他的規則在雲端工作階段開始時自動送達，工作階段被摘要之後也再送一次。這句話沒有說「系統提示」。細節待 Qi-Xuan 確認：字數上限（4,096，已在 Claude Code 2.1.332 量測，不是 8,000）、第一行的寫法與 170 字上限（Codex CLI 0.172.0 只傳第一行）、「這是把取回內容當資料的例外」的說法，以及哪些連線不送。
 - **UX-SKILL-50** `shipped` A skill has at most one waiting question, and a
   plain change an AI tool saved for a skill the person already holds asks
-  nothing. A save that reads the same as the skill Wenlan already has, once what a
+  nothing. For a save or person's yes for every tool, a connected tool whose own
+  folder is gone is left out and named, and a delivery that failed is tried again at
+  the next sync. When that tool comes back, nothing is written to it by itself: the
+  person is asked about it once, and after their yes it is like any other tool. A save that reads the same as the skill Wenlan already has, once what a
   person never sees is left out (UX-SKILL-53), changes nothing and asks nothing, and
   one that already waits goes away; another tool's different version still waits.
   Every save an AI tool makes of one skill is the same item: the
@@ -6442,6 +6447,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   and date; when the newest suggestion is still available, See changes shows it
   without answer buttons. Older records without saved text show the line alone.
   Tests named `ux_skill_50_*`, including
+  `ux_skill_50_gone_tool_folder_is_left_out_and_asked_when_it_returns`,
+  `ux_skill_50_failed_delivery_retries_at_next_sync`,
+  `ux_skill_50_yes_leaves_out_gone_tool_and_asks_when_it_returns`,
+  `ux_skill_50_failed_delivery_has_a_plain_reason`,
   `ux_skill_50_an_outdated_suggestion_is_set_aside_and_told_once` and
   `ux_skill_50_a_save_on_an_older_copy_never_drops_a_newer_change`,
   `ux_skill_50_a_suggestion_still_accepted_with_base_changed_keeps_waiting`,
@@ -6947,8 +6956,11 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   place is added without changing the reader or the screens, which say "your online
   copy" (「Not always github, can be other backend」, 2026-12-31 03:12Z). Everyone else's library stays out of its reach, and it keeps
   no page.
-- **Open, waiting for Qi-Xuan:** saving from a web AI tool while the computer is
-  off. It comes after reading and is not built before their yes.
+- **Settled 2026-12-31:** saving from a web AI tool while the computer is off is part
+  of 0.25 too, with reading (to "Do you want saving in the plan for 0.25, or reading
+  first?": 「Yes both」, 2026-12-31 18:27Z). The service still never changes the library
+  itself. **Open, waiting for Qi-Xuan:** how a save behaves for the person (where it
+  waits, what the tool answers). It is not built before their yes to that.
 - **Open:** how good search is without the computer, and whether iCloud can be
   used at all while the computer is asleep.
 

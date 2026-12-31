@@ -203,7 +203,9 @@ describe("SpacesOverview team groups", () => {
     fireEvent.change(screen.getByLabelText(labels.nameLabel), { target: { value: "Docs" } });
     fireEvent.submit(screen.getByLabelText(labels.nameLabel).closest("form")!);
     await waitFor(() => expect(api.teamLibraryCreateSpace).toHaveBeenCalledWith("Docs", false));
-    expect(api.listSpaces).toHaveBeenCalled();
+    // The form closes once everything is done, so a private Space made after the team one shows too.
+    await waitFor(() => expect(screen.queryByLabelText(labels.nameLabel)).toBeNull());
+    expect(api.createSpace).not.toHaveBeenCalled();
   });
 
   it("UX-SHARE-4 leaves no private Space behind when CreateSpace fails", async () => {

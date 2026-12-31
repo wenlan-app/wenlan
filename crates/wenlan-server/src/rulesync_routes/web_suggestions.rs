@@ -833,6 +833,11 @@ pub(super) fn suggest_on(
     // gone, never as still waiting.
     let outdated = crate::rulesync_registry::outdated_web_ids(&setup.data)?;
     let live = LiveCards::read(setup)?;
+    // The person's yes to this same text was refused: this one takes its place.
+    let again = records.get(&key).is_some_and(|record| {
+        record.content_hash == hash
+            && super::personal_rules::refused_as_out_of_date(&record.card_id)
+    });
     let earlier_outdated = records
         .get(&key)
         .is_some_and(|record| record.app == app && outdated.contains(&record.card_id));
@@ -846,7 +851,7 @@ pub(super) fn suggest_on(
     if let Some(existing) = records.get(&key) {
         match existing.status {
             WebSuggestionStatus::Pending
-                if existing.content_hash == hash && live.keeps(&key, existing) =>
+                if existing.content_hash == hash && live.keeps(&key, existing) && !again =>
             {
                 return Ok(WebSuggestResponse {
                     content_hash: existing.content_hash.clone(),
@@ -917,7 +922,7 @@ pub(super) fn suggest_on(
                     super::personal_rules::applied::AiPlanOutcome::Applied { .. }
                 );
                 let said = outcome.told_with_undo();
-                if applied && waiting.is_some() {
+                if applied && waiting.is_some() && !again {
                     // The record keeps following the one that still waits.
                     return Ok(WebSuggestResponse {
                         content_hash: hash,

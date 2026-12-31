@@ -231,6 +231,7 @@ run() {
     ${CARGO_TARGET_DIR:+CARGO_TARGET_DIR="$CARGO_TARGET_DIR"} \
     ${WENLAN_DEV_MAX_PREVIEWS:+WENLAN_DEV_MAX_PREVIEWS="$WENLAN_DEV_MAX_PREVIEWS"} \
     WENLAN_DEV_NIGHTLY_HOUR="${NIGHTLY_HOUR:-12}" \
+    ${AI_TOOL:+"$AI_TOOL=1"} \
     ${PRODUCT_CHECK_KEEP:+PRODUCT_CHECK_KEEP="$PRODUCT_CHECK_KEEP"} \
     bash "$REPO_ROOT/scripts/dev-channel.sh" "$@"
 }
@@ -874,8 +875,18 @@ case "\$*" in *"--publish"*) [ -e "$root/state/no-post" ] || echo "success nothi
 EOF
 mkdir "$root/state/published" && touch "$root/state/published/wenlan"
 printf '#!/usr/bin/env bash\ntar -czf - -C "%s/state/published" .\n' "$root" >"$root/fake-bin/gh"
-got="$(run "$root" release-check 2>&1)" || true
 log="$root/state/release-check.log"
+shells="$(sed -n '/^const AI_TOOL_SHELLS/,/^];/s/^ *"\([A-Z_]*\)",$/\1/p' "$REPO_ROOT/crates/wenlan-cli/src/commands/page_tools.rs")"
+refused=0
+for name in $shells; do
+  got="$(AI_TOOL=$name run "$root" release-check 2>&1)" || { grep -q "$name is set" <<<"$got" && refused=$((refused + 1)); }
+done
+check "no AI tool that Wenlan refuses teams to gets past the start of a release check" \
+  '[ "$refused" -ge 5 ] && [ "$refused" -eq "$(wc -w <<<"$shells")" ] && [ ! -e "$log" ]'
+got="$(AI_TOOL=CLAUDECODE run "$root" release-check release 2>&1)" || true
+check "for the release branch it does not point to the nightly check, which compares main only" \
+  'grep -q "CLAUDECODE is set" <<<"$got" && grep -q "compares main only" <<<"$got" && ! grep -q "same comparison" <<<"$got" && [ ! -e "$log" ]'
+got="$(run "$root" release-check 2>&1)" || true
 check "the release check tries the last release, then main's build against it" \
   '[ "$(wc -l <"$log")" -eq 2 ] && head -1 "$log" | grep -q -- "--fresh --your-setup --bin .*/last " \
    && ! head -1 "$log" | grep -q -- --publish \
