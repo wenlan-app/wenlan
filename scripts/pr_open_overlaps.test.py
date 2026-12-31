@@ -78,7 +78,7 @@ class OpenOverlaps(unittest.TestCase):
         parts = check.owned_parts()
         self.assertTrue(parts)
         self.assertEqual({lane.strip() for _, lane in parts},
-                         {'Still right', 'Found, for less', 'Your yes', 'Connected', 'Screens', 'shared'})
+                         {'Still right', 'Found, for less', 'Your yes', 'Connected', 'Screens', 'Checks and releases', 'shared'})
 
     def test_a_meeting_is_told_once(self):
         sent = []
