@@ -3097,7 +3097,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `wenlan memories --project <name> --topics`.
   原文：選擇卡「Yes, measure first, then build」（2026-12-16 08:24Z）。選擇卡「Projects now, real topics next」（2026-12-16 08:35Z）。「Why I need to press sort?」（2026-12-16 23:51Z）。選擇卡「Yes, sort by itself」（2026-12-16 23:52Z，問「Sort projects into topics automatically, with no button to press?」）。
 - **UX-MEM-13** `shipped` A page Wenlan writes says what its sources say and no
-  more. Before writing a new page, the writer reads the sources in full and keeps to one
+  more. Before writing a new page, the writer reads its sources and keeps to one
   subject; an item about something else is left out and keeps waiting. Copies
   of one line count once. Items with too little to say are set aside instead of
   becoming a page, and are tried again next to the next new item. A text that is much

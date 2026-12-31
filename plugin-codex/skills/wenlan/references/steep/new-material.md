@@ -41,7 +41,9 @@ exclusions: leave unrelated groups alone even in the same Space.
    goal's allowed scope; anything else about its subject you release; the added sources make it eligible for refresh. If only some
    sources are about it, release the claim and claim the two groups apart.
    Otherwise write one page with the main model using only the claimed
-   sources. Cite every factual sentence with its numbered source (`[1]`),
+   sources. When a source ends with a line saying it goes on, read the rest
+   with `read_memory` and its source id first. Cite every factual sentence
+   with its numbered source (`[1]`),
    and add only returned, relevant `link_targets` as `[[Title]]`. Keep the
    page in the claim's Space. Call `steep(action="write", token=...,
    title=..., content=...)`. On citation refusal, fix the cited sentences

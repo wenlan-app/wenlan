@@ -1090,6 +1090,36 @@ async fn ux_mem_13_several_long_sources_each_say_they_go_on() {
     release_new(&claim.token).unwrap();
 }
 
+/// With many sources every share is the floor, and the shares together pass
+/// the cap: short sources then leave only the room the cap really has.
+#[test]
+fn ux_mem_13_many_short_sources_do_not_lift_a_claim_over_its_cap() {
+    let counted = |lengths: &[usize]| -> Vec<usize> {
+        let sources: Vec<(String, String)> = lengths
+            .iter()
+            .enumerate()
+            .map(|(i, length)| (format!("s{i}"), "m".repeat(*length)))
+            .collect();
+        texts_handed_out(&sources)
+            .iter()
+            .map(|text| text.trim_end_matches(GOES_ON).chars().count())
+            .collect()
+    };
+    // One long chat beside 23 short passages of one note.
+    let mut lengths = vec![60_000];
+    lengths.extend([300; 23]);
+    let handed = counted(&lengths);
+    assert_eq!(handed[0], CLAIM_CHAR_CAP - 23 * 300);
+    assert_eq!(handed.iter().sum::<usize>(), CLAIM_CHAR_CAP);
+    // The floor alone fills the cap: nothing is passed on, and every long
+    // source still gets the floor.
+    let mut lengths = vec![40_000; 14];
+    lengths.extend([50; 10]);
+    let handed = counted(&lengths);
+    assert_eq!(handed[..14], [SOURCE_CHAR_CAP; 14]);
+    assert_eq!(handed[14..], [50; 10]);
+}
+
 #[tokio::test]
 async fn ux_mem_13_an_unchanged_long_source_is_not_refused() {
     let (db, _dir) = test_db().await;

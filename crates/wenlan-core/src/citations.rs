@@ -1050,7 +1050,7 @@ fn bounded_support(
         return 0.0;
     }
     let mut short_support = 0.0_f64;
-    if !memories.is_empty() {
+    if !memories.is_empty() || window_long_sources {
         if crate::faithfulness::content_tokens(claim).is_empty() {
             return 0.0;
         }
@@ -1132,8 +1132,9 @@ pub fn process_citation_output(
 /// sources are stored whole: a source longer than [`SOURCE_TEXT_CAP`]
 /// characters is scored by its best window of that many, as a long external
 /// document already is, so a sentence pieced together from words scattered
-/// over a very long source is not counted as supported. Sources at or under
-/// the cap are scored exactly as [`process_citation_output`] scores them.
+/// over a very long source is not counted as supported. A source at or under
+/// the cap is scored as [`process_citation_output`] scores it, and a long
+/// one cited beside it never takes that support away.
 pub(crate) fn process_claim_citation_output(
     body: &str,
     sources: &[NumberedSource],
@@ -3567,6 +3568,36 @@ mod tests {
         assert_eq!(cites[0].status, "unverified", "{:?}", cites[0].score);
         assert!(cites[0].score < 0.5, "{}", cites[0].score);
         assert_eq!((stats.verified, stats.unverified), (0, 1));
+    }
+
+    #[test]
+    fn ux_mem_13_a_long_source_beside_a_short_one_keeps_the_short_ones_support() {
+        let source = |index, locator: &str, text: String| NumberedSource {
+            index,
+            source_kind: "memory".to_string(),
+            locator: locator.to_string(),
+            text,
+        };
+        let sources = [
+            source(1, "ux13_short", "The launch moved to May.".to_string()),
+            source(
+                2,
+                "ux13_long",
+                "Unrelated harbor lantern notes. ".repeat(60),
+            ),
+        ];
+        assert!(sources[1].text.chars().count() > SOURCE_TEXT_CAP);
+        let sentence = "The launch moved to May, giving marketing, support and partners \
+                        additional preparation weeks";
+        for markers in ["[1]", "[1][2]"] {
+            let (_, cites, _) =
+                process_claim_citation_output(&format!("{sentence} {markers}."), &sources);
+            assert_eq!(
+                cites[0].status, "verified",
+                "{markers}: {:?}",
+                cites[0].score
+            );
+        }
     }
 
     #[test]

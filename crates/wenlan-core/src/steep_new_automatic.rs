@@ -792,8 +792,9 @@ fn to_set_aside<'a>(
 }
 
 /// The claim narrowed to the sources that are about its title: the writer
-/// reads them in full and leaves out the ones about something else, which keep
-/// waiting. A reply that cannot be read changes nothing.
+/// reads the first [`SOURCE_CHAR_CAP`] characters of each and leaves out the
+/// ones about something else, which keep waiting. A reply that cannot be
+/// read changes nothing.
 async fn keep_on_subject<'a>(
     db: &MemoryDB,
     llm: &Arc<dyn LlmProvider>,

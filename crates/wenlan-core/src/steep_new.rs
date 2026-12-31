@@ -82,7 +82,9 @@ const SOURCE_GOES_ON: &str =
 /// source's share is `max(SOURCE_CHAR_CAP, CLAIM_CHAR_CAP / sources)`;
 /// what short sources leave unused of their share goes to the longer ones,
 /// in order, so the first source still cut takes what it can use before the
-/// next one is offered any. Cuts count characters, so one never lands
+/// next one is offered any. Only what [`CLAIM_CHAR_CAP`] still has room for
+/// is passed on: with many sources the floor alone can reach the cap, and
+/// then there is nothing to pass. Cuts count characters, so one never lands
 /// inside a multi-byte character, and a cut source ends with
 /// [`SOURCE_GOES_ON`]. The claim itself keeps the whole text.
 fn texts_handed_out(sources: &[(String, String)]) -> Vec<String> {
@@ -95,10 +97,11 @@ fn texts_handed_out(sources: &[(String, String)]) -> Vec<String> {
         .map(|(_, text)| text.chars().count())
         .collect();
     let mut handed: Vec<usize> = lengths.iter().map(|length| (*length).min(share)).collect();
-    let mut unused: usize = lengths
+    let shares_left: usize = lengths
         .iter()
         .map(|length| share.saturating_sub(*length))
         .sum();
+    let mut unused = shares_left.min(CLAIM_CHAR_CAP.saturating_sub(handed.iter().sum()));
     for (length, handed) in lengths.iter().zip(&mut handed) {
         let extra = unused.min(length.saturating_sub(*handed));
         *handed += extra;
