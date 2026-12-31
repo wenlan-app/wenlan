@@ -392,6 +392,28 @@ fn review_not_asked(waiting: &AiToolRuleReviews) -> String {
 /// Why the box did not come up. `scripts/product_check.py` looks for it.
 const TOO_LONG_HERE: &str = "This question can't be shown whole here.";
 
+/// A yes to a change that no longer fits what was shown: it stays on the list.
+const STILL_WAITING: &str = "The rules or AI tools changed after this was suggested, so nothing was changed. It is still waiting, and you can propose it anew if the person wants.";
+
+fn out_of_date_but_waiting(error: &WenlanError) -> bool {
+    matches!(error, WenlanError::Api { status: 409, reason: Some(reason) }
+        if reason == wenlan_types::personal_rules::refusal::WAITING_PLAN_OUT_OF_DATE)
+}
+
+#[test]
+fn rule_answer_stale_waiting_plan_says_it_is_still_waiting() {
+    let refused = |reason: &str| {
+        out_of_date_but_waiting(&WenlanError::Api {
+            status: 409,
+            reason: Some(reason.into()),
+        })
+    };
+    assert!(refused(
+        wenlan_types::personal_rules::refusal::WAITING_PLAN_OUT_OF_DATE
+    ));
+    assert!(!refused("Something else."));
+}
+
 /// Why a yes did not go through: `refused` when Wenlan said no to it.
 fn yes_failed(error: &WenlanError, refused: &'static str) -> &'static str {
     match error {
@@ -909,6 +931,7 @@ impl WenlanMcpServer {
             Err(WenlanError::Api {
                 status: 404 | 422, ..
             }) => Err(GONE),
+            Err(error) if out_of_date_but_waiting(&error) => Err(STILL_WAITING),
             // Wenlan says 409 to most failures, a passing one included, so
             // what waits now tells which it was.
             Err(WenlanError::Api { status: 409, .. }) => Err(match self.waiting_plans().await {

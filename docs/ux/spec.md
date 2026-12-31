@@ -5676,7 +5676,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   its place (a tool's own rules read on from the shared ones above them in its
   file, so a change on either side that could alter what the other means does
   not go on, unless the tool's own rules open with their own heading);
-  otherwise the answer is refused and it must be proposed again. Approved, a card reaches every connected AI tool and the
+  otherwise the answer is refused and it may be proposed again. A yes that can't count changes
+  nothing, and the change stays on the list and says why. Approved, a card reaches every connected AI tool and the
   web app's next read shows the new version. Cards do not expire. While one
   waits, the web app keeps its copy and the person's files stay as they are.
   The web app replaces its edited copy only after the person declined that
