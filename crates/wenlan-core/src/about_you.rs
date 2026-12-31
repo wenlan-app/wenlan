@@ -34,6 +34,12 @@ const KEPT_STEPS: usize = 50;
 const KEPT_SAVES: usize = 8;
 /// The person's saves while they type are one change.
 const TYPING_SECS: i64 = 600;
+/// An AI tool can leave a change unsaid, or say it and not report that, so
+/// this many chats are asked to pass it on.
+const TELLING_CHATS: u8 = 3;
+/// A chat can read the page more than once as it starts, so reads this close
+/// together count as one chat.
+const ONE_START_SECS: i64 = 600;
 
 /// One writer at a time in the daemon, which owns the file.
 static WRITER: Mutex<()> = Mutex::new(());
@@ -48,6 +54,9 @@ struct Record {
     /// Changes made in the night that no AI tool has passed on yet.
     #[serde(default)]
     untold: BTreeSet<String>,
+    /// How many chats were asked to pass each of `untold` on, and when last.
+    #[serde(default)]
+    asked: BTreeMap<String, (u8, i64)>,
     /// Lines taken off by changes no longer in `history`, by [`key`].
     #[serde(default)]
     off: BTreeMap<String, String>,
@@ -203,8 +212,29 @@ impl Store {
     }
 
     pub fn page(&self) -> AboutYou {
+        let lines = facts(&self.text);
+        // Only what is still true of the page, in the words it has now: the
+        // person may have changed or taken off one of a change's lines since.
+        // What a line now gone replaced is not known, so the replaced lines
+        // are then left out too.
+        let still_true = |step: &Step| {
+            let mut change = step.change();
+            let now = |line: &String| {
+                let same = lines.iter().find(|now| *now == line);
+                same.or_else(|| lines.iter().find(|now| key(now) == key(line)))
+                    .cloned()
+            };
+            let added: Vec<String> = change.added.iter().filter_map(now).collect();
+            if added.len() == change.added.len() {
+                change.removed.retain(|line| now(line).is_none());
+            } else {
+                change.removed.clear();
+            }
+            change.added = added;
+            change
+        };
         AboutYou {
-            lines: facts(&self.text),
+            lines: lines.clone(),
             version: version(&self.text),
             last_change: self
                 .record
@@ -212,15 +242,16 @@ impl Store {
                 .iter()
                 .rev()
                 .find(|step| step.by.is_some() && self.stands(step))
-                .map(Step::change),
+                .map(still_true),
             untold: self
                 .record
                 .history
                 .iter()
                 .filter(|step| self.record.untold.contains(&step.id) && self.stands(step))
-                .map(Step::change)
+                .map(still_true)
                 .collect(),
             text: self.text.clone(),
+            start_text: String::new(),
         }
     }
 
@@ -471,14 +502,44 @@ impl Store {
         Ok(self.changed(change))
     }
 
-    /// The person has been told of these.
-    pub fn mark_told(&mut self, ids: &[String]) -> Result<(), WenlanError> {
-        let before = self.record.untold.len();
-        self.record.untold.retain(|id| !ids.contains(id));
-        if self.record.untold.len() != before {
-            self.write_record()?;
+    /// A chat starts and is asked to pass on the oldest change in `untold`:
+    /// one a chat, so "forget that" is always about one.
+    pub fn ask_to_tell(&mut self) -> Result<AboutYou, WenlanError> {
+        let now = self.now;
+        let same_start = |at: i64| now - at < ONE_START_SECS;
+        let asked = &self.record.asked;
+        self.record.untold.retain(|id| {
+            asked
+                .get(id)
+                .is_none_or(|(chats, at)| *chats < TELLING_CHATS || same_start(*at))
+        });
+        let mut page = self.page();
+        page.untold.truncate(1);
+        if let Some(change) = page.untold.first() {
+            let (chats, at) = self.record.asked.entry(change.id.clone()).or_default();
+            if *chats == 0 || !same_start(*at) {
+                *chats += 1;
+                *at = now;
+            }
         }
-        Ok(())
+        if !self.record.asked.is_empty() {
+            self.drop_told()?;
+        }
+        page.start_text = wenlan_types::about_you::start_text(&page);
+        Ok(page)
+    }
+
+    /// The person has been told of these. Any other still waits.
+    pub fn mark_told(&mut self, ids: &[&str]) -> Result<AboutYou, WenlanError> {
+        self.record.untold.retain(|id| !ids.contains(&id.as_str()));
+        self.drop_told()?;
+        Ok(self.page())
+    }
+
+    fn drop_told(&mut self) -> Result<(), WenlanError> {
+        let untold = &self.record.untold;
+        self.record.asked.retain(|id, _| untold.contains(id));
+        self.write_record()
     }
 
     fn changed(&self, change: Option<AboutYouChange>) -> AboutYouChanged {

@@ -37,11 +37,12 @@ for (const theme of ['light', 'dark']) {
     await toggle.press('Enter');
     await expect(sidebar).toBeVisible();
     const home = sidebar.getByRole('button', { name: 'Back to home', exact: true });
-    const general = sidebar.getByRole('button', { name: 'General', exact: true });
+    // Signed out there is no Account, so About you comes first (UX-YOU-4).
+    const first = sidebar.getByRole('button', { name: 'About you', exact: true });
     const privacy = sidebar.getByRole('link', { name: 'Privacy policy', exact: true });
     await expect(home).toBeFocused();
     await page.keyboard.press('Tab');
-    await expect(general).toBeFocused();
+    await expect(first).toBeFocused();
     await page.keyboard.press('Shift+Tab');
     await expect(home).toBeFocused();
     await page.keyboard.press('Shift+Tab');

@@ -10,6 +10,7 @@ import SourcesSection from "./settings/sections/SourcesSection";
 import AgentsSection from "./settings/sections/AgentsSection";
 import IntelligenceSection from "./settings/sections/IntelligenceSection";
 import DiagnosticsSection from "./settings/sections/DiagnosticsSection";
+import { AboutYouView } from "./about/AboutYouView";
 import AccountSection from "./settings/sections/AccountSection";
 import TeamSection from "./settings/sections/TeamSection";
 import ExperimentsSection from "./settings/sections/ExperimentsSection";
@@ -34,6 +35,8 @@ interface SettingsPageProps {
   /** Opens the list of files and links the person added. */
   onOpenLibrary?: () => void;
   memories?: ReactNode;
+  /** Only the person's own library has "About you" (UX-YOU-4). */
+  ownLibrary?: boolean;
 }
 
 export default function SettingsPage({
@@ -47,11 +50,12 @@ export default function SettingsPage({
   onOpenLibrary,
   memories,
   currentSpace,
+  ownLibrary = true,
 }: SettingsPageProps) {
   const { t } = useTranslation();
   // A team member's web view has only General and Appearance; the owner's
   // web build shows every section the app shows.
-  const effectiveSection = isTeamMemberMode() && section !== "general" && section !== "appearance"
+  const effectiveSection = (isTeamMemberMode() && section !== "general" && section !== "appearance") || (section === "about-you" && !ownLibrary)
     ? "general"
     : section;
 
@@ -64,6 +68,7 @@ export default function SettingsPage({
       {effectiveSection === "memories" && memories}
       {effectiveSection === "agents" && <AgentsSection onSetupAgent={onSetupAgent} currentSpace={currentSpace} />}
       {effectiveSection === "account" && <AccountSection />}
+      {effectiveSection === "about-you" && <AboutYouView inSettings />}
       {effectiveSection === "intelligence" && <IntelligenceSection delay={0} />}
       {effectiveSection === "team" && <TeamSection />}
       {effectiveSection === "experiments" && <ExperimentsSection />}

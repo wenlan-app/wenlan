@@ -2753,7 +2753,18 @@ async fn ux_hand_17_a_private_decision_is_not_put_to_a_shared_page() {
 struct InTurn<'a> {
     answers: Mutex<Vec<String>>,
     asked: Mutex<Vec<String>>,
-    meanwhile: Option<(&'a MemoryDB, &'static str)>,
+    meanwhile: Option<(&'a MemoryDB, Meanwhile)>,
+    claimed: Mutex<Option<String>>,
+}
+
+/// What happens while the model is first asked.
+#[derive(Clone, Copy)]
+enum Meanwhile {
+    Decided(&'static str),
+    /// An AI tool claims the page and writes on, or saves its rewrite.
+    Claimed {
+        saved: bool,
+    },
 }
 
 fn in_turn(answers: &[String]) -> InTurn<'static> {
@@ -2761,6 +2772,7 @@ fn in_turn(answers: &[String]) -> InTurn<'static> {
         answers: Mutex::new(answers.iter().rev().cloned().collect()),
         asked: Mutex::default(),
         meanwhile: None,
+        claimed: Mutex::default(),
     }
 }
 
@@ -2769,8 +2781,25 @@ impl LlmProvider for InTurn<'_> {
     async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
         let first = self.asked.lock().unwrap().is_empty();
         self.asked.lock().unwrap().push(request.user_prompt);
-        if let Some((db, decision)) = self.meanwhile.filter(|_| first) {
-            super::put_first(db, decision).await.unwrap();
+        match self.meanwhile.filter(|_| first) {
+            None => {}
+            Some((db, Meanwhile::Decided(decision))) => {
+                super::put_first(db, decision).await.unwrap();
+            }
+            Some((db, Meanwhile::Claimed { saved })) => {
+                let claim = crate::steep::claim(
+                    db,
+                    "page_store",
+                    &crate::read_scope::ReadScope::Global,
+                    None,
+                )
+                .await;
+                let token = claim.unwrap().token.unwrap();
+                if saved {
+                    rewrite_store(db, &token).await;
+                }
+                *self.claimed.lock().unwrap() = Some(token);
+            }
         }
         let answer = self.answers.lock().unwrap().pop();
         answer.ok_or(LlmError::NotAvailable)
@@ -2787,6 +2816,16 @@ impl LlmProvider for InTurn<'_> {
     fn corrects_sentences(&self) -> bool {
         true
     }
+}
+
+const REWRITTEN: &str =
+    "We use Postgres for the queue [1]. It was picked because it keeps all in memory.\n";
+
+async fn rewrite_store(db: &MemoryDB, token: &str) {
+    let action = wenlan_types::steep::STEEP_ACTION_REWRITE;
+    crate::steep::commit(db, token, action, Some(REWRITTEN), &[], None, None)
+        .await
+        .unwrap();
 }
 
 /// The store is Postgres now; `page_store` says and argues for the old one.
@@ -2897,6 +2936,53 @@ async fn ux_hand_17_a_quotation_that_still_says_the_old_thing_keeps_the_page_as_
         let asked = model.asked.lock().unwrap();
         assert!(asked[1].contains("also say \"Redis\""), "{}", asked[1]);
     }
+}
+
+/// An AI tool asked to rewrite the page goes ahead of a check nobody answered
+/// yet, and a late answer has no say over what it writes.
+#[tokio::test]
+async fn ux_hand_17_a_check_nobody_answers_blocks_no_rewrite() {
+    for saved in [true, false] {
+        let (db, _dir) = test_db().await;
+        store_page(&db, STORE).await;
+        let mut model = in_turn(&[answer(&[wrong(0, "Redis", Some("Postgres"))])]);
+        model.meanwhile = Some((&db, Meanwhile::Claimed { saved }));
+        let check = crate::steep::hold_for_check(&db, "page_store").unwrap();
+        let (report, after) = settle_store(&db, &model).await;
+        drop(check);
+        assert_eq!((report.changed, report.left), (0, 0));
+        if !saved {
+            assert_eq!(after.content, STORE);
+            assert!(crate::steep::hold_for_check(&db, "page_store").is_none());
+            let token = model.claimed.lock().unwrap().take().unwrap();
+            rewrite_store(&db, &token).await;
+        }
+        let after = db.get_page("page_store").await.unwrap().unwrap();
+        assert_eq!(after.content.trim_end(), REWRITTEN.trim_end());
+        assert_eq!(
+            (after.stale_reason, after.refresh_blocked_reason),
+            (None, None)
+        );
+        // It is checked against the decision once more, in a while.
+        let waits = super::all_unfinished(&db).await.unwrap();
+        assert_eq!(waits["page_store"].points, ["db_new"]);
+    }
+
+    // Claimed between the check's reservation and its first look at the page.
+    let (db, _dir) = test_db().await;
+    store_page(&db, STORE).await;
+    let _check = crate::steep::hold_for_check(&db, "page_store").unwrap();
+    crate::steep::claim(
+        &db,
+        "page_store",
+        &crate::read_scope::ReadScope::Global,
+        None,
+    )
+    .await
+    .unwrap();
+    let model = in_turn(&[answer(&[wrong(0, "Redis", Some("Postgres"))])]);
+    let (report, after) = settle_store(&db, &model).await;
+    assert_eq!((report.changed, after.content.as_str()), (0, STORE));
 }
 
 /// A line of code changes with the sentence beside it, and stays code.
@@ -3358,7 +3444,8 @@ async fn ux_hand_17_a_decision_saved_during_a_check_still_waits() {
         let model = InTurn {
             answers: Mutex::new(answers),
             asked: Mutex::default(),
-            meanwhile: Some((&db, "later")),
+            meanwhile: Some((&db, Meanwhile::Decided("later"))),
+            claimed: Mutex::default(),
         };
         let _ = super::settle_first_page(&db, "page_a", &model, None).await;
         let waits = super::waiting_for(&db, "later").await.unwrap();

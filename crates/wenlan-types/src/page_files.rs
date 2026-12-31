@@ -235,3 +235,14 @@ pub struct FindPageFileRequest {
 pub struct FindPageFileResponse {
     pub found: Vec<String>,
 }
+
+impl FindPageFileResponse {
+    /// The one place found is where the page says. `home` stands for a leading `~`.
+    pub fn only_where_named(&self, path: &str, home: Option<&std::path::Path>) -> bool {
+        let named = match (path.strip_prefix("~/"), home) {
+            (Some(rest), Some(home)) => home.join(rest),
+            _ => path.into(),
+        };
+        matches!(self.found.as_slice(), [at] if std::path::Path::new(at) == named)
+    }
+}

@@ -93,14 +93,15 @@ function changeLine(t: TFunction, change: AboutYouChange): string | null {
   return t(`aboutYou.${did}`, { who, added: added[0], removed: removed[0] });
 }
 
-export function AboutYouView({ onTitle }: { readonly onTitle?: (title: string) => void }) {
+/** The same page in two places: a row under Pages, and Settings, which has its own title. */
+export function AboutYouView({ onTitle, inSettings = false }: { readonly onTitle?: (title: string) => void; readonly inSettings?: boolean }) {
   const { t } = useTranslation();
   const title = t("aboutYou.title");
   useEffect(() => { onTitle?.(title); }, [title]); // eslint-disable-line react-hooks/exhaustive-deps
   const page = useQuery({ queryKey: ABOUT_YOU_KEY, queryFn: getAboutYou, refetchInterval: LOOK_AGAIN_MS });
-  return <section className="page-draft-editor about-you" aria-labelledby="about-you-title">
+  return <section className={`page-draft-editor about-you${inSettings ? " about-you--settings" : ""}`} aria-label={title}>
     <div className="page-draft-editor-axis">
-      <h1 className="page-draft-title" id="about-you-title">{title}</h1>
+      {!inSettings && <h1 className="page-draft-title">{title}</h1>}
       <p className="about-you-only"><LockSimple aria-hidden="true" size={16} />{t("aboutYou.only")}</p>
       {page.data ? <Facts page={page.data} />
         : page.isError ? <div className="page-draft-notice page-draft-notice-error" role="alert"><span>{t("aboutYou.loadFailed", { reason: reasonOf(t, page.error) }).trim()}</span><button type="button" onClick={() => void page.refetch()}>{t("aboutYou.retry")}</button></div>

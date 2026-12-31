@@ -92,9 +92,14 @@ fn hosts_a_team(file: &team::TeamFile, hosted: usize) -> bool {
 
 // ===== On this computer =====
 
+mod ai_tool;
+pub use ai_tool::TeamQuestions;
+
 pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<SharedState> {
     router
         .route("/api/team", get(handle_team_status).put(handle_rename_team))
+        .route("/api/team/ai-tool/question", post(ai_tool::question))
+        .route("/api/team/ai-tool/answer", post(ai_tool::answer))
         .route("/api/team/members", post(handle_add_member))
         .route(
             "/api/team/members/{id}",
@@ -748,9 +753,13 @@ pub async fn handle_remove_member(
         ));
     }
     let member = blocking(move || team::remove_member(&team::team_path(), &id)).await?;
-    LIVE_SESSIONS.delete_member(&member.id);
-    drop_member_mcp(&LIVE_MCP, &member.id);
+    end_member_sessions(&member.id);
     Ok(Json(member.to_wire()))
+}
+
+fn end_member_sessions(id: &str) {
+    LIVE_SESSIONS.delete_member(id);
+    drop_member_mcp(&LIVE_MCP, id);
 }
 
 #[derive(Debug, Default, Deserialize)]
