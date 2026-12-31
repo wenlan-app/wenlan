@@ -365,6 +365,27 @@ async fn ux_chat_14_changing_tools_carry_card_link_in_meta() {
     task.abort();
 }
 
+/// UX-CHAT-16: the receipt describes only the change, never what the host can draw.
+fn assert_receipt_is_only_the_change(reply: &Value) {
+    // The receipt and anything said after it.
+    let receipt = reply["result"]["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|block| block["text"].as_str())
+        .skip_while(|text| !text.starts_with("Wenlan ·"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!receipt.is_empty(), "no receipt: {reply}");
+    let lower = receipt.to_lowercase();
+    for forbidden in ["if you only see text", "draw", "render", "widget"] {
+        assert!(
+            !lower.contains(forbidden),
+            "receipt contained {forbidden}: {receipt}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn ux_chat_15_successful_save_returns_the_card_and_keeps_the_tools_own_output() {
     let _env = crate::lock_state::ENV_LOCK.lock().await;
@@ -530,6 +551,7 @@ async fn ux_chat_15_successful_save_returns_the_card_and_keeps_the_tools_own_out
     assert_eq!(card.items[0].title, "meeting-notes");
     assert!(card.items[0].waiting);
     assert!(card.items[0].sent_to.is_empty());
+    assert_receipt_is_only_the_change(&skill);
     // The reply gives the Skills page link once, on the receipt's Open line.
     let said = skill["result"]["content"].to_string();
     assert_eq!(said.matches("/#/skills").count(), 1, "{said}");
@@ -615,6 +637,7 @@ async fn ux_chat_15_successful_save_returns_the_card_and_keeps_the_tools_own_out
     let blocks = page["result"]["content"].as_array().unwrap();
     assert_eq!(blocks.len(), 2);
     assert!(!blocks[0]["text"].as_str().unwrap().starts_with("Wenlan ·"));
+    assert_receipt_is_only_the_change(&page);
 
     // 6. capture produces a Memory item truncated to <= 80 chars, empty sent_to.
     let long_line = "a".repeat(100);
@@ -633,6 +656,7 @@ async fn ux_chat_15_successful_save_returns_the_card_and_keeps_the_tools_own_out
     assert!(card.items[0].title.ends_with('…'));
     assert!(card.items[0].sent_to.is_empty());
     assert!(captured["result"].get("structuredContent").is_none());
+    assert_receipt_is_only_the_change(&captured);
     // A tool with structured output of its own carries the card there too.
     assert_eq!(
         removed["result"]["structuredContent"]["updated"],
@@ -768,19 +792,6 @@ async fn ux_chat_16_updated_plain_text_describes_only_the_change() {
         crate::updated::format_updated_text(&UpdatedCard::new(vec![item])),
         "Wenlan · rule created\n\"Ship on Tuesdays\"\n  sent to: ✓ Claude Code, ! Codex needs review"
     );
-    let lower = summary.to_lowercase();
-    for forbidden in [
-        "if you only see text",
-        "draw",
-        "render",
-        "widget",
-        "rule0123",
-    ] {
-        assert!(
-            !lower.contains(forbidden),
-            "summary contained {forbidden}: {summary}"
-        );
-    }
 
     task.abort();
 }

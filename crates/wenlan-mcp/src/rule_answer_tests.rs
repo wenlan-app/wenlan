@@ -839,7 +839,9 @@ async fn ux_chat_19_without_the_host_box_a_proposed_change_waits_for_wenlan() {
     let reply = client.request("tools/call", propose_args()).await;
     assert!(!is_error(&reply));
     assert!(card_waits(&reply));
-    assert!(!text_of(&reply).contains("Changed."));
+    for applied in crate::tools::rule_answer_tool::CHANGE_APPLIED_WORDS {
+        assert!(!text_of(&reply).contains(applied), "{reply}");
+    }
 }
 
 #[tokio::test]
