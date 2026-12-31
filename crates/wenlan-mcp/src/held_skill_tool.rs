@@ -70,6 +70,19 @@ pub struct ReadSkillParams {
     pub file: Option<String>,
 }
 
+/// The daemon's reason code for a refusal, without any words after it.
+fn reason_code(error: &WenlanError) -> &str {
+    match error {
+        WenlanError::Api {
+            reason: Some(reason),
+            ..
+        } => reason
+            .split_once(':')
+            .map_or(reason.as_str(), |(code, _)| code),
+        _ => "",
+    }
+}
+
 /// What the AI tool is told when the daemon refuses. Daemon text is never
 /// relayed: only these fixed sentences, chosen by the daemon's reason code.
 fn refusal_text(error: WenlanError) -> &'static str {
@@ -83,15 +96,7 @@ fn refusal_text(error: WenlanError) -> &'static str {
     ) {
         return "The Wenlan that is running does not know skills yet, so it may be an older version. The person can run `wenlan restart`, then try again.";
     }
-    let code = match &error {
-        WenlanError::Api {
-            reason: Some(reason),
-            ..
-        } => reason
-            .split_once(':')
-            .map_or(reason.as_str(), |(code, _)| code),
-        _ => "",
-    };
+    let code = reason_code(&error);
     match code {
         "held_skill_unknown" => "No such skill. Call read_skill with no name to list the skills.",
         "held_skill_file_unknown" => FILE_UNKNOWN,
@@ -104,6 +109,11 @@ fn refusal_text(error: WenlanError) -> &'static str {
         _ => "Wenlan could not read the held skills. No skill text was returned.",
     }
 }
+
+/// A skill's own SKILL.md that cannot be shown, most often because it grew
+/// past the size limit. The reply says why and how the person gets past it.
+/// A version read before is kept, so a save from here is still checked.
+const SKILL_TEXT_UNREADABLE: &str = "That skill's text is not returned: its SKILL.md cannot be shown here, most often because it is over 64 KiB. Don't save an edit to a text you have not read. The person can shorten the file, then call read_skill again.";
 
 /// A shared skill the person removed from some tools by hand: its reason
 /// says how the person puts it back, in their own terminal. Which tools is
@@ -143,16 +153,15 @@ fn share_receipt_notice(receipt: &wenlan_types::held_skills::HeldSkillsAutoShare
     }
 }
 
-/// Wenlan answered that it does not show this skill here, as when it is too
-/// long now: "read it again" would lead nowhere, so no version is held to.
-fn not_shown(error: &WenlanError) -> bool {
-    matches!(
-        error,
-        WenlanError::Api {
-            status: 400 | 422,
-            ..
-        }
-    )
+/// Wenlan answered that this skill does not exist any more, so it can be
+/// made again on no older text. Any other refusal (its text too long to
+/// show, withheld, a request Wenlan cannot take) says nothing about the
+/// version last read, so that version stays and the next save is still
+/// checked against it. An empty name, or one with a line break, is a rules
+/// text among the last reads, never a skill, so no answer about it clears
+/// anything here.
+fn skill_gone(name: &str, error: &WenlanError) -> bool {
+    !name.is_empty() && !name.contains('\n') && reason_code(error) == "held_skill_unknown"
 }
 
 impl WenlanMcpServer {
@@ -252,11 +261,20 @@ impl WenlanMcpServer {
                 query_success(read)
             }
             Err(error) => {
-                if !web && request.file.is_none() && not_shown(&error) {
+                if !web && request.file.is_none() && skill_gone(&request.name, &error) {
                     self.last_reads.not_shown(&request.name);
                 }
+                let own_text = request
+                    .file
+                    .as_deref()
+                    .is_none_or(|file| file == "SKILL.md");
+                let text = if own_text && reason_code(&error) == "held_skill_file_unreadable" {
+                    SKILL_TEXT_UNREADABLE
+                } else {
+                    refusal_text(error)
+                };
                 Ok(CallToolResult::error(vec![
-                    rmcp::model::ContentBlock::text(refusal_text(error)),
+                    rmcp::model::ContentBlock::text(text),
                 ]))
             }
         }
@@ -288,7 +306,7 @@ impl WenlanMcpServer {
             .await;
         match read {
             Ok(read) => self.last_reads.saw(name, &read.version, &read.text),
-            Err(error) if not_shown(&error) => self.last_reads.not_shown(name),
+            Err(error) if skill_gone(name, &error) => self.last_reads.not_shown(name),
             // Unread, the save stays on the version known before it, which the
             // daemon refuses rather than dropping lines.
             Err(_) => {}

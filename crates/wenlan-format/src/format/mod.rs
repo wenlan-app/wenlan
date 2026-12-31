@@ -15,10 +15,10 @@ pub mod names;
 pub mod original;
 pub mod page;
 
-use crate::error::WenlanError;
+use crate::error::FormatError;
 
 /// A file split into its frontmatter and its body.
-pub(crate) struct Split<'a> {
+pub struct Split<'a> {
     pub frontmatter: serde_yaml::Mapping,
     pub body: &'a str,
 }
@@ -26,7 +26,7 @@ pub(crate) struct Split<'a> {
 /// Splits `text` at its frontmatter. `None` when the file has none. A file
 /// whose opening fence ends in CRLF was rewritten line by line by an editor,
 /// so the caller reads it with LF (see [`normalize_line_ends`]).
-pub(crate) fn split_frontmatter(text: &str) -> Result<Option<Split<'_>>, WenlanError> {
+pub fn split_frontmatter(text: &str) -> Result<Option<Split<'_>>, FormatError> {
     let Some(rest) = text.strip_prefix("---\n") else {
         return Ok(None);
     };
@@ -47,12 +47,12 @@ pub(crate) fn split_frontmatter(text: &str) -> Result<Option<Split<'_>>, WenlanE
         match serde_yaml::from_str::<serde_yaml::Value>(yaml) {
             Ok(serde_yaml::Value::Mapping(map)) => map,
             Ok(_) => {
-                return Err(WenlanError::Validation(
+                return Err(FormatError::Validation(
                     "frontmatter is not a list of keys".to_string(),
                 ))
             }
             Err(error) => {
-                return Err(WenlanError::Validation(format!(
+                return Err(FormatError::Validation(format!(
                     "frontmatter is not valid YAML: {error}"
                 )))
             }
@@ -63,7 +63,7 @@ pub(crate) fn split_frontmatter(text: &str) -> Result<Option<Split<'_>>, WenlanE
 
 /// The text with CRLF line ends turned into LF when its first line ends in
 /// CRLF, the sign that an editor rewrote every line.
-pub(crate) fn normalize_line_ends(text: &str) -> std::borrow::Cow<'_, str> {
+pub fn normalize_line_ends(text: &str) -> std::borrow::Cow<'_, str> {
     if text.starts_with("---\r\n") {
         std::borrow::Cow::Owned(text.replace("\r\n", "\n"))
     } else {
@@ -72,7 +72,7 @@ pub(crate) fn normalize_line_ends(text: &str) -> std::borrow::Cow<'_, str> {
 }
 
 /// `---`, the keys, `---`, each on its own line.
-pub(crate) fn render_frontmatter(map: &serde_yaml::Mapping) -> String {
+pub fn render_frontmatter(map: &serde_yaml::Mapping) -> String {
     let mut out = String::from("---\n");
     if !map.is_empty() {
         let yaml = serde_yaml::to_string(map).unwrap_or_default();
@@ -156,11 +156,11 @@ impl Fields {
     }
 
     /// Errors when `type` names a different kind of file.
-    pub(crate) fn expect_type(&mut self, kind: &str) -> Result<(), WenlanError> {
+    pub(crate) fn expect_type(&mut self, kind: &str) -> Result<(), FormatError> {
         match self.map.shift_remove("type") {
             None => Ok(()),
             Some(value) if value.as_str() == Some(kind) => Ok(()),
-            Some(value) => Err(WenlanError::Validation(format!(
+            Some(value) => Err(FormatError::Validation(format!(
                 "a {kind} file has type {value:?}"
             ))),
         }
@@ -234,10 +234,10 @@ impl Keys {
 }
 
 /// The frontmatter and the body of a file that must have frontmatter.
-pub(crate) fn require_frontmatter(text: &str, kind: &str) -> Result<(Fields, String), WenlanError> {
+pub(crate) fn require_frontmatter(text: &str, kind: &str) -> Result<(Fields, String), FormatError> {
     let text = normalize_line_ends(text);
     let split = split_frontmatter(&text)?
-        .ok_or_else(|| WenlanError::Validation(format!("a {kind} file has no frontmatter")))?;
+        .ok_or_else(|| FormatError::Validation(format!("a {kind} file has no frontmatter")))?;
     let body = split.body.strip_prefix('\n').unwrap_or(split.body);
     Ok((Fields::new(split.frontmatter), body.to_string()))
 }
@@ -271,8 +271,8 @@ pub(crate) fn render_file(frontmatter: &serde_yaml::Mapping, body: &str) -> Stri
     out
 }
 
-fn required(value: Option<String>, kind: &str, key: &str) -> Result<String, WenlanError> {
-    value.ok_or_else(|| WenlanError::Validation(format!("a {kind} file has no {key}")))
+fn required(value: Option<String>, kind: &str, key: &str) -> Result<String, FormatError> {
+    value.ok_or_else(|| FormatError::Validation(format!("a {kind} file has no {key}")))
 }
 
 #[cfg(test)]

@@ -14,7 +14,7 @@
 5. Passwords and personal details stay out.
 6. A library that breaks can be brought back.
 
-Rules in full: [UX-MEM-9 and 14, UX-SKILL-56, UX-CLI-22](../ux/spec.md).
+Requirements in full: [UX-MEM-9 and 14, UX-SKILL-56, UX-CLI-22](../ux/spec.md).
 
 ## Examples
 

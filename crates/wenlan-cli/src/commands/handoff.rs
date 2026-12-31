@@ -35,10 +35,19 @@ pub async fn run(
 ) -> Result<()> {
     if matches!(args.command, Some(HandoffCommand::ImportPending)) {
         let notes = import_pending(client, effective_space, &std::env::current_dir()?).await?;
+        let (kept, told): (Vec<_>, Vec<_>) = notes
+            .into_iter()
+            .partition(|note| note.starts_with("Kept "));
+        for note in &kept {
+            println!("{note}");
+        }
         if !quiet {
-            for note in notes {
+            for note in told {
                 println!("{note}");
             }
+        }
+        if !kept.is_empty() {
+            bail!("Some handoffs were kept.");
         }
         return Ok(());
     }
@@ -69,19 +78,23 @@ pub async fn run(
                 match format {
                     ResolvedFormat::Json => print_json(&receipt)?,
                     ResolvedFormat::Table => {
-                        println!(
-                            "Handoff saved for Space '{}' at Brief version {} ({} applied, {} conflicts).",
-                            receipt.space,
-                            receipt.brief_version,
-                            receipt.applied.len(),
-                            receipt.conflicts.len()
-                        );
+                        if receipt.conflicts.is_empty()
+                            && receipt.unsaved_add_details(&handoff.request).is_empty()
+                        {
+                            println!(
+                                "Handoff saved for Space '{}' at Brief version {} ({} applied).",
+                                receipt.space,
+                                receipt.brief_version,
+                                receipt.applied.len()
+                            );
+                        }
                         for warning in &receipt.warnings {
                             println!("Warning: {warning}");
                         }
                     }
                 }
             }
+            super::brief::refuse_unsaved("handoff", &handoff.request, &receipt)?;
         }
         Err(error) if client.is_local() && outbox::is_daemon_unreachable(&error) => {
             let path = write_project_file(&handoff, &std::env::current_dir()?)?;
@@ -235,18 +248,50 @@ where
             ));
             continue;
         }
+        let request = file.request.clone();
         match apply(file).await {
-            Ok(receipt) if receipt.conflicts.is_empty() => {
+            Ok(receipt)
+                if receipt.conflicts.is_empty()
+                    && receipt.unsaved_add_details(&request).is_empty() =>
+            {
                 if let Err(reason) = validate_imported_dir(&imported) {
                     notes.push(restore_claimed(&claimed, &path, &reason));
                     continue;
                 }
                 match archive_claimed(&claimed, &imported, &file_name) {
-                    Ok(destination) => notes.push(format!("Imported {}", destination.display())),
+                    Ok(destination) => {
+                        // Counted, not quoted: these notes reach an AI tool as they are.
+                        let there = receipt
+                            .warnings
+                            .iter()
+                            .filter(|warning| warning.starts_with("Already on this Brief"))
+                            .count();
+                        let left_out = match there {
+                            0 => String::new(),
+                            _ => format!(
+                                " ({there} of its lines were already on the Brief and were not \
+                                 added again, nor their details)"
+                            ),
+                        };
+                        notes.push(format!("Imported {}{left_out}", destination.display()));
+                    }
                     Err(reason) => notes.push(restore_claimed(&claimed, &path, &reason)),
                 }
             }
-            Ok(_) => notes.push(restore_claimed(&claimed, &path, "handoff conflicted")),
+            Ok(receipt) => {
+                let details = receipt.unsaved_add_details(&request);
+                let mut reasons = Vec::new();
+                if !receipt.conflicts.is_empty() {
+                    reasons.push("handoff conflicted".to_string());
+                }
+                reasons.extend(details.iter().map(|text| {
+                    // The chat's start shows only the first part of all this.
+                    let line: String = text.chars().take(80).collect();
+                    format!("details were not saved, the line was already on this Brief: {line}")
+                }));
+                let reason = reasons.join("; ");
+                notes.push(restore_claimed(&claimed, &path, &reason));
+            }
             Err(error) => notes.push(restore_claimed(&claimed, &path, &one_line(&error))),
         }
     }

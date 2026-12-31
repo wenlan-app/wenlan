@@ -27,7 +27,7 @@ interface MemoryAutosaveOptions {
   delayMs?: number;
 }
 
-/** Serial, read-before-write autosaving for memory source text. */
+/** Serial autosaving for memory source text. */
 export class MemoryAutosave {
   private baseline: MemoryAutosaveBaseline | null = null;
   private source = "";
@@ -38,6 +38,8 @@ export class MemoryAutosave {
   private composing = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running: Promise<boolean> | null = null;
+  private finish: ((result: Promise<boolean>) => void) | null = null;
+  private readGuard: MemoryAutosaveBaseline | null = null;
   private generation = 0;
   private disposed = false;
 
@@ -64,6 +66,8 @@ export class MemoryAutosave {
     this.cancelTimer();
     this.generation += 1;
     this.running = null;
+    this.finish = null;
+    this.readGuard = null;
     this.disposed = false;
     this.baseline = record ? { id: record.source_id, content: record.content } : null;
     this.source = record?.content ?? "";
@@ -79,6 +83,8 @@ export class MemoryAutosave {
     this.cancelTimer();
     this.generation += 1;
     this.running = null;
+    this.finish = null;
+    this.readGuard = null;
     this.disposed = true;
   }
 
@@ -130,12 +136,29 @@ export class MemoryAutosave {
     this.markConflict(record);
   }
 
-  flush(): Promise<boolean> {
+  flush(leaving = false): Promise<boolean> {
     this.cancelTimer();
     if (this.disposed || this.composing) return Promise.resolve(false);
-    if (this.running) return this.running;
+    if (this.running) {
+      if (!leaving || !this.readGuard || this.phase === "conflict") return this.running;
+      // Keep reconciling a write if there is no newer text to send.
+      if (this.source === this.readGuard.content && (this.uncertain || this.readGuard !== this.baseline)) {
+        return this.running;
+      }
+      // Retire only the read. All callers waiting on it follow the guarded save.
+      const finish = this.finish;
+      this.generation += 1;
+      this.baseline = this.readGuard;
+      this.readGuard = null;
+      this.uncertain = null;
+      this.phase = "idle";
+      this.emit();
+      const next = this.start((generation) => this.drain(generation, true));
+      finish?.(next);
+      return next;
+    }
     if (this.phase !== "idle") return Promise.resolve(false);
-    return this.start((generation) => this.drain(generation));
+    return this.start((generation) => this.drain(generation, leaving));
   }
 
   retry(): Promise<boolean> {
@@ -147,9 +170,13 @@ export class MemoryAutosave {
 
   private start(work: (generation: number) => Promise<boolean>): Promise<boolean> {
     const generation = this.generation;
-    const run = work(generation).finally(() => {
+    const run = new Promise<boolean>((resolve, reject) => {
+      this.finish = resolve;
+      work(generation).then(resolve, reject);
+    }).finally(() => {
       if (this.running === run) {
         this.running = null;
+        this.finish = null;
         if (generation === this.generation) this.schedule();
       }
     });
@@ -157,7 +184,7 @@ export class MemoryAutosave {
     return run;
   }
 
-  private async drain(generation: number): Promise<boolean> {
+  private async drain(generation: number, leaving = false): Promise<boolean> {
     while (generation === this.generation && this.baseline) {
       if (this.composing || this.phase !== "idle") return false;
       if (this.source === this.baseline.content) return true;
@@ -172,21 +199,27 @@ export class MemoryAutosave {
       this.validation = null;
       this.emit();
 
-      let before: MemoryAutosaveRecord | null;
-      try {
-        before = await this.options.read(baseline.id);
-      } catch {
-        return this.fail(generation, baseline.id, submitted);
+      // On leaving, expectedContent guards the write even if the tab closes now.
+      if (!leaving) {
+        this.readGuard = baseline;
+        let before: MemoryAutosaveRecord | null;
+        try {
+          before = await this.options.read(baseline.id);
+        } catch {
+          return this.fail(generation, baseline.id, submitted);
+        }
+        if (generation !== this.generation) return false;
+        this.readGuard = null;
+        if (!before || before.source_id !== baseline.id) {
+          this.markConflict(before && before.source_id === baseline.id ? before : null);
+          return false;
+        }
+        if (before.content !== baseline.content) {
+          this.markConflict(before);
+          return false;
+        }
       }
-      if (generation !== this.generation) return false;
-      if (!before || before.source_id !== baseline.id) {
-        this.markConflict(before && before.source_id === baseline.id ? before : null);
-        return false;
-      }
-      if (before.content !== baseline.content) {
-        this.markConflict(before);
-        return false;
-      }
+      leaving = false;
       if (this.composing) {
         this.phase = "idle";
         this.emit();
@@ -200,6 +233,7 @@ export class MemoryAutosave {
       }
       if (generation !== this.generation) return false;
 
+      this.readGuard = { id: baseline.id, content: submitted };
       let after: MemoryAutosaveRecord | null;
       try {
         after = await this.options.read(baseline.id);
@@ -207,6 +241,7 @@ export class MemoryAutosave {
         return this.fail(generation, baseline.id, submitted);
       }
       if (generation !== this.generation) return false;
+      this.readGuard = null;
       if (!after || after.source_id !== baseline.id || after.content !== submitted) {
         this.markConflict(after && after.source_id === baseline.id ? after : null);
         return false;
@@ -221,6 +256,7 @@ export class MemoryAutosave {
     const baseline = this.baseline;
     if (!pending || !baseline || pending.id !== baseline.id) return false;
 
+    this.readGuard = baseline;
     let canonical: MemoryAutosaveRecord | null;
     try {
       canonical = await this.options.read(pending.id);
@@ -228,6 +264,8 @@ export class MemoryAutosave {
       return this.fail(generation, pending.id, pending.content);
     }
     if (generation !== this.generation) return false;
+    this.readGuard = null;
+    if (this.phase === "conflict") return false;
     if (!canonical || canonical.source_id !== pending.id) {
       this.markConflict(null);
       return false;
@@ -265,6 +303,7 @@ export class MemoryAutosave {
     }
     this.phase = "saving";
     this.emit();
+    this.readGuard = baseline;
     let before: MemoryAutosaveRecord | null;
     try {
       before = await this.options.read(baseline.id);
@@ -272,6 +311,7 @@ export class MemoryAutosave {
       return this.fail(generation, baseline.id, submitted);
     }
     if (generation !== this.generation) return false;
+    this.readGuard = null;
     if (!before || before.source_id !== baseline.id) {
       this.markConflict(null);
       return false;
@@ -291,6 +331,7 @@ export class MemoryAutosave {
       return this.fail(generation, baseline.id, submitted);
     }
     if (generation !== this.generation) return false;
+    this.readGuard = { id: baseline.id, content: submitted };
     let after: MemoryAutosaveRecord | null;
     try {
       after = await this.options.read(baseline.id);
@@ -298,6 +339,7 @@ export class MemoryAutosave {
       return this.fail(generation, baseline.id, submitted);
     }
     if (generation !== this.generation) return false;
+    this.readGuard = null;
     if (!after || after.source_id !== baseline.id || after.content !== submitted) {
       this.markConflict(after && after.source_id === baseline.id ? after : null);
       return false;
@@ -318,6 +360,10 @@ export class MemoryAutosave {
 
   private fail(generation: number, id: string, content: string): false {
     if (generation !== this.generation) return false;
+    if (this.phase === "conflict") return false;
+    // A failed readback does not undo the acknowledged write.
+    if (this.readGuard) this.baseline = this.readGuard;
+    this.readGuard = null;
     this.phase = "error";
     this.uncertain = { id, content };
     this.emit();

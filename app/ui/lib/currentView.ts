@@ -4,7 +4,7 @@ import { PAGE_SECTIONS, type PageSection } from "../components/memory/pages/page
 import type { SettingsSection } from "../components/memory/settings/SettingsSidebar";
 import type { WikiInventoryScope } from "../components/memory/pages/pageInventory";
 import type { TabView } from "../components/memory/pages/noteTabState";
-import type { IndexedFileInfo } from "./tauri";
+import type { IndexedFileInfo, MemoryProject, MemoryTopic } from "./tauri";
 
 // A Record, so a new Settings section that is not listed here fails the type check.
 const SETTINGS_SECTION_SET: Record<SettingsSection, true> = {
@@ -22,6 +22,10 @@ export const OPEN_TABS_STORAGE_KEY = "wenlan:open-tabs:v1";
 /** With the new sidebar each side keeps its own tabs: the sides set aside, and
  *  which side the open tabs belong to, so a refresh gives every side its own. */
 export const PARKED_SIDES_STORAGE_KEY = "wenlan:parked-sides:v1";
+
+/** Where Back goes from the screen shown. */
+export const BACK_STORAGE_KEY = "wenlan:back:v1";
+const BACK_KEPT = 30;
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -72,7 +76,7 @@ export function storableView(view: View, draftId?: string): View {
     case "space":
       return { kind: "space", spaceId: view.spaceId ?? null, spaceName: view.spaceName };
     case "settings":
-      return view.section ? { kind: "settings", section: view.section } : { kind: "settings" };
+      return { kind: "settings", ...(view.section ? { section: view.section } : {}), ...(view.byProject ? { byProject: view.byProject } : {}) };
     case "graph":
       return {
         kind: "graph",
@@ -137,6 +141,16 @@ function parseFile(raw: unknown): IndexedFileInfo | null {
     ? storableFile(file) : null;
 }
 
+/** `{ named }`, or one of the daemon's own groups. One it no longer has opens the list of projects. */
+const isGroup = (value: unknown): boolean => isText(value) || (typeof value === "object" && value !== null && isText((value as { named?: unknown }).named));
+
+function parseByProject(raw: unknown): Pick<Extract<View, { kind: "settings" }>, "byProject"> {
+  if (typeof raw !== "object" || raw === null) return {};
+  const { project, topic } = raw as { project?: unknown; topic?: unknown };
+  if (!isGroup(project)) return { byProject: {} };
+  return { byProject: { project: project as MemoryProject, ...(isGroup(topic) ? { topic: topic as MemoryTopic } : {}) } };
+}
+
 function parse(raw: unknown): View | null {
   if (typeof raw !== "object" || raw === null) return null;
   const value = raw as Record<string, unknown>;
@@ -175,7 +189,8 @@ function parse(raw: unknown): View | null {
         ? { kind: "space", spaceId: value.spaceId as string | null, spaceName: value.spaceName } : null;
     case "settings":
       return value.section === undefined ? { kind: "settings" }
-        : (SETTINGS_SECTIONS as readonly unknown[]).includes(value.section) ? { kind: "settings", section: value.section as SettingsSection } : null;
+        : (SETTINGS_SECTIONS as readonly unknown[]).includes(value.section)
+          ? { kind: "settings", section: value.section as SettingsSection, ...(value.section === "memories" ? parseByProject(value.byProject) : {}) } : null;
     case "graph":
       return isOptionalText(value.focusPageId) && isOptionalText(value.focusThingId) && isOptionalText(value.focusSpace)
         ? {
@@ -252,6 +267,28 @@ export function readCurrentView(store: Store | null = sessionStore()): View | nu
     return raw ? parse(JSON.parse(raw)) : null;
   } catch {
     return null;
+  }
+}
+
+/** Keeps the screens behind the one shown, so Back after a refresh still goes there. */
+export function rememberBack(past: readonly View[], store: Store | null = sessionStore()): void {
+  if (!store) return;
+  // A new page not saved yet has nothing to reopen it by.
+  const kept = past.map(view => storableView(view)).filter(view => view.kind !== "page-draft" || view.draftId);
+  try {
+    store.setItem(BACK_STORAGE_KEY, JSON.stringify(kept.slice(-BACK_KEPT)));
+  } catch {
+    forgetCurrentView(store);
+  }
+}
+
+export function readBack(store: Store | null = sessionStore()): View[] {
+  if (!store) return [];
+  try {
+    const list: unknown = JSON.parse(store.getItem(BACK_STORAGE_KEY) ?? "[]");
+    return Array.isArray(list) ? list.flatMap(entry => parse(entry) ?? []) : [];
+  } catch {
+    return [];
   }
 }
 
@@ -367,6 +404,7 @@ export function forgetParkedSides(store: Store | null = sessionStore()): void {
 export function forgetCurrentView(store: Store | null = sessionStore()): void {
   try {
     store?.removeItem(CURRENT_VIEW_STORAGE_KEY);
+    store?.removeItem(BACK_STORAGE_KEY);
     store?.removeItem(OPEN_TABS_STORAGE_KEY);
     store?.removeItem(PARKED_SIDES_STORAGE_KEY);
   } catch {

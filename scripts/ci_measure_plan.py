@@ -57,6 +57,7 @@ BOTH_OWNER_PREFIXES = (
     ".cargo/",
     "app/eval/",
     "crates/wenlan-core/",
+    "crates/wenlan-format/",
     "crates/wenlan-types/",
 )
 CANARY_OWNER_FILES = frozenset(

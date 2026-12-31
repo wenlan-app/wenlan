@@ -10,6 +10,22 @@ use tower::ServiceExt;
 use wenlan_core::{db::MemoryDB, events::NoopEmitter};
 use wenlan_types::requests::PERSON_CALLER_VALUE;
 
+#[path = "../../wenlan-core/src/private_data_test.rs"]
+mod private_data_test;
+pub(crate) use private_data_test::private_data_dir;
+
+#[test]
+fn a_person_key_is_saved_in_a_private_data_folder() {
+    let dir = private_data_dir();
+    let key = PersonKey::load_or_create(dir.path()).unwrap();
+    let saved = wenlan_core::person_key::read(dir.path()).unwrap();
+    assert!(key.believes(saved.as_bytes()));
+    assert_eq!(
+        wenlan_core::person_key::readable_by_others(dir.path()),
+        None
+    );
+}
+
 fn marked(key: Option<&str>) -> HeaderMap {
     let mut headers = HeaderMap::new();
     headers.insert(CALLER_HEADER, HeaderValue::from_static(PERSON_CALLER_VALUE));

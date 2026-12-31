@@ -27,9 +27,9 @@ thread.
 ## Who does what
 
 - Before a design or a fix starts, look for an open PR in the same place:
-  `python3 scripts/pr_open_overlaps.py <rule id or file>...`. If there is one, agree with its
+  `python3 scripts/pr_open_overlaps.py <requirement id or file>...`. If there is one, agree with its
   thread who does the work. After that, the PR that opens or changes later gets a comment
-  when the two change the same rule or lines (`.github/workflows/same-place.yml`); tell
+  when the two change the same requirement or lines (`.github/workflows/same-place.yml`); tell
   the other thread yourself.
 - Fable owns designs; Astra 6.3 (Codex, on the Mac) reviews them and big changes; Codex builds.
 - Codex's sandbox does not stop the apps and plugins of the maintainer's ChatGPT account,

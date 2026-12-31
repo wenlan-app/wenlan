@@ -646,6 +646,16 @@ async fn run_document_enrichment_with_request_budget(
         )
         .await
         {
+            if db
+                .import_source_is_forgotten(&doc_source_id)
+                .await
+                .unwrap_or(false)
+            {
+                if !complete_with_sync_receipt(db, entry, false, None).await {
+                    return DocumentEnrichmentOutcome::paused_no_page(doc_source_id);
+                }
+                return DocumentEnrichmentOutcome::terminal_no_page(doc_source_id);
+            }
             log::warn!("[doc-enrich] {file_path}: stub source page write failed: {e}");
             stub_page_failed = true;
         }
@@ -736,6 +746,16 @@ async fn run_document_enrichment_with_request_budget(
     )
     .await
     {
+        if db
+            .import_source_is_forgotten(&doc_source_id)
+            .await
+            .unwrap_or(false)
+        {
+            if !complete_with_sync_receipt(db, entry, false, None).await {
+                return DocumentEnrichmentOutcome::paused_no_page(doc_source_id);
+            }
+            return DocumentEnrichmentOutcome::terminal_no_page(doc_source_id);
+        }
         log::warn!("[doc-enrich] {file_path}: source page write failed: {e}; pausing");
         pause(db, entry, SOURCE_PAGE_NOT_WRITTEN).await;
         return DocumentEnrichmentOutcome {
@@ -2084,6 +2104,97 @@ mod tests {
         run_document_enrichment(&db, &retry, None, None, &PromptRegistry::default()).await;
         let page = db.get_page(&outcome.page_id).await.unwrap().unwrap();
         assert!(page.content.contains("green ferries"));
+    }
+
+    #[tokio::test]
+    async fn forgotten_file_rejects_a_page_ready_to_write() {
+        let (db, dir) = test_db().await;
+        let path = write_doc(dir.path());
+        let file_path = path.to_string_lossy().to_string();
+        let source_id = format!("folder-notes::{file_path}");
+        let page_id = source_page_id("folder-notes", &file_path);
+        db.enqueue_document("folder-notes", &file_path, Some(&file_hash(&path)))
+            .await
+            .unwrap();
+        let entry = db.claim_next_pending().await.unwrap().unwrap();
+        db.upsert_whole_file(crate::sources::RawDocument {
+            source: "memory".into(),
+            source_id: source_id.clone(),
+            title: "Document".into(),
+            content: std::fs::read_to_string(&path).unwrap(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let chunks = db
+            .get_memories_by_source_id("memory", &source_id)
+            .await
+            .unwrap();
+        assert!(!chunks.is_empty());
+        assert!(db.get_page(&page_id).await.unwrap().is_none());
+        let chunk_ids: Vec<_> = chunks.iter().map(|chunk| chunk.id.clone()).collect();
+        assert_eq!(
+            db.forget_memory(&source_id, "person", "test")
+                .await
+                .unwrap(),
+            crate::db::ForgetOutcome::Forgotten
+        );
+        assert!(db.import_source_is_forgotten(&source_id).await.unwrap());
+        let _ = write_document_source_page(
+            &db,
+            &entry,
+            &page_id,
+            "Document",
+            Some("Summary"),
+            "Page content",
+            &chunk_ids,
+            None,
+        )
+        .await;
+        assert!(
+            db.get_page(&page_id).await.unwrap().is_none(),
+            "a page must not be created after its source was forgotten"
+        );
+        assert!(db
+            .restore_forgotten_memory(&source_id, "person")
+            .await
+            .unwrap());
+        write_document_source_page(
+            &db,
+            &entry,
+            &page_id,
+            "Document",
+            None,
+            "Original page",
+            &chunk_ids,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            db.forget_memory(&source_id, "person", "test")
+                .await
+                .unwrap(),
+            crate::db::ForgetOutcome::Forgotten
+        );
+        let before = db.get_page(&page_id).await.unwrap().unwrap();
+        let _ = write_document_source_page(
+            &db,
+            &entry,
+            &page_id,
+            "Document",
+            None,
+            "Replacement",
+            &chunk_ids,
+            None,
+        )
+        .await;
+        let after = db.get_page(&page_id).await.unwrap().unwrap();
+        assert_eq!(
+            after.content, before.content,
+            "a forgotten file must not replace the page"
+        );
+        assert_eq!(after.version, before.version);
     }
 
     #[tokio::test]

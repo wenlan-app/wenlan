@@ -52,9 +52,9 @@ export function SpaceBrief({ spaceName }: { readonly spaceName: string }) {
   const hidden = active.length - BRIEF_ITEMS_SHOWN;
   return (
     <section className="space-brief" aria-label={t("spaceDetail.brief.label")} data-testid="space-brief" data-split={Boolean(brief.summary) && active.length > 0}>
-      {brief.summary ? (
+      {brief.summary || brief.handed_off_at ? (
         <div className="space-brief-now">
-          <p className="space-brief-summary">{brief.summary}</p>
+          {brief.summary ? <p className="space-brief-summary">{brief.summary}</p> : null}
           {brief.handed_off_at ? (
             <p className="space-brief-meta">{t("spaceDetail.brief.handedOff", { when: relativeMs(brief.handed_off_at * 1000, locale) })}</p>
           ) : null}

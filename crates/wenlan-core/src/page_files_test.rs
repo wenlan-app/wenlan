@@ -354,8 +354,9 @@ async fn a_folder_remembered_without_dates_gets_them() {
 async fn a_moved_or_renamed_file_is_found_nearby_by_its_content() {
     let (db, _dir) = test_db().await;
     let root = tempfile::tempdir().unwrap();
-    let old = root.path().join("films/raw");
-    let new = root.path().join("films/done/2026");
+    // Joined part by part: Windows answers with its own separators.
+    let old = root.path().join("films").join("raw");
+    let new = root.path().join("films").join("done").join("2026");
     std::fs::create_dir_all(&old).unwrap();
     std::fs::create_dir_all(&new).unwrap();
     let film = old.join("a.mp4");

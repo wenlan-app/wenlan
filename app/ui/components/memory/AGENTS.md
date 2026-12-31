@@ -15,7 +15,7 @@ sources, settings, remote access, imports, profile, and review surfaces.
 | Sources UI | `SourcesView.tsx`, `sources/` | add/list/sync source workflows |
 | Memory rendering | `MemoryCard.tsx`, `ContentRenderer.tsx`, `MemoryDetail.tsx` | classifier/rendering invariants |
 | Remote access UI | `RemoteAccessPanel.tsx`, `RemoteAccessApps.tsx`, `PairingApprovalDialog.tsx`, `RemoteAccessNotifier.tsx`, `useRemoteAccess.ts` | Settings panel, connected-apps list, global approval dialog (opened by `wenlan://pair` or "Have a code?"), stopped/expired notifications; talk to Rust remote-access commands. App identity comes from `lib/remoteClient.ts` (host allowlist), never the relay's name; errors from `lib/remoteErrors.ts` |
-| Home | `pages/PagesOverview.tsx` (route kind `pages`/`home` in `Main.tsx`) | its shape is set by the `UX-HOME-*` rules in `docs/ux/spec.md` |
+| Home | `pages/PagesOverview.tsx` (route kind `pages`/`home` in `Main.tsx`) | its shape is set by the `UX-HOME-*` requirements in `docs/ux/spec.md` |
 | Review lanes | `DistillReviewPanel.tsx` | pending/refinement flows |
 
 ## CONVENTIONS
@@ -36,8 +36,8 @@ sources, settings, remote access, imports, profile, and review surfaces.
   changes pass.
 - Do not add a second home. Home is `pages/PagesOverview.tsx`; a library
   with no pages gets its empty state there, never a separate greeting screen.
-  What home shows and leaves out is decided by the `UX-HOME-*` rules in
-  `docs/ux/spec.md`; change the rule (Qi-Xuan's call) before the screen.
+  What home shows and leaves out is decided by the `UX-HOME-*` requirements in
+  `docs/ux/spec.md`; change the requirement (Qi-Xuan's call) before the screen.
 - Do not gate home copy on the `intelligence-ready` milestone. It is a
   permanent latch, so it keeps claiming a provider that has since been removed
   and denies one that was configured a minute ago. Read the live provider
