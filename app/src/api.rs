@@ -631,10 +631,53 @@ impl WenlanClient {
 
     // ── Generic helpers ─────────────────────────────────────────────
 
+    fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        let route = path.split('?').next().unwrap_or(path);
+        if route == "/api/pages"
+            || route.starts_with("/api/pages/")
+            || route.starts_with("/api/distill/")
+            || matches!(
+                route,
+                "/api/memory/graph"
+                    | "/api/activities"
+                    | "/api/distill"
+                    | "/api/brief"
+                    | "/api/steep/new"
+                    | "/api/changes/untold"
+                    | "/api/retrievals/recent"
+                    | "/api/source-annotations"
+                    | "/api/shared"
+                    | "/api/shared/folder"
+                    | "/api/knowledge/folders/delete"
+                    | "/api/knowledge/folders/rename"
+                    | "/api/indexed-files"
+                    | "/api/refinery/queue"
+                    | "/api/trust/scan"
+            )
+            // A waiting page change is kept as a memory.
+            || (method == reqwest::Method::GET
+                && (route.starts_with("/api/memory/") || route.starts_with("/api/chunks/")))
+            || (route.starts_with("/api/memory/")
+                && (route.ends_with("/pin") || route.ends_with("/unpin")))
+            || (route == "/api/knowledge/folders" && method == reqwest::Method::GET)
+            || (route.starts_with("/api/spaces/")
+                && (route.contains("/move-to/")
+                    || route.ends_with("/wiki/suggest")
+                    || route.ends_with("/wiki/publish")
+                    || route.ends_with("/wiki/docs")
+                    || (method == reqwest::Method::DELETE && !route.ends_with("/wiki/repo"))))
+            || (route == "/api/attachments/resolve" && path.contains("page_id="))
+        {
+            return person_key_client()
+                .request(method, self.url(path))
+                .headers(person_headers());
+        }
+        self.client.request(method, self.url(path))
+    }
+
     pub async fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, String> {
         let resp = self
-            .client
-            .get(self.url(path))
+            .request(reqwest::Method::GET, path)
             .send()
             .await
             .map_err(|e| format!("HTTP GET {}: {}", path, e))?;
@@ -692,8 +735,7 @@ impl WenlanClient {
                 return self.get_json(path).await;
             }
             let resp = self
-                .client
-                .get(self.url(path))
+                .request(reqwest::Method::GET, path)
                 .query(query)
                 .send()
                 .await
@@ -713,8 +755,7 @@ impl WenlanClient {
             return Err("Space scope must not be blank".to_string());
         }
         let resp = self
-            .client
-            .get(self.url(path))
+            .request(reqwest::Method::GET, path)
             .query(query)
             .query(&[("space", space)])
             .send()
@@ -746,8 +787,7 @@ impl WenlanClient {
         path: &str,
     ) -> Result<Option<T>, String> {
         let resp = self
-            .client
-            .get(self.url(path))
+            .request(reqwest::Method::GET, path)
             .send()
             .await
             .map_err(|e| format!("HTTP GET {}: {}", path, e))?;
@@ -769,8 +809,7 @@ impl WenlanClient {
         body: &Req,
     ) -> Result<Resp, String> {
         let resp = self
-            .client
-            .post(self.url(path))
+            .request(reqwest::Method::POST, path)
             .json(body)
             .send()
             .await
@@ -803,8 +842,7 @@ impl WenlanClient {
         body: &Req,
     ) -> Result<Resp, String> {
         let resp = self
-            .client
-            .post(self.url(path))
+            .request(reqwest::Method::POST, path)
             .header(TRUTH_CONTRACT_HEADER, TRUTH_CONTRACT_VERSION)
             .header(TRUTH_INTENT_HEADER, TRUTH_INTENT_EXPLICIT)
             .json(body)
@@ -826,8 +864,7 @@ impl WenlanClient {
         path: &str,
     ) -> Result<T, String> {
         let resp = self
-            .client
-            .get(self.url(path))
+            .request(reqwest::Method::GET, path)
             .header(TRUTH_CONTRACT_HEADER, TRUTH_CONTRACT_VERSION)
             .header(TRUTH_INTENT_HEADER, TRUTH_INTENT_EXPLICIT)
             .send()
@@ -877,8 +914,7 @@ impl WenlanClient {
         body: &Req,
     ) -> Result<Resp, String> {
         let resp = self
-            .client
-            .put(self.url(path))
+            .request(reqwest::Method::PUT, path)
             .json(body)
             .send()
             .await
@@ -923,8 +959,7 @@ impl WenlanClient {
         body: &Req,
     ) -> Result<Resp, String> {
         let resp = self
-            .client
-            .patch(self.url(path))
+            .request(reqwest::Method::PATCH, path)
             .json(body)
             .send()
             .await
@@ -965,8 +1000,7 @@ impl WenlanClient {
 
     pub async fn delete_path<Resp: DeserializeOwned>(&self, path: &str) -> Result<Resp, String> {
         let resp = self
-            .client
-            .delete(self.url(path))
+            .request(reqwest::Method::DELETE, path)
             .send()
             .await
             .map_err(|e| format!("HTTP DELETE {}: {}", path, e))?;
@@ -1057,8 +1091,7 @@ impl WenlanClient {
 
     async fn delete_empty(&self, path: &str) -> Result<(), String> {
         let resp = self
-            .client
-            .delete(self.url(path))
+            .request(reqwest::Method::DELETE, path)
             .send()
             .await
             .map_err(|e| format!("HTTP DELETE {}: {}", path, e))?;
@@ -1079,8 +1112,7 @@ impl WenlanClient {
         body: &Req,
     ) -> Result<Resp, String> {
         let resp = self
-            .client
-            .delete(self.url(path))
+            .request(reqwest::Method::DELETE, path)
             .json(body)
             .send()
             .await
@@ -1100,8 +1132,7 @@ impl WenlanClient {
 
     pub async fn post_empty<Resp: DeserializeOwned>(&self, path: &str) -> Result<Resp, String> {
         let resp = self
-            .client
-            .post(self.url(path))
+            .request(reqwest::Method::POST, path)
             .send()
             .await
             .map_err(|e| format!("HTTP POST {}: {}", path, e))?;
@@ -1368,8 +1399,7 @@ impl WenlanClient {
     ) -> Result<PageReviewOutcome, String> {
         let path = format!("/api/pages/{}/review", percent_encode_path_segment(page_id));
         let resp = self
-            .client
-            .post(self.url(&path))
+            .request(reqwest::Method::POST, &path)
             .json(body)
             .send()
             .await
@@ -1525,7 +1555,7 @@ impl WenlanClient {
         path: &str,
         body: Option<&Req>,
     ) -> Result<(u16, String), String> {
-        let mut request = self.client.request(method.clone(), self.url(path));
+        let mut request = self.request(method.clone(), path);
         if let Some(body) = body {
             request = request.json(body);
         }
@@ -2247,8 +2277,7 @@ impl WenlanClient {
         // The route reads its Space from the Space header, like the rest of
         // the page reads.
         let resp = self
-            .client
-            .get(self.url(&path))
+            .request(reqwest::Method::GET, &path)
             .header("x-wenlan-space", space)
             .send()
             .await
@@ -2903,7 +2932,7 @@ impl WenlanClient {
         body: Option<serde_json::Value>,
     ) -> Result<serde_json::Value, String> {
         let method_str = method.to_string();
-        let mut req = self.client.request(method, self.url(path));
+        let mut req = self.request(method, path);
         if let Some(body) = &body {
             req = req.json(body);
         }
@@ -2930,8 +2959,7 @@ impl WenlanClient {
     /// (404/405 — route doesn't exist yet) from any other failure.
     async fn get_json_with_status<T: DeserializeOwned>(&self, path: &str) -> Result<T, String> {
         let resp = self
-            .client
-            .get(self.url(path))
+            .request(reqwest::Method::GET, path)
             .send()
             .await
             .map_err(|e| format!("HTTP GET {}: {}", path, e))?;
@@ -4948,6 +4976,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ux_skill_2_page_requests_carry_the_person_mark() {
+        let client = WenlanClient {
+            client: reqwest::Client::new(),
+            base_url: "http://localhost".into(),
+        };
+        for (method, path, marked) in [
+            (reqwest::Method::GET, "/api/pages?limit=1", true),
+            (reqwest::Method::GET, "/api/pages/id/sources", true),
+            (reqwest::Method::POST, "/api/pages/search", true),
+            (reqwest::Method::PUT, "/api/pages/drafts/id", true),
+            (reqwest::Method::GET, "/api/health", false),
+            (reqwest::Method::POST, "/api/pages/id/review", true),
+            (reqwest::Method::GET, "/api/activities?limit=3", true),
+            (reqwest::Method::GET, "/api/steep/new?limit=3", true),
+            (reqwest::Method::GET, "/api/memory/id/detail", true),
+            (reqwest::Method::GET, "/api/memory/pending-revisions", true),
+            (reqwest::Method::GET, "/api/indexed-files", true),
+            (reqwest::Method::GET, "/api/refinery/queue", true),
+            (reqwest::Method::POST, "/api/memory/id/pin", true),
+            (reqwest::Method::POST, "/api/memory/store", false),
+        ] {
+            let request = client.request(method, path).build().unwrap();
+            assert_eq!(
+                request.headers().contains_key("x-wenlan-caller"),
+                marked,
+                "{path}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn get_json_explicit_browse_attaches_the_truth_contract_headers() {
         let (base_url, request) = serve_json_once(r#"{"pages":[]}"#).await;
         let client = WenlanClient {
@@ -4962,6 +5021,7 @@ mod tests {
 
         let request = request.await.unwrap();
         let headers = request.to_ascii_lowercase();
+        assert!(headers.contains("x-wenlan-caller: person"));
         assert!(
             headers.contains("x-wenlan-truth-contract: 1"),
             "missing contract header: {request}"
@@ -6742,6 +6802,9 @@ mod tests {
             request.lines().next().unwrap_or_default(),
             "POST /api/pages/p1/review HTTP/1.1"
         );
+        assert!(request
+            .to_ascii_lowercase()
+            .contains("x-wenlan-caller: person"));
         // The daemon deserializes `ReviewPageRequest { presence }`; a body
         // that nested it anywhere else would be a 422 nobody could read.
         let body = request.split("\r\n\r\n").nth(1).unwrap_or_default();

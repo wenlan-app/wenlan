@@ -373,6 +373,22 @@ describe("person key (UX-SKILL-13)", () => {
     expect(readPersonKey()).toBeNull();
   });
 
+  it("UX-SKILL-2 sends the person mark on page reads and edits", async () => {
+    const { liveInvoke, PERSON_KEY_HEADER } = await import("./live-invoke");
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const fetch = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", fetch);
+    sessionStorage.setItem("wenlan-person-key", KEY);
+    await liveInvoke("get_page_links", { pageId: "p" });
+    await liveInvoke("remove_page_look", { pageId: "p" });
+    await liveInvoke("get_note_proposal", { id: "n1" });
+    const [read, edit, other] = fetch.mock.calls as unknown as [string, RequestInit][];
+    for (const [, init] of [read, edit]) {
+      expect(init.headers).toMatchObject({ "x-wenlan-caller": "person", [PERSON_KEY_HEADER]: KEY });
+    }
+    expect(other[1].headers ?? {}).not.toHaveProperty(PERSON_KEY_HEADER);
+  });
+
   it("ux_skill_13 sends the key only on the person's own gestures", async () => {
     const { liveInvoke, PERSON_KEY_HEADER } = await import("./live-invoke");
     vi.stubGlobal("__WENLAN_WEB__", true);

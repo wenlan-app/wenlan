@@ -532,9 +532,14 @@ impl WenlanClient {
             body.extend_from_slice(&chunk);
         }
         if !status.is_success() {
+            let stopped = wenlan_types::responses::PAGE_STOPPED;
             return Err(WenlanError::Api {
                 status: status.as_u16(),
-                reason: parse_api_error_reason(&body),
+                reason: if status.as_u16() == 403 && body == stopped.as_bytes() {
+                    Some(stopped.to_string())
+                } else {
+                    parse_api_error_reason(&body)
+                },
             });
         }
         Ok(body)

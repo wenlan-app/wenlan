@@ -3906,6 +3906,8 @@ fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
         crate::updated::note_change(crate::updated::CardNote::Unsure);
     }
     let msg = match &e {
+        WenlanError::Api { status: 403, reason: Some(reason) }
+            if reason == wenlan_types::responses::PAGE_STOPPED => reason.clone(),
         WenlanError::Unreachable(address) => daemon_not_running_message(
             address,
             verb,
@@ -8383,64 +8385,7 @@ impl WenlanMcpServer {
                     })?,
                 );
             }
-            // The page still says these until the person answers.
-            if !page.sentences_waiting.is_empty() {
-                object.insert(
-                    "sentences_waiting".into(),
-                    serde_json::json!({
-                        "sentences": &page.sentences_waiting,
-                        "note": "These may be out of date: a newer decision contradicts them, or \
-                                 their source no longer backs them. The user has a suggestion to \
-                                 answer for each on this page. Until then use recall and trust \
-                                 the newer memory.",
-                    }),
-                );
-            }
-            if page.update_waiting {
-                object.insert(
-                    "update_waiting".into(),
-                    "This page may be out of date: its sources changed, and a suggested update \
-                     waits for the user's answer. Until then use recall and trust the newer memory."
-                        .into(),
-                );
-            }
-            if !page.turned_down.is_empty() {
-                let changes: Vec<serde_json::Value> = page
-                    .turned_down
-                    .iter()
-                    .map(|no| {
-                        let mut value = serde_json::json!({
-                            "sentence": no.sentence,
-                            "suggested": no.suggested,
-                        });
-                        if let Some(day) = crate::query_output::updated_day(no.ts) {
-                            value["day"] = day.into();
-                        }
-                        value
-                    })
-                    .collect();
-                object.insert(
-                    "turned_down".into(),
-                    serde_json::json!({
-                        "changes": changes,
-                        "note": "The user said no to these suggestions (an empty one was to take \
-                                 the sentence out). Do not suggest or write the same again \
-                                 unless the user asks or something newer than that day speaks for it.",
-                    }),
-                );
-            }
-            if !page.undone.is_empty() {
-                object.insert(
-                    "undone".into(),
-                    serde_json::json!({
-                        "changes": &page.undone,
-                        "note": "Wenlan corrected these after a newer decision and the user undid it, \
-                                 so the page has the old words again. The newer decision still stands. \
-                                 Say so when your answer rests on it; do not correct the page again \
-                                 unless the user asks.",
-                    }),
-                );
-            }
+            object.extend(page.waiting_notes(crate::query_output::updated_day));
             if !page.linked_changed.is_empty() {
                 object.insert(
                     "linked_changed".into(),
