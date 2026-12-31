@@ -1947,8 +1947,14 @@ fn ux_chat_19_a_proposed_change_names_a_skipped_tool() {
     // The skipped tool would be cut, so it is not asked in the box.
     assert_eq!(question.for_the_box("", None), None);
 
-    // A second layer must be shown whole or the person gets no question.
+    // Everyone and everywhere, in few enough words to leave the rule its room.
     plan.skipped_tools.clear();
+    let everyone = copy::change_question(&plan).unwrap();
+    assert!(everyone
+        .for_the_box("", None)
+        .is_some_and(|asked| asked.starts_with("Add 1 rule for all your AI tools and Spaces?")));
+
+    // A second layer must be shown whole or the person gets no question.
     plan.changes.push(PersonalRulePlanChange {
         layer: PersonalRuleLayer::Tool {
             tool: "codexcli".into(),

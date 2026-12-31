@@ -626,7 +626,7 @@ fn title(
         Some(PersonalRuleLayer::Shared) if removed + reworded == 0 => {
             match who_gets_it(plan) {
                 // The short form leaves room for the rule itself.
-                all if all == ALL_TOOLS => format!("{what} for every Space?"),
+                all if all == ALL_TOOLS => format!("{what} for {ALL_TOOLS} and Spaces?"),
                 some => format!("{what} for {some}, in every Space?"),
             }
         }
@@ -678,9 +678,9 @@ fn left_out(plan: &AiToolWaitingPlan) -> Vec<String> {
     names
 }
 
-/// Who gets a change to the shared rules, in the same words everywhere.
 const ALL_TOOLS: &str = "all your AI tools";
 
+/// Who gets a change to the shared rules, in the same words everywhere.
 fn who_gets_it(plan: &AiToolWaitingPlan) -> String {
     match left_out(plan).as_slice() {
         _ if plan.left_out_tools.is_none() => "every tool that uses your shared rules".to_string(),
