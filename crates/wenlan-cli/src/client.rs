@@ -510,7 +510,10 @@ impl WenlanClient {
         path: &str,
     ) -> Result<reqwest::RequestBuilder> {
         let url = format!("{}{path}", self.base_url);
+        // A terminal too, as every other step of the person's own: an AI tool
+        // whose shell is not known by name runs this with none.
         if self.is_the_persons_command()
+            && (cfg!(test) || crate::commands::person_way::in_a_terminal())
             && RUN_AGENT.get().is_none()
             && !self.headers.contains_key(SESSION_HEADER)
             && self.is_local()

@@ -880,3 +880,44 @@ fn in_the_persons_terminal_undo_puts_a_stopped_page_back() {
         "{said}"
     );
 }
+
+/// Run with no terminal at all, as a program does, a page request is not the
+/// person's even when nothing names an AI tool.
+#[test]
+fn with_no_terminal_a_page_request_is_not_the_persons() {
+    const KEY: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("person.key"), KEY).unwrap();
+    let mcp = stand_in(dir.path(), &[]);
+    let (host, _requests) = common::spawn_stub(vec![
+        (
+            "GET /api/health",
+            json!({"status": "ok", "db_initialized": true, "version": "test",
+                   "data_root": dir.path()})
+            .to_string(),
+        ),
+        (
+            "GET /api/pages/recent-changes?limit=100",
+            format!("AUTH403 x-wenlan-person-key {KEY} []"),
+        ),
+    ]);
+    let mut command = cli(&mcp);
+    command
+        .env("WENLAN_HOST", host)
+        .env("WENLAN_DATA_DIR", dir.path());
+    for name in [
+        "WENLAN_SESSION",
+        "CODEX_THREAD_ID",
+        "CLAUDECODE",
+        "CODEX_SANDBOX",
+        "CODEX_CI",
+        "CURSOR_AGENT",
+        "GEMINI_CLI",
+    ] {
+        command.env_remove(name);
+    }
+    command.arg("undo").assert().failure();
+    // The same request from the person's terminal is answered.
+    let said = common::in_terminal(&command, &["undo"], "");
+    assert!(!said.contains("requires auth"), "{said}");
+}

@@ -389,6 +389,21 @@ describe("person key (UX-SKILL-13)", () => {
     expect(other[1].headers ?? {}).not.toHaveProperty(PERSON_KEY_HEADER);
   });
 
+  it("UX-SKILL-2 reads a stopped page's file as the person in a tab that has only the cookie", async () => {
+    const { liveInvoke, PERSON_KEY_HEADER } = await import("./live-invoke");
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const fetch = vi.fn(async (_path: string, init?: RequestInit) =>
+      init?.method === "HEAD" ? new Response(null, { status: 403 }) : new Response("bytes"),
+    );
+    vi.stubGlobal("fetch", fetch);
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:shown");
+    sessionStorage.removeItem("wenlan-person-key");
+    expect(await liveInvoke("show_page_file", { pageId: "p", path: "a.png", name: "a.png" })).toBe("blob:shown");
+    const [, read] = fetch.mock.calls as unknown as [string, RequestInit][];
+    expect(read[1].headers).toMatchObject({ "x-wenlan-caller": "person" });
+    expect(read[1].headers).not.toHaveProperty(PERSON_KEY_HEADER);
+  });
+
   it("ux_skill_13 sends the key only on the person's own gestures", async () => {
     const { liveInvoke, PERSON_KEY_HEADER } = await import("./live-invoke");
     vi.stubGlobal("__WENLAN_WEB__", true);

@@ -245,13 +245,15 @@ export function pageFileUrl(name: string, pageId?: string): string {
 // Media elements cannot send the person key. Keep streaming ordinary files
 // by URL and read a stopped page's media with the key in a header only.
 async function pageMediaUrl(path: string): Promise<string | null> {
-  const key = isTeamMemberMode() ? null : readPersonKey();
-  if (!key) return path;
+  if (isTeamMemberMode()) return path;
+  // A tab opened by its address has no key, only the cookie, which counts
+  // with the person mark and so cannot ride on a media element either.
+  const key = readPersonKey();
   const probe = await fetch(path, { method: "HEAD", cache: "no-store" });
   if (probe.ok) return path;
   if (probe.status !== 403 && probe.status !== 404) return null;
   const response = await fetch(path, {
-    headers: { ...AS_PERSON, [PERSON_KEY_HEADER]: key },
+    headers: key ? { ...AS_PERSON, [PERSON_KEY_HEADER]: key } : AS_PERSON,
     cache: "no-store",
     redirect: "error",
   });
