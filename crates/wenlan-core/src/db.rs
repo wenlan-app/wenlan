@@ -30664,6 +30664,10 @@ impl MemoryDB {
         let rrf_k = scoring
             .map(|s| s.rrf_k)
             .unwrap_or(crate::retrieval::ranking::MEMORY_RANK_CONSTANT);
+        let settled_aging = scoring.map_or_else(
+            || crate::tuning::SearchScoringConfig::default().settled_aging,
+            |s| s.settled_aging,
+        );
 
         // T19: per-channel weight multipliers (identity {1,1,1} when flag off).
         let cw = crate::retrieval::query_intent::effective_weights(query);
@@ -30785,10 +30789,10 @@ impl MemoryDB {
                 } else {
                     stability_tier(r.memory_type.as_deref())
                 };
-                // Inline decay rates (match TuningConfig defaults) — search doesn't hold config ref
+                // A settled memory is replaced, not worn out, so it ages slowly here.
                 let dr = match tier {
                     crate::sources::StabilityTier::Protected => 0.001,
-                    crate::sources::StabilityTier::Standard => 0.01,
+                    crate::sources::StabilityTier::Standard => settled_aging,
                     crate::sources::StabilityTier::Ephemeral => 0.05,
                 };
                 let age_days = ((now - r.last_modified) as f64 / 86400.0).max(0.0);

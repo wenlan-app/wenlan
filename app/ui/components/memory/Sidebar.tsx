@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AccountRow } from "./AccountRow";
 import IdentityCard from "./IdentityCard";
 import type { SettingsSection } from "./settings/SettingsSidebar";
+import { useJoinedTeamLibrary, useRecentTeamPages } from "./team/joinedLibrary";
 import { PrimaryNavigation, SIDEBAR_RECENT_LISTED, type RecentNavigationPage } from "./navigation/PrimaryNavigation";
 import { useRecentPlaces, useRecentSectionPages, useSectionPages } from "./pages/useSectionPages";
 import { howIWorkPageTitle } from "./skills/howIWorkModel";
@@ -76,8 +77,10 @@ interface SidebarProps {
   readonly onOpenPinnedPage?: (pageId: string) => void;
   /** Opens a Space listed under Recent. */
   readonly onOpenSpace?: (spaceId: string, spaceName: string) => void;
+  /** Opens a page on a team's own server listed under Recent. */
+  readonly onOpenTeamPage?: (teamId: string, pageId: string) => void;
   readonly activePageId?: string | null;
-  readonly activeRecentTile?: { readonly kind: "skill" | "rule"; readonly id: string } | null;
+  readonly activeRecentTile?: { readonly kind: "skill" | "rule" | "team-page"; readonly id: string } | null;
 }
 
 function closeAfterNavigation<Arguments extends readonly unknown[]>(
@@ -175,6 +178,7 @@ export default function Sidebar({
   presentation = "desktop",
   onOpenPinnedPage,
   onOpenSpace,
+  onOpenTeamPage,
   activePageId = null,
   activeRecentTile = null,
 }: SidebarProps) {
@@ -217,8 +221,15 @@ export default function Sidebar({
   const spaces = useQuery({ queryKey: ["spaces"], queryFn: listSpaces, enabled: !teamMember }).data ?? null;
   const recentPlaces = useRecentPlaces({ spaces, skills: skillNames, rules: ruleTiles, limit: SIDEBAR_RECENT_LISTED });
   const recentPageRows = useRecentSectionPages(sections.pages, useNewSidebar ? Math.max(3, sections.pages.length) : SIDEBAR_RECENT_LISTED, sections.sectionOf);
+  // A page on the team's own server is in no list of this library.
+  const shownTeam = teamSide && !scope.teamPending ? scope.team : null;
+  const teamLibrary = useJoinedTeamLibrary({ enabled: shownTeam !== null });
+  const recentTeamRows = useRecentTeamPages(teamLibrary.data, shownTeam);
   const sidebarRecentPages: RecentNavigationPage[] = useNewSidebar
-    ? recentPageRows.map(recent => ({ id: recent.id, title: howIWorkPageTitle(recent.page, t), section: recent.section }))
+    ? [
+      ...recentPageRows.map(recent => ({ id: recent.id, title: howIWorkPageTitle(recent.page, t), section: recent.section, visitedAt: recent.visitedAt })),
+      ...recentTeamRows.map(recent => ({ id: recent.id, title: recent.title, section: "docs" as const, kind: "team-page" as const, visitedAt: recent.visitedAt })),
+    ].sort((left, right) => right.visitedAt - left.visitedAt).map(({ visitedAt: _visitedAt, ...item }) => item)
     : [
     ...recentPageRows.map((recent) => ({ id: recent.id, title: howIWorkPageTitle(recent.page, t), section: recent.section, kind: "page" as const, visitedAt: recent.visitedAt })),
     ...recentPlaces,
@@ -228,6 +239,10 @@ export default function Sidebar({
     if (item.kind === "space") onOpenSpace?.(item.id, item.title);
     else if (item.kind === "skill") onOpenSkill?.(item.id);
     else if (item.kind === "rule") onOpenRule?.(item.id, item.title);
+    else if (item.kind === "team-page") {
+      const row = recentTeamRows.find(recent => recent.id === item.id);
+      if (row) onOpenTeamPage?.(row.teamId, row.pageId);
+    }
   };
   const asideRef = useRef<HTMLElement>(null);
   const overlay = presentation === "overlay";

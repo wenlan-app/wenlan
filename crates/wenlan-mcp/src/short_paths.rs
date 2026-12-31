@@ -294,6 +294,9 @@ impl Reply<'_> {
             out.push_str(&self.shorten_plain(&text[done..start]));
             if !self.shorten_json(&mut value) {
                 out.push_str(json);
+            } else if let (true, Value::Array(items)) = (json.starts_with("[\n{"), &value) {
+                let lines = crate::query_output::json_lines(items);
+                out.push_str(&lines.unwrap_or_else(|_| value.to_string()));
             } else if json.contains('\n') {
                 out.push_str(&format!("{value:#}"));
             } else {
@@ -406,6 +409,12 @@ mod tests {
         > [!material] Glints\n> 4 s\n> `~/Films/raw/glints.mp4`, `~/Films/raw/`\n\
         `/srv/notes.pdf`\n\n\
         | a |\n|---|\n| `C:\\Films\\hall.wav` |\n";
+
+    #[test]
+    fn a_list_with_one_item_on_each_line_keeps_that_shape() {
+        let list = "Found:\n[\n{\"content\":\"See `~/Films/still.png`.\"},\n{\"content\":\"b\"}\n]";
+        assert_eq!(reply_text("recall", list), list.replace("~/Films", "…"));
+    }
 
     #[test]
     fn a_page_goes_out_with_names_and_comes_back_with_paths() {

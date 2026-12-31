@@ -792,6 +792,20 @@ pub fn project_space_rules(response: &SpaceRulesResponse) -> QuerySpaceRulesOutp
     }
 }
 
+/// `items` as a JSON list with one item on each line: indenting every field
+/// costs the AI tool tokens in each later turn of the chat.
+pub(crate) fn json_lines<T: serde::Serialize>(items: &[T]) -> serde_json::Result<String> {
+    let lines = items
+        .iter()
+        .map(serde_json::to_string)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(if lines.is_empty() {
+        "[]".to_string()
+    } else {
+        format!("[\n{}\n]", lines.join(",\n"))
+    })
+}
+
 #[cfg(test)]
 mod space_rules_tests {
     use super::{output_schema, project_space_rules};

@@ -15,6 +15,7 @@ import {
   listShares,
   removeAccountComputer,
   setLibraryMainDevice,
+  signInToAccount,
   stopSharingLibrary,
   syncLibraryWithGithub,
   wenlanAccount,
@@ -40,6 +41,7 @@ vi.mock("../../../../lib/tauri", () => ({
   listShares: vi.fn(),
   removeAccountComputer: vi.fn(),
   setLibraryMainDevice: vi.fn(),
+  signInToAccount: vi.fn(),
   stopSharingLibrary: vi.fn(() => Promise.resolve()),
   syncLibraryWithGithub: vi.fn(),
   wenlanAccount: vi.fn(),
@@ -218,6 +220,20 @@ describe("Settings › Account", () => {
     await waitFor(() => expect(syncLibraryWithGithub).toHaveBeenCalled(), { timeout: 5000 });
     expect(await screen.findByText("Synced")).toBeVisible();
   }, 10_000);
+
+  it("UX-SIGN-10: an account that needs the person again asks for one press, while syncing goes on", async () => {
+    now({ signIn: SIGNED_IN, library: KEPT, account: { ...NO_ACCOUNT, state: "sign_in_again" } });
+    show();
+    expect(await screen.findByText("Sign in again to see your computers.")).toBeVisible();
+    expect(screen.getByText("Synced")).toBeVisible();
+    vi.mocked(signInToAccount).mockImplementation(async () => {
+      now({ signIn: SIGNED_IN, library: KEPT, account: ACCOUNT });
+      return ACCOUNT;
+    });
+    press("Sign in again");
+    expect(await screen.findByText("Windows PC")).toBeVisible();
+    expect(screen.queryByText("Sign in again to see your computers.")).toBeNull();
+  });
 
   it("UX-SIGN-8: a person who closed the box over a new code keeps their name, and typing it later still counts", async () => {
     now({ signIn: { ...SIGNED_IN, ...WAITING }, library: KEPT });

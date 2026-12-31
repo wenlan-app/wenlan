@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { getPageOriginal, getPageSessions, type AgentSession, type PageOriginal } from "../../../../lib/tauri";
+import { openExternal } from "../../../../lib/openExternal";
 import { formatSessionDay, sessionToolLabel } from "../../../../lib/sessionSource";
 import { SessionLine } from "../../sessions/SessionSourceSection";
 import { SessionCard } from "../../sessions/SessionCard";
@@ -42,11 +43,6 @@ export function OriginalFrame({ frame, title }: { frame: NonNullable<OriginalPar
       style={{ height }}
     />
   );
-}
-
-async function openExternal(url: string) {
-  const { open } = await import("@tauri-apps/plugin-shell");
-  await open(url);
 }
 
 /**

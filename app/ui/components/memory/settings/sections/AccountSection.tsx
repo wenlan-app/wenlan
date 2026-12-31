@@ -10,6 +10,7 @@ import {
   deleteAccount,
   githubSignOut,
   listLinkedVaults,
+  signInToAccount,
   stopSharingLibrary,
   syncFolderWithGithub,
   syncLibraryWithGithub,
@@ -60,6 +61,8 @@ export default function AccountSection() {
   const signedIn = who?.state === "signed_in";
   // Known, but GitHub no longer takes the sign-in.
   const again = isKnown(who) && !signedIn;
+  // GitHub takes it and syncing goes on; only the account waits.
+  const over = signedIn && account.data?.state === "sign_in_again";
   useCodeTypedLater(who, box !== null);
   const kept = library.data?.library;
   /** Why the last try ended without the library there. It was one try, so
@@ -130,8 +133,13 @@ export default function AccountSection() {
         <SettingsGroup heading={t("account.signInWith")} className="mem-fade-up">
           <div className="settings-row account-row">
             <GithubMark size={20} />
-            <div className="account-row-copy"><span>{t("githubFolder.account")}</span></div>
-            {signedIn && <Check size={18} role="img" aria-label={t("account.signedInWith")} />}
+            <div className="account-row-copy">
+              <span>{t("githubFolder.account")}</span>
+              {over && <p>{t("account.over")}</p>}
+            </div>
+            {over ? (
+              <Button variant="secondary" size="sm" onClick={() => void act(signInToAccount)}>{t("githubFolder.signInAgain")}</Button>
+            ) : signedIn && <Check size={18} role="img" aria-label={t("account.signedInWith")} />}
           </div>
         </SettingsGroup>
       )}

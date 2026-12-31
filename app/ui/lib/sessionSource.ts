@@ -48,6 +48,15 @@ export function sessionResumeCommand(tool: string, externalId: string): string |
   return null;
 }
 
+/** Where a chat brought in from an export opens again: the vendor's own page
+ *  for it (`Vendor::conversation_url` in wenlan-core). */
+export function sessionWebAddress(tool: string, externalId: string): string | null {
+  if (!SAFE_EXTERNAL_ID.test(externalId)) return null;
+  if (tool === "chatgpt") return `https://chatgpt.com/c/${externalId}`;
+  if (tool === "claude-ai") return `https://claude.ai/chat/${externalId}`;
+  return null;
+}
+
 /** "Oct 20" / "10月20日"; the year joins when it is not this year. */
 export function formatSessionDay(seconds: number, locale: string, now: Date = new Date()): string {
   const date = new Date(seconds * 1000);
