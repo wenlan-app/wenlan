@@ -116,8 +116,40 @@ pub struct StoreMemoryResponse {
     /// For a decision saved without `supersedes`: the standing decisions
     /// closest to it; for a fact, the one saved before that is much like it. The AI tool that saved it knows whether it takes the
     /// place of one, and says so by saving the same text with `supersedes`.
+    /// For one saved with `supersedes`: the saved decisions and facts that may
+    /// still say what it replaced, to be named the same way.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub earlier_decisions: Vec<EarlierDecision>,
+    /// For a decision saved with `supersedes`: the lines of its Space's Brief
+    /// that may still say what it replaced.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier_brief_lines: Vec<EarlierBriefLine>,
+}
+
+/// What may still give the answer a decision replaced (UX-WHO-15).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StillSaid {
+    pub space: String,
+    /// The new decision, and the one it took the place of.
+    pub now: String,
+    pub was: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub memories: Vec<EarlierDecision>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub brief_lines: Vec<EarlierBriefLine>,
+}
+
+/// A line of a Brief, as an AI tool is shown it to correct.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EarlierBriefLine {
+    /// `None` for the summary of the last session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_id: Option<String>,
+    /// The version an edit of this line names.
+    pub version: i64,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub has_details: bool,
 }
 
 /// A decision saved before, as an AI tool is shown it.
@@ -127,6 +159,9 @@ pub struct EarlierDecision {
     pub content: String,
     /// Unix seconds.
     pub saved_at: i64,
+    /// The Space it is filed in, when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<String>,
 }
 
 fn default_extraction_method() -> String {
@@ -2979,6 +3014,7 @@ mod tests {
             space_source: None,
             write_outcome: None,
             earlier_decisions: Vec::new(),
+            earlier_brief_lines: Vec::new(),
         };
         let json = serde_json::to_string(&response).unwrap();
         assert!(json.contains("\"enrichment\":\"not_needed\""));
@@ -3013,6 +3049,7 @@ mod tests {
             space_source: None,
             write_outcome: None,
             earlier_decisions: Vec::new(),
+            earlier_brief_lines: Vec::new(),
         };
         let json = serde_json::to_string(&response).unwrap();
         assert!(
@@ -3041,6 +3078,7 @@ mod tests {
             space_source: None,
             write_outcome: None,
             earlier_decisions: Vec::new(),
+            earlier_brief_lines: Vec::new(),
         };
         let json = serde_json::to_string(&response).unwrap();
         assert!(json.contains("\"enrichment\":\"paused\""));
@@ -3607,6 +3645,10 @@ pub struct DeleteKnowledgeFolderResponse {
     /// Nothing was deleted: these pages are in it, and the person is asked first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ask_about: Vec<String>,
+    /// How many pages in it are still being written, those in `ask_about`
+    /// included. They are kept as they are, outside the folder.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub drafts: usize,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MovePageResponse {

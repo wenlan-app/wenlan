@@ -30,6 +30,8 @@ import { Select } from "./settings/primitives";
 import { HELD_SKILLS_KEY } from "./skills/FindSkillsView";
 import { HistoryChangeDialog } from "./page/HistoryChangeDialog";
 import { resolveWriter } from "./sharing/writer";
+import { useScope } from "./team/scope";
+import { shownJoinedTeamPages, shownTeamsDown, teamName, useJoinedTeamLibrary, type ShownTeamPage } from "./team/joinedLibrary";
 
 const KnowledgeCheck = lazy(() => import("./activity/KnowledgeCheck"));
 
@@ -37,6 +39,8 @@ interface ActivityFeedProps {
   onNavigateMemory: (sourceId: string) => void;
   onOpenReview?: (reviewId?: string) => void;
   onOpenPage?: (id: string) => void;
+  /** Opens the team's copy of a page published to it. */
+  onOpenTeamPage?: (teamId: string, pageId: string) => void;
   onOpenSkill?: (name: string) => void;
   onOpenRules?: () => void;
   /** Navigates to Settings, Intelligence from the Now section's models line. */
@@ -74,6 +78,9 @@ function getTimeGroup(ts: number): TimeGroup {
   return "older";
 }
 
+/** A page published to the team: read from the team's library, not logged here. */
+const TEAM_PUBLISH = "team_publish";
+
 function accentColor(action: string): string {
   // Distinct accent per MCP tool / backend action type
   switch (action) {
@@ -91,6 +98,7 @@ function accentColor(action: string): string {
     case "page_grow":
     case "page_update":
     case "page_attach":
+    case TEAM_PUBLISH:
       return "var(--mem-accent-page)"; // knowledge compilation
     case "steep":
       return "var(--mem-accent-amber)"; // steeping — background consolidation
@@ -245,6 +253,8 @@ function naturalLanguage(item: AgentActivityItem, t: TFunction, language: string
       return count > 0
         ? t("activity.natural.pageCreateWithMemories", { count })
         : t("activity.natural.pageCreate");
+    case TEAM_PUBLISH:
+      return item.detail ? t("activity.natural.teamPublishSpace", { space: item.detail }) : t("activity.natural.teamPublish");
     case "page_attach":
       return t("activity.natural.pageAttach");
     case "page_skip_user_edited":
@@ -362,6 +372,8 @@ function actionLabel(action: string, t: TFunction): string {
     case "page_revision_card":
     case "page_revision_replaced":
       return t("activity.actions.waitingChange");
+    case TEAM_PUBLISH:
+      return t("activity.actions.teamPublish");
     case "page_attach":
       return t("activity.actions.pageAttach");
     case "page_skip_user_edited":
@@ -517,7 +529,7 @@ function writerText(
 // The person's side takes them from the list of stored versions, one each, so
 // a later AI edit of a page does not hide the save before it.
 
-type ActivityRow = AgentActivityItem & { save?: PageVersionChange };
+type ActivityRow = AgentActivityItem & { save?: PageVersionChange; published?: ShownTeamPage };
 
 type PersonCard = { key: string; name: string | null };
 type TeamContext = { shares: readonly SharedStatus[]; memberId?: string; connectedTools: Parameters<typeof resolveWriter>[1]["connectedTools"]; t: Parameters<typeof resolveWriter>[1]["t"] };
@@ -526,7 +538,12 @@ type TeamContext = { shares: readonly SharedStatus[]; memberId?: string; connect
  *  writer: a member this team's list names gets their card, any other member
  *  shares "a teammate", you and your own tools are "you". Null for Wenlan and
  *  writers with no name. */
-function personCard(name: string, context: TeamContext): PersonCard | null {
+function personCard({ agent_name: name, published }: ActivityRow, context: TeamContext): PersonCard | null {
+  // The team's own library names who published.
+  if (published && !isThePerson(name)) {
+    const by = published.page.published_by;
+    return by?.name.trim() ? { key: `person:${by.id}`, name: by.name.trim() } : { key: "teammate", name: null };
+  }
   // A member's change is stored as page history stores it (`shared_person:<id>`), so it is read the same way.
   const writer = resolveWriter(teammateKey(name) ? { edited_by: name } : { agent_name: name }, context);
   const member = writer.kind === "teammate" ? writer.id
@@ -545,13 +562,32 @@ function personCard(name: string, context: TeamContext): PersonCard | null {
 function byPerson(items: readonly ActivityRow[], context: TeamContext) {
   const cards = new Map<string, { card: PersonCard | null; items: ActivityRow[] }>();
   for (const item of items) {
-    const card = personCard(item.agent_name, context);
+    const card = personCard(item, context);
     const key = card?.key ?? "other";
     const entry = cards.get(key) ?? { card, items: [] };
     entry.items.push(item);
     cards.set(key, entry);
   }
   return [...cards.values()];
+}
+
+/** A page published to the team, as a row: its writer stored as a member's is,
+ *  and as you for your own (`memberId`, or the owner of a team you own). */
+function publishedRow(published: ShownTeamPage, owned: boolean, memberId: string | undefined): ActivityRow {
+  const { page, space } = published;
+  const by = page.published_by;
+  return {
+    id: 0,
+    timestamp: Math.floor((Date.parse(page.published_at ?? "") || 0) / 1000),
+    agent_name: by && ((owned && by.owner) || by.id === memberId) ? "person" : `shared_person:${by?.id ?? ""}`,
+    action: TEAM_PUBLISH,
+    memory_ids: null,
+    query: null,
+    detail: space,
+    memory_titles: [],
+    opens: [{ kind: "page", id: page.id, title: page.title }],
+    published,
+  };
 }
 
 const saveId = (save: PageVersionChange) => `${save.page_id}:${save.version}`;
@@ -686,6 +722,7 @@ export default function ActivityFeed({
   onNavigateMemory,
   onOpenReview,
   onOpenPage,
+  onOpenTeamPage,
   onOpenSkill,
   onOpenRules,
   onOpenIntelligence,
@@ -784,7 +821,16 @@ export default function ActivityFeed({
   // Filtered here too, in case a daemon does not know `reads_only` yet.
   const reads = privateActivity ? (readsQuery.data ?? []).filter((item) => readActions.has(item.action)) : [];
   const stoodFor = savedEvents(events, saves);
-  const changeRows: ActivityRow[] = !privateActivity ? events : [
+  // Pages published to the team live in its library and log no event here.
+  const { team: scopeTeam } = useScope();
+  const side = spaces && !privateActivity ? scopeTeam : null;
+  const library = useJoinedTeamLibrary({ enabled: side !== null, refetchInterval: 60_000 });
+  const libraryFailed = side !== null && library.isError && library.data === undefined;
+  const published = shownJoinedTeamPages(library.data, side).filter(({ page }) => page.published_at)
+    .map((page) => publishedRow(page, !!side?.owner, teamShares?.[0]?.member_id));
+  const sideRows: ActivityRow[] = published.length === 0 ? events
+    : [...events, ...published].sort((a, b) => b.timestamp - a.timestamp).slice(0, NEWEST_EVENTS);
+  const changeRows: ActivityRow[] = !privateActivity ? sideRows : [
     ...events.filter((item) => !stoodFor.has(item)),
     ...saves.map(saveRow),
   ].sort((a, b) => b.timestamp - a.timestamp).slice(0, NEWEST_EVENTS);
@@ -1045,7 +1091,7 @@ export default function ActivityFeed({
   // A failed read of either list says so; the rows that did load stay.
   // On the person's side, a failed read of what tools read says so too.
   const readFailed = spacesRetry !== undefined
-    || (privateActivity ? readsQuery.isError : activityQuery.isError)
+    || (privateActivity ? readsQuery.isError : activityQuery.isError || libraryFailed)
     || (privateActivity && !readView && (changesQuery.isError || savesQuery.isError));
   const eventsError = readFailed ? (
     <div role="alert" className="flex flex-col items-start gap-3">
@@ -1058,6 +1104,7 @@ export default function ActivityFeed({
             return;
           }
           void (privateActivity ? readsQuery : activityQuery).refetch();
+          if (libraryFailed) void library.refetch();
           if (privateActivity && changesQuery.isError) void activityQuery.refetch();
           if (privateActivity && !readView) {
             void changesQuery.refetch();
@@ -1070,7 +1117,18 @@ export default function ActivityFeed({
     </div>
   ) : null;
   const eventsLoading = <p role="status">{t("activityStatus.eventsLoading")}</p>;
-  const noHistory = (
+  // Its server out of reach, or the link ended: said, never read as no activity.
+  const ended = shownTeamsDown("link_ended", library.data, side);
+  const away = shownTeamsDown("away", library.data, side).length > 0;
+  const teamDown = ended.length > 0 ? (
+    <p className="team-library-unreachable" role="status">{t("team.joinedLinkEnded", { team: teamName(ended[0].team, t("team.unnamed")) })}</p>
+  ) : away ? (
+    <div className="team-library-unreachable" role="status">
+      <span>{t("team.joinedUnreachable")}</span>
+      <button type="button" className="spaces-quiet-action" onClick={() => void library.refetch()}>{t("team.joinedRetry")}</button>
+    </div>
+  ) : null;
+  const noHistory = teamDown || libraryFailed ? null : (
     <div
       className="mem-activity-empty-history"
     >
@@ -1101,7 +1159,8 @@ export default function ActivityFeed({
   }
 
   // Private Activity keeps one layout through loading, failure and no events.
-  if (!spacesRetry && (spacesLoading || (!privateActivity && activityQuery.isLoading && activityQuery.data === undefined))) {
+  if (!spacesRetry && (spacesLoading || (!privateActivity && activityQuery.isLoading && activityQuery.data === undefined)
+    || (side !== null && activities.length === 0 && library.isPending))) {
     return (
       <div className="mem-activity-page flex flex-col">
         {pageHeader}
@@ -1134,6 +1193,7 @@ export default function ActivityFeed({
         {background}
         {recentTitle}
         {eventsError}
+        {teamDown}
         {noHistory}
       </div>
     );
@@ -1195,7 +1255,7 @@ export default function ActivityFeed({
           <div className="flex flex-col" style={{ gap: 28 }}>
             {items.map((item, i) => (
               <ActivityEntry
-                key={item.save ? saveId(item.save) : item.id}
+                key={item.save ? saveId(item.save) : item.published ? `team:${item.published.page.id}` : item.id}
                 item={item}
                 index={i}
                 privateActivity={privateActivity}
@@ -1203,6 +1263,7 @@ export default function ActivityFeed({
                 connectedAgents={connectedAgents}
                 onNavigateMemory={onNavigateMemory}
                 onOpenPage={onOpenPage}
+                onOpenTeamPage={onOpenTeamPage}
                 onOpenSkill={onOpenSkill}
                 onOpenRules={onOpenRules}
                 heldSkillNames={heldSkills.map((skill) => skill.name)}
@@ -1338,6 +1399,7 @@ export default function ActivityFeed({
       {background}
         {recentTitle}
       {eventsError}
+      {teamDown}
       {feed}
     </div>
   );
@@ -1384,6 +1446,7 @@ function ActivityEntry({
   connectedAgents,
   onNavigateMemory,
   onOpenPage,
+  onOpenTeamPage,
   onOpenSkill,
   onOpenRules,
   heldSkillNames,
@@ -1397,6 +1460,7 @@ function ActivityEntry({
   connectedAgents: import("../../lib/tauri").AgentConnection[];
   onNavigateMemory: (sourceId: string) => void;
   onOpenPage?: (id: string) => void;
+  onOpenTeamPage?: (teamId: string, pageId: string) => void;
   onOpenSkill?: (name: string) => void;
   onOpenRules?: () => void;
   heldSkillNames: string[];
@@ -1407,7 +1471,7 @@ function ActivityEntry({
 }) {
   const { t, i18n } = useTranslation();
   const color = accentColor(item.action);
-  const isPageEvent = ["page_create", "page_grow", "page_update"].includes(item.action);
+  const isPageEvent = ["page_create", "page_grow", "page_update", TEAM_PUBLISH].includes(item.action);
   const pageTarget = item.opens?.find((target) => target.kind === "page");
   const pageTitle = isPageEvent ? (pageTarget?.title ?? extractPageTitle(item.detail)) : null;
   const detail = jsonRecord(item.detail);
@@ -1431,7 +1495,10 @@ function ActivityEntry({
       : sentencePageTarget && onOpenPage
         ? () => onOpenPage(sentencePageTarget.id)
         : undefined;
-  const PageTag = pageTarget && onOpenPage ? "button" : "span";
+  const { published } = item;
+  const openPage = published ? onOpenTeamPage && (() => onOpenTeamPage(published.teamId, published.page.id))
+    : pageTarget && onOpenPage ? () => onOpenPage(pageTarget.id) : undefined;
+  const PageTag = openPage ? "button" : "span";
   const changedPageId = privateActivity ? changedPage(item) : undefined;
   // A save row knows its version. An event's is in the page's history, as
   // answered over 2 s after it: an earlier answer may not list its change. That
@@ -1459,7 +1526,8 @@ function ActivityEntry({
     }
     : answeredAt > countsFrom && !revisions.isFetching ? changeOfEvent(revisions.data?.history ?? [], item, feed.data ?? [])
     : undefined;
-  const agentDisplay = writerText(item.agent_name, connectedAgents, privateActivity, t, ownTeamIds);
+  const agentDisplay = (!isThePerson(item.agent_name) && published?.page.published_by?.name.trim())
+    || writerText(item.agent_name, connectedAgents, privateActivity, t, ownTeamIds);
 
   return (
     <div
@@ -1570,13 +1638,13 @@ function ActivityEntry({
           <div className="flex flex-wrap items-center gap-1.5" style={{ marginTop: 4 }}>
             <PageTag
               className="inline-flex items-center gap-2 rounded-full"
-              {...(pageTarget && onOpenPage ? { type: "button", onClick: () => onOpenPage(pageTarget.id) } : {})}
+              {...(openPage ? { type: "button", onClick: openPage } : {})}
               style={{
                 padding: "5px 12px 5px 10px",
                 backgroundColor: "var(--mem-distilled-bg)",
                 border: "1px solid var(--mem-accent-page)",
                 boxShadow: "0 0 12px var(--mem-shimmer-color)",
-                ...(pageTarget && onOpenPage ? { cursor: "pointer" } : {}),
+                ...(openPage ? { cursor: "pointer" } : {}),
               }}
             >
               <span

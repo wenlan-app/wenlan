@@ -296,6 +296,24 @@ describe("page deletion",()=>{
   expect(screen.getByRole("button", { name: "Work" })).toBeInTheDocument();
   ask.mockRestore();
  });
+ it("ux_find_4 asks before deleting a folder with a page still being written, and says it stays", async () => {
+  setup({ fileTree: true });
+  const user = userEvent.setup();
+  const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+  vi.mocked(knowledgeFolderDelete).mockReset()
+    .mockResolvedValueOnce({ path: "Work", archived_pages: 0, ask_about: ["a"], drafts: 1 })
+    .mockResolvedValueOnce({ path: "Work", archived_pages: 0, ask_about: ["a", "b", "c"], drafts: 2 });
+  const remove = async () => {
+    fireEvent.contextMenu(await screen.findByRole("button", { name: "Work" }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete folder" }));
+  };
+  await remove();
+  await waitFor(() => expect(ask).toHaveBeenLastCalledWith("Delete “Work”? 1 page still being written stays, outside the folder."));
+  await remove();
+  await waitFor(() => expect(ask).toHaveBeenLastCalledWith("Delete “Work”? Its 1 page moves to Archived pages, where you can restore it. 2 pages still being written stay, outside the folder."));
+  expect(vi.mocked(knowledgeFolderDelete).mock.calls).toEqual([["Work"], ["Work"]]);
+  ask.mockRestore();
+ });
  it("offers no rename or delete on a folder that belongs to a Space", async () => {
   vi.mocked(knowledgeFoldersList).mockResolvedValue({ folders: [{ path: "Work", name: "Work", parent_path: "", kept_by: "space" }], truncated: false });
   setup({ fileTree: true });

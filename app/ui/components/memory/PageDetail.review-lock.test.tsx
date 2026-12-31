@@ -167,6 +167,16 @@ describe("PageDetail review lock", () => {
     await waitFor(() => expect(lock()).not.toHaveAttribute("aria-busy"));
   });
 
+  it("UX-WHO-2 says how to unlock when the tab does not count as the person", async () => {
+    current = { ...PAGE, review_required: true } as typeof current;
+    tauriMocks.setPageReviewRequired.mockRejectedValue(new Error("HTTP 422: page_unlock_needs_the_person: only the person"));
+    const { user } = renderPage();
+    await openInfo(user);
+    await user.click(lock());
+    expect(await screen.findByText(i18n.t("pageDetail.unlockNeedsPerson"))).toBeInTheDocument();
+    expect(lock()).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("reports a failure and leaves the page unlocked", async () => {
     tauriMocks.setPageReviewRequired.mockRejectedValue(new Error("offline"));
     const { user } = renderPage();

@@ -151,11 +151,12 @@ export function ImportFlow({ onBusyChange, onImportAccepted, onLeave }: ImportFl
           vendor: result.vendor,
         })
       : result.conversations_updated ? t("chatImport.importFlow.conversationsUpdated", { count: result.conversations_updated })
+      : !result.conversations_skipped_existing && result.conversations_left_out ? ""
       : t("chatImport.importFlow.notificationAlreadyImported", {
-          count: result.conversations_total,
+          count: result.conversations_skipped_existing,
         });
     const unreadable = unreadableChats(t, result);
-    maybeNotify("Wenlan", unreadable ? `${outcome} · ${unreadable}` : outcome);
+    maybeNotify("Wenlan", [outcome, unreadable, forgottenChats(t, result)].filter(Boolean).join(" · "));
   }, [onImportAccepted, t]);
 
   const beginImport = useCallback(async (operation: () => Promise<void>) => {
@@ -276,7 +277,7 @@ export function ImportFlow({ onBusyChange, onImportAccepted, onLeave }: ImportFl
             color: errored ? "var(--mem-status-danger-text)" : "var(--mem-text-secondary)",
           }}>
             {localAction?.kind === "reading" && (formatProgress(t, pending?.id === earlierImportRef.current ? null : pending) ?? t("chatImport.importFlow.importing"))}
-            {localAction?.kind === "done" && [formatDoneMessage(t, localAction.result, isRefining, pending), unreadableChats(t, localAction.result)].filter(Boolean).join(" · ")}
+            {localAction?.kind === "done" && [formatDoneMessage(t, localAction.result, isRefining, pending), unreadableChats(t, localAction.result), forgottenChats(t, localAction.result)].filter(Boolean).join(" · ")}
             {localAction?.kind === "error" && (
               <>
                 <span style={{ display: "block" }}>{t("importView.importFailedTitle")}</span>
@@ -395,7 +396,14 @@ function importStageText(t: TFunction, stage: string): string {
   }
 }
 
-/** Chats of the export Wenlan had to leave out, if any. */
+/** Chats left out because the person forgot them, if any. */
+function forgottenChats(t: TFunction, r: ImportChatExportResponse): string {
+  return r.conversations_left_out
+    ? t("chatImport.importFlow.conversationsLeftOut", { count: r.conversations_left_out })
+    : "";
+}
+
+/** Chats of the export Wenlan could not read and left out, if any. */
 function unreadableChats(t: TFunction, r: ImportChatExportResponse): string {
   return r.conversations_unreadable
     ? t("chatImport.importFlow.conversationsUnreadable", { count: r.conversations_unreadable })
@@ -425,8 +433,9 @@ function formatDoneMessage(
     return updated ? `${imported} · ${updated}` : imported;
   }
   if (updated) return updated + stageSuffix;
+  if (!r.conversations_skipped_existing && r.conversations_left_out) return "";
   return t("chatImport.importFlow.allAlreadyImported", {
-    count: r.conversations_total,
+    count: r.conversations_skipped_existing,
     stageSuffix,
   });
 }

@@ -547,7 +547,9 @@ async fn deleting_a_folder_archives_its_pages_only_when_told_and_keeps_other_fil
     assert_eq!(status, axum::http::StatusCode::OK, "{body}");
     let mut asked: Vec<String> = serde_json::from_value(body["ask_about"].clone()).unwrap();
     asked.sort();
-    assert_eq!(asked, [id.to_string(), stuck.to_string()]);
+    let mut held = [id, waiting, stuck].map(str::to_string);
+    held.sort();
+    assert_eq!((asked.as_slice(), &body["drafts"]), (&held[..], &1.into()));
     let other =
         serde_json::json!({ "path": "Work", "archive_pages": true, "shown_pages": [id, waiting] });
     let (_, body) = post_as(&state, uri, other, "person").await;
@@ -595,6 +597,99 @@ async fn deleting_a_folder_archives_its_pages_only_when_told_and_keeps_other_fil
     );
     // A draft meant for the folder goes to the top level.
     assert_eq!(db.page_initial_folder_path(waiting).await.unwrap(), "");
+}
+
+/// A page still being written is not a file yet, but its folder is not empty:
+/// deleting it asks too, says how many, and keeps the page at the top level.
+#[tokio::test]
+async fn ux_find_4_a_folder_with_a_page_still_being_written_is_not_deleted_unasked() {
+    let (_tmp, root, state) = folder_daemon().await;
+    let db = state.read().await.db.clone().unwrap();
+    std::fs::create_dir_all(root.join("Trips/Deep")).unwrap();
+    std::fs::create_dir_all(root.join("Trips 2")).unwrap();
+    let draft = "page_00000000-0000-4000-8000-000000000ff1";
+    db.create_page_draft_with_id_in_registered_space_and_folder(
+        draft,
+        "Kyoto",
+        "Half a plan",
+        None,
+        "Trips/Deep",
+    )
+    .await
+    .unwrap();
+    let uri = "/api/knowledge/folders/delete";
+    let delete = |body: serde_json::Value, caller: &'static str| {
+        let state = state.clone();
+        async move {
+            let (status, body) = post_as(&state, uri, body, caller).await;
+            (status.as_u16(), body)
+        }
+    };
+
+    let (status, body) = delete(serde_json::json!({ "path": "Trips" }), "person").await;
+    assert_eq!(
+        (
+            status,
+            body["code"].as_str(),
+            &body["pages"],
+            &body["drafts"]
+        ),
+        (409, Some("folder_has_pages"), &0.into(), &1.into()),
+        "{body}"
+    );
+    assert!(body["error"]
+        .as_str()
+        .unwrap()
+        .contains("still being written (1)"));
+    assert!(root.join("Trips/Deep").is_dir());
+
+    // An AI tool may not delete it without the person's yes in its box.
+    let boxed = wenlan_types::requests::MCP_CALLER_VALUE;
+    let told = serde_json::json!({ "path": "Trips", "archive_pages": true });
+    let (status, body) = delete(told.clone(), boxed).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (409, Some("folder_has_persons_pages")),
+        "{body}"
+    );
+    let ask = serde_json::json!({ "path": "Trips", "ask_first": true });
+    let (status, body) = delete(ask, boxed).await;
+    assert_eq!(
+        (status, &body["ask_about"], &body["drafts"]),
+        (200, &serde_json::json!([draft]), &1.into()),
+        "{body}"
+    );
+    // A yes that was not about this page does not cover it.
+    let mut yes = told.clone();
+    yes["yes"] = serde_json::json!({ "source": "host_prompt" });
+    yes["shown_pages"] = serde_json::json!([]);
+    let (status, body) = delete(yes, boxed).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (409, Some("folder_changed")),
+        "{body}"
+    );
+    assert!(root.join("Trips/Deep").is_dir());
+
+    // A folder whose name only starts the same holds nothing.
+    let (status, body) = delete(serde_json::json!({ "path": "Trips 2" }), "person").await;
+    assert_eq!(status, 200, "{body}");
+
+    let mut yes = told;
+    yes["shown_pages"] = serde_json::json!([draft]);
+    let (status, body) = delete(yes, "person").await;
+    assert_eq!(
+        (status, &body["archived_pages"], &body["drafts"]),
+        (200, &0.into(), &1.into()),
+        "{body}"
+    );
+    assert!(!root.join("Trips").exists());
+    let kept = db.get_page(draft).await.unwrap().unwrap();
+    assert_eq!(
+        (kept.status.as_str(), kept.content.as_str()),
+        ("draft", "Half a plan")
+    );
+    assert_eq!(db.page_initial_folder_path(draft).await.unwrap(), "");
 }
 
 /// The person's yes in their AI tool's box deletes a folder with pages they

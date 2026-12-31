@@ -127,6 +127,11 @@ import sys
 server = json.load(open(sys.argv[1], encoding="utf-8"))["mcpServers"]["wenlan"]
 if server.get("cwd") != ".":
     raise SystemExit("FAIL codex MCP plugin-relative cwd: expected cwd='.'")
+# Codex hands a plugin's server only the variables named here: without them
+# Wenlan's daily run is not locked to its Space.
+for name in ("WENLAN_SPACE", "WENLAN_NO_AUTOSTART"):
+    if name not in server.get("env_vars", []):
+        raise SystemExit(f"FAIL codex MCP env_vars: {name} is not passed on")
 PY
 echo "PASS codex MCP plugin-relative cwd"
 

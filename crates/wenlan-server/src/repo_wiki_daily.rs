@@ -163,10 +163,16 @@ async fn run_step(
     ));
     let mut command = tokio::process::Command::new(program);
     command
-        .args(repo_wiki::daily_agent_args(agent, &binding.space, verb))
+        .args(repo_wiki::daily_agent_args(
+            agent,
+            &binding.space,
+            verb,
+            std::path::Path::new(&binding.repo_root),
+        ))
         .current_dir(&binding.repo_root)
         // The daemon is already running; the tool's Wenlan connection is
-        // locked to this Space and named for the run.
+        // locked to this Space (Codex passes on only what the plugin's
+        // `.mcp.json` names), and the wiki workflow knows this run by name.
         .env("WENLAN_NO_AUTOSTART", "1")
         .env("WENLAN_SPACE", &binding.space)
         .env("WENLAN_AGENT_NAME", "wenlan-daily")

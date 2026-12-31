@@ -333,6 +333,10 @@ pub struct SentenceCheck {
     /// What this check changed so far.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checked: Vec<CheckedPage>,
+    /// Beside the pages, what may still give an answer this check found to be
+    /// replaced. Told once (UX-WHO-15).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub still_said: Vec<crate::responses::StillSaid>,
     /// Once a check of one decision is over: the pages it did not finish
     /// (UX-HAND-17).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

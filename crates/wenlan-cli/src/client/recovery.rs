@@ -303,11 +303,50 @@ pub(crate) async fn poll_health(url: &str, deadline: Duration) -> Result<()> {
     anyhow::bail!("daemon did not become healthy within {deadline:?} after start");
 }
 
+/// A refusal as a person reads it in a terminal: Wenlan's own sentence, without
+/// the status and the code before it. A script, which reads no terminal, keeps
+/// both, and so does a refusal that is only a code.
+pub fn for_a_person(error: anyhow::Error, in_a_terminal: bool) -> anyhow::Error {
+    let said = format!("{error:#}");
+    let sentence = said
+        .strip_prefix("Wenlan daemon returned HTTP ")
+        .and_then(|rest| rest.split_once(": "))
+        .and_then(|(_, reason)| reason.split_once(": "))
+        .filter(|(code, _)| code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
+        .map(|(_, sentence)| sentence);
+    match sentence {
+        Some(sentence) if in_a_terminal => anyhow::anyhow!("{sentence}"),
+        _ => error,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        autostart_allowed, connect_failure_hint, is_local_daemon_url, poll_health, NO_SERVICE_HINT,
+        autostart_allowed, connect_failure_hint, for_a_person, is_local_daemon_url, poll_health,
+        NO_SERVICE_HINT,
     };
+
+    #[test]
+    fn ux_cli_4_a_person_reads_a_refusal_without_its_code() {
+        let read = |said: &'static str, terminal| {
+            for_a_person(anyhow::anyhow!(said), terminal).to_string()
+        };
+        let refused = "Wenlan daemon returned HTTP 403: confirm_needs_person: only the person can \
+                       confirm this: on its card.";
+        assert_eq!(
+            read(refused, true),
+            "only the person can confirm this: on its card."
+        );
+        // A script goes by the code, and a bare code is all there is to say.
+        assert_eq!(read(refused, false), refused);
+        for kept in [
+            "Wenlan daemon returned HTTP 422: too_short. Not done.",
+            "No page: x",
+        ] {
+            assert_eq!(read(kept, true), kept);
+        }
+    }
 
     /// A real refused connection, as `WenlanClient::send` gets it.
     async fn refused() -> anyhow::Error {
