@@ -394,6 +394,21 @@ async fn ux_skill_2_page_reads() {
     let app = crate::router::build_router(state);
     db.create_space("Atlas", None, false).await.unwrap();
     db.register_agent("test-agent").await.unwrap();
+    db.apply_brief_update(&wenlan_types::BriefUpdateRequest {
+        space: "Atlas".into(),
+        caller_id: "test".into(),
+        operation_id: "atlas-1".into(),
+        summary: None,
+        mutations: vec![wenlan_types::BriefMutation::Add {
+            text: "Check the notes".into(),
+            details: None,
+            state: wenlan_types::BriefItemState::Active,
+            added_at: None,
+            gate: None,
+        }],
+    })
+    .await
+    .unwrap();
     let mut ids = Vec::new();
     for title in ["Atlas public", "Atlas private"] {
         let page = wenlan_core::post_write::create_page(
@@ -530,6 +545,20 @@ async fn ux_skill_2_page_reads() {
             assert_eq!(text.contains(card.as_str()), person, "{list} {text}");
         }
     }
+    let list = "/api/memory/pending-revisions";
+    for person in [false, true] {
+        let (status, text) = call(person, "GET", list.into(), "").await;
+        assert!(status.is_success(), "{text}");
+        assert_eq!(text.contains(card.as_str()), person, "{text}");
+    }
+    // The first recall ends the getting-started checklist.
+    for (person, count) in [(false, 1), (true, 2)] {
+        let (status, text) =
+            call(person, "POST", "/api/brief".into(), r#"{"space":"Atlas"}"#).await;
+        assert!(status.is_success(), "{text}");
+        let brief: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(brief["getting_started"]["pages"], count, "{text}");
+    }
     for (method, path, body) in [
         ("GET", "/api/pages?limit=1", ""),
         ("GET", "/api/pages/recent?limit=1", ""),
@@ -555,6 +584,12 @@ async fn ux_skill_2_page_reads() {
             "/api/pages/search",
             r#"{"query":"Atlas","space":"Atlas","limit":2}"#,
         ),
+        (
+            "POST",
+            "/api/context",
+            r#"{"query":"Atlas","space":"Atlas"}"#,
+        ),
+        ("POST", "/api/brief", r#"{"topic":"Atlas","space":"Atlas"}"#),
     ] {
         let (status, text) = call(false, method, path.into(), body).await;
         assert!(status.is_success(), "{path} {text}");
@@ -562,15 +597,21 @@ async fn ux_skill_2_page_reads() {
             !text.contains(id) && !text.contains("Atlas private"),
             "{path} {text}"
         );
-        if (path.starts_with("/api/pages") || method == "POST") && path != "/api/search" {
+        if (path.starts_with("/api/pages") || method == "POST")
+            && path != "/api/context"
+            && path != "/api/brief"
+            && path != "/api/search"
+        {
             assert!(text.contains(&ids[0]), "{path} {text}");
         }
         let (status, text) = call(true, method, path.into(), body).await;
         assert!(status.is_success(), "{path} {text}");
-        if body.contains("space") {
+        if body.contains("space") && path != "/api/context" && path != "/api/brief" {
             assert!(text.contains(&ids[0]), "{path} {text}");
         }
         if (path.starts_with("/api/pages") || method == "POST")
+            && path != "/api/context"
+            && path != "/api/brief"
             && path != "/api/search"
             && !path.contains("limit=1")
             && !body.contains("\"limit\":1")
@@ -578,6 +619,83 @@ async fn ux_skill_2_page_reads() {
             assert!(text.contains(id), "{path} {text}");
         }
     }
+    // Brief and context keep the page channel chosen by search_memory.
+    let expected = db
+        .search_memory(
+            "Atlas",
+            20,
+            None,
+            &wenlan_core::read_scope::ReadScope::Space("Atlas".into()),
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let expected_page_ids: Vec<_> = expected
+        .iter()
+        .filter(|row| row.source == "page")
+        .map(|row| row.source_id.as_str())
+        .collect();
+    let (status, text) = call(
+        true,
+        "POST",
+        "/api/brief".into(),
+        r#"{"topic":"Atlas","space":"Atlas"}"#,
+    )
+    .await;
+    assert!(status.is_success(), "{text}");
+    let answer: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let actual_page_ids: Vec<_> = answer["related_context"]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["source"] == "page")
+        .filter_map(|row| row["source_id"].as_str())
+        .collect();
+    assert_eq!(actual_page_ids, expected_page_ids);
+    db.log_agent_activity("test-agent", "page_read", &[], None, "Read Atlas private")
+        .await
+        .unwrap();
+    for person in [false, true] {
+        let (status, text) = call(person, "GET", "/api/activities?limit=100".into(), "").await;
+        assert!(status.is_success(), "{text}");
+        assert_eq!(text.contains("Read Atlas private"), person, "{text}");
+    }
+    let member = Request::builder()
+        .method("POST")
+        .uri("/api/brief")
+        .header("content-type", "application/json")
+        .header(
+            crate::team_actor::SECRET_HEADER,
+            crate::team_actor::secret(),
+        )
+        .header(crate::team_actor::KIND_HEADER, "person")
+        .header(crate::team_actor::MEMBER_HEADER, "m-1")
+        .header(crate::space_header::HEADER_NAME, "Atlas")
+        .header("x-wenlan-caller", "person")
+        .header("x-wenlan-person-key", crate::person_key::test_key())
+        .body(Body::from(r#"{"topic":"Atlas"}"#))
+        .unwrap();
+    let response = app.clone().oneshot(member).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let text = String::from_utf8(
+        axum::body::to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(
+        !text.contains("Atlas private") && !text.contains(id),
+        "{text}"
+    );
+    let (status, text) = call(false, "POST", "/api/pages".into(), r#"{"title":"Atlas private","space":"Atlas","content":"Changed","creation_kind":"authored","source_memory_ids":[]}"#).await;
+    assert_eq!(
+        (status, text.as_str()),
+        (StatusCode::FORBIDDEN, wenlan_types::responses::PAGE_STOPPED)
+    );
     let after = db.get_page(id).await.unwrap().unwrap();
     assert_eq!(
         (after.version, after.content, after.title),
@@ -679,10 +797,6 @@ fn page_readers_use_the_request_view() {
                 | "rulesync_team::host_shared_rules"
                 | "rulesync_team::host_proposals"
                 | "handle_toggle_space_starred"
-                // These three do not ask yet.
-                | "handle_trust_scan"
-                | "handle_move_space"
-                | "handle_delete_space"
         ) {
             continue;
         }

@@ -1125,6 +1125,10 @@ pub async fn handle_restore_page(
     };
     // Held through the projection below; see `PAGE_LIFECYCLE`.
     let _lifecycle = PAGE_LIFECYCLE.lock().await;
+    if view.grant.is_tool() {
+        let ids = db.rename_link_source_ids(&id).await?;
+        view.require_pages(&db, &ids).await?;
+    }
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
     // Restore names one page, so it passes the same named-page truth filter
     // as `GET /api/pages/{id}`: a page this caller may not see is not there.
@@ -1587,6 +1591,7 @@ fn is_cjk_char(c: char) -> bool {
 /// If the DB insert fails after the md write succeeds, the md file is
 /// removed so the two stores stay consistent.
 pub async fn handle_create_page(
+    view: crate::truth_guard::TruthView,
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
@@ -1622,6 +1627,7 @@ pub async fn handle_create_page(
     let mut rules = crate::skill_grow::RulesPageWrite::begin(&state, None).await;
     let mut slow = crate::slow_save::SlowSaveLog::start("saving a page");
     let result = handle_create_page_inner(
+        view,
         State(state),
         headers,
         crate::space_header::SpaceHeader(header_space),
@@ -1648,6 +1654,7 @@ pub async fn handle_create_page(
 const SLOW_SPACE_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 async fn handle_create_page_inner(
+    view: crate::truth_guard::TruthView,
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
@@ -1703,12 +1710,18 @@ async fn handle_create_page_inner(
     // Refuse a bad basis before anything is created, so the agent is told
     // instead of getting a note without the basis it said it relied on.
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
+    view.require_pages(&db, &req.source_memory_ids).await?;
     crate::page_basis_routes::refuse_note_ids_in_sources(&db, &scope, &req.source_memory_ids)
         .await?;
     let marks: Vec<(String, i64)> = basis
         .iter()
         .map(|b| (b.page_id.clone(), b.version))
         .collect();
+    view.require_pages(
+        &db,
+        &marks.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(),
+    )
+    .await?;
     crate::page_basis_routes::require_basis_visible(&db, &scope, &marks, private).await?;
     db.check_basis_candidates(&marks)
         .await
@@ -1756,7 +1769,7 @@ async fn handle_create_page_inner(
     // The marks are recorded in the create transaction itself, so a mark
     // refused at write time (its note archived or moved since the check above)
     // creates nothing: no page row, no page file.
-    let result = wenlan_core::post_write::page_write_with_citation_snapshot(
+    let result = wenlan_core::post_write::page_write_for(
         &db,
         wenlan_core::post_write::PageWrite::Create {
             page_id: None,
@@ -1774,6 +1787,7 @@ async fn handle_create_page_inner(
             research_write,
         },
         &citation_snapshots,
+        &view.grant,
     )
     .await?;
     let persisted_page_id = result.attached_to.as_deref().unwrap_or(&result.id);
@@ -1827,7 +1841,8 @@ async fn handle_create_page_inner(
                 .extend(uncited_links_note(&db, content, sources, &citation_scope, false).await);
         }
         written_basis =
-            crate::page_basis_routes::written_basis(&db, &scope, &result.id, private).await?;
+            crate::page_basis_routes::written_basis(&db, &view.grant, &scope, &result.id, private)
+                .await?;
         if !prepared_code_basis.is_empty() {
             if let Err(error) = db
                 .upsert_page_code_basis(&result.id, &prepared_code_basis, &agent)
@@ -1851,7 +1866,7 @@ async fn handle_create_page_inner(
         );
     }
     let link_targets = if private {
-        link_targets_from_sources(&db, &scope, &persisted_page).await?
+        link_targets_from_sources(&view.grant, &db, &scope, &persisted_page).await?
     } else {
         Vec::new()
     };
@@ -2139,6 +2154,8 @@ pub async fn handle_create_page_draft(
     Json(req): Json<CreatePageDraftRequest>,
 ) -> Result<PageResponse<PageDraftResponse, MemberDraft>, ServerError> {
     let db = draft_db(&state).await?;
+    view.require_pages(&db, std::slice::from_ref(&req.draft_id))
+        .await?;
     // A team member's draft goes only in the Space the team gate checked.
     let space = if actor.is_some() {
         if header_space.is_none() || (req.space_was_provided() && req.space != header_space) {
@@ -2666,6 +2683,7 @@ pub async fn handle_export_page(
 /// Scope is rechecked by the core capability, and the page's file is written
 /// only with the automatic-reader permit; no content-refresh or delete/recreate path is involved.
 pub async fn handle_rename_page(
+    view: crate::truth_guard::TruthView,
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
@@ -2691,6 +2709,10 @@ pub async fn handle_rename_page(
                 .map(std::path::Path::to_path_buf),
         )
     };
+    if view.grant.is_tool() {
+        let ids = db.rename_link_source_ids(&id).await?;
+        view.require_pages(&db, &ids).await?;
+    }
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
     Ok(PageResponse::for_caller(
         wenlan_core::post_write::rename_page_for(
@@ -3100,6 +3122,7 @@ pub async fn handle_update_page(
 /// candidate never reaches the vault, so a failed gate needs no filesystem
 /// rollback that could overwrite an interleaved external edit.
 pub async fn handle_refresh_page(
+    view: crate::truth_guard::TruthView,
     State(state): State<Arc<RwLock<ServerState>>>,
     Path(id): Path<String>,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
@@ -3135,6 +3158,7 @@ pub async fn handle_refresh_page(
     }
     let page_id = id.clone();
     let result = handle_refresh_page_inner(
+        view,
         State(state),
         Path(id),
         header_space.as_deref(),
@@ -3178,6 +3202,7 @@ fn hosted_page_source_refusal() -> ServerError {
 }
 
 async fn link_targets_from_sources(
+    grant: &wenlan_core::truth_contract::TruthGrant,
     db: &wenlan_core::db::MemoryDB,
     scope: &wenlan_core::read_scope::ReadScope,
     page: &wenlan_types::Page,
@@ -3185,7 +3210,8 @@ async fn link_targets_from_sources(
     let sources = db
         .get_memory_contents_by_ids(&page.source_memory_ids)
         .await?;
-    Ok(wenlan_core::steep_new::unused_link_targets(
+    Ok(wenlan_core::steep_new::unused_link_targets_for(
+        grant,
         db,
         scope,
         page.workspace.as_deref().or(page.space.as_deref()),
@@ -3296,6 +3322,7 @@ async fn space_locked_write_error(
 
 #[allow(clippy::too_many_arguments)]
 async fn handle_refresh_page_inner(
+    view: crate::truth_guard::TruthView,
     State(state): State<Arc<RwLock<ServerState>>>,
     Path(id): Path<String>,
     header_space: Option<&str>,
@@ -3360,6 +3387,7 @@ async fn handle_refresh_page_inner(
         crate::read_scope::effective_read_scope(&db, explicit_organize_space, header_space).await?;
     // A note id in the source list is a mistake the agent can fix right now:
     // say which field takes notes.
+    view.require_pages(&db, &req.source_memory_ids).await?;
     crate::page_basis_routes::refuse_note_ids_in_sources(&db, &scope, &req.source_memory_ids)
         .await?;
     let basis_marks: Vec<(String, i64)> = req
@@ -3367,6 +3395,14 @@ async fn handle_refresh_page_inner(
         .iter()
         .map(|b| (b.page_id.clone(), b.version))
         .collect();
+    view.require_pages(
+        &db,
+        &basis_marks
+            .iter()
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>(),
+    )
+    .await?;
     crate::page_basis_routes::require_basis_visible(&db, &scope, &basis_marks, private).await?;
     // Read the staleness fence before the fields it protects (same
     // fence-first discipline as the refresh/growth path): a source attached
@@ -3683,7 +3719,14 @@ async fn handle_refresh_page_inner(
                 version: None,
                 write_outcome: Some(page_refresh_outcome(result.outcome)),
                 code_basis: db.list_page_code_basis(&id).await?,
-                basis: crate::page_basis_routes::written_basis(&db, &scope, &id, private).await?,
+                basis: crate::page_basis_routes::written_basis(
+                    &db,
+                    &view.grant,
+                    &scope,
+                    &id,
+                    private,
+                )
+                .await?,
                 ok: true,
                 revision_card_id: result.revision_card_id,
                 gated: true,
@@ -3858,7 +3901,7 @@ async fn handle_refresh_page_inner(
     let link_targets = if !private || result.gated {
         Vec::new()
     } else {
-        link_targets_from_sources(&db, &scope, &saved).await?
+        link_targets_from_sources(&view.grant, &db, &scope, &saved).await?
     };
     // A restore and a Fix now have no source list of their own to complete.
     let uncited_note =
@@ -3908,7 +3951,8 @@ async fn handle_refresh_page_inner(
             } else {
                 Vec::new()
             },
-            basis: crate::page_basis_routes::written_basis(&db, &scope, &id, private).await?,
+            basis: crate::page_basis_routes::written_basis(&db, &view.grant, &scope, &id, private)
+                .await?,
             ok: true,
             revision_card_id: result.revision_card_id,
             gated: result.gated,
@@ -4045,6 +4089,7 @@ pub async fn handle_restore_page_version(
         person_asked,
     };
     let (outcome, mut write) = handle_refresh_page_inner(
+        view,
         State(state),
         Path(id.clone()),
         header_space.as_deref(),

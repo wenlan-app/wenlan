@@ -206,7 +206,10 @@ impl Host {
         member: &Member,
     ) -> Result<Reader, LibraryError> {
         self.migrate(state).await?;
-        self.library.reader(&member.id, None)
+        self.library
+            .reader(&member.id, None)?
+            .for_tool(state.db.as_deref())
+            .await
     }
 
     pub(super) fn preview(
@@ -1280,18 +1283,26 @@ pub(super) async fn serve_mcp(
                     None
                 };
                 let library = host.library.clone();
+                let db = state.db.clone();
                 let actor = member.id.clone();
                 let scoped = pin.is_some();
                 let lookup = Arc::new(move |call| {
                     let library = library.clone();
+                    let db = db.clone();
                     let actor = actor.clone();
                     let pin = pin.clone();
                     Box::pin(async move {
-                        tokio::task::spawn_blocking(move || {
-                            read_tool(&library, &actor, pin.as_deref(), call)
+                        let reader = tokio::task::spawn_blocking(move || {
+                            library.reader(&actor, pin.as_deref())
                         })
                         .await
                         .map_err(|_| "The team library is unavailable.")?
+                        .map_err(|_| "The team library is unavailable.")?;
+                        let reader = reader
+                            .for_tool(db.as_deref())
+                            .await
+                            .map_err(|_| "The team library is unavailable.")?;
+                        read_tool(&reader, call)
                     }) as tools::ReadFuture
                 });
                 entry
@@ -1308,21 +1319,16 @@ pub(super) async fn serve_mcp(
     crate::member_view::team::hosted_mcp(service, req).await
 }
 
-fn read_tool(
-    library: &Library,
-    actor: &str,
-    pin: Option<&str>,
-    call: tools::Read,
-) -> Result<tools::Output, &'static str> {
+fn read_tool(reader: &Reader, call: tools::Read) -> Result<tools::Output, &'static str> {
     fn closed(error: LibraryError) -> &'static str {
         match error {
             LibraryError::Absent | LibraryError::Denied => "Team item not found.",
             _ => "The team library is unavailable.",
         }
     }
-    let reader = library.reader(actor, pin).map_err(closed)?;
+
     let scope = |space: Option<String>| {
-        if pin.is_some() {
+        if reader.is_pinned() {
             return Ok(None);
         }
         space
@@ -1642,7 +1648,8 @@ async fn owner_read<T>(
             .iter()
             .find(|member| member.id == owner)
             .ok_or(LibraryError::Denied)?;
-        let reader = host.reader(&state, member).await?;
+        host.migrate(&state).await?;
+        let reader = host.library.reader(&member.id, None)?;
         read(host, &state, &reader)
     }
     .await;

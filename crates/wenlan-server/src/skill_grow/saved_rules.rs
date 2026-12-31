@@ -392,6 +392,16 @@ pub(super) async fn save_rule_in(
             page_id: String::new(),
             saves: Vec::new(),
         });
+    if !crate::memory_routes::caller_is_person(headers) && !entry.page_id.is_empty() {
+        let grant = wenlan_core::truth_contract::TruthGrant::Automatic.for_tool();
+        if !db
+            .stopped_pages(&grant, std::slice::from_ref(&entry.page_id))
+            .await?
+            .is_empty()
+        {
+            return Err(ServerError::PageStopped);
+        }
+    }
     let (entry, waits) = settle_waiting(&db, entry).await?;
     if waits {
         // A second card would replace the first, and its rule with it.
@@ -692,6 +702,13 @@ pub(super) async fn remove_rule_in(
             .into_iter()
             .find(|line| line.id == id && line.saved_from.is_some());
         if let Some(line) = line {
+            if !crate::memory_routes::caller_is_person(headers)
+                && !wenlan_core::truth_contract::TruthGrant::Automatic
+                    .for_tool()
+                    .allows_page(&page.content)
+            {
+                return Err(ServerError::PageStopped);
+            }
             found = Some((entry, page, line));
             break;
         }

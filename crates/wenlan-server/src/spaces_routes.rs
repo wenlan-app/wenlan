@@ -190,6 +190,7 @@ pub async fn handle_update_space(
 }
 
 pub async fn handle_delete_space(
+    view: crate::truth_guard::TruthView,
     headers: axum::http::HeaderMap,
     State(state): State<Arc<RwLock<ServerState>>>,
     Path(name): Path<String>,
@@ -216,6 +217,7 @@ pub async fn handle_delete_space(
         }
         None => Vec::new(),
     };
+    db.require_space_pages(&view.grant, &name).await?;
     let given_back = db.remove_space(&name).await?;
     if let Some(root) = page_root.filter(|_| given_back && !pages.is_empty()) {
         let db = db.clone();
@@ -233,6 +235,7 @@ pub async fn handle_delete_space(
 }
 
 pub async fn handle_move_space(
+    view: crate::truth_guard::TruthView,
     State(state): State<Arc<RwLock<ServerState>>>,
     crate::space_header::SpaceHeader(limited): crate::space_header::SpaceHeader,
     Path((from, to)): Path<(String, String)>,
@@ -247,6 +250,8 @@ pub async fn handle_move_space(
         ));
     }
     // `From<WenlanError>` keeps `Validation` (a refused merge) a 400, not a 500.
+    db.require_space_pages(&view.grant, &from).await?;
+    db.require_space_pages(&view.grant, &to).await?;
     let affected = db.reassign_memories_space(&from, &to).await?;
     Ok(Json(serde_json::json!({"affected": affected})))
 }
@@ -820,6 +825,8 @@ pub async fn handle_library_shared_leave(
 /// GET /api/shared — every Space and page this Wenlan shares, with their
 /// member names and last pass. No page text.
 pub async fn handle_shared_list(
+    State(state): State<SharedState>,
+    view: crate::truth_guard::TruthView,
 ) -> Result<Json<wenlan_types::shared_space::SharedListResponse>, ServerError> {
     let settings = wenlan_core::shared_space::settings_path();
     // Off the async runtime: each share's `space.json` is read.
@@ -834,6 +841,27 @@ pub async fn handle_shared_list(
     })
     .await
     .map_err(|e| ServerError::Internal(e.to_string()))??;
+    let mut shares = shares;
+    if view.grant.is_tool() {
+        let is_page = |share: &wenlan_types::shared_space::SharedSyncStatus| {
+            share.kind == wenlan_types::shared_space::SharedKind::Page
+        };
+        let ids = shares
+            .iter()
+            .filter(|share| is_page(share))
+            .map(|share| share.target.clone())
+            .collect::<Vec<_>>();
+        if !ids.is_empty() {
+            let db = state
+                .read()
+                .await
+                .db
+                .clone()
+                .ok_or(ServerError::DbNotInitialized)?;
+            let stopped = db.stopped_pages(&view.grant, &ids).await?;
+            shares.retain(|share| !is_page(share) || !stopped.contains(&share.target));
+        }
+    }
     Ok(Json(wenlan_types::shared_space::SharedListResponse {
         shares,
     }))
@@ -843,6 +871,8 @@ pub async fn handle_shared_list(
 /// its name and member names), before joining it. `shared` is null when
 /// the folder shares nothing yet.
 pub async fn handle_shared_folder(
+    State(state): State<SharedState>,
+    view: crate::truth_guard::TruthView,
     Json(req): Json<wenlan_types::shared_space::SharedFolderRequest>,
 ) -> Result<Json<wenlan_types::shared_space::SharedFolderResponse>, ServerError> {
     let folder = shared_folder_path(&req.folder)?;
@@ -850,6 +880,17 @@ pub async fn handle_shared_folder(
         tokio::task::spawn_blocking(move || wenlan_core::shared_space::peek_folder(&folder))
             .await
             .map_err(|e| ServerError::Internal(e.to_string()))??;
+    if view.grant.is_tool() {
+        if let Some(id) = shared.as_ref().and_then(|folder| folder.page_id.as_ref()) {
+            let db = state
+                .read()
+                .await
+                .db
+                .clone()
+                .ok_or(ServerError::DbNotInitialized)?;
+            view.require_pages(&db, std::slice::from_ref(id)).await?;
+        }
+    }
     Ok(Json(wenlan_types::shared_space::SharedFolderResponse {
         shared,
     }))
