@@ -2508,7 +2508,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   page to open, or once the last tab is closed, the main area holds only a
   short line and New page. Where the sidebar is hidden or waits behind its button, and in
   the example, that screen lists the folders as cards and then the pages in no folder instead. The Skills tab under Plugins and the
-  Rules page still list their pages. An
+  Rules page still list their pages. On a team's side, Rules lists that
+  team's rules and Skills its skills, for the owner and for a teammate, and none
+  of the person's own; "No rules yet" shows only once the team was read. An
   empty section's list says so in a few words. A person's own folders live
   under Docs. Nothing moves on disk: Rules is the pages in a folder named
   Rules (規則, 规则) and the "How I work" pages, Skills is the pages in a folder
@@ -2691,7 +2693,9 @@ Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問
 - **UX-ACT-4** `shipped` Steeping and suggestions stay folded at the bottom,
   and open only when you open them or a link leads there.
 - **UX-ACT-5** `shipped` On a team's side, Activity shows only what
-  happened in that team's Spaces, changes and reads, grouped by person. A
+  happened in that team, grouped by person: changes and reads in its
+  Spaces, and each page published to it, opening the team's copy. A team whose
+  server can't be reached says so, never that nothing happened. A
   teammate's AI tool reads "a teammate's AI tool", never its stored name.
 - **UX-ACT-6** `shipped` The first time you open a team in a window, it opens
   on Activity.
