@@ -17,6 +17,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
+# One line, filled in: "Same cause: searched <what>; also in <each place, or none>; ..."
+SAME_CAUSE = re.compile(r"^[ \t>*\-\d.]*Same cause\**:\**[ \t]*searched[ \t]+[^\s<][^\n]*\balso in:?[ \t]+[^\s<]", re.M | re.I)
+
+
 def intent_ids():
     text = (ROOT / "scripts/product_check.py").read_text()
     return set(re.findall(r'\{"id": "([a-z-]+)"', text))
@@ -41,7 +45,7 @@ def problems(body, ids, must_name=(), fix=False):
     for number in must_name:
         if not re.search(r"(?<![\w/])#" + re.escape(str(number)) + r"(?![0-9])", overlap):
             out.append(f"Overlaps checked does not name open PR #{number}, which changes some of the same files: say in a line whether both changes can land.")
-    if fix and not re.search(r"^\W*Same cause:\W*\w+", overlap, flags=re.M | re.I):
+    if fix and not SAME_CAUSE.search(overlap):
         out.append('Overlaps checked does not say where else this fix\'s cause can be: add "Same cause: searched <what>; '
                    'also in <each place, or none>; <fixed here, or why not>".')
     return out

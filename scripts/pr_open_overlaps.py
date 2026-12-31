@@ -111,7 +111,8 @@ def spec_counts(mine, other):
 def owned_parts():
     """(pattern, lane) pairs of .github/part-owners.txt, in order."""
     lines = OWNERS.read_text(encoding='utf-8').splitlines() if OWNERS.exists() else []
-    return [tuple(line.split(None, 1)) for line in lines if line.strip() and not line.startswith('#')]
+    # A line without a lane names no owner; it must not stop the warning.
+    return [tuple(line.split(None, 1)) for line in lines if len(line.split(None, 1)) == 2 and not line.startswith('#')]
 
 
 def owner(place, parts):
