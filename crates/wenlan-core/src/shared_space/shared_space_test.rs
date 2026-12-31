@@ -6,6 +6,20 @@ use super::version::{self, Author, AuthorKind, PageVersion, VersionMeta};
 use super::*;
 use crate::store::format::page::{Basis, Citation, Locator, PageFile};
 
+#[test]
+fn online_reading_setting_defaults_off_and_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(SETTINGS_FILE);
+    assert!(!online_reading_at(&path).unwrap());
+    std::fs::write(&path, r#"{"left":["keep"]}"#).unwrap();
+    assert!(!online_reading_at(&path).unwrap());
+    set_online_reading_for_test(&path, true).unwrap();
+    assert!(online_reading_at(&path).unwrap());
+    set_online_reading_for_test(&path, false).unwrap();
+    assert!(!online_reading_at(&path).unwrap());
+    assert!(std::fs::read_to_string(&path).unwrap().contains("keep"));
+}
+
 fn meta(parent: Option<&str>, body: &str, member: &str, ts: &str) -> VersionMeta {
     VersionMeta {
         parent: parent.map(str::to_string),

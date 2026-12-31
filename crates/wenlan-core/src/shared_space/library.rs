@@ -331,7 +331,7 @@ pub(super) fn reading_copy_error(settings_path: &Path) -> Option<String> {
     with_known(settings_path, |known| known.copy_error.clone())
 }
 
-fn is_main(file: &SpaceFile, settings: &ShareSettings) -> bool {
+pub(super) fn is_main(file: &SpaceFile, settings: &ShareSettings) -> bool {
     // A folder from before computers were listed has no main: every
     // computer counts, as it did.
     file.main_device.is_empty() || file.main_device == settings.device_id

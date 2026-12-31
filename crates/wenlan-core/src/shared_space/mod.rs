@@ -95,6 +95,7 @@ mod linked_notes;
 mod member_import;
 mod memories;
 pub mod merge;
+mod online_snapshot;
 pub mod order;
 pub(crate) mod pictures;
 mod received_rules;
@@ -295,6 +296,9 @@ pub struct HostLink {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct SettingsStore {
+    /// Whether this computer should prepare the library for online reading.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    online_reading: bool,
     #[serde(default)]
     spaces: BTreeMap<String, ShareSettings>,
     /// Pages shared alone, by page id.
@@ -944,6 +948,21 @@ fn read_settings(path: &Path) -> Result<SettingsStore, WenlanError> {
 /// This Wenlan's settings for `scope`, if it shares it.
 pub fn share_settings_at(path: &Path, scope: &Scope) -> Result<Option<ShareSettings>, WenlanError> {
     Ok(read_settings(path)?.remove(scope))
+}
+
+/// Whether online reading is enabled on this computer. It defaults to off.
+pub fn online_reading_at(path: &Path) -> Result<bool, WenlanError> {
+    Ok(read_settings(path)?.online_reading)
+}
+
+/// Test hook until online reading has a person-facing control.
+#[cfg(any(test, feature = "scratch-config"))]
+pub fn set_online_reading_for_test(path: &Path, enabled: bool) -> Result<(), WenlanError> {
+    change_settings(path, |store| {
+        let changed = store.online_reading != enabled;
+        store.online_reading = enabled;
+        (changed, ())
+    })
 }
 
 /// Where the library was kept on GitHub before the person signed out here.
@@ -2266,18 +2285,23 @@ async fn run_pass(
         .as_ref()
         .map(|(_, listed)| listed.deleted_pages.as_slice())
         .unwrap_or_default();
-    let counts = pass(
+    let (counts, snapshot_set) = pass(
         db,
         scope,
         &settings,
         settings_path,
         knowledge_path,
-        pace,
+        (pace, None),
         deleted_pages,
     )
     .await?;
     if matches!(scope, Scope::Library) {
         library::main_jobs(db, settings_path, &settings, &counts).await;
+        if let Err(error) =
+            online_snapshot::after_pass(db, settings_path, &settings, snapshot_set).await
+        {
+            log::warn!("[shared_space] online snapshot not written: {error}");
+        }
     }
     if let Some((host, listed)) = listed {
         if let Err(reason) = remote::push(
@@ -2762,13 +2786,16 @@ async fn pass(
     settings: &ShareSettings,
     settings_path: &Path,
     knowledge_path: Option<&Path>,
-    pace: Pace,
+    timing: (Pace, Option<i64>),
     deleted_pages: &[String],
-) -> Result<SharedSyncCounts, WenlanError> {
+) -> Result<(SharedSyncCounts, online_snapshot::PassSet), WenlanError> {
+    let (pace, test_settle) = timing;
     let (edit_settle, turn) = match pace {
         Pace::Asked => (0, None),
         Pace::ByItself { turn } => (EDIT_SETTLE_SECS, turn),
     };
+    // Tests can exercise settling without changing the production pace.
+    let edit_settle = test_settle.unwrap_or(edit_settle);
     let folder = folder_for(scope, &settings.folder);
     let me = SpaceMember {
         id: settings.member_id.clone(),
@@ -2930,6 +2957,7 @@ async fn pass(
         skipped: read.skipped,
         ..SharedSyncCounts::default()
     };
+    let mut snapshot_set = online_snapshot::PassSet::default();
 
     let key = scope.key();
     let ctx = Pass {
@@ -3031,7 +3059,8 @@ async fn pass(
         // The library's memories go the same way, before its pages: a page
         // taken here cites them, and a citation of a memory that is here
         // links to it.
-        memories::sync(db, settings, &ctx.folder, &ctx.own_spaces, &mut counts).await?;
+        snapshot_set.memories =
+            memories::sync(db, settings, &ctx.folder, &ctx.own_spaces, &mut counts).await?;
     }
     let total = ids.len();
     let progress = Progress::start(settings_path, &key, total);
@@ -3048,6 +3077,7 @@ async fn pass(
         }
         if hold.contains(id) {
             counts.held_back += 1;
+            snapshot_set.held_back += 1;
             continue;
         }
         let versions = read.pages.get(id).unwrap_or(&empty);
@@ -3080,6 +3110,19 @@ async fn pass(
                 None
             }
         };
+        if ctx.library {
+            if let Some(now) = &now {
+                if let Some(version) = now.version {
+                    // A page received from another computer can have lost its
+                    // origin. Sync already sent it, so it may enter the copy.
+                    snapshot_set
+                        .pages
+                        .insert(id.to_string(), (now.sha.clone(), version));
+                }
+            } else if local.contains_key(id) {
+                snapshot_set.held_back += 1;
+            }
+        }
         if let Some(now) = now.filter(|now| before.as_ref() != Some(now)) {
             held.insert(id.to_string(), now);
             unsaved = true;
@@ -3234,7 +3277,7 @@ async fn pass(
     }
     match failed {
         Some(error) => Err(error),
-        None => Ok(counts),
+        None => Ok((counts, snapshot_set)),
     }
 }
 

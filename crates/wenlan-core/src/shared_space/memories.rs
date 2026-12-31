@@ -477,8 +477,9 @@ pub(super) async fn sync(
     folder: &Path,
     own_spaces: &HashSet<String>,
     counts: &mut SharedSyncCounts,
-) -> Result<(), WenlanError> {
+) -> Result<BTreeMap<String, String>, WenlanError> {
     let (local, left_out) = local_memories(db, own_spaces).await?;
+    let mut selected = BTreeMap::new();
     let mut read = {
         let folder = folder.to_path_buf();
         tokio::task::spawn_blocking(move || read_folder(&folder))
@@ -544,6 +545,11 @@ pub(super) async fn sync(
         let now = pass
             .one(id, local.get(id), versions, before.as_ref(), counts)
             .await?;
+        if let Some(now) = &now {
+            if !now.deleted {
+                selected.insert(id.to_string(), now.sha.clone());
+            }
+        }
         if let Some(now) = now.filter(|now| before.as_ref() != Some(now)) {
             held.insert(id.to_string(), now);
             unsaved = true;
@@ -558,7 +564,7 @@ pub(super) async fn sync(
     if unsaved {
         save_held(db, &held).await?;
     }
-    Ok(())
+    Ok(selected)
 }
 
 /// What the library's pages do with a version, for a memory.

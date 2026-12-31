@@ -70,7 +70,11 @@ impl Member {
         .unwrap()
     }
 
-    async fn share(&self, scope: &Scope, folder: &Path) -> Result<SharedSyncCounts, WenlanError> {
+    pub(super) async fn share(
+        &self,
+        scope: &Scope,
+        folder: &Path,
+    ) -> Result<SharedSyncCounts, WenlanError> {
         Box::pin(sync_space(
             &self.db,
             SyncTarget {
@@ -2474,7 +2478,7 @@ async fn pages_archived_long_ago_do_not_hide_a_pass_that_archives_most_pages_in_
 
 impl Member {
     /// A memory saved the way a capture is stored.
-    async fn save_memory(&self, id: &str, text: &str, space: Option<&str>) {
+    pub(super) async fn save_memory(&self, id: &str, text: &str, space: Option<&str>) {
         self.save_memory_ago(id, text, space, 0).await;
     }
 
