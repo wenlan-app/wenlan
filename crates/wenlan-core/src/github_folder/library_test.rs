@@ -492,6 +492,19 @@ async fn ux_sign_9_a_lock_left_by_a_power_cut_stops_nothing() {
     assert!(world.text("Pages/Trips/Japan.md").contains("After all."));
 }
 
+/// Git 2.54 finds damage in an empty lock, and the whole copy was fetched again.
+#[test]
+fn ux_sign_9_a_lock_in_the_way_is_no_damage() {
+    // Git finds damage in a folder that is no repository.
+    let folder = tempfile::tempdir().unwrap();
+    let failed = |said: &str| is_broken(folder.path(), &End::Failed(said.into()));
+    assert!(failed("git read-tree: fatal: unable to read tree"));
+    assert!(!failed(
+        "git update-ref: fatal: update_ref failed for ref 'refs/heads/main': cannot lock ref \
+         'refs/heads/main': Unable to create '/x/.git/refs/heads/main.lock': File exists."
+    ));
+}
+
 /// It would take the place of the good one on GitHub, and the page would not
 /// sync again.
 #[tokio::test]

@@ -147,6 +147,9 @@ fn is_broken(folder: &Path, end: &End) -> bool {
         End::Stopped(problem) => only_in_pieces(problem),
         // GitHub did not answer, before anything here was read.
         End::Failed(said) if said.starts_with("git ls-remote") => false,
+        // A lock in the way is no damage, and one that was left goes by itself
+        // a minute later. Newer Git calls an empty one damage when it looks.
+        End::Failed(said) if said.contains(".lock': File exists") => false,
         // Git reads all it has here, which takes a moment.
         End::Failed(_) => finds_damage(folder, &["fsck", "--no-dangling", "--no-progress"]),
         End::Later(_) | End::Busy(_) => false,
