@@ -311,7 +311,9 @@ pub fn recover_rulesync_on_startup() -> Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error).context("check for a local setup backup"),
     }
-    Setup::system()?;
+    if let Err(error) = Setup::system()?.name_skills_that_go_back() {
+        tracing::warn!("[skills] could not note which skills go back after a restore: {error:#}");
+    }
     Ok(())
 }
 
@@ -2817,6 +2819,7 @@ pub(crate) fn sync_registry_in(
     let blocked = setup.pull_back(&root, &mut manifest, &mut result, false, None, &render)?;
     let saved = rulesync_registry::saved_skill_deliveries(&setup.data)?;
     setup.sync_registry(&root, &mut manifest, &blocked, &mut result, &saved, render)?;
+    setup.skills_went_back(&manifest)?;
     drop(_lock);
     auto_share_logged(auto_share);
     Ok(result)
@@ -8389,8 +8392,18 @@ impl Setup {
         })
     }
 
-    /// After a sync the mark names only the copies it could not put back, so
-    /// one deleted later is the person's choice.
+    /// As Wenlan starts, which is right after a restore and before any sync.
+    fn name_skills_that_go_back(&self) -> Result<()> {
+        if !self.data.join(SKILLS_GO_BACK).is_file() {
+            return Ok(());
+        }
+        let _lock = self.lock()?;
+        self.load()?
+            .map_or(Ok(()), |manifest| self.skills_went_back(&manifest))
+    }
+
+    /// The mark names only the copies still gone, so one deleted later is the
+    /// person's choice.
     fn skills_went_back(&self, manifest: &Manifest) -> Result<()> {
         let mark = self.data.join(SKILLS_GO_BACK);
         if !mark.is_file() {
@@ -8418,7 +8431,10 @@ impl Setup {
             fs::remove_file(mark)?;
         } else {
             let named: Vec<_> = still_gone.into_iter().collect();
-            fs::write(mark, named.join("\n"))?;
+            // Swapped in whole: a cut-off write would read as "any copy".
+            let whole = mark.with_extension("new");
+            fs::write(&whole, named.join("\n"))?;
+            fs::rename(whole, mark)?;
         }
         Ok(())
     }
