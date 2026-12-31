@@ -4436,8 +4436,14 @@ async fn insert_test_page(
         .unwrap();
         // These links are the page's already-compiled initial evidence,
         // not a later source addition. Production Attach correctly marks
-        // additions stale, so the fixture acknowledges its initial build.
-        db.clear_page_staleness(&result.id).await.unwrap();
+        // additions stale, so the fixture acknowledges its initial build. That
+        // also dates the build after the links: a source linked in a later
+        // second than the build is new detail, and such a page waits.
+        let version = db.get_page(&result.id).await.unwrap().unwrap().version;
+        assert!(db
+            .acknowledge_page_compile(&result.id, version, None)
+            .await
+            .unwrap());
     }
     db.set_page_review_status(&result.id, "confirmed")
         .await

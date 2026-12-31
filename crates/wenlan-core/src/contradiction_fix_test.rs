@@ -3827,6 +3827,30 @@ async fn ux_ask_10_the_background_leaves_a_plain_fact_to_a_chat() {
     assert!(page.content.contains("Postgres"));
 }
 
+#[tokio::test]
+async fn zero_fact_time_looks_at_one_fact_and_resumes() {
+    let (db, _dir) = test_db().await;
+    super::start_here(&db).await.unwrap();
+    save(&db, "fact_a", "The office plants need water.", "fact", None).await;
+    save(&db, "fact_b", "The office lights are on.", "fact", None).await;
+
+    for (left, id) in [(1, "fact_a"), (0, "fact_b")] {
+        assert_eq!(
+            super::note_facts(&db, Some(std::time::Duration::ZERO))
+                .await
+                .unwrap(),
+            left
+        );
+        let raw = db
+            .get_app_metadata(super::FACT_CURSOR_KEY)
+            .await
+            .unwrap()
+            .unwrap();
+        let cursor: super::DecisionCursor = serde_json::from_str(&raw).unwrap();
+        assert_eq!(cursor.id, id);
+    }
+}
+
 /// A decision saved from an AI app on the web has no line of the person's and
 /// names nothing it replaces: it still reaches the page that says otherwise.
 #[tokio::test]

@@ -1835,8 +1835,9 @@ async fn look_at_facts(db: &MemoryDB, time: Option<std::time::Duration>) -> usiz
 /// Have each plain fact saved since the last time wait on the pages it may
 /// correct (UX-ASK-10): those close to it in its Space that say something about
 /// the same thing and have no newer word on it. No model is asked here, and a
-/// decision never waits for these. Stops once `time` is up and says how many
-/// are left; the next call goes on from there.
+/// decision never waits for these. Looks at at least one fact if available,
+/// then stops once `time` is up and says how many are left; the next call goes
+/// on from there.
 async fn note_facts(
     db: &MemoryDB,
     time: Option<std::time::Duration>,
@@ -1850,9 +1851,9 @@ async fn note_facts(
     let Some(mut cursor) = kept else {
         return Ok(0);
     };
-    let began = std::time::Instant::now();
     let facts = space_facts().await?;
-    while time.is_none_or(|time| began.elapsed() < time) {
+    let began = std::time::Instant::now();
+    loop {
         let Some(next) = db.next_saved_fact(&cursor).await? else {
             return Ok(0);
         };
@@ -1868,6 +1869,9 @@ async fn note_facts(
         db.set_app_metadata(FACT_CURSOR_KEY, &serde_json::to_string(&next)?)
             .await?;
         cursor = next;
+        if time.is_some_and(|time| began.elapsed() >= time) {
+            break;
+        }
     }
     db.count_saved_facts(&cursor).await
 }
