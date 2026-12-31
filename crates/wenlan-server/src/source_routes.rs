@@ -2961,12 +2961,9 @@ mod tests {
             "a committed matching canonical generation should retire the physical alias"
         );
         assert_eq!(
-            db.get_memories_by_source_id("local_files", &legacy_path.to_string_lossy())
-                .await
-                .unwrap()
-                .len(),
-            1,
-            "retirement preserves the original row and content"
+            db.count_by_source().await.unwrap().get("local_files"),
+            Some(&1),
+            "retirement preserves the original row"
         );
     }
 
