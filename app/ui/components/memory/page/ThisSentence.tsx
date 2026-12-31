@@ -224,7 +224,7 @@ export function ThisSentence({ pageId, sentence, onFixMyself, onFixNow, disabled
           <button type="button" className="this-sentence-button" disabled={disabled} onClick={() => setChoosing(true)}>
             {t("thisSentence.notRight")}
           </button>
-          {canRecheck || !askable ? null : <span className="this-sentence-hint">{t("thisSentence.notRightHint")}</span>}
+          {canRecheck || !askable ? null : <span className="this-sentence-hint">{t(hasSource ? "thisSentence.notRightHint" : "thisSentence.notRightHintNoSource")}</span>}
         </div>
       )}
       {flag.isError ? <p className="this-sentence-error" role="alert">{t("thisSentence.flagFailed")}</p> : null}

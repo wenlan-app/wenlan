@@ -1341,8 +1341,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   confirmed by Qi-Xuan (2026-12-31, after their question "whenever I select
   the texts, it shows fix it no matter what if that's the source?"): where
   the AI has no source to check the sentence against, "Let AI fix it" opens
-  Fix now on that sentence, the one place to say what should change, and
-  the panel promises no proposal; when no fix has come the panel says so; an
+  Fix now on that sentence, the one place to say what should change. Fix
+  now changes the text at once, with Undo; it is not a proposal, and the
+  panel's hint there says "tell AI what should change", not "propose". When
+  no fix has come the panel says so; an
   imported sentence offers only "I'll fix it" (UX-ART-3). Tests
   `UX-WHO-3: without a source the AI can read, Let AI fix it opens Fix now on the sentence and promises nothing`,
   `UX-WHO-3: when no fix comes, says so and lets the person ask again`.
