@@ -846,7 +846,9 @@ pub(super) fn suggest_on(
     if let Some(existing) = records.get(&key) {
         match existing.status {
             WebSuggestionStatus::Pending
-                if existing.content_hash == hash && live.keeps(&key, existing) =>
+                if existing.content_hash == hash
+                    && live.keeps(&key, existing)
+                    && !super::personal_rules::refused_as_out_of_date(&existing.card_id) =>
             {
                 return Ok(WebSuggestResponse {
                     content_hash: existing.content_hash.clone(),

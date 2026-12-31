@@ -363,6 +363,17 @@ impl std::fmt::Display for InvalidPlan {
 }
 impl std::error::Error for InvalidPlan {}
 
+/// Waiting changes whose yes was refused as out of date since this started:
+/// the same text suggested again takes their place.
+static REFUSED_AS_OUT_OF_DATE: std::sync::Mutex<BTreeSet<String>> =
+    std::sync::Mutex::new(BTreeSet::new());
+
+pub(super) fn refused_as_out_of_date(id: &str) -> bool {
+    REFUSED_AS_OUT_OF_DATE
+        .lock()
+        .is_ok_and(|refused| refused.contains(id))
+}
+
 const PAGE_CHANGED_AFTER_PREVIEW: &str =
     "A page changed after the preview. Propose the change again.";
 
@@ -4070,6 +4081,9 @@ impl Setup {
                 .is_err_and(|error| error.downcast_ref::<PlanOutOfDate>().is_some())
         {
             tracing::warn!(plan_id = %id, "waiting rule change is out of date");
+            if let Ok(mut refused) = REFUSED_AS_OUT_OF_DATE.lock() {
+                refused.insert(held.response.id.clone());
+            }
             return Err(anyhow::anyhow!(refusal::WAITING_PLAN_OUT_OF_DATE));
         }
         self.settle_plan(id, true, result)

@@ -2571,7 +2571,7 @@ describe("Rules page review fixes from the real-setup walk", () => {
 });
 
 it("UX-SKILL-36: same stale suggestions stay in one row and show why", async () => {
-  const reason = "Your rules or AI tools changed after this was suggested, so nothing was changed. This change is still waiting. Say no to it on the Rules page, and it can be suggested again.";
+  const reason = "Your rules or AI tools changed after this was suggested, so nothing was changed. This change is still waiting. It can be suggested again, or you can say no to it on the Rules page.";
   await i18n.changeLanguage("en");
   mock.mockImplementation(async (command) => { if (command === "rules_setup_apply_personal_plan") throw reason; return undefined; });
   const item = (id: string, proposer: string) => ({ id, kind: "personal_plan" as const, answers: [], plan: {
@@ -2586,4 +2586,23 @@ it("UX-SKILL-36: same stale suggestions stay in one row and show why", async () 
   expect(await screen.findByRole("alert")).toHaveTextContent(i18n.t("rulesSetup.waitingPlanOutOfDate"));
   expect(screen.getAllByRole("button", { name: /apply/i })).toHaveLength(1);
   expect(mock).not.toHaveBeenCalledWith("rules_setup_decline_page_merge", expect.anything());
+});
+
+it("UX-SKILL-36: a stale suggestion does not hold back the same one that still applies", async () => {
+  const reason = "Your rules or AI tools changed after this was suggested, so nothing was changed. This change is still waiting. It can be suggested again, or you can say no to it on the Rules page.";
+  mock.mockImplementation(async (command, args) => {
+    if (command === "rules_setup_apply_personal_plan" && JSON.stringify(args).includes('"id":"one"')) throw reason;
+    return undefined;
+  });
+  const item = (id: string, proposer: string) => ({ id, kind: "personal_plan" as const, answers: [], plan: {
+    id, proposer, changes: [{ layer: { kind: "shared" }, before: "Before", after: "After", affected_tools: ["claudecode"], diff: diff("shared", "Before", "After") }],
+    blocked_tools: [], unmanaged_tools: [], skipped_tools: [],
+  } });
+  const review = { items: [item("one", "Muse"), item("two", "Codex")], review_tools: {} } as RulesReviewList;
+  mount(<RulesNeedYou rows={needRows(review, [], [])} review={review} focusTool={null} onFocused={() => undefined} onOpenPage={() => undefined} />);
+  await userEvent.click(screen.getAllByRole("button", { name: /apply/i })[0]);
+  await waitFor(() => expect(mock.mock.calls.filter(([command]) => command === "rules_setup_decline_page_merge")).toHaveLength(1));
+  expect(JSON.stringify(mock.mock.calls.find(([command]) => command === "rules_setup_decline_page_merge"))).toContain("one");
+  expect(mock.mock.calls.filter(([command]) => command === "rules_setup_apply_personal_plan")).toHaveLength(2);
+  expect(screen.queryByRole("alert")).toBeNull();
 });
