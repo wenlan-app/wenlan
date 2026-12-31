@@ -475,8 +475,13 @@ async fn ux_mem_8_the_bar_keeps_the_scoring_it_was_measured_on() {
     }
     let prompt = "Why does the sidecar build on Windows runners need the SDK?";
     let scoring = reminder_scoring();
+    // The same but for the place constant.
+    let own_place = SearchScoringConfig {
+        rrf_k: SearchScoringConfig::default().rrf_k,
+        ..scoring.clone()
+    };
     let mut lowest = Vec::new();
-    for scoring in [Some(&scoring), None] {
+    for scoring in [Some(&scoring), Some(&own_place)] {
         let hits = db
             .search_memory(prompt, 10, None, &work, None, None, None, scoring)
             .await
