@@ -1392,7 +1392,7 @@ export default function Main({
     openedWhereLeftOffRef.current = true;
     // Before a big library has listed, the last start's answer sends us here
     // with no pages yet: take the history as written, not as filtered by none.
-    const last = first ? readRecentPageHistory(pages.length > 0 ? { pages } : undefined).entries[0] : undefined;
+    const last = first ? readRecentPageHistory(pages.length > 0 ? { pages } : undefined).entries.find(entry => !isRecentTeamPageId(entry.id)) : undefined;
     // Docs, not an archived list a moment ago's Back would have kept.
     setWikiInventoryMode("folders");
     replaceView(last ? { kind: "page", pageId: last.id } : { kind: "pages" });

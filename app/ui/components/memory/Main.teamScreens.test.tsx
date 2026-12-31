@@ -203,6 +203,27 @@ describe("UX-FIND-4: every screen with a team chosen shows that team's things an
     await waitFor(() => expect(document.querySelector("main")).toHaveTextContent("Crew words."));
   }, 20_000);
 
+  it("a row clicked in the team's Recent does not empty Private's", async () => {
+    recordRecentPageVisit({ id: recentTeamPageId("crew", "t1"), title: "Crew published", status: "active" });
+    open({ kind: "activity" }, "hosted", true);
+    await userEvent.click(await within(await screen.findByRole("group", { name: "Recent" })).findByRole("button", { name: "Crew published" }));
+    await waitFor(() => expect(document.querySelector("main")).toHaveTextContent("Crew words."));
+    await userEvent.click(screen.getByRole("button", { name: /Harbour crew/ }));
+    await userEvent.click(await screen.findByRole("menuitemradio", { name: /Private/ }));
+    await waitFor(() => expect(under("Recent")).toContain("Secret list"), { timeout: 5000 });
+  }, 20_000);
+
+  it("a start before the pages are listed opens the last page of the library, not a team's", async () => {
+    localStorage.setItem("wenlan-home-retired", "1");
+    const answer = library(true);
+    vi.mocked(invoke).mockImplementation((async (command: string, args?: unknown) => command.startsWith("list_pages") ? new Promise(() => {}) : answer(command, args)) as typeof invoke);
+    localStorage.setItem("wenlan-scope", "private");
+    recordRecentPageVisit(OPENED[1], { now: Date.now() - 1000 });
+    recordRecentPageVisit({ id: recentTeamPageId("crew", "t1"), title: "Crew published", status: "active" });
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Main /></QueryClientProvider>);
+    await waitFor(() => expect(document.querySelector("main")).toHaveTextContent("Secret list text."), { timeout: 5000 });
+  }, 20_000);
+
   it("a team's page opened before is not in Recent on Private", async () => {
     recordRecentPageVisit({ id: recentTeamPageId("crew", "t1"), title: "Crew published", status: "active" });
     open({ kind: "activity" }, "private", true);

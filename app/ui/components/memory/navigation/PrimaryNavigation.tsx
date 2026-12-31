@@ -173,7 +173,9 @@ export function PrimaryNavigation({
       .map((key) => ({ key, label: key === "skills" ? labels.plugins : labels[key], ...options[key] }));
   const newRecent = () => {
     const listed = recentPages.filter(page => !pinnedPages.some(pin => pin.id === page.id));
-    return clicked ? clicked.rows.flatMap(id => listed.find(page => page.id === id) ?? [])
+    // None of them left means the window shows the other side now.
+    const kept = clicked?.rows.flatMap(id => listed.find(page => page.id === id) ?? []) ?? [];
+    return kept.length > 0 ? kept
       : listed.filter(page => !isPageOpen?.(page.id)).slice(0, SIDEBAR_RECENT_SHOWN);
   };
   const recent = compact ? [] : newSidebar ? newRecent() : recentPages.slice(0, SIDEBAR_RECENT_LISTED);
