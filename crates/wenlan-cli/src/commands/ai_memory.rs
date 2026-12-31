@@ -114,6 +114,13 @@ pub async fn run(
     quiet: bool,
     action: Option<AiMemoryAction>,
 ) -> Result<()> {
+    if action.is_some() {
+        anyhow::ensure!(
+            client.is_the_persons_command(),
+            "Only you can change what Wenlan reads from your AI tools: run this in your own terminal, outside an AI session.{}",
+            super::page_tools::opened_by_an_ai_tool()
+        );
+    }
     match action {
         None => {
             let status = client.ai_memory_status().await?;

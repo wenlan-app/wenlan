@@ -153,7 +153,7 @@ post|/api/pages/{id}/rename|free
 post|/api/pages/{id}/restore|handler
 post|/api/pages/{id}/restore-version|free
 post|/api/pages/{id}/review|free
-put|/api/pages/{id}/review-required|free
+put|/api/pages/{id}/review-required|handler
 post|/api/pages/{id}/sentences/flag|handler
 post|/api/pages/{id}/sentences/proposals/{proposal_id}/accept|handler
 post|/api/pages/{id}/sentences/proposals/{proposal_id}/reject|handler

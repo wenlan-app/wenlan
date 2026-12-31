@@ -524,6 +524,40 @@ async fn the_persons_flag_and_a_one_sentence_recheck() {
 }
 
 #[tokio::test]
+async fn ux_who_2_only_the_person_unlocks_a_page() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let (router, _tmp, db) = common::test_app_no_gate().await;
+    let id =
+        common::create_page_fixture(&db, "Plain", "One sentence.", None, &[], "authored").await;
+    let uri = format!("/api/pages/{id}/review-required");
+    let set = |required: bool, caller| {
+        call(
+            &router,
+            Method::PUT,
+            &uri,
+            Some(json!({ "required": required })),
+            caller,
+        )
+    };
+    // An AI tool may lock a page, and then cannot let itself in.
+    let (status, body) = set(true, Caller::Agent("codex")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for caller in [Caller::Agent("codex"), Caller::Unmarked] {
+        let (status, body) = set(false, caller).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert!(
+            body.to_string().contains("page_unlock_needs_the_person"),
+            "{body}"
+        );
+        assert!(db.get_page(&id).await.unwrap().unwrap().review_required);
+    }
+    let (status, body) = set(false, Caller::Person).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!db.get_page(&id).await.unwrap().unwrap().review_required);
+}
+
+#[tokio::test]
 async fn the_page_lock_is_the_only_ai_change_setting() {
     let _guard = data_dir_lock().lock().await;
     let _vault = ScratchVault::new();

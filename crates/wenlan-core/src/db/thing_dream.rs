@@ -544,7 +544,8 @@ impl MemoryDB {
                         AND COALESCE(m.supersede_mode, '') <> 'evicted'
                         AND NOT EXISTS (SELECT 1 FROM memories s
                                          WHERE s.supersedes = m.source_id AND s.source = 'memory'
-                                           AND s.pending_revision = 0)
+                                           AND s.pending_revision = 0
+                                           AND COALESCE(s.supersede_mode, '') <> 'evicted')
                       GROUP BY m.source_id",
                     libsql::params![wanted],
                 )
@@ -690,7 +691,8 @@ impl MemoryDB {
                         AND COALESCE(m.supersede_mode, '') <> 'evicted'
                         AND NOT EXISTS (SELECT 1 FROM memories s
                                          WHERE s.supersedes = m.source_id AND s.source = 'memory'
-                                           AND s.pending_revision = 0)
+                                           AND s.pending_revision = 0
+                                           AND COALESCE(s.supersede_mode, '') <> 'evicted')
                       GROUP BY m.source_id",
                     libsql::params![id.as_str()],
                 )
