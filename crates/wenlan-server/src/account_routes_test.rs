@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::github_sign_in_routes::github_sign_in_routes_test::{ask, daemon};
+use crate::person_key::person_key_test::private_data_dir;
 use axum::http::StatusCode;
 use axum::routing;
 use serde_json::{json, Value};
@@ -89,7 +90,7 @@ async fn sign_in(state: &SharedState, account: &Arc<Account>, last: &mut Option<
 
 #[tokio::test]
 async fn ux_sign_10_signing_in_to_github_signs_in_to_wenlan_and_removal_ends_both() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_data_dir();
     // Signing out touches the sharing settings of the data folder.
     if !crate::person_key::person_key_test::in_isolated_child(
         "account_routes::account_routes_test::ux_sign_10_signing_in_to_github_signs_in_to_wenlan_and_removal_ends_both",

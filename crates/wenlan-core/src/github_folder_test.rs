@@ -3,7 +3,7 @@
 //! GitHub's answer about the repository comes from a stand-in.
 
 use super::*;
-use crate::github_sign_in::github_sign_in_test::{signed_in, FakeGithub};
+use crate::github_sign_in::github_sign_in_test::{private_data_dir, signed_in, FakeGithub};
 use serde_json::json;
 
 const SLUG: &str = "alex/journal";
@@ -38,7 +38,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 impl World {
     /// GitHub holds these files, and says the repository is private.
     async fn new(files: &[(&str, &str)]) -> Self {
-        let root = tempfile::tempdir().unwrap();
+        let root = private_data_dir();
         let bare = root.path().join("github.git");
         git(
             root.path(),

@@ -3,7 +3,7 @@
 //! answers is tested beside it (`relay/tests/account-runtime.test.mjs`).
 
 use super::*;
-use crate::github_sign_in::github_sign_in_test::{signed_in, FakeGithub};
+use crate::github_sign_in::github_sign_in_test::{private_data_dir, signed_in, FakeGithub};
 use serde_json::Value;
 
 const SIGN_IN: &str = "POST /v1/sign-in";
@@ -31,7 +31,7 @@ struct World {
 
 impl World {
     async fn new() -> Self {
-        let root = tempfile::tempdir().unwrap();
+        let root = private_data_dir();
         let fake = FakeGithub::start();
         let github = signed_in(&fake, root.path(), 28_800).await;
         let account = Account::at(root.path(), Some(fake.base())).unwrap();
