@@ -6788,6 +6788,8 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   and the same message when the person asks, or when setup sees that the company
   blocks Wenlan. Nobody else is shown any of it. Wenlan never works around what a
   company set.
+  Proposed by the agents, not yet confirmed by Qi-Xuan: the words "Using Claude at
+  work?" and the message for the Owner.
   Test to write:
   `ux_cloud_10_a_setup_the_company_blocks_names_who_can_allow_it`.
   原文：「What we need to do is support the organization access to the Claude. Otherwise, we only have individual to use it, which isn't sufficient for the team's use case.」（2026-12-31 01:43Z）；「They're not only running on the desktop but also claude.ai」（2026-12-31 01:55Z）；「Should this document in our uiux for both AI chat and the web?」（2026-12-31 01:59Z）

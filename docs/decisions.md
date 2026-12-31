@@ -112,7 +112,7 @@ Replaced by "Mac tests run once a night" (2026-12-26) for what runs after a merg
 ## 2026-09-23: Web access goes through our own relay
 
 Still how it works. "A small online service, not Wenlan in the cloud" (2026-12-29) is
-planned to end the need for the computer to be online.
+planned to end the need for the computer to be online, for reading.
 
 - **Chosen:** the computer opens a connection out to `relay.wenlan.app`, with
   consent for each app. The library stays on the computer, which must be online.
