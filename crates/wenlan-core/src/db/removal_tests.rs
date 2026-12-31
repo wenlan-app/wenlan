@@ -4,6 +4,190 @@ use crate::read_scope::ReadScope;
 use crate::sources::RawDocument;
 use std::collections::HashMap;
 
+async fn part_fingerprint(db: &MemoryDB, id: &str) -> Option<String> {
+    let conn = db.conn.lock().await;
+    let mut rows = conn.query(
+        "SELECT forgotten_part_fingerprint FROM agent_activity WHERE action = 'forget' AND memory_ids = ?1 ORDER BY id DESC LIMIT 1",
+        libsql::params![id],
+    ).await.unwrap();
+    rows.next().await.unwrap().unwrap().get(0).unwrap()
+}
+
+#[tokio::test]
+async fn deleted_forgotten_note_part_stays_forgotten_when_pasted_back() {
+    let (db, _dir) = test_db().await;
+    let doc = |n, text: &str| RawDocument {
+        source: "memory".into(),
+        source_id: format!("vault::note::{n}"),
+        title: "Note".into(),
+        content: text.into(),
+        ..Default::default()
+    };
+    let first = "The garden has apple trees and a stone wall.";
+    let last = "The ferry leaves the harbour every morning.";
+    db.upsert_note_parts(vec![doc(0, first), doc(1, last)], "vault::note::", true)
+        .await
+        .unwrap();
+    let listed = || async {
+        db.list_filtered_held_scoped(
+            Some("memory"),
+            None,
+            &ReadScope::Global,
+            None,
+            false,
+            None,
+            50,
+        )
+        .await
+        .unwrap()
+        .iter()
+        .any(|row| row.source_id == "vault::note::1")
+    };
+    assert!(listed().await);
+    assert_eq!(
+        db.forget_memory("vault::note::1", "person", "test")
+            .await
+            .unwrap(),
+        ForgetOutcome::Forgotten
+    );
+    assert!(db
+        .import_source_is_forgotten("vault::note::1")
+        .await
+        .unwrap());
+    assert!(!listed().await);
+    assert_eq!(part_fingerprint(&db, "vault::note::1").await, None);
+    db.upsert_note_parts(vec![doc(0, first)], "vault::note::", true)
+        .await
+        .unwrap();
+    assert!(part_fingerprint(&db, "vault::note::1").await.is_some());
+    db.upsert_note_parts(vec![doc(0, first), doc(1, last)], "vault::note::", true)
+        .await
+        .unwrap();
+    assert_eq!(part_fingerprint(&db, "vault::note::1").await, None);
+    assert!(
+        !listed().await,
+        "pasted text must remain forgotten and unlisted"
+    );
+    assert!(db
+        .restore_forgotten_memory("vault::note::1", "person")
+        .await
+        .unwrap());
+    assert!(listed().await, "restore must bring the pasted part back");
+}
+
+#[tokio::test]
+async fn forgotten_part_is_scoped_to_its_note_and_cleared_while_absent() {
+    for permanent in [false, true] {
+        let (db, _dir) = test_db().await;
+        let doc = |prefix: &str, n, text: &str| RawDocument {
+            source: "memory".into(),
+            source_id: format!("{prefix}{n}"),
+            title: "Note".into(),
+            content: text.into(),
+            ..Default::default()
+        };
+        let prefix = "vault::note::";
+        let other = "vault::other::";
+        let first = "The garden has apple trees and a stone wall.";
+        let last = "The ferry leaves the harbour every morning.";
+        db.upsert_note_parts(
+            vec![doc(prefix, 0, first), doc(prefix, 1, last)],
+            prefix,
+            true,
+        )
+        .await
+        .unwrap();
+        db.forget_memory("vault::note::1", "person", "test")
+            .await
+            .unwrap();
+        assert_eq!(part_fingerprint(&db, "vault::note::1").await, None);
+        db.upsert_note_parts(vec![doc(prefix, 0, first)], prefix, true)
+            .await
+            .unwrap();
+        {
+            let conn = db.conn.lock().await;
+            let mut rows = conn
+                .query(
+                    "SELECT forgotten_part_fingerprint FROM agent_activity \
+                     WHERE action = 'forget' AND memory_ids = ?1 ORDER BY id DESC LIMIT 1",
+                    libsql::params!["vault::note::1"],
+                )
+                .await
+                .unwrap();
+            let fingerprint: String = rows.next().await.unwrap().unwrap().get(0).unwrap();
+            assert_eq!(fingerprint.len(), 64);
+            assert!(fingerprint.bytes().all(|byte| byte.is_ascii_hexdigit()));
+            assert!(
+                !fingerprint.contains(last),
+                "never store the forgotten text"
+            );
+        }
+        db.upsert_note_parts(vec![doc(other, 0, last)], other, true)
+            .await
+            .unwrap();
+        let listed = db
+            .list_filtered_held_scoped(
+                Some("memory"),
+                None,
+                &ReadScope::Global,
+                None,
+                false,
+                None,
+                50,
+            )
+            .await
+            .unwrap();
+        assert!(listed.iter().any(|row| row.source_id == "vault::other::0"));
+        if permanent {
+            db.delete_memory_permanently("vault::note::1")
+                .await
+                .unwrap();
+        } else {
+            assert!(!db
+                .restore_forgotten_memory("vault::note::1", "person")
+                .await
+                .unwrap());
+        }
+        {
+            let conn = db.conn.lock().await;
+            let mut rows = conn
+                .query(
+                    "SELECT forgotten_part_fingerprint FROM agent_activity \
+                     WHERE action = 'forget' AND memory_ids = ?1 ORDER BY id DESC LIMIT 1",
+                    libsql::params!["vault::note::1"],
+                )
+                .await
+                .unwrap();
+            let fingerprint: Option<String> = rows.next().await.unwrap().unwrap().get(0).unwrap();
+            assert!(fingerprint.as_deref().is_none_or(str::is_empty));
+        }
+        db.upsert_note_parts(
+            vec![doc(prefix, 0, first), doc(prefix, 1, last)],
+            prefix,
+            true,
+        )
+        .await
+        .unwrap();
+        assert!(!db
+            .import_source_is_forgotten("vault::note::1")
+            .await
+            .unwrap());
+        let listed = db
+            .list_filtered_held_scoped(
+                Some("memory"),
+                None,
+                &ReadScope::Global,
+                None,
+                false,
+                None,
+                50,
+            )
+            .await
+            .unwrap();
+        assert!(listed.iter().any(|row| row.source_id == "vault::note::1"));
+    }
+}
+
 const SOURCE_ID: &str = "mem-kestrel-forget";
 
 fn memory_doc() -> RawDocument {

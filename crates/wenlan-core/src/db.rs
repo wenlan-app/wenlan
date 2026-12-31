@@ -1942,6 +1942,7 @@ pub const EMBEDDING_DIM: usize = 768;
 /// `memory_topic_changes` (db/topic_filing.rs).
 /// Migration 161 adds `entity_alias_sources` (db/entity_alias_sources.rs).
 /// Migration 178 adds `page_files` (db/page_files.rs).
+/// Migration 179 keeps absent forgotten note parts on their forget events.
 ///
 /// This constant is also the **downgrade barrier**. `run_migrations` refuses
 /// to open a database whose `user_version` exceeds it, so a build that
@@ -1949,7 +1950,7 @@ pub const EMBEDDING_DIM: usize = 768;
 /// `entities` table, skip every `version < N` branch, and quietly operate
 /// against a schema it cannot see. Refusing to open is recoverable; writing is
 /// not.
-pub const SCHEMA_VERSION: u32 = 178;
+pub const SCHEMA_VERSION: u32 = 179;
 
 /// Largest `memories` table a whole-library search compares row by row.
 const EXACT_VECTOR_SCAN_ROWS: i64 = 30_000;
@@ -11664,6 +11665,12 @@ impl MemoryDB {
             }
             if version < 178 {
                 self.migrate_178_page_files(version).await?;
+            }
+            if ceiling < 179 {
+                return Ok(());
+            }
+            if version < 179 {
+                self.migrate_179_forgotten_parts(version).await?;
             }
         }
 

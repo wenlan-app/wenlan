@@ -217,7 +217,7 @@ fn validate_shapes(
         (RepairRelationTable::SpaceGraphState, 5),
         (RepairRelationTable::RelationTypeVocabulary, 4),
         (RepairRelationTable::RefinementQueue, 8),
-        (RepairRelationTable::AgentActivity, 7),
+        (RepairRelationTable::AgentActivity, 8),
     ] {
         require(
             table(before, kind)?.columns.len() == width,
@@ -295,6 +295,7 @@ fn validate_shapes(
             "memory_ids",
             "query",
             "detail",
+            "forgotten_part_fingerprint",
         ],
     )?;
     Ok(())
@@ -1429,6 +1430,13 @@ fn validate_activity(
         require(
             text(cell(after_table, row, "detail")?, "activity_detail")? == effect.detail,
             "activity_detail",
+        )?;
+        require(
+            matches!(
+                cell(after_table, row, "forgotten_part_fingerprint")?,
+                RepairRelationSqlValue::Null
+            ),
+            "activity_fingerprint",
         )?;
         require(*id > 0, "activity_id_positive")?;
     }

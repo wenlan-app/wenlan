@@ -94,6 +94,32 @@ pub const HELD_NEEDS_PERSON: &str =
     "Only you can decide a held memory. Ask to decide here, or run `wenlan memories decide` in your own terminal.";
 
 impl MemoryDB {
+    pub(super) async fn migrate_179_forgotten_parts(
+        &self,
+        prior_version: i64,
+    ) -> Result<(), WenlanError> {
+        self.backup_before_migration(179, prior_version).await?;
+        let conn = self.conn.lock().await;
+        conn.execute_batch("BEGIN; ALTER TABLE agent_activity ADD COLUMN forgotten_part_fingerprint TEXT; PRAGMA user_version = 179; COMMIT;")
+            .await.map_err(db_err("migration 179"))?;
+        Ok(())
+    }
+
+    pub(super) async fn clear_absent_part_fingerprint(
+        conn: &libsql::Connection,
+        source_id: &str,
+    ) -> Result<(), WenlanError> {
+        conn.execute(
+            "UPDATE agent_activity SET forgotten_part_fingerprint = NULL
+             WHERE action = 'forget' AND instr(',' || memory_ids || ',', ',' || ?1 || ',') > 0
+             AND NOT EXISTS (SELECT 1 FROM memories WHERE source = 'memory' AND source_id = ?1)",
+            libsql::params![source_id],
+        )
+        .await
+        .map_err(db_err("clear absent forgotten part"))?;
+        Ok(())
+    }
+
     /// Whether a source has a row whose latest retirement is a person's forget.
     pub(crate) async fn import_source_is_forgotten(
         &self,
@@ -160,10 +186,11 @@ impl MemoryDB {
                 part.1 = Some(changelog);
             }
         }
+        drop(rows);
         let mut forgotten = Vec::new();
+        let mut new_left: Vec<_> = incoming.iter().collect();
+        let mut old_left: Vec<_> = stored.iter().collect();
         if stored.values().any(|(_, changelog)| changelog.is_some()) {
-            let mut new_left: Vec<_> = incoming.iter().collect();
-            let mut old_left: Vec<_> = stored.iter().collect();
             // Unchanged parts pair up first, so only edited ones are compared.
             for exact in [true, false] {
                 if old_left
@@ -218,6 +245,88 @@ impl MemoryDB {
                     if let Some(changelog) = changelog {
                         forgotten.push((id.to_string(), changelog.clone()));
                     }
+                }
+            }
+        }
+        if let StaysForgotten::NoteParts(prefix) = stays {
+            const THIS_NOTE: &str = "action = 'forget' AND substr(memory_ids, 1, length(?1)) = ?1 \
+                 AND substr(memory_ids, length(?1) + 1) <> '' \
+                 AND substr(memory_ids, length(?1) + 1) NOT GLOB '*[^0-9]*'";
+            // A part that leaves the note leaves its fingerprint on its forget
+            // event. Without an event the mark is lost, but the note still syncs.
+            for (id, (text, changelog)) in &old_left {
+                let at = changelog
+                    .as_deref()
+                    .and_then(|log| serde_json::from_str::<Vec<serde_json::Value>>(log).ok())
+                    .and_then(|log| log.last()?.get("at")?.as_i64());
+                let Some(at) = at else { continue };
+                conn.execute(
+                    &format!(
+                        "UPDATE agent_activity SET forgotten_part_fingerprint = ?2 WHERE id = ( \
+                             SELECT id FROM agent_activity WHERE {THIS_NOTE} AND timestamp = ?3 \
+                             AND forgotten_part_fingerprint IS NULL \
+                             ORDER BY (memory_ids = ?4) DESC, id DESC LIMIT 1)"
+                    ),
+                    libsql::params![
+                        prefix,
+                        crate::sources::directory::sha256_hex(text.as_bytes()),
+                        at,
+                        id.as_str()
+                    ],
+                )
+                .await
+                .map_err(db_err("save forgotten part fingerprint"))?;
+            }
+            let mut events = conn
+                .query(
+                    &format!(
+                        "SELECT id, timestamp, forgotten_part_fingerprint FROM agent_activity \
+                         WHERE {THIS_NOTE} AND forgotten_part_fingerprint IS NOT NULL \
+                         ORDER BY timestamp DESC, id DESC"
+                    ),
+                    libsql::params![prefix],
+                )
+                .await
+                .map_err(db_err("read forgotten part fingerprints"))?;
+            let mut absent: Vec<(i64, i64, String)> = Vec::new();
+            while let Some(event) = events
+                .next()
+                .await
+                .map_err(db_err("read forgotten part event"))?
+            {
+                absent.push((
+                    event.get(0).map_err(db_err("forgotten part event id"))?,
+                    event.get(1).map_err(db_err("forgotten part event time"))?,
+                    event.get(2).map_err(db_err("forgotten part fingerprint"))?,
+                ));
+            }
+            drop(events);
+            if !absent.is_empty() {
+                new_left.sort();
+                for (id, text) in new_left {
+                    let is_live = stored
+                        .values()
+                        .any(|(old, changelog)| changelog.is_none() && old == text);
+                    let fingerprint = crate::sources::directory::sha256_hex(text.as_bytes());
+                    let Some(at) = absent.iter().position(|(_, _, one)| *one == fingerprint) else {
+                        continue;
+                    };
+                    if is_live {
+                        continue;
+                    }
+                    let (event_id, forgotten_at, _) = absent.remove(at);
+                    let changelog = serde_json::json!([{
+                        "at": forgotten_at,
+                        "retirement": FORGET_RETIREMENT,
+                        "previous_supersede_mode": null,
+                    }]);
+                    forgotten.push((id.to_string(), changelog.to_string()));
+                    conn.execute(
+                        "UPDATE agent_activity SET forgotten_part_fingerprint = NULL WHERE id = ?1",
+                        libsql::params![event_id],
+                    )
+                    .await
+                    .map_err(db_err("clear forgotten part fingerprint"))?;
                 }
             }
         }
@@ -627,6 +736,7 @@ impl MemoryDB {
             let now = chrono::Utc::now().timestamp();
             let mut restored = false;
             let rows = Self::forget_rows(&conn, source_id).await?;
+            Self::clear_absent_part_fingerprint(&conn, source_id).await?;
             if let (Some(asked), Some(now)) = (forgotten_version, Self::newest_forgotten(&rows)) {
                 if asked != now {
                     return Err(WenlanError::Conflict(

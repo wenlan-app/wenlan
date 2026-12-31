@@ -271,6 +271,7 @@ impl MemoryDB {
             .map_err(db_err("delete memory begin"))?;
         overwrite_deleted(&conn, true).await;
         let result = async {
+            Self::clear_absent_part_fingerprint(&conn, source_id).await?;
             // The earlier texts library sync kept of it go too.
             let earlier = Self::earlier_memory_ids(&conn, source_id).await?;
             for id in std::iter::once(source_id).chain(earlier.iter().map(String::as_str)) {
