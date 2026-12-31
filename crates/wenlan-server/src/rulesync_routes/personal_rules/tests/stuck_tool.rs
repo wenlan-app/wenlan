@@ -53,7 +53,7 @@ fn ux_skill_40_removed_card_answered_after_preview_refuses_apply() {
     assert_eq!(f.text(CODEX), codex);
 }
 
-/// Apply is refused because the plan no longer matches, and its card leaves.
+/// Apply is refused because the plan no longer matches, and its card stays.
 fn refused_as_out_of_date(f: &Fixture, plan: &super::PersonalRulePlan) {
     let error = apply(f, plan).unwrap_err();
     assert_eq!(

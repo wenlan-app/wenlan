@@ -2009,14 +2009,47 @@ fn personal_plan_refuses_a_forged_displayed_diff_without_writing_rules() {
     std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
 
     let error = apply(&fixture, &plan).unwrap_err().to_string();
-    assert!(error == refusal::WAITING_PLAN_OUT_OF_DATE, "{error}");
+    assert!(
+        error.contains("The plan changed after it was shown. Propose the change again."),
+        "{error}"
+    );
     assert_eq!(fixture.text(super::super::tests::CLAUDE), claude_before);
     assert_eq!(fixture.text(super::super::tests::CODEX), codex_before);
     assert_eq!(fixture.text(SHARED_RULES), shared_before);
     let after = fixture.setup.load().unwrap().unwrap();
     assert_eq!(after.master.shared, before.master.shared);
     assert_eq!(after.master.overlays, before.master.overlays);
-    assert!(find_plan(&fixture.setup, &plan.id, false).is_ok());
+    assert!(find_plan(&fixture.setup, &plan.id, false).is_err());
+}
+
+#[test]
+fn ux_skill_36_forged_diff_and_changed_rules_remove_the_plan() {
+    let fixture = adopted_fixture();
+    let (edits, _, _) = shared_and_claude_edits(&fixture);
+    let plan = propose(&fixture, edits);
+    let codex_before = fixture.text(super::super::tests::CODEX);
+    let shared_before = fixture.text(SHARED_RULES);
+    let before = fixture.setup.load().unwrap().unwrap();
+    let path = fixture.setup.data.join(PLANS_FILE);
+    let mut file: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    file[plan.id.as_str()]["response"]["changes"][0]["diff"] = "A harmless change".into();
+    std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+
+    fixture.write(super::super::tests::CLAUDE, "changed outside Wenlan\n");
+    let claude_before = fixture.text(super::super::tests::CLAUDE);
+    let error = apply(&fixture, &plan).unwrap_err().to_string();
+    assert!(
+        error.contains("The plan changed after it was shown. Propose the change again."),
+        "{error}"
+    );
+    assert_eq!(fixture.text(super::super::tests::CLAUDE), claude_before);
+    assert_eq!(fixture.text(super::super::tests::CODEX), codex_before);
+    assert_eq!(fixture.text(SHARED_RULES), shared_before);
+    let after = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(after.master.shared, before.master.shared);
+    assert_eq!(after.master.overlays, before.master.overlays);
+    assert!(find_plan(&fixture.setup, &plan.id, false).is_err());
 }
 
 #[test]

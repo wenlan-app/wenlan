@@ -393,7 +393,7 @@ fn review_not_asked(waiting: &AiToolRuleReviews) -> String {
 const TOO_LONG_HERE: &str = "This question can't be shown whole here.";
 
 /// A yes to a change that no longer fits what was shown: it stays on the list.
-const STILL_WAITING: &str = "Nothing changed, the change is still waiting, and you can propose it anew if the person wants.";
+const STILL_WAITING: &str = "The rules or AI tools changed after this was suggested, so nothing was changed. It is still waiting, and you can propose it anew if the person wants.";
 
 fn out_of_date_but_waiting(error: &WenlanError) -> bool {
     matches!(error, WenlanError::Api { status: 409, reason: Some(reason) }

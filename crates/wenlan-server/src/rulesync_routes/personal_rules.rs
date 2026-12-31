@@ -352,6 +352,17 @@ fn show_layer_text(
 #[derive(Debug)]
 struct PlanOutOfDate(&'static str);
 
+/// The saved item is not what it was made as; it leaves, unlike [`PlanOutOfDate`].
+#[derive(Debug)]
+struct InvalidPlan;
+
+impl std::fmt::Display for InvalidPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("The plan changed after it was shown. Propose the change again.")
+    }
+}
+impl std::error::Error for InvalidPlan {}
+
 const PAGE_CHANGED_AFTER_PREVIEW: &str =
     "A page changed after the preview. Propose the change again.";
 
@@ -4011,6 +4022,27 @@ impl Setup {
             ));
         }
         let person_change = held.pages.is_none() && held.restore.is_none() && held.auto.is_none();
+        // Looked at first, so an altered item never stays on the list.
+        if person_change
+            && held.response.changes.iter().any(|change| {
+                let label = match &change.layer {
+                    PersonalRuleLayer::Shared => "shared rules".to_owned(),
+                    PersonalRuleLayer::Tool { tool } => format!("{tool} rules"),
+                    PersonalRuleLayer::ReadWhenNeeded { name } => {
+                        format!("read-when-needed rule {name}")
+                    }
+                };
+                let (_, _, diff) = wenlan_core::rulesync_personal::describe_change(
+                    &label,
+                    &change.before,
+                    &change.after,
+                );
+                wenlan_core::skill_registry::printable(&diff).replace('\t', "<U+0009>")
+                    != change.diff
+            })
+        {
+            return self.settle_plan(id, true, Err(InvalidPlan.into()));
+        }
         // Another change approved since this one was shown does not void it.
         let mut held = self.carried_over(held, generated, render)?;
         if held.auto.is_none() {
@@ -4042,7 +4074,10 @@ impl Setup {
                 Ok(value)
             }
             Err(error) => {
-                if !waiting || error.downcast_ref::<PlanOutOfDate>().is_some() {
+                if !waiting
+                    || error.downcast_ref::<PlanOutOfDate>().is_some()
+                    || error.is::<InvalidPlan>()
+                {
                     find_plan(self, id, true)?;
                 }
                 Err(error)
@@ -4137,15 +4172,22 @@ impl Setup {
             )
             .into());
         }
-        if prepared.plan.changes != held.response.changes
+        let from_older_rules =
+            from_before_an_update && !same_signature(&prepared.signature, &held.signature);
+        let saved_item_differs = prepared.plan.changes != held.response.changes
             || prepared.plan.proposer != held.response.proposer
+            || prepared.plan.page_merge != held.response.page_merge;
+        if saved_item_differs && !from_older_rules {
+            return Err(InvalidPlan.into());
+        }
+        // The signature leaves out what a removed tool file does to these.
+        if saved_item_differs
             || prepared.plan.blocked_tools != held.response.blocked_tools
             || prepared.plan.unmanaged_tools != held.response.unmanaged_tools
-            || prepared.plan.page_merge != held.response.page_merge
             || prepared.plan.also_does != held.response.also_does
         {
             return Err(PlanOutOfDate(
-                "The plan changed after it was shown. Propose the change again.",
+                "The rules or tool files changed after the preview. Propose the change again.",
             )
             .into());
         }

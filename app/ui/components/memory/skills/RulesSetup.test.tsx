@@ -2570,8 +2570,8 @@ describe("Rules page review fixes from the real-setup walk", () => {
   });
 });
 
-it("UX-SKILL-36: stale changes from different proposers remain separate and show why", async () => {
-  const reason = "Your rules or AI tools changed after this was suggested, so nothing was changed. This change is still waiting. Say no to it, or have it suggested again.";
+it("UX-SKILL-36: same stale suggestions stay in one row and show why", async () => {
+  const reason = "Your rules or AI tools changed after this was suggested, so nothing was changed. This change is still waiting. Say no to it on the Rules page, or have it suggested again.";
   await i18n.changeLanguage("en");
   mock.mockImplementation(async (command) => { if (command === "rules_setup_apply_personal_plan") throw reason; return undefined; });
   const item = (id: string, proposer: string) => ({ id, kind: "personal_plan" as const, answers: [], plan: {
@@ -2580,9 +2580,10 @@ it("UX-SKILL-36: stale changes from different proposers remain separate and show
   } });
   const review = { items: [item("one", "Muse"), item("two", "Codex")], review_tools: {} } as RulesReviewList;
   const rows = needRows(review, [], []);
-  expect(rows).toHaveLength(2);
+  expect(rows).toHaveLength(1);
   mount(<RulesNeedYou rows={rows} review={review} focusTool={null} onFocused={() => undefined} onOpenPage={() => undefined} />);
   await userEvent.click(screen.getAllByRole("button", { name: /apply/i })[0]);
-  expect(await screen.findByRole("alert")).toHaveTextContent(reason);
-  expect(screen.getAllByRole("button", { name: /apply/i })).toHaveLength(2);
+  expect(await screen.findByRole("alert")).toHaveTextContent(i18n.t("rulesSetup.waitingPlanOutOfDate"));
+  expect(screen.getAllByRole("button", { name: /apply/i })).toHaveLength(1);
+  expect(mock).not.toHaveBeenCalledWith("rules_setup_decline_page_merge", expect.anything());
 });

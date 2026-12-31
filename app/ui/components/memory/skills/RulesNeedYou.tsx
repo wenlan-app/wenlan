@@ -221,13 +221,13 @@ export function needRows(
   // A proposal that comes twice with the same text is one row (UX-SKILL-55).
   const seen = new Map<string, string[]>();
   const firstOfKind = plans.filter(({ plan }) => {
-    const signature = JSON.stringify([planSignature(plan), plan.proposer]);
+    const signature = planSignature(plan);
     const earlier = seen.get(signature);
     if (earlier) { earlier.push(plan.id); return false; }
     seen.set(signature, []);
     return true;
   });
-  const rows: NeedRow[] = firstOfKind.map(({ id, plan }) => ({ key: `plan:${id}`, kind: "plan", plan, tools: stepTools(plan), answers: answers(plan.id), same: seen.get(JSON.stringify([planSignature(plan), plan.proposer])) }));
+  const rows: NeedRow[] = firstOfKind.map(({ id, plan }) => ({ key: `plan:${id}`, kind: "plan", plan, tools: stepTools(plan), answers: answers(plan.id), same: seen.get(planSignature(plan)) }));
   for (const item of items) {
     // A skill's item is answered on Skills, so Rules never counts it (UX-SKILL-42).
     if (item.kind === "personal_plan" || folded.has(item.id) || !review || isSkillItem(item)) continue;

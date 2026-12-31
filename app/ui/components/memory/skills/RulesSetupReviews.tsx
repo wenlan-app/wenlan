@@ -21,7 +21,7 @@ import { isCommit } from "./SkillsNeedYou";
 import "./rulesSetup.css";
 
 /** The daemon's refusal of a yes that no longer fits what was shown; the change stays. */
-const WAITING_PLAN_OUT_OF_DATE = "Your rules or AI tools changed after this was suggested, so nothing was changed. This change is still waiting. Say no to it, or have it suggested again.";
+const WAITING_PLAN_OUT_OF_DATE = "Your rules or AI tools changed after this was suggested, so nothing was changed. This change is still waiting. Say no to it on the Rules page, or have it suggested again.";
 /** The daemon's refusal when the skipped tools changed after the preview; it is shown in the person's language. */
 const SKIPPED_CHANGED_AFTER_PREVIEW = "A tool was reviewed after this preview";
 
