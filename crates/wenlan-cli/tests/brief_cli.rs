@@ -232,7 +232,7 @@ fn ux_hand_6_a_refused_change_is_never_reported_as_saved() {
                     ))
                     .stderr(predicate::str::contains("item-3: is not on this Brief"))
                     .stderr(predicate::str::contains(
-                        "wenlan --space='work' tool call brief --json '{\"item\":\"item-2\"}'",
+                        "wenlan --space='work' tool call brief item='item-2'",
                     ))
                     .stderr(predicate::str::contains(
                         "put your change into the details it shows now",
@@ -313,7 +313,7 @@ fn ux_hand_6_existing_line_with_details_is_not_saved() {
             .current_dir(temp.path())
             .env("WENLAN_HOST", host)
             .args(["--space", "work", "--format", "table"])
-            .args(command)
+            .args(&command)
             .output()
             .unwrap();
         assert!(!output.status.success());
@@ -326,6 +326,9 @@ fn ux_hand_6_existing_line_with_details_is_not_saved() {
             combined.contains("details were not saved") && combined.contains("One"),
             "{combined}"
         );
+        if command == ["handoff", "import-pending"] {
+            assert!(combined.contains("details were not saved, the line was already on this Brief: One. Read its details and add yours to them"), "{combined}");
+        }
         assert!(!combined.contains("Handoff saved"), "{combined}");
         assert!(!combined.contains("Updated Brief"), "{combined}");
     }

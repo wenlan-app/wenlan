@@ -91,7 +91,7 @@ pub async fn drain_once(state: SharedState) -> OutboxDrainReport {
                     };
                     let mut error = format!("brief receipt contains {} conflict(s)", receipt.conflicts.len());
                     if !details.is_empty() {
-                        error.push_str(&format!("; details were not saved for already-present lines: {}", details.join(", ")));
+                        error.push_str(&format!("; details were not saved for already-present lines: {}. Read their details and add yours to them", details.join(", ")));
                     }
                     let receipt_value = serde_json::to_value(&receipt).unwrap_or_else(
                         |_| serde_json::json!({"error": "failed to serialize receipt"}),

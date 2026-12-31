@@ -287,7 +287,7 @@ where
                 reasons.extend(details.iter().map(|text| {
                     // The chat's start shows only the first part of all this.
                     let line: String = text.chars().take(80).collect();
-                    format!("details were not saved, the line was already on this Brief: {line}")
+                    format!("details were not saved, the line was already on this Brief: {line}. Read its details and add yours to them")
                 }));
                 let reason = reasons.join("; ");
                 notes.push(restore_claimed(&claimed, &path, &reason));

@@ -154,6 +154,70 @@ async fn a_refused_brief_change_sends_the_ai_back_to_read() {
 }
 
 #[tokio::test]
+async fn dropped_add_details_are_named_with_next_steps_even_with_conflicts() {
+    for (post, conflict) in [(true, false), (false, true)] {
+        let mock = MockServer::start().await;
+        let conflicts = if conflict {
+            serde_json::json!([{"reason":"brief_version_mismatch", "current_version":6}])
+        } else {
+            serde_json::json!([])
+        };
+        Mock::given(method(if post { "POST" } else { "PATCH" }))
+            .and(path(if post { "/api/handoff" } else { "/api/brief" }))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "space":"wenlan", "brief_version":6, "applied":[],
+                "conflicts":conflicts, "warnings":[]
+            })))
+            .mount(&mock)
+            .await;
+        let params = UpdateBriefParams {
+            space: Some("wenlan".into()),
+            operation_id: Some("op".into()),
+            summary: None,
+            mutations: vec![
+                BriefMutationParam::Add {
+                    text: "Existing line".into(),
+                    details: Some("New details".into()),
+                    state: BriefItemStateParam::Active,
+                    gate: None,
+                },
+                BriefMutationParam::Add {
+                    text: "Another line".into(),
+                    details: Some("More details".into()),
+                    state: BriefItemStateParam::Active,
+                    gate: None,
+                },
+            ],
+            session: None,
+        };
+        let server = make_server(&mock);
+        let result = if post {
+            server.handoff_impl(params).await
+        } else {
+            server.update_brief_impl(params).await
+        }
+        .unwrap();
+        let reply = result.structured_content.unwrap();
+        let next = reply["next_step"].as_str().unwrap_or_default();
+        for words in [
+            "Existing line",
+            "Another line",
+            "details were not saved",
+            "already on the Brief",
+            "brief",
+            "item",
+            "edit",
+        ] {
+            assert!(next.contains(words), "{reply}");
+        }
+        if conflict {
+            assert!(next.contains("Call brief again"), "{reply}");
+            assert!(!reply.to_string().contains('6'), "{reply}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn no_topic_reads_only_the_complete_brief_and_preserves_versions() {
     let mock = MockServer::start().await;
     Mock::given(method("POST"))

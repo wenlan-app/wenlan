@@ -419,8 +419,7 @@ pub(super) fn refuse_unsaved(
     let space = quoted(&receipt.space);
     let read_all = format!("`wenlan --space={space} --format json brief`");
     let read_one = |id: &str| {
-        let argument = quoted(&serde_json::json!({"item": id}).to_string());
-        format!("`wenlan --space={space} tool call brief --json {argument}` and put your change into the details it shows now")
+        format!("`wenlan --space={space} tool call brief item={}` and put your change into the details it shows now", quoted(id))
     };
     let mut lines = String::new();
     for text in details {
