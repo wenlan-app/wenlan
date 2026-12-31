@@ -69,11 +69,8 @@ struct FirstTime {
     /// `None` while it is under way: sharing is not on yet, and can still be
     /// stopped.
     ended_with: Option<FolderSyncProblem>,
-    /// Signing in brings it back, also after the person tried it themselves
-    /// meanwhile.
-    comes_back: bool,
-    /// When [`come_back`] tries it again by itself: only one that comes back
-    /// and that GitHub did not answer.
+    /// When [`come_back`] tries it again by itself: only the one that was kept
+    /// here before, when GitHub did not answer.
     again: Option<Again>,
 }
 
@@ -154,7 +151,7 @@ struct Starting {
 }
 
 impl Starting {
-    fn now(repository: &str, by: By) -> Self {
+    fn now(repository: &str) -> Self {
         static NUMBER: AtomicU64 = AtomicU64::new(0);
         let number = NUMBER.fetch_add(1, Ordering::SeqCst);
         let mut first = first_time();
@@ -166,7 +163,6 @@ impl Starting {
             repository: repository.to_owned(),
             number,
             ended_with: None,
-            comes_back: by == By::SigningIn || before.is_some_and(|before| before.comes_back),
             again: None,
         });
         let tries = again.map_or(0, |again| again.tries);
@@ -185,12 +181,13 @@ impl Starting {
     }
 
     /// After [`Self::ended`]: [`come_back`] tries it once more later, if it
-    /// is one that comes back.
+    /// is the one that was kept here before.
     fn try_again(&self) {
-        if let Some(mine) = first_time()
-            .as_mut()
-            .filter(|first| first.number == self.number && first.comes_back)
-        {
+        let before = library_before_at(&settings_path()).ok().flatten();
+        let kept = |it: &str| before.is_some_and(|b| b.repository.eq_ignore_ascii_case(it));
+        let mut first = first_time();
+        let mine = first.as_mut().filter(|first| first.number == self.number);
+        if let Some(mine) = mine.filter(|mine| kept(&mine.repository)) {
             mine.again = Some(Again::after(self.tries));
         }
     }
@@ -478,7 +475,7 @@ fn start(
     by: By,
 ) -> JoinHandle<Result<Option<FolderSyncProblem>, ServerError>> {
     let since = STOPS.load(Ordering::SeqCst);
-    let starting = Starting::now(&repository, by);
+    let starting = Starting::now(&repository);
     let state = state.clone();
     tokio::spawn(async move {
         let ended = first(&state, &repository, by, since).await;
