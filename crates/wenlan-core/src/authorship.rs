@@ -812,11 +812,61 @@ pub fn derive_authorship(
                     _ => None,
                 })
                 .collect();
+            let mut matched = vec![None; units.len()];
             for op in align(&norms, &new_norms) {
                 if let AlignOp::Equal(o, n) = op {
-                    if !unchanged.contains(&n) {
-                        next[n] = Some(earlier[o].1);
-                    }
+                    matched[n] = Some(o);
+                }
+            }
+            // If fewer identical copies remain, an unmatched person's copy
+            // takes precedence over a matched AI copy.
+            for (o, (norm, attribution)) in earlier.iter().enumerate() {
+                if attribution.author != SentenceAuthor::Person || matched.contains(&Some(o)) {
+                    continue;
+                }
+                if let Some(n) = matched.iter().position(|m| {
+                    m.is_some_and(|other| {
+                        earlier[other].0 == *norm
+                            && earlier[other].1.author != SentenceAuthor::Person
+                    })
+                }) {
+                    matched[n] = Some(o);
+                }
+            }
+            let on_page = next.clone();
+            for (n, old) in matched.into_iter().enumerate() {
+                if let Some(o) = old {
+                    let previous = next[n].filter(|a| {
+                        unchanged.contains(&n)
+                            && (Attribution {
+                                since: a.since,
+                                ..earlier[o].1
+                            }) == *a
+                    });
+                    let since = previous.map_or(version.version, |a| a.since);
+                    next[n] = Some(Attribution {
+                        since,
+                        ..earlier[o].1
+                    });
+                }
+            }
+            // A sentence of the person's that never left the page stays theirs,
+            // also where the earlier version had the AI's in the same words.
+            let theirs = |list: &[Option<Attribution>], n: usize| {
+                list[n].is_some_and(|a| a.author == SentenceAuthor::Person)
+            };
+            for &n in &unchanged {
+                let copies = |list: &[Option<Attribution>], only: bool| {
+                    (0..new_norms.len())
+                        .filter(|&i| new_norms[i] == new_norms[n] && theirs(list, i))
+                        .filter(|i| !only || unchanged.contains(i))
+                        .count()
+                };
+                if theirs(&on_page, n)
+                    && !theirs(&next, n)
+                    && copies(&next, false) < copies(&on_page, true)
+                {
+                    next[n] = on_page[n];
                 }
             }
         }

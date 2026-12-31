@@ -292,6 +292,65 @@ async fn ux_who_2_a_person_asked_refresh_lands_and_restoring_the_earlier_version
     assert_eq!(entry.person_asked.as_deref(), Some(undo));
 }
 
+#[tokio::test]
+async fn space_scoped_restore_card_keeps_the_original_writer() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let (router, tmp, db) = common::test_app_no_gate().await;
+    db.create_space("work", None, false).await.unwrap();
+    let id = ai_page(&db, "Restore in work").await;
+    let before = db.get_page(&id).await.unwrap().unwrap();
+    db.update_page_content(&id, "The runtime has changed.", &SOURCES, "agent_refresh")
+        .await
+        .unwrap();
+    let conn = libsql::Builder::new_local(tmp.path().join("origin_memory.db"))
+        .build()
+        .await
+        .unwrap()
+        .connect()
+        .unwrap();
+    conn.execute(
+        "UPDATE pages SET space = ?2, workspace = ?2 WHERE id = ?1",
+        libsql::params![id.as_str(), "work"],
+    )
+    .await
+    .unwrap();
+    for source in SOURCES {
+        conn.execute(
+            "UPDATE memories SET space = ?2 WHERE source_id = ?1",
+            libsql::params![source, "work"],
+        )
+        .await
+        .unwrap();
+    }
+    db.set_page_review_required(&id, true).await.unwrap();
+    let now = db.get_page(&id).await.unwrap().unwrap();
+    let request = json!({"version": before.version, "expected_version": now.version, "person_asked": "Undo that"});
+    let (status, body) = restore(&router, &id, request, Caller::AgentInSpace("work")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let card = body["write"]["revision_card_id"].as_str().expect("a card");
+    let path = format!("/api/memory/revision/{card}/accept");
+    let (status, body) = call(
+        &router,
+        Method::POST,
+        &path,
+        Some(json!({})),
+        Caller::Person,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let restored = db.get_page(&id).await.unwrap().unwrap();
+    assert_eq!(restored.content, before.content);
+    let rows = wenlan_core::sentences::page_authorship(&db, &restored)
+        .await
+        .unwrap();
+    assert!(
+        rows.iter()
+            .all(|row| row.author == wenlan_types::authorship::SentenceAuthor::Ai),
+        "{rows:?}"
+    );
+}
+
 /// The AI changed its own sentence and the person had an AI tool undo it, on
 /// a page that is locked too, where the undo is a card they accept.
 #[tokio::test]

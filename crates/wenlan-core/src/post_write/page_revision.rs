@@ -62,6 +62,7 @@ pub(super) struct PageRevisionCard {
     research_write: Option<crate::db::research_write::ResearchWriteFence>,
     /// The earlier version this card puts back.
     restored_from: Option<i64>,
+    restore_links: bool,
 }
 
 pub(super) async fn resolve_page_revision_card(
@@ -186,6 +187,10 @@ pub(super) async fn resolve_page_revision_card(
             .map(serde_json::from_value)
             .transpose()?,
         restored_from: structured.get("restored_from").and_then(|v| v.as_i64()),
+        restore_links: structured
+            .get("restore_links")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
         citation_body_digest: structured
             .get("citation_body_digest")
             .and_then(|v| v.as_str())
@@ -315,7 +320,7 @@ pub(super) async fn accept_page_revision_card_with_edit(
     // An earlier version put back gets the links it can have now, not when the
     // card was made: a source may have been forgotten since.
     let restored = match card.restored_from {
-        Some(version) if card.citation_snapshots.is_empty() => {
+        Some(version) if card.restore_links && card.citation_snapshots.is_empty() => {
             db.restored_page_links(&card.page_id, version, &current.source_memory_ids)
                 .await?
         }

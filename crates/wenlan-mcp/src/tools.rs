@@ -7793,14 +7793,17 @@ impl WenlanMcpServer {
         // On a locked page the version waits for the person as a card.
         let waits = resp.write.gated;
         let text = format_update_page_response(&page_id, resp.write);
-        let text = match text.strip_prefix("Refreshed page ") {
+        let text = match (!stayed)
+            .then(|| text.strip_prefix("Refreshed page "))
+            .flatten()
+        {
             Some(rest) => format!("Restored version {restored_from} of page {rest}"),
             None => text,
         };
         let text = if waits {
             format!("{text}\nNot put back yet: version {restored_from} waits for the user's yes on the page. Say so.")
         } else if stayed {
-            format!("{text}\nNothing was put back: the page did not change.")
+            format!("{text}\nNothing was put back: the page's text did not change.")
         } else {
             format!("{text}\nrestored_from: {restored_from} (put back as a new version; history lists it as restored)")
         };
@@ -21171,6 +21174,36 @@ mod tests {
         let text = text_of(&server.restore_page_version_impl(params).await.unwrap());
         assert!(text.contains("Nothing was put back"), "{text}");
         assert!(!text.contains("as a new version"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn restore_with_only_a_summary_change_does_not_claim_restoration() {
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock = MockServer::start().await;
+        Mock::given(wiremock::matchers::method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "restored_from": 2,
+                "write": {"ok": true, "write_outcome": "unchanged",
+                    "next_step": wenlan_types::responses::ONLY_SUMMARY_SAVED}
+            })))
+            .mount(&mock)
+            .await;
+        let text = text_of(
+            &stdio_server(mock.uri())
+                .restore_page_version_impl(RestorePageVersionParams {
+                    page_id: "page_x".into(),
+                    version: 2,
+                    expected_version: 5,
+                    person_asked: None,
+                    session: None,
+                })
+                .await
+                .unwrap(),
+        );
+        assert!(text.contains("only its summary changed"), "{text}");
+        assert!(text.contains("Nothing was put back"), "{text}");
+        assert!(!text.starts_with("Restored version "), "{text}");
     }
 
     #[tokio::test]
