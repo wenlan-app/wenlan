@@ -15,7 +15,6 @@ import {
   listMemoriesRich,
   getAiMemoryImport,
   getAiMemorySources,
-  getPage,
   getSpaceFolders,
   listSpaces,
   listThings,
@@ -1387,20 +1386,13 @@ export default function Main({
   // it goes to Docs, never reopening a page the person just left.
   // A start that already opened a screen (a refresh, even of home) counts as having arrived.
   const openedWhereLeftOffRef = useRef(view.kind !== "home" || restoredView !== null);
-  const leaveHome = async (pages: readonly Page[]) => {
+  const leaveHome = (pages: readonly Page[]) => {
     if (viewRef.current.kind !== "home") return;
     const first = !openedWhereLeftOffRef.current;
     openedWhereLeftOffRef.current = true;
     // Before a big library has listed, the last start's answer sends us here
     // with no pages yet: take the history as written, not as filtered by none.
-    let last = first ? readRecentPageHistory(pages.length > 0 ? { pages } : undefined).entries.find(entry => !isRecentTeamPageId(entry.id)) : undefined;
-    // A synced page has a local id, so check its Space before opening it on Private.
-    if (last && pages.length === 0 && scope.teamSpaces.size > 0) {
-      const start = viewRef.current;
-      const page = await getPage(last.id).catch(() => null);
-      if (viewRef.current !== start) return;
-      if (!page || !scope.inScope(page.space)) last = undefined;
-    }
+    const last = first ? readRecentPageHistory(pages.length > 0 ? { pages } : undefined).entries.find(entry => !isRecentTeamPageId(entry.id)) : undefined;
     // Docs, not an archived list a moment ago's Back would have kept.
     setWikiInventoryMode("folders");
     replaceView(last ? { kind: "page", pageId: last.id } : { kind: "pages" });
