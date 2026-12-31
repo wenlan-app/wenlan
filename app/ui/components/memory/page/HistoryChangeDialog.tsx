@@ -114,8 +114,10 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action, tit
     enabled: !exact && !!changedPageId && versionBefore > 0 && listed?.after != null && listed.before == null,
   });
   // A version that is gone reads as unavailable; any other failure can be tried again.
-  const unlistedFailed = !exact && listed?.before == null && unlistedQuery.isError
-    && !/page version not found|returned 404\b/u.test(String(unlistedQuery.error));
+  // A team's server answers a member "page not found" for a version it no longer lists.
+  const unlistedGone = (unlistedQuery.error as { status?: number } | null)?.status === 404
+    || /page (version )?not found|returned 404\b/u.test(String(unlistedQuery.error));
+  const unlistedFailed = !exact && listed?.before == null && unlistedQuery.isError && !unlistedGone;
   const texts = listed && { before: listed.before ?? unlistedQuery.data ?? null, after: listed.after };
 
   // A long page opens at the start of its first change, not at its top; when that change is taller than the view,

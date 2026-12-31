@@ -270,6 +270,16 @@ describe("page history", () => {
     }
   });
 
+  it.each([
+    ["the web's 404", Object.assign(new Error('{"error":"page not found"}'), { status: 404 })],
+    ["a team server's words", new Error('{"error":"page not found"}')],
+  ])("UX-HIST-2: a team member whose server no longer gives the earlier version still sees the version's text (%s)", async (_, error) => {
+    getPageVersion.mockRejectedValueOnce(error);
+    const dialog = await openWithPutBack(saved(5, "kept new"), [saved(5, "kept new"), saved(1, "One.")]);
+    expect(await within(dialog).findByText(/Earlier text is unavailable/)).toBeInTheDocument();
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+  });
+
   it("UX-HIST-2: a stored version that could not be read can be asked for again", async () => {
     getPageVersion.mockRejectedValueOnce(new Error("connection refused")).mockResolvedValueOnce("kept old");
     const dialog = await openWithPutBack(saved(5, "kept new"), [saved(5, "kept new"), saved(1, "One.")]);
