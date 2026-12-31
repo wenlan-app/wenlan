@@ -42,8 +42,8 @@ def problems(body, ids, must_name=(), fix=False):
         if not re.search(r"(?<![\w/])#" + re.escape(str(number)) + r"(?![0-9])", overlap):
             out.append(f"Overlaps checked does not name open PR #{number}, which changes some of the same files: say in a line whether both changes can land.")
     if fix and not re.search(r"^\W*Same cause:\W*\w+", overlap, flags=re.M | re.I):
-        out.append('Overlaps checked does not say where else this fix\'s cause can be: add "Same cause: searched <what>, '
-                   '<number> other places, <fixed here or why not>".')
+        out.append('Overlaps checked does not say where else this fix\'s cause can be: add "Same cause: searched <what>; '
+                   'also in <each place, or none>; <fixed here, or why not>".')
     return out
 
 

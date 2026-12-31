@@ -43,7 +43,7 @@ For each one, say in a line whether its intent still holds after your change. "N
 Open PRs touching the same files: `python3 scripts/pr_open_overlaps.py`; CI requires each older one named as #number
 (docs/ux/spec.md counts when both change the same rule).
 A fix also looks for every other place with the same cause, and CI asks for the line:
-  - Same cause: searched <what>, <number> other places, <fixed here, or why not>
+  - Same cause: searched <what>; also in <each place, or none>; <fixed here, or why not>
 The reviewer searches again in their own way. -->
 
 ## Checklist
