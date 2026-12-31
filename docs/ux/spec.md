@@ -2589,7 +2589,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   first. When the lookup finds a memory that a page is built from, that page
   comes along too, after the real page hits and under the same Space and
   permission rules: only pages that cite one of the three best memories, and
-  only into places real page hits left free, three pages in all, not counting linked pages (UX-FIND-5) (the limits
+  only into places real page hits left free, three pages in all, linked pages (UX-FIND-5) not counted (the limits
   came with the code in #1380 and are named here 2026-12-31, proposed by the
   agents, not yet confirmed by Qi-Xuan). `wenlan recall` in the person's own terminal finds
   pages too, with no tool name needed; an AI tool that names itself or its
@@ -6962,12 +6962,16 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Wenlan, a person can do from the terminal under the matching name
   (`write_page` is `wenlan pages write`), and `wenlan tool call` reaches any
   tool by its own name. The terminal adds only installing, setting up, team,
-  taking a change back (`wenlan undo`), going back to a backup, export, merging
-  topics, `wenlan activity`, adding and removing Spaces, locking and unlocking
-  a page, the repository pull request, and what only the person may do with
-  skills (UX-SKILL-12, UX-SKILL-13). Undo and backups are kept from AI tools on
-  purpose (#1762, #1956; Qi-Xuan's card of 2026-12-24); the others are listed
-  here as built on 2026-12-31, proposed by the agents, not yet confirmed by Qi-Xuan.
+  taking a change back (`wenlan undo`), going back to a backup, and what only
+  the person may do with skills (UX-SKILL-12, UX-SKILL-13). Undo and backups
+  are kept from AI tools on purpose (#1762, #1956; Qi-Xuan's card of
+  2026-12-24). As built on 2026-12-31 the terminal also has commands no AI
+  tool has, among them export, `wenlan activity`, `wenlan outbox`, adding,
+  removing and ordering Spaces, locking and unlocking a page, merging,
+  archiving, restoring and renaming topics, the folders and files Wenlan
+  reads, and the repository pull request. Whether each of these stays in the
+  terminal alone is not decided: listed by the agents, not yet confirmed by
+  Qi-Xuan.
   Saving and removing a rule is one of the same things: `wenlan rules add`
   is `add_rule` and `wenlan rules remove` is `remove_rule` (UX-SKILL-14).
   原文：「建議指令要完整，然後明確跟 MCP 的分工，有時候我還是會不太清楚區別」（2026-11-15 21:03Z）；「要的，以及你其他建議也同意。」（2026-11-15 21:36Z）。
