@@ -4454,17 +4454,19 @@ const en = {
       dismiss: "Dismiss",
       notificationImported:
         "Imported {{conversations}} conversations ({{memories}} memories) from {{vendor}}",
-      notificationAlreadyImported:
-        "All {{count}} conversations already imported",
+      notificationAlreadyImported_one: "{{count}} conversation was already imported",
+      notificationAlreadyImported_other: "{{count}} conversations were already imported",
       conversationsUpdated_one: "{{count}} conversation went on since the last import; its new messages were added",
       conversationsUpdated_other: "{{count}} conversations went on since the last import; their new messages were added",
+      conversationsLeftOut_one: "{{count}} chat you forgot was left out. Restore it and import again to bring it in.",
+      conversationsLeftOut_other: "{{count}} chats you forgot were left out. Restore them and import again to bring them in.",
       conversationsUnreadable_one: "{{count}} conversation couldn’t be read and was left out",
       conversationsUnreadable_other: "{{count}} conversations couldn’t be read and were left out",
       stageInBackground: " · {{stage}} in background",
       conversationsImported:
         "{{count}} conversations imported from {{vendor}}{{stageSuffix}}",
-      allAlreadyImported:
-        "All {{count}} conversations already imported{{stageSuffix}}",
+      allAlreadyImported_one: "{{count}} conversation was already imported{{stageSuffix}}",
+      allAlreadyImported_other: "{{count}} conversations were already imported{{stageSuffix}}",
       refining: "{{count}} {{vendor}} conversations · {{stage}}",
       retry: "Retry",
       statusUnavailable:
@@ -9330,17 +9332,19 @@ const zhHans = {
       dismiss: "关闭",
       notificationImported:
         "已从 {{vendor}} 导入 {{conversations}} 个对话（{{memories}} 条记忆）",
-      notificationAlreadyImported:
-        "全部 {{count}} 个对话都已导入过",
+      notificationAlreadyImported_one: "{{count}} 个对话已导入过",
+      notificationAlreadyImported_other: "{{count}} 个对话已导入过",
       conversationsUpdated_one: "{{count}} 个对话在上次导入后有新消息，已补上",
       conversationsUpdated_other: "{{count}} 个对话在上次导入后有新消息，已补上",
+      conversationsLeftOut_one: "有 {{count}} 个你忘记的对话没有导入。恢复后再导入，就能把它带进来。",
+      conversationsLeftOut_other: "有 {{count}} 个你忘记的对话没有导入。恢复后再导入，就能把它们带进来。",
       conversationsUnreadable_one: "有 {{count}} 个对话读不了，没有导入",
       conversationsUnreadable_other: "有 {{count}} 个对话读不了，没有导入",
       stageInBackground: " · {{stage}} 在后台进行",
       conversationsImported:
         "已从 {{vendor}} 导入 {{count}} 个对话{{stageSuffix}}",
-      allAlreadyImported:
-        "全部 {{count}} 个对话都已导入过{{stageSuffix}}",
+      allAlreadyImported_one: "{{count}} 个对话已导入过{{stageSuffix}}",
+      allAlreadyImported_other: "{{count}} 个对话已导入过{{stageSuffix}}",
       refining: "{{count}} 个 {{vendor}} 对话 · {{stage}}",
       retry: "重试",
       statusUnavailable:
@@ -14198,17 +14202,19 @@ const zhHant = {
       dismiss: "關閉",
       notificationImported:
         "已從 {{vendor}} 匯入 {{conversations}} 個對話（{{memories}} 則記憶）",
-      notificationAlreadyImported:
-        "全部 {{count}} 個對話都已匯入過",
+      notificationAlreadyImported_one: "{{count}} 個對話已匯入過",
+      notificationAlreadyImported_other: "{{count}} 個對話已匯入過",
       conversationsUpdated_one: "{{count}} 個對話在上次匯入後有新訊息，已補上",
       conversationsUpdated_other: "{{count}} 個對話在上次匯入後有新訊息，已補上",
+      conversationsLeftOut_one: "有 {{count}} 個你忘記的對話沒有匯入。恢復後再匯入，就能把它帶進來。",
+      conversationsLeftOut_other: "有 {{count}} 個你忘記的對話沒有匯入。恢復後再匯入，就能把它們帶進來。",
       conversationsUnreadable_one: "有 {{count}} 個對話讀不了，沒有匯入",
       conversationsUnreadable_other: "有 {{count}} 個對話讀不了，沒有匯入",
       stageInBackground: " · {{stage}} 在背景進行",
       conversationsImported:
         "已從 {{vendor}} 匯入 {{count}} 個對話{{stageSuffix}}",
-      allAlreadyImported:
-        "全部 {{count}} 個對話都已匯入過{{stageSuffix}}",
+      allAlreadyImported_one: "{{count}} 個對話已匯入過{{stageSuffix}}",
+      allAlreadyImported_other: "{{count}} 個對話已匯入過{{stageSuffix}}",
       refining: "{{count}} 個 {{vendor}} 對話 · {{stage}}",
       retry: "重試",
       statusUnavailable:
