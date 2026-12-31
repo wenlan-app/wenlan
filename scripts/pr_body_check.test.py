@@ -65,6 +65,7 @@ class PrBodyCheck(unittest.TestCase):
         good = "Same cause: searched `open(`; also in a.rs and b.rs; both fixed here."
         for text, count in [(good, 0), ("- " + good, 0), ("1. " + good, 0), ("+ " + good, 0),
                             ("Same cause: searched `skills search <what your AI tools should do>`; also in none", 0),
+                            ("Same cause: searched `<each place`; also in none", 0),
                             ("Same cause: searched save callers; also in cache.rs;", 1), (good.replace("Same cause:", "**Same cause**:"), 0),
                             ("- **Same cause:** searched every caller of `save`; also in none", 0),
                             ("Same cause: searched save callers; also in cache.rs; <fixed here, or why not>", 1),
