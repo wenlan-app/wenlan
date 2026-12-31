@@ -527,8 +527,11 @@ fn joined_tools(base: &str, one: &str, other: &str) -> Option<String> {
 }
 
 fn joined_texts(base: &str, theirs: &str, mine: &str) -> String {
+    // Emptied on one side: line by line, a heading would go and leave the new
+    // rule under it with none.
+    let emptied = theirs.is_empty() || mine.is_empty();
     match merge_rule_text(base, theirs, mine) {
-        Ok(text) if !base.is_empty() => text,
+        Ok(text) if !(base.is_empty() || emptied) => text,
         _ => joined_by_blocks(base, theirs, mine),
     }
 }
@@ -563,7 +566,11 @@ fn joined_by_blocks(base: &str, theirs: &str, mine: &str) -> String {
         }
         text = put_under(&text, &under, block, untitled);
     }
-    text
+    // With everything here gone, the title is gone as well.
+    match title(mine) {
+        Some(title) if theirs.is_empty() && !text.is_empty() => format!("{title}\n{text}"),
+        _ => text,
+    }
 }
 
 /// `block` after the last block that stands right under the headings `under`

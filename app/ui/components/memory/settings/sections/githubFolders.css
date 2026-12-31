@@ -6,6 +6,7 @@
 /* On a phone the name wraps, never the button's word. */
 .settings-page .settings-row-control-custom:has(> .github-folder-control) { flex:none;width:auto; }
 .settings-row-content:has(.github-folder-control) { align-items:center; }
+.settings-row-content:has(.github-folder-control) > .settings-row-copy { overflow-wrap:anywhere; }
 .github-folder-state { display:inline-flex;gap:8px;align-items:center;color:var(--mem-text-secondary);font-size:var(--mem-text-sm); }
 .github-folder-state::before { content:"";width:8px;height:8px;border-radius:50%;background:var(--mem-text-tertiary); }
 .github-folder-state[data-state="synced"]::before { background:var(--mem-status-success-text); }

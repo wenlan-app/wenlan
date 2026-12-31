@@ -70,10 +70,20 @@ const INVENTORY_QUERY_KEYS = [
   ["sidebar-space-page-counts"],
 ] as const;
 
+function sameText(left: PageDraftSnapshot, right: PageDraftSnapshot): boolean {
+  return left.title === right.title && left.content === right.content;
+}
+
 function sameSnapshot(left: PageDraftSnapshot, right: PageDraftSnapshot): boolean {
-  return left.title === right.title
-    && left.content === right.content
-    && left.space === right.space;
+  return sameText(left, right) && left.space === right.space;
+}
+
+/** Nothing answered. A refusal can hold any words, a Space's name say, so
+ *  only what the request itself says counts: a browser's TypeError, or the
+ *  app's line about the request that never got an answer. */
+function wentUnanswered(error: Error): boolean {
+  return error instanceof TypeError
+    || (/^HTTP [A-Z]+ [^\s:]+: /.test(error.message) && isDaemonUnreachableError(error));
 }
 
 function isMeaningful(snapshot: PageDraftSnapshot): boolean {
@@ -247,6 +257,23 @@ export function usePageDraftAutosave({
             const savedSnapshot = saved.id === pendingCreate.clientDraftId
               ? snapshotFromPage(saved)
               : pendingCreate.snapshot;
+            // The answer to the first save was lost and another window has
+            // written since: its words are not this window's to replace.
+            if (
+              saved.id === pendingCreate.clientDraftId
+              && saved.version > 1
+              && !sameText(savedSnapshot, pendingCreate.snapshot)
+              && !sameText(savedSnapshot, latestRef.current)
+            ) {
+              conflictRef.current = true;
+              if (mountedRef.current) {
+                setDraftId(saved.id);
+                setVersion(saved.version);
+              }
+              await invalidateInventories(saved.id);
+              updateState("conflict", new Error("The page changed in another window."));
+              return false;
+            }
             if (
               saved.id === pendingCreate.clientDraftId
               && latestRef.current.space === pendingCreate.snapshot.space
@@ -384,8 +411,7 @@ export function usePageDraftAutosave({
   // Wenlan was away, for a restart say: nobody has to press Retry or type on.
   // What it refused waits for the person.
   useEffect(() => {
-    // A browser says it with a TypeError.
-    if (status !== "error" || !(error instanceof TypeError || isDaemonUnreachableError(error))) return;
+    if (status !== "error" || !error || !wentUnanswered(error)) return;
     const timer = setTimeout(() => { if (!goneRef.current) void flush(); }, SAVE_AGAIN_MS);
     return () => clearTimeout(timer);
   }, [error, flush, status]);
