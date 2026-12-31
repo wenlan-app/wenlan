@@ -50,6 +50,11 @@ describe("UX-SKILL-19: rulePreview with a search", () => {
   it("starts a long rule a little before the word, since a tile shows only its start", () => {
     const long = `- ${"Read the plan and say what is still open. ".repeat(6)}Then stop the daemon you started.`;
     expect(rulePreview(long, "daemon")).toBe("…is still open. Then stop the daemon you started.");
+    expect(pageRulePreview({ id: "p1", title: "How I work — Team", content: long }, undefined, "daemon")).toBe("…is still open. Then stop the daemon you started.");
+    expect(rulePreview(`- ${"先讀計畫再動手。".repeat(8)}最後關掉你開的服務。`, "服務")).toBe("…畫再動手。最後關掉你開的服務。");
+  });
+  it("finds a rule by a path in it, though the tile leaves the path out", () => {
+    expect(rulePreview("- Rebase before merging.\n- Never commit `app/.env` here.", ".env")).toBe("Never commit here.");
   });
 });
 

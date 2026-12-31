@@ -481,6 +481,11 @@ const LINE_START = /^\s*(?:[-*+]|\d+[.)]|#{1,6}|>|\|)\s/;
 /** A short, path-free plain-text excerpt for a tile: the first rule, or with a
  *  search the one that holds the most of its words. */
 export function rulePreview(text: string, query = ""): string {
+  return shownRule(rulesIn(text, query), query);
+}
+
+/** The text's first rule, then with a search every line that starts one. */
+function rulesIn(text: string, query: string): string[] {
   const lines = text.replace(/<!--[\s\S]*?(?:-->|$)/g, "").split(/\r?\n/);
   const prose: string[] = [];
   let fence: string | null = null;
@@ -495,12 +500,21 @@ export function rulePreview(text: string, query = ""): string {
   }
   let start = prose.findIndex((item) => /^\s*(?:[-*+]|\d+[.)])\s+\S/.test(item));
   if (start < 0) start = prose.findIndex((item) => item.trim());
-  let shown = start < 0 ? "" : plainRule(ruleAt(prose, start));
-  let most = wordsIn(query, shown);
-  for (let at = 0; query.trim() && at < prose.length; at++) {
-    if (!prose[at].trim() || (at > 0 && prose[at - 1].trim() && !LINE_START.test(prose[at]))) continue;
-    const rule = plainRule(ruleAt(prose, at));
-    if (wordsIn(query, rule) > most) { shown = rule; most = wordsIn(query, rule); }
+  if (start < 0) return [];
+  const starts = query.trim() ? prose.flatMap((line, at) => line.trim() && (at === 0 || !prose[at - 1].trim() || LINE_START.test(line)) ? [at] : []) : [];
+  return [start, ...starts].map((at) => ruleAt(prose, at));
+}
+
+/** The first of these rules that holds the most of the searched words. A word
+ *  only in a path, which a tile leaves out, still finds its rule. */
+function shownRule(rules: readonly string[], query: string): string {
+  let shown = plainRule(rules[0] ?? "");
+  if (!query.trim()) return shown;
+  let most = -1;
+  for (const rule of rules) {
+    const plain = plainRule(rule);
+    const held = wordsIn(query, plain) + wordsIn(query, rule);
+    if (held > most && plain) { shown = plain; most = held; }
   }
   return fromTheWord(query, shown);
 }
@@ -509,9 +523,11 @@ export function rulePreview(text: string, query = ""): string {
  *  comes later starts a little before it. */
 function fromTheWord(query: string, rule: string): string {
   const at = firstWordAt(query, rule);
-  if (at < 60) return rule;
-  const from = rule.lastIndexOf(" ", at - 30);
-  return from > 0 ? `…${rule.slice(from + 1)}` : rule;
+  // A Chinese or Japanese letter is as wide as two others.
+  const wide = (text: string) => text.length + (text.match(/[\u3000-\u9fff\uf900-\uff60]/gu)?.length ?? 0);
+  if (at < 0 || wide(rule.slice(0, at)) < 60) return rule;
+  const space = rule.lastIndexOf(" ", at - 30);
+  return `…${rule.slice(space > at - 60 ? space + 1 : at - 12)}`;
 }
 
 /** The rule that starts on this line: a hard-wrapped one goes on until a blank line or the next item. */
@@ -545,11 +561,9 @@ function plainRule(line: string): string {
 /** A tile's excerpt for a page: a How I work page reads as its first rule, without the
  *  stored line's tag, its "Source" tail or its hidden marker. */
 export function pageRulePreview(page: Pick<Page, "id" | "title" | "content">, firstRule?: string, query = ""): string {
-  const lines = isHowIWorkPage(page) ? parseHowIWorkLines(page.content ?? "", page).map((line) => line.text) : [];
-  const first = rulePreview(firstRule ?? lines[0] ?? page.content ?? "");
-  if (!query.trim()) return first;
-  const found = rulePreview(lines.length ? lines.join("\n\n") : page.content ?? "", query);
-  return wordsIn(query, found) > wordsIn(query, first) ? found : first;
+  const rules = isHowIWorkPage(page) ? parseHowIWorkLines(page.content ?? "", page).map((line) => line.text) : [];
+  const all = rules.length ? rules.flatMap((rule) => rulesIn(rule, "")) : rulesIn(page.content ?? "", query);
+  return shownRule(firstRule === undefined ? all : [...rulesIn(firstRule, ""), ...all], query);
 }
 
 
