@@ -38614,6 +38614,17 @@ impl MemoryDB {
             .await
     }
 
+    /// The same, with forgotten memories too: for asking whether an id belongs
+    /// to this scope, never for showing its text.
+    pub(crate) async fn memories_in_scope_even_forgotten(
+        &self,
+        source_ids: &[String],
+        scope: &ReadScope,
+    ) -> Result<Vec<MemoryItem>, WenlanError> {
+        self.get_memories_by_source_ids_scoped_inner(source_ids, scope, true)
+            .await
+    }
+
     // The single-memory page also serves the forgotten memory's Undo.
     async fn get_memories_by_source_ids_scoped_inner(
         &self,

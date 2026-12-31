@@ -171,8 +171,7 @@ impl MemoryDB {
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
-                &format!(
-                    "SELECT source_id, supersedes, content, structured_fields, source_text, \
+                "SELECT source_id, supersedes, content, structured_fields, source_text, \
                         COALESCE(created_at, last_modified), \
                         EXISTS (SELECT 1 FROM memories sibling \
                                 WHERE sibling.source_id = memories.source_id \
@@ -183,15 +182,8 @@ impl MemoryDB {
                    AND source = 'memory' \
                    AND chunk_index = 0 \
                    AND (source_id = ?1 OR supersedes = ?1) \
-                   AND {} \
-                   AND NOT EXISTS (SELECT 1 FROM memories target \
-                       WHERE target.source = 'memory' AND target.source_id = memories.supersedes \
-                         AND NOT ({})) \
                  ORDER BY CASE WHEN source_id = ?1 THEN 0 ELSE 1 END, last_modified DESC \
                  LIMIT 1",
-                    super::not_forgotten("memories"),
-                    "COALESCE(target.supersede_mode, '') <> 'evicted'"
-                ),
                 libsql::params![id.to_string()],
             )
             .await

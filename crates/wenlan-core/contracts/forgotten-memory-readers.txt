@@ -31,7 +31,7 @@ core/db.rs::get_consolidation_candidates  only space and counts
 core/db.rs::get_home_stats  only counts include forgotten rows, text queries filter them
 core/db.rs::get_home_stats_scoped  only counts include forgotten rows, text queries filter them
 core/db.rs::get_memories_by_source_ids  every query leaves forgotten rows out
-core/db.rs::get_memories_by_source_ids_scoped_inner  leaves forgotten rows out, except for the one-memory page, which must show one to offer Undo
+core/db.rs::get_memories_by_source_ids_scoped_inner  leaves forgotten rows out, except for the one-memory page, which must show one to offer Undo, and the Space check before a page is rebuilt, which reads ids only
 core/db.rs::get_memories_for_entities  already filters forgotten rows
 core/db.rs::get_memory_contents_by_ids_with_chunks  every query leaves forgotten rows out
 core/db.rs::get_page_growth_candidate  already filters forgotten rows
@@ -125,7 +125,7 @@ core/db/kg_quality_diagnostics.rs::count_stale_relation_sources  only counts
 core/db/legacy_directory_copies.rs::retire_legacy_directory_copies  write checks for legacy copy retirement
 core/db/member_sync.rs::stage_card  compares existing card body to supplied proposal, writes card and returns id
 core/db/memory_point_reads.rs::memory_content_hashes_for_source_ids  only source ids and hashes, used to cap one-document majority in synthesis
-core/db/memory_point_reads.rs::pending_memory_revision_payload  already filters forgotten rows and targets
+core/db/memory_point_reads.rs::pending_memory_revision_payload  accept and dismiss resolve a card by its id and must find a forgotten one, or it is handled as an ordinary memory; the lists of waiting cards leave it out
 core/db/night_backlog.rs::backlog_report  memory text query uses live() to filter forgotten rows; other memory query only counts
 core/db/night_tidy.rs::tidy_offer_since  text queries use tidy_live(); vector query reads an already filtered source id
 core/db/open_questions.rs::is_worded  sync comparison only, returns yes or no
