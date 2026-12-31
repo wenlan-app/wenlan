@@ -5529,7 +5529,10 @@ export interface PageLook {
 
 export interface PageLookVersion {
   id: number;
+  /** Unix seconds. */
   kept_at: number;
+  /** When it last stopped being shown, unix milliseconds; absent while it is showing, and for a version kept before that was recorded. */
+  shown_until?: number;
   session?: string;
   active: boolean;
   bytes: number;
