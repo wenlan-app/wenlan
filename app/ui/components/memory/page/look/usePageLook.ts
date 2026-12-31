@@ -49,13 +49,9 @@ export function usePageLook({ pageId, supported, version }: {
   });
   const look: PageLook | null = enabled ? (query.data?.look ?? null) : null;
 
-  // The one to put back (UX-LOOK-5): the version before the one shown, the
-  // last one when none is shown, or the newest when the oldest is, so no
-  // version is out of reach.
-  const versions = (enabled ? query.data?.versions : undefined) ?? [];
-  const older = versions[versions.findIndex((kept) => kept.active) + 1];
-  const target = older ?? versions.find((kept) => !kept.active);
-  const putBack = target ? { id: target.id, newest: !older } : null;
+  // The one to put back (UX-LOOK-5): the daemon lists the one showing first,
+  // then the one shown most recently, which is the one it replaced.
+  const putBack = (enabled ? query.data?.versions : undefined)?.find((kept) => !kept.active)?.id ?? null;
 
   const [chosen, setChosen] = useState<{ pageId: string; mode: LookMode } | null>(null);
   // The choice is for this visit: the page screen stays open while its page changes.

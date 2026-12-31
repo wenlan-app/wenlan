@@ -3345,8 +3345,8 @@ export default function PageDetail({
                     {pageLooksEnabled() && lookSupported ? (
                       <button type="button" role="menuitem" disabled={storedActionBlocked} onClick={() => { closeActionMenu(); void askAiToDesignPage(); }}>{t("pageLook.askAi")}</button>
                     ) : null}
-                    {pageLook.putBack ? (
-                      <button type="button" role="menuitem" disabled={storedActionBlocked} onClick={() => { closeActionMenu(); if (pageLook.putBack) void putBackPageLookWithUndo(pageLook.putBack.id); }}>{t(pageLook.putBack.newest ? "pageLook.putBackNewest" : "pageLook.putBackEarlier")}</button>
+                    {pageLook.putBack !== null ? (
+                      <button type="button" role="menuitem" disabled={storedActionBlocked} onClick={() => { closeActionMenu(); if (pageLook.putBack !== null) void putBackPageLookWithUndo(pageLook.putBack); }}>{t("pageLook.putBack")}</button>
                     ) : null}
                     {pageLook.hasLook ? (
                       <button type="button" role="menuitem" disabled={storedActionBlocked} onClick={() => { closeActionMenu(); void removePageLookWithUndo(); }}>{t("pageLook.remove")}</button>
