@@ -85,13 +85,39 @@ pub async fn handle_ingest_text(
 ) -> Result<Json<IngestResponse>, ServerError> {
     crate::space_header::refuse_space_limit(&headers)?;
     let telemetry = { state.read().await.telemetry.clone() };
-    let result = handle_ingest_text_inner(State(state), Json(req)).await;
+    let result =
+        match refuse_ai_replacing_memory(&state, &headers, &req.source, &req.source_id).await {
+            Ok(()) => handle_ingest_text_inner(State(state), Json(req)).await,
+            Err(refusal) => Err(refusal),
+        };
     telemetry.record(if result.is_ok() {
         TelemetryEvent::SaveSuccess
     } else {
         TelemetryEvent::SaveError
     });
     result
+}
+
+/// Saving under an id that is there replaces its words for good, whatever
+/// kind it is, so only the person may (UX-WHO-17). An AI tool saves a new one.
+pub(crate) async fn refuse_ai_replacing_memory(
+    state: &Arc<RwLock<ServerState>>,
+    headers: &HeaderMap,
+    _source: &str,
+    source_id: &str,
+) -> Result<(), ServerError> {
+    if crate::memory_routes::caller_is_person(headers) {
+        return Ok(());
+    }
+    let db = {
+        let s = state.read().await;
+        s.db.clone().ok_or(ServerError::DbNotInitialized)?
+    };
+    // One waiting for the person's yes counts too.
+    if db.source_id_exists(source_id).await? {
+        crate::who_may::only_the_person(headers)?;
+    }
+    Ok(())
 }
 
 async fn handle_ingest_text_inner(
@@ -578,7 +604,11 @@ pub async fn handle_ingest_memory(
 ) -> Result<Json<IngestResponse>, ServerError> {
     crate::space_header::refuse_space_limit(&headers)?;
     let telemetry = { state.read().await.telemetry.clone() };
-    let result = handle_ingest_memory_inner(State(state), Json(req)).await;
+    let result =
+        match refuse_ai_replacing_memory(&state, &headers, &req.source, &req.source_id).await {
+            Ok(()) => handle_ingest_memory_inner(State(state), Json(req)).await,
+            Err(refusal) => Err(refusal),
+        };
     telemetry.record(if result.is_ok() {
         TelemetryEvent::SaveSuccess
     } else {
@@ -657,16 +687,23 @@ pub async fn handle_delete_document(
     };
     if source == "webpage" {
         // A saved link is keyed by text the caller chose, so it is never looked
-        // up together with memory and page ids.
+        // up together with memory and page ids. An id that is not a saved link
+        // is not looked at either: what was learned from it would go.
+        let saved_in = db.saved_link_space(&source_id).await?;
+        if saved_in.is_none() {
+            return Err(ServerError::NotFound("saved link not found".into()));
+        }
         if let Some(limit) = crate::space_header::space_from_headers(&headers)? {
             let scope =
                 crate::read_scope::effective_read_scope(&db, None, Some(limit.as_str())).await?;
-            let saved_in = db.saved_link_space(&source_id).await?;
             if !saved_in.is_some_and(|space| scope.matches(space.as_deref())) {
                 return Err(ServerError::NotFound("saved link not found".into()));
             }
         }
     } else {
+        // This deletes for good; an AI tool forgets a memory or archives a
+        // page instead (UX-WHO-7). A saved link can be saved again.
+        crate::who_may::only_the_person(&headers)?;
         crate::memory_routes::refuse_memory_outside_space(&state, &headers, &source_id).await?;
     }
     db.delete_by_source_id(&source, &source_id)

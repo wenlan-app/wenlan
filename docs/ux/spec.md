@@ -1456,6 +1456,17 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   the AI's own work, so an AI may archive it unless you edited it; what you
   imported stays yours.
   原文：「都同意，請根據這去解決根本問題」（2026-11-08，回覆信任檢查清單第 12、13 條：「刪除改成封存，你寫的頁 AI 不能刪，留下紀錄」「沒名字的請求當成 AI；刪除先進可還原的垃圾桶」）；「修掉」（2026-11-10，回覆：AI 自己存的圖，AI 可以收起來（之後還能救回來）；你匯入的東西照舊只有你能動）
+- **UX-WHO-17** `shipped` One list says for every request that changes something who
+  may make it: an AI tool, only the person, or it depends on what it touches. A new
+  request without an answer there does not pass our tests. What only the person may
+  do is refused before anything runs, with one sentence that says to ask them.
+  Deleting for good is the person's (UX-WHO-7), and so is replacing a memory's words
+  with no way back. Tests
+  `ux_who_17_every_change_says_who_may_make_it`,
+  `ux_who_17_only_the_person_makes_the_persons_changes`,
+  `ux_who_17_an_ai_tool_does_not_delete_for_good` and
+  `ux_who_17_an_ai_tool_does_not_save_over_a_memory`.
+  Asked by Qi-Xuan on 2026-12-30: "address and prevent this issues".
 - **UX-WHO-8** `shipped` An AI write never leaves a page broken: cut off,
   half a link, broken characters, or a background pass losing the Chinese
   text. Such a write is refused and the page stays as it was; damage already
