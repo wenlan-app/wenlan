@@ -153,6 +153,15 @@ pub async fn delete_account(state: tauri::State<'_, State>) -> Result<AccountSta
     client.delete_path_as_person("/api/account").await
 }
 
+/// Sign in to the account again, once its own sign-in here ran out.
+#[tauri::command]
+pub async fn sign_in_to_account(state: tauri::State<'_, State>) -> Result<AccountStatus, String> {
+    let client = state.read().await.client.clone();
+    client
+        .post_json_as_person("/api/account", &serde_json::json!({}))
+        .await
+}
+
 async fn post(state: tauri::State<'_, State>, path: &str) -> Result<GithubSignInStatus, String> {
     let client = state.read().await.client.clone();
     client

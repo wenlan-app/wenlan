@@ -2255,6 +2255,7 @@ pub fn run() {
             github::sync_library_with_github,
             github::wenlan_account,
             github::remove_account_computer,
+            github::sign_in_to_account,
             github::delete_account,
             search::get_note_ai_changes,
             search::set_note_ai_changes,
