@@ -264,6 +264,24 @@ async fn another_main_does_nothing() {
     assert!(!f.index().exists());
 }
 
+// Catches a non-main computer changing existing index files in either setting.
+#[tokio::test]
+async fn another_main_leaves_existing_files_alone() {
+    let f = Fixture::new().await;
+    f.enable().await;
+    let index = std::fs::read(f.index()).unwrap();
+    let temp = f.engine().join(TEMP);
+    std::fs::write(&temp, b"existing temp").unwrap();
+    f.change_main("other");
+    f.sync().await;
+    assert_eq!(std::fs::read(f.index()).unwrap(), index);
+    assert_eq!(std::fs::read(&temp).unwrap(), b"existing temp");
+    set_online_reading_for_test(&f.settings(), false).unwrap();
+    f.sync().await;
+    assert_eq!(std::fs::read(f.index()).unwrap(), index);
+    assert_eq!(std::fs::read(&temp).unwrap(), b"existing temp");
+}
+
 // Catches serving a version whose header names a different Space.
 #[tokio::test]
 async fn different_header_space_is_excluded() {
@@ -477,16 +495,19 @@ async fn recheck_after_change(open_card: bool) {
     assert_eq!(f.read().left_out, 1);
 }
 
+// Catches a page locked after the temporary index was prepared.
 #[tokio::test]
 async fn locked_between_checks_is_dropped() {
     recheck_after_change(false).await;
 }
 
+// Catches a card opened after the temporary index was prepared.
 #[tokio::test]
 async fn card_opened_between_checks_is_dropped() {
     recheck_after_change(true).await;
 }
 
+// Catches an abandoned temporary file blocking the next index write.
 #[tokio::test]
 async fn half_written_temp_does_not_block_write() {
     let f = Fixture::new().await;
@@ -498,6 +519,59 @@ async fn half_written_temp_does_not_block_write() {
     assert!(!f.engine().join(TEMP).exists());
 }
 
+// Catches following a temporary symlink during either index write.
+#[cfg(unix)]
+#[tokio::test]
+async fn temp_symlink_does_not_modify_target() {
+    use std::os::unix::fs::symlink;
+
+    let f = Fixture::new().await;
+    f.sync().await;
+    let target = f.dir.path().join("other");
+    let temp = f.engine().join(TEMP);
+    std::fs::write(&target, b"other bytes").unwrap();
+    symlink(&target, &temp).unwrap();
+    f.page("authored").await;
+    f.enable().await;
+    assert_eq!(std::fs::read(&target).unwrap(), b"other bytes");
+    let entry = f.read().pages.remove(0);
+    let settings = shared_space::share_settings_at(&f.settings(), &Scope::Library)
+        .unwrap()
+        .unwrap();
+    std::fs::remove_file(f.index()).unwrap();
+    assert!(prepare_index(&f.settings(), &settings, &f.engine(), vec![entry], 0).unwrap());
+    let prepared = std::fs::read(&temp).unwrap();
+    std::fs::write(&target, &prepared).unwrap();
+    std::fs::remove_file(&temp).unwrap();
+    symlink(&target, &temp).unwrap();
+    finish_index(&f.settings(), &settings, &f.engine(), vec![], 1).unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), prepared);
+    assert!(f.read().pages.is_empty());
+    assert_eq!(f.read().left_out, 1);
+}
+
+// Catches temporary files left behind after a cancelled or failed finish.
+#[tokio::test]
+async fn finish_cleans_up_on_early_return_and_error() {
+    let f = Fixture::new().await;
+    f.enable().await;
+    let settings = shared_space::share_settings_at(&f.settings(), &Scope::Library)
+        .unwrap()
+        .unwrap();
+    std::fs::remove_file(f.index()).unwrap();
+    assert!(prepare_index(&f.settings(), &settings, &f.engine(), vec![], 0).unwrap());
+    set_online_reading_for_test(&f.settings(), false).unwrap();
+    finish_index(&f.settings(), &settings, &f.engine(), vec![], 0).unwrap();
+    assert!(!f.engine().join(TEMP).exists());
+
+    set_online_reading_for_test(&f.settings(), true).unwrap();
+    assert!(prepare_index(&f.settings(), &settings, &f.engine(), vec![], 0).unwrap());
+    std::fs::write(f.engine().join(TEMP), b"invalid").unwrap();
+    assert!(finish_index(&f.settings(), &settings, &f.engine(), vec![], 0).is_err());
+    assert!(!f.engine().join(TEMP).exists());
+}
+
+// Catches stale indexes adding pages after a failed pass.
 #[tokio::test]
 async fn failed_pass_prunes_without_adding() {
     let f = Fixture::new().await;
@@ -520,6 +594,7 @@ async fn failed_pass_prunes_without_adding() {
     assert_eq!(std::fs::read(f.index()).unwrap(), before);
 }
 
+// Catches a source-shaped ID being published regardless of its kind.
 #[tokio::test]
 async fn source_page_is_left_out() {
     let f = Fixture::new().await;
@@ -551,6 +626,59 @@ async fn source_page_is_left_out() {
     assert_eq!(count, 1);
 }
 
+// Catches publishing a source-kind page with an ordinary ID.
+#[tokio::test]
+async fn source_kind_with_ordinary_id_is_left_out() {
+    let f = Fixture::new().await;
+    let id = "ordinary_source".to_string();
+    f.db.insert_page_with_kind(
+        &id,
+        "Source",
+        None,
+        "text",
+        None,
+        Some("Work"),
+        &[],
+        "2026-01-01T00:00:00Z",
+        "source",
+        "confirmed",
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(!crate::document_enrichment::is_source_page_id(&id));
+    f.sync().await;
+    let read = version::read_page(&f.engine(), &id);
+    let sha = read.pages[&id][0].sha.clone();
+    let page = f.db.get_page(&id).await.unwrap().unwrap();
+    assert_eq!(page.creation_kind, "source");
+    let (pages, count) = select_pages(&f.db, &f.engine(), [(id, (sha, page.version))].into())
+        .await
+        .unwrap();
+    assert!(pages.is_empty());
+    assert_eq!(count, 1);
+}
+
+// Catches accepting a version file with stale content when the local counter matches.
+#[tokio::test]
+async fn stale_file_state_is_left_out() {
+    let f = Fixture::new().await;
+    let id = f.page("authored").await;
+    f.enable().await;
+    let sha = f.read().pages[0].version.clone();
+    f.db.update_page_content(&id, "New content", &[], "fixture")
+        .await
+        .unwrap();
+    let page = f.db.get_page(&id).await.unwrap().unwrap();
+    let (pages, count) = select_pages(&f.db, &f.engine(), [(id, (sha, page.version))].into())
+        .await
+        .unwrap();
+    assert!(pages.is_empty());
+    assert_eq!(count, 1);
+}
+
+// Catches losing the empty Space marker for unfiled pages.
 #[tokio::test]
 async fn unfiled_page_has_empty_space() {
     let f = Fixture::new().await;
@@ -574,6 +702,7 @@ async fn unfiled_page_has_empty_space() {
     assert_eq!(f.read().pages[0].space, "");
 }
 
+// Catches index entries being emitted in a different order from their IDs.
 #[tokio::test]
 async fn pages_are_sorted_by_id() {
     let f = Fixture::new().await;

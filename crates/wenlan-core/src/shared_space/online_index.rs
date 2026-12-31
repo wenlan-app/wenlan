@@ -57,17 +57,16 @@ fn warn_once(path: &Path) {
 }
 
 // A missing file is writable. A present file belongs to us only by its mark.
-fn ours(path: &Path, empty_ok: bool) -> Result<bool, WenlanError> {
+fn ours(path: &Path) -> Result<bool, WenlanError> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(true),
         Err(e) => return Err(e.into()),
     };
-    let marked = (empty_ok && bytes.is_empty())
-        || serde_json::from_slice::<serde_json::Value>(&bytes)
-            .ok()
-            .and_then(|value| value.get("wenlan_online").and_then(|v| v.as_u64()))
-            == Some(1);
+    let marked = serde_json::from_slice::<serde_json::Value>(&bytes)
+        .ok()
+        .and_then(|value| value.get("wenlan_online").and_then(|v| v.as_u64()))
+        == Some(1);
     if !marked {
         warn_once(path);
     }
@@ -111,7 +110,7 @@ pub(super) async fn remove_if_off(path: &Path, settings: &ShareSettings) {
         };
         remove_temp(&folder)?;
         let file = folder.join(FILE);
-        if ours(&file, false)? {
+        if ours(&file)? {
             match std::fs::remove_file(file) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -195,7 +194,7 @@ async fn local_check(
     };
     if page.status != "active"
         || page.review_required
-        || page.creation_kind == "imported"
+        || matches!(page.creation_kind.as_str(), "source" | "imported")
         || crate::document_enrichment::is_source_page_id(id)
         || cards.contains(id)
         || page.version != local_version
@@ -208,7 +207,10 @@ async fn local_check(
     let file = tokio::task::spawn_blocking(move || page_version(&folder, &page_id, &hash))
         .await
         .map_err(|e| WenlanError::Generic(e.to_string()))?;
-    if file.is_none_or(|file| named_space(file.space()) != named_space(page.space.as_deref())) {
+    if file.is_none_or(|file| {
+        named_space(file.space()) != named_space(page.space.as_deref())
+            || file.state() != super::local_state(&page)
+    }) {
         return Ok(None);
     }
     let space = match named_space(page.space.as_deref()) {
@@ -274,7 +276,14 @@ async fn write_selected(
     if !prepared {
         return Ok(());
     }
-    let pages = recheck_pages(db, &folder, entries, left_out).await?;
+    let pages = match recheck_pages(db, &folder, entries, left_out).await {
+        Ok(pages) => pages,
+        Err(error) => {
+            let cleanup_folder = folder.clone();
+            let _ = tokio::task::spawn_blocking(move || remove_temp(&cleanup_folder)).await;
+            return Err(error);
+        }
+    };
     let path = path.to_owned();
     let expected = settings.clone();
     let count = *left_out;
@@ -328,16 +337,22 @@ async fn prune_index(
         .await
         .map_err(|e| WenlanError::Generic(e.to_string()))??;
     let Some(folder) = folder else { return Ok(()) };
-    let file = folder.join(FILE);
-    if !ours(&file, false)? {
-        return Ok(());
-    }
-    let bytes = match std::fs::read(file) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e.into()),
-    };
-    let index: Index = serde_json::from_slice(&bytes)?;
+    let index_folder = folder.clone();
+    let index = tokio::task::spawn_blocking(move || -> Result<Option<Index>, WenlanError> {
+        let file = index_folder.join(FILE);
+        if !ours(&file)? {
+            return Ok(None);
+        }
+        let bytes = match std::fs::read(file) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        Ok(Some(serde_json::from_slice(&bytes)?))
+    })
+    .await
+    .map_err(|e| WenlanError::Generic(e.to_string()))??;
+    let Some(index) = index else { return Ok(()) };
     let held = super::read_held(db, &super::Scope::Library.key()).await?;
     let mut candidates = BTreeMap::new();
     let mut original = BTreeMap::new();
@@ -375,6 +390,24 @@ fn remove_temp(folder: &Path) -> Result<(), WenlanError> {
     }
 }
 
+fn write_temp(folder: &Path, index: &Index) -> Result<(), WenlanError> {
+    let bytes = serde_json::to_vec(index)?;
+    remove_temp(folder)?;
+    let mut output = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(folder.join(TEMP))?;
+    let result = (|| -> Result<(), WenlanError> {
+        output.write_all(&bytes)?;
+        output.sync_all()?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = remove_temp(folder);
+    }
+    result
+}
+
 fn prepare_index(
     path: &Path,
     expected: &ShareSettings,
@@ -386,8 +419,7 @@ fn prepare_index(
         return Ok(false);
     }
     let file = folder.join(FILE);
-    let temp = folder.join(TEMP);
-    if !ours(&file, false)? {
+    if !ours(&file)? {
         return Ok(false);
     }
     if let Ok(bytes) = std::fs::read(&file) {
@@ -404,13 +436,7 @@ fn prepare_index(
         pages,
         left_out,
     };
-    let mut output = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&temp)?;
-    output.write_all(&serde_json::to_vec(&index)?)?;
-    output.sync_all()?;
+    write_temp(folder, &index)?;
     Ok(true)
 }
 
@@ -423,33 +449,37 @@ fn finish_index(
 ) -> Result<(), WenlanError> {
     let file = folder.join(FILE);
     let temp = folder.join(TEMP);
-    if current(path, expected, true)?.as_deref() != Some(folder) || !ours(&file, false)? {
-        return Ok(());
-    }
-    if let Ok(bytes) = std::fs::read(&file) {
-        if let Ok(existing) = serde_json::from_slice::<Index>(&bytes) {
-            if existing.pages == pages && existing.left_out == left_out {
-                std::fs::remove_file(&temp)?;
-                return Ok(());
+    let result = (|| -> Result<bool, WenlanError> {
+        if current(path, expected, true)?.as_deref() != Some(folder) || !ours(&file)? {
+            return Ok(false);
+        }
+        if let Ok(bytes) = std::fs::read(&file) {
+            if let Ok(existing) = serde_json::from_slice::<Index>(&bytes) {
+                if existing.pages == pages && existing.left_out == left_out {
+                    return Ok(false);
+                }
             }
         }
+        let mut index: Index = serde_json::from_slice(&std::fs::read(&temp)?)?;
+        if index.pages != pages || index.left_out != left_out {
+            index.pages = pages;
+            index.left_out = left_out;
+            write_temp(folder, &index)?;
+        }
+        if current(path, expected, true)?.as_deref() != Some(folder) || !ours(&file)? {
+            return Ok(false);
+        }
+        std::fs::rename(&temp, file)?;
+        Ok(true)
+    })();
+    match result {
+        Ok(true) => Ok(()),
+        Ok(false) => remove_temp(folder),
+        Err(error) => {
+            let _ = remove_temp(folder);
+            Err(error)
+        }
     }
-    let mut index: Index = serde_json::from_slice(&std::fs::read(&temp)?)?;
-    if index.pages != pages || index.left_out != left_out {
-        index.pages = pages;
-        index.left_out = left_out;
-        let mut output = std::fs::OpenOptions::new()
-            .write(true)
-            .truncate(true)
-            .open(&temp)?;
-        output.write_all(&serde_json::to_vec(&index)?)?;
-        output.sync_all()?;
-    }
-    if current(path, expected, true)?.as_deref() != Some(folder) || !ours(&file, false)? {
-        return Ok(());
-    }
-    std::fs::rename(temp, file)?;
-    Ok(())
 }
 
 #[cfg(test)]
