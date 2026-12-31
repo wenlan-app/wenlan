@@ -1313,6 +1313,13 @@ pub struct PersonalRuleVersion {
 pub mod refusal {
     use crate::rulesync_skill::SavedSkillTool;
 
+    /// A yes changed nothing because all of the change is in the rules
+    /// already; it is off the list (UX-SKILL-36).
+    pub const ALREADY_SAID: &str = "Your rules already say this, so there was nothing left to change. This change is no longer waiting.";
+    /// A yes changed nothing because the change's own lines were edited or
+    /// moved since; it waits as it was shown (UX-SKILL-36).
+    pub const LINES_CHANGED: &str = "The lines this change is about were changed since it was shown. Say no to it, or have it suggested again. Nothing was changed. This change is still waiting.";
+
     const TOOLS: [SavedSkillTool; 8] = [
         SavedSkillTool::ClaudeCode,
         SavedSkillTool::Codex,
@@ -1477,6 +1484,8 @@ pub mod refusal {
             || reason == RULES_BUSY
             || reason == RENDER_TOO_SLOW
             || reason == RULES_ALREADY_SAY_THIS
+            || reason == ALREADY_SAID
+            || reason == LINES_CHANGED
             || EDIT_FAULTS.contains(&reason)
             || tool_sets
                 .into_iter()

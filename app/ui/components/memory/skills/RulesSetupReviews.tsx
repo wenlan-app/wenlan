@@ -605,8 +605,9 @@ function PersonalRuleChange({ change, titled, exact, hideMoved = false, labelled
   const scope = moved ?? readWhenNeededScope(t, i18n.resolvedLanguage, only);
   // The heading and the scope line say these fields, so the diff leaves them
   // out; an edit's old `When:`, or an `Only:` line in its text, is said nowhere else.
-  const onlyInText = [change.before, change.after].some((doc) => (doc ?? "").split("\n").slice(2).some((line) => line.startsWith("Only:")));
-  const hide = kind !== "edit" ? /^(When|Only):/u : moved && !onlyInText ? /^Only:/u : undefined;
+  const inText = (field: RegExp) => [change.before, change.after].some((doc) => (doc ?? "").split("\n").slice(2).some((line) => field.test(line)));
+  const onlyInText = inText(/^Only:/u);
+  const hide = kind !== "edit" ? inText(/^(When|Only):/u) ? undefined : /^(When|Only):/u : moved && !onlyInText ? /^Only:/u : undefined;
   // Only who the rule is for changes: the scope line says all of it.
   const textChanges = !moved || !hide || (change.diff ?? "").split("\n").some((line) => /^[+-](?![+-]{2} )/u.test(line) && !!line.slice(1).trim() && !hide.test(line.slice(1)));
   if (labelled) {

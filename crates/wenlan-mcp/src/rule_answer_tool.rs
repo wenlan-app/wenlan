@@ -18,6 +18,7 @@ use rmcp::model::{
 use rmcp::service::{ElicitationMode, RoleServer};
 use rmcp::{ErrorData as McpError, Peer};
 use serde::Deserialize;
+use wenlan_types::personal_rules::refusal::{ALREADY_SAID, LINES_CHANGED as LINES_WERE_CHANGED};
 use wenlan_types::personal_rules::{
     AiToolAnswerReply, AiToolAnswerRequest, AiToolAnswerSource, AiToolPlanKind, AiToolUndoReply,
     AiToolUndoRequest, AiToolWaitingPlan,
@@ -108,6 +109,13 @@ const REVIEWS_UNCHECKED: &str =
 const OUT_OF_DATE: &str =
     "Your rules changed since this was proposed, so it no longer fits and nothing changed. It is \
      off the list. If it is still wanted, propose it again.";
+const ALREADY_SO: &str =
+    "The person's rules already say this, so there was nothing left to change. It is off the \
+     list, and there is nothing to propose again.";
+const LINES_CHANGED: &str =
+    "The lines this change is about were changed since it was proposed, so nothing changed. A yes \
+     can't make it as it is now. If it is still wanted, read the rules again and propose it anew; \
+     the person can say no to this one.";
 const NOT_TURNED_ON: &str =
     "Wenlan could not turn it on, so nothing changed. Answer it on the Rules screen in the \
      Wenlan app, or in a terminal with `wenlan rules review`.";
@@ -789,7 +797,7 @@ impl Asked {
         let stops = matches!(self, Asked::Closed | Asked::NoAnswer);
         let waits = !matches!(
             self,
-            Asked::Done(..) | Asked::Refused(GONE | OUT_OF_DATE | MAY_HAVE_CHANGED)
+            Asked::Done(..) | Asked::Refused(GONE | OUT_OF_DATE | ALREADY_SO | MAY_HAVE_CHANGED)
         );
         let (words, made) = match self.said() {
             Ok(said) => said,
@@ -909,6 +917,14 @@ impl WenlanMcpServer {
             Err(WenlanError::Api {
                 status: 404 | 422, ..
             }) => Err(GONE),
+            Err(WenlanError::Api {
+                status: 409,
+                reason: Some(reason),
+            }) if reason == ALREADY_SAID => Err(ALREADY_SO),
+            Err(WenlanError::Api {
+                status: 409,
+                reason: Some(reason),
+            }) if reason == LINES_WERE_CHANGED => Err(LINES_CHANGED),
             // Wenlan says 409 to most failures, a passing one included, so
             // what waits now tells which it was.
             Err(WenlanError::Api { status: 409, .. }) => Err(match self.waiting_plans().await {

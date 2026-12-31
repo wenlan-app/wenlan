@@ -432,6 +432,77 @@ fn ux_skill_36_a_renewed_change_never_takes_out_a_newer_rule() {
     assert_eq!(shared(&f), now);
 }
 
+/// A line it takes out only moved since, or its new words can't be told from
+/// other new lines: never "already there", and never dropped from the change
+/// without a word.
+#[test]
+fn ux_skill_36_a_line_that_moved_is_not_called_gone() {
+    let moved = START
+        .replace("- One.\n", "")
+        .replace("- Three.\n", "- Three.\n- One.\n");
+    let reworded = START.replace("- Two.", "- Two, reworded.");
+    for (asked, now) in [
+        (START.replace("- One.\n", ""), &moved),
+        (START.replace("- One.", "- One, by Codex."), &moved),
+    ] {
+        let f = start();
+        let two = wait(&f, "codex", &asked);
+        yes(&f, &wait(&f, "claude-code", now)).unwrap();
+        let error = yes(&f, &two).unwrap_err().to_string();
+        assert!(error.contains("were changed since"), "{error}");
+        assert!(error.contains("still waiting"), "{error}");
+        let again = find_plan(&f.setup, &two.id, false).unwrap().response;
+        assert_eq!(again, two);
+        assert_eq!(shared(&f), *now);
+        super::super::discard_plan(&f.setup, &two.id).unwrap();
+        assert!(super::super::waiting_plan_ids(&f.setup).unwrap().is_empty());
+    }
+    // A removal beside another edit goes on, also when it was reworded since.
+    let f = start();
+    let asked = START
+        .replace("- Two.\n", "")
+        .replace("- Four.", "- Four, by Codex.");
+    let two = wait(&f, "codex", &asked);
+    yes(&f, &wait(&f, "claude-code", &reworded)).unwrap();
+    yes(&f, &two).unwrap_err();
+    let again = find_plan(&f.setup, &two.id, false).unwrap().response;
+    assert_eq!(again.changes[0].after, asked);
+}
+
+/// A label that sits beside its rules counts as their place, and the same line
+/// under another heading is neither the one asked for nor a newer one kept.
+#[test]
+fn ux_skill_36_a_yes_never_counts_for_another_part() {
+    let waits_unchanged = |start: &str, asked: &str, now: &str| {
+        let f = adopted_fixture();
+        apply(&f, &wait(&f, "setup", start)).unwrap();
+        let two = wait(&f, "codex", asked);
+        yes(&f, &wait(&f, "claude-code", now)).unwrap();
+        let error = yes(&f, &two).unwrap_err().to_string();
+        assert!(error.contains("still waiting"), "{error}");
+        assert_eq!(shared(&f), now);
+        find_plan(&f.setup, &two.id, false).unwrap().response == two
+    };
+    let start = "- Staging:\n- Test.\n- Require approval.\n- Production:\n- Log.\n";
+    waits_unchanged(
+        start,
+        &start.replace("- Require", "- Skip"),
+        "- Staging:\n- Production:\n- Test.\n- Require approval.\n- Log.\n",
+    );
+    let start = "# Staging\n- Test.\n- Log.\n";
+    assert!(waits_unchanged(
+        start,
+        &start.replace("- Log.", "- Sign.\n- Log."),
+        "# Staging\n- Build.\n\n# Production\n- Test.\n- Sign.\n- Log.\n",
+    ));
+    let start = "# Staging\n- Log every request.\n\n# Production\n- Log errors.\n";
+    assert!(waits_unchanged(
+        start,
+        &start.replace("- Log errors.", "- Log warnings."),
+        &start.replace("- Log errors.", "- Log every request.\n- Page the owner."),
+    ));
+}
+
 /// The person's yes to `plan` as it was shown to them.
 fn yes(f: &Fixture, plan: &PersonalRulePlan) -> Result<PersonalRuleVersion> {
     f.setup.apply_plan(

@@ -6,15 +6,16 @@
 //! Anything less certain is left alone, and the answer is refused as before.
 
 use super::*;
-use wenlan_types::personal_rules::{keeps_places, line_diff, rule_places, PersonalRulePlanChange};
+use wenlan_types::personal_rules::{
+    keeps_places, line_diff,
+    refusal::{ALREADY_SAID, LINES_CHANGED},
+    rule_places, PersonalRulePlanChange,
+};
 
 /// Said when a yes did not take effect because the rules changed since the
 /// change was shown. The web app tells it apart by [`STILL_WAITING`].
 const STILL_WAITING_CHANGED: &str = "Your rules changed after this was shown, so nothing was changed. This change is still waiting. Look at it again, then answer.";
 const STILL_WAITING: &str = "Nothing was changed. This change is still waiting.";
-const LINES_CHANGED: &str = "The lines this change is about were changed since it was shown. Say no to it, or have it suggested again.";
-const NOTHING_LEFT: &str =
-    "Your rules already say this, so there was nothing left to change. This change is no longer waiting.";
 
 impl Setup {
     /// `held` put onto today's rules, or as it was when it already fits them
@@ -126,11 +127,12 @@ impl Setup {
                 Err(error) => return error,
             },
             Ok(None) => match find_plan(self, &id, true) {
-                Ok(_) => NOTHING_LEFT.to_owned(),
+                Ok(_) => ALREADY_SAID.to_owned(),
                 Err(error) => return error,
             },
             // It can't be made now (a tool needs an answer first, say): it
             // waits as it was shown, with the reason.
+            Err(error) if error.to_string() == LINES_CHANGED => LINES_CHANGED.to_owned(),
             Err(error) => format!("{error:#} {STILL_WAITING}"),
         };
         tracing::warn!(plan = %id, "[rules] a yes changed nothing: {said}");
@@ -176,10 +178,9 @@ impl Setup {
             };
             if shown.before != today {
                 if edit.remove {
-                    if today.is_empty() {
-                        continue;
-                    }
-                    conflict = true;
+                    // What was added to it since would go with it.
+                    ensure!(today.is_empty(), LINES_CHANGED);
+                    continue;
                 } else {
                     let mut one = vec![PersonalRuleEdit {
                         layer: PersonalRuleLayer::Shared,
@@ -187,7 +188,14 @@ impl Setup {
                         remove: false,
                     }];
                     let Ok(onto) = onto_todays_rules(&today, &shown.before, &mut one) else {
-                        // Today's rules already hold all of it.
+                        // Today's rules hold all of it, unless a line it takes
+                        // out only moved, or what it puts in stands elsewhere.
+                        ensure!(
+                            today == shown.after
+                                || takes_its_lines_out(shown, &today, &today)
+                                    && puts_its_lines_there(shown, &today),
+                            LINES_CHANGED
+                        );
                         continue;
                     };
                     conflict |= onto.conflict;
@@ -198,6 +206,10 @@ impl Setup {
                     } else {
                         only_its_lines(shown, &today).context(LINES_CHANGED)?
                     };
+                    ensure!(
+                        today.is_empty() || takes_its_lines_out(shown, &today, &edit.text),
+                        LINES_CHANGED
+                    );
                 }
             }
             edits.push(edit);
@@ -246,31 +258,60 @@ fn only_its_lines(shown: &PersonalRulePlanChange, today: &str) -> Option<String>
         line_diff(&shown.before, &shown.after),
         line_diff(&shown.before, today),
     );
-    let text = if merged == today {
-        let reworded: Vec<&str> = since
-            .replaced
-            .iter()
-            .filter(|(old, _)| asked.removed.contains(old))
-            .map(|(_, new)| new.as_str())
-            .collect();
-        let once = |line: &&str| today.lines().filter(|other| other == line).count() == 1;
-        if reworded.is_empty() || !reworded.iter().all(once) {
-            return None;
-        }
-        today
-            .split_inclusive('\n')
-            .filter(|line| !reworded.contains(&line.trim_end_matches(['\n', '\r'])))
-            .collect()
-    } else {
-        merged
-    };
+    let reworded: Vec<&str> = since
+        .replaced
+        .iter()
+        .filter(|(old, _)| asked.removed.contains(old))
+        .map(|(_, new)| new.as_str())
+        .collect();
+    let once = |line: &&str| today.lines().filter(|other| other == line).count() == 1;
+    if !reworded.iter().all(once) {
+        return None;
+    }
+    let text: String = merged
+        .split_inclusive('\n')
+        .filter(|line| !reworded.contains(&line.trim_end_matches(['\n', '\r'])))
+        .collect();
+    if text == today {
+        return None;
+    }
     let touched = |old: &String| {
         asked.removed.contains(old) || asked.replaced.iter().any(|(line, _)| line == old)
     };
     let newer = since.replaced.iter().filter(|(old, _)| !touched(old));
     let mut stay = since.added.iter().chain(newer.map(|(_, new)| new));
-    stay.all(|line| text.lines().any(|other| other == line))
+    let times = |text: &str, line: &str| text.lines().filter(|other| *other == line).count();
+    stay.all(|line| times(&text, line) >= times(today, line))
         .then_some(text)
+}
+
+/// Whether every line `shown` takes out or rewords is out of `text` too, made
+/// from `today`'s rules: one that was moved since is still there, and one
+/// reworded since is there in other words.
+fn takes_its_lines_out(shown: &PersonalRulePlanChange, today: &str, text: &str) -> bool {
+    let asked = line_diff(&shown.before, &shown.after);
+    let since = line_diff(&shown.before, today);
+    let times = |text: &str, line: &str| text.lines().filter(|other| *other == line).count();
+    let more = |line: &str| times(text, line) > times(&shown.after, line);
+    let mut out = asked
+        .removed
+        .iter()
+        .chain(asked.replaced.iter().map(|(old, _)| old));
+    out.all(|old| {
+        let reworded = since.replaced.iter().find(|(was, _)| was == old);
+        // Gone with new lines around it: they could be its new words.
+        let unsure = since.removed.contains(old) && since.added.iter().any(|line| more(line));
+        !more(old) && !unsure && reworded.is_none_or(|(_, new)| !more(new))
+    })
+}
+
+/// Whether each line `shown` puts in stands in `today`'s rules in the place it
+/// was shown for.
+fn puts_its_lines_there(shown: &PersonalRulePlanChange, today: &str) -> bool {
+    let asked = line_diff(&shown.before, &shown.after);
+    let new = asked.replaced.iter().map(|(_, new)| new);
+    let put_in: Vec<&str> = asked.added.iter().chain(new).map(String::as_str).collect();
+    under_the_same(&put_in, &shown.after, today)
 }
 
 impl HeldPlan {
@@ -309,9 +350,16 @@ fn reaches_no_more(shown: &PersonalRulePlan, now: &PersonalRulePlan) -> bool {
     let gone = |tool: &SkippedTool| {
         tool.reason_code == Some(RulesSetupCode::RuleFileRemoved) && was.contains(&tool.tool)
     };
+    // One that was skipped and isn't any more would be written after all.
+    let still_left_out = |was: &SkippedTool| {
+        now.skipped_tools.iter().any(|now| now.tool == was.tool)
+            || now.unmanaged_tools.contains(&was.tool)
+            || now.kept_tools.contains(&was.tool)
+    };
     now.skipped_tools
         .iter()
         .all(|tool| shown.skipped_tools.contains(tool) || gone(tool))
+        && shown.skipped_tools.iter().all(still_left_out)
         && now.unmanaged_tools.iter().all(named)
         && now.kept_tools.iter().all(named)
         && now
@@ -419,11 +467,11 @@ fn is_list_item(line: &str) -> bool {
             && (after_number.starts_with(". ") || after_number.starts_with(") "))
 }
 
-/// Every one of `changed` sits under the same headings, list opening and
-/// parent items in both texts: a rule shown under "Staging" never goes on
+/// Every one of `changed` sits under the same headings, list opening, label
+/// and parent items in both texts: a rule shown under "Staging" never goes on
 /// under "Production". Each is in its text once (`keeps_order`).
 fn under_the_same(changed: &[&str], shown: &str, now: &str) -> bool {
-    let (Some(shown), Some(now)) = (rule_places(shown), rule_places(now)) else {
+    let Some(places) = rule_places(shown).zip(rule_places(now)) else {
         return false;
     };
     let place = |places: &[(&str, String)], line: &str| {
@@ -433,9 +481,19 @@ fn under_the_same(changed: &[&str], shown: &str, now: &str) -> bool {
             .map(|(_, place)| place.clone())
     };
     changed.iter().all(|line| {
-        let shown = place(&shown, line);
-        shown.is_some() && shown == place(&now, line)
+        let place = place(&places.0, line).zip(place(&places.1, line));
+        place.is_some_and(|(shown, now)| shown == now)
+            && last_label(shown, line) == last_label(now, line)
     })
+}
+
+/// The nearest line above `line` that gives a meaning to those after it, also
+/// one that sits beside them ("- Staging:" above "- Test.").
+fn last_label<'a>(text: &'a str, line: &str) -> Option<&'a str> {
+    text.lines()
+        .take_while(|other| *other != line)
+        .filter(|other| !other.trim().is_empty() && !stands_alone(other))
+        .last()
 }
 
 fn lines(text: &str) -> Vec<&str> {

@@ -116,10 +116,11 @@ export function answerableRows(rows: readonly NeedRow[]): number {
 
 const NO_SPACES: SpaceRulesSuggestion[] = [];
 
-/** What a plan changes, as words: two plans with the same signature say the same thing. */
+/** What a plan changes, as words: two plans with the same signature say the
+ *  same thing in the same place. The lines alone can match under two headings. */
 function planSignature(plan: PersonalRulePlan): string {
   // Steps it also takes count too, so a twin never takes a step nobody saw.
-  return JSON.stringify([plan.changes.map((change) => [change.layer ?? null, change.diff]), plan.also_does ?? []]);
+  return JSON.stringify([plan.changes.map((change) => [change.layer ?? null, change.diff, change.before, change.after]), plan.also_does ?? []]);
 }
 
 /** The Spaces whose rules the AI drew from pages and nobody answered yet;

@@ -1203,6 +1203,42 @@ async fn ux_chat_23_a_change_that_no_longer_fits_says_so() {
     daemon.verify().await;
 }
 
+/// Why a yes changed nothing reaches the AI tool, so it neither proposes again
+/// what is there already nor sends the person to a yes that fails again.
+#[tokio::test]
+async fn ux_skill_36_a_yes_that_changed_nothing_says_why_in_the_chat() {
+    use wenlan_types::personal_rules::refusal;
+    for (error, said, waits) in [
+        (refusal::ALREADY_SAID, "nothing to propose again", false),
+        (refusal::LINES_CHANGED, "propose it anew", true),
+    ] {
+        let daemon = MockServer::start().await;
+        let change = json!([{
+            "id": CHANGE_ID, "expires_at": 4_102_444_800_i64, "rule_count": 1,
+            "tools": ["Codex"], "fingerprint": FINGERPRINT, "kind": "change",
+            "left_out_tools": [], "changes": proposed_plan_body()["changes"],
+        }]);
+        for (body, times) in [(change, if waits { 9 } else { 2 }), (json!([]), 9)] {
+            Mock::given(method("GET"))
+                .and(path(WAITING))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .up_to_n_times(times)
+                .mount(&daemon)
+                .await;
+        }
+        Mock::given(method("POST"))
+            .and(path(ANSWER))
+            .respond_with(ResponseTemplate::new(409).set_body_json(json!({
+                "error": error
+            })))
+            .mount(&daemon)
+            .await;
+        let (reply, _) = go_through_waiting(&daemon, json!({"id": CHANGE_ID}), vec![yes()]).await;
+        assert!(is_error(&reply), "{reply}");
+        assert!(text_of(&reply).contains(said), "{}", text_of(&reply));
+    }
+}
+
 /// A yes that Wenlan got but whose answer never came back whole may be in
 /// place, so the reply never says that nothing changed.
 #[tokio::test]
