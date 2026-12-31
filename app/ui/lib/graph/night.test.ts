@@ -472,6 +472,10 @@ describe("a thing and its night's points on the big map (UX-CHAT-5)", () => {
     expect(thingTitle("Wenlan PR review and merge queue managem")).toBe("Wenlan PR review and merge queue…");
     expect(thingTitle("Wenlan PR review, merge queue, and fixes")).toBe("Wenlan PR review, merge queue, and…");
     expect(thingTitle("整理文澜大图上每一件事的位置和夜里沉淀下来的那些点让它们不再挤在一起而且看得清楚")).toMatch(/…$/u);
+    // UX-HOME-6: a longer title is whole since titles are no longer cut at 40, and is shown whole.
+    const whole = "International conference registration, accommodation and reimbursement planning";
+    expect(thingTitle(whole)).toBe(whole);
+    expect(thingTitle(`${"word ".repeat(39)}words`)).toMatch(/…$/u);
   });
 
   it("hands the shown sentences over only for a thing that shows them, open or settled", () => {
