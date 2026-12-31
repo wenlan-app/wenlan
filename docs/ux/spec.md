@@ -6817,10 +6817,12 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **Not built:** everything a web AI tool does while the computer is asleep,
   signing in with Google, and the online service using Google Drive (today it is
   only a synced folder on the computer).
-- **Open, waiting for Qi-Xuan:** whether the online service may hold lasting
-  access to a person's library, read the pages that pass through it, and write
-  there when a web AI tool saves. The account plan in #2120 says the service never
-  holds a page. Nothing below that needs it is built before their yes.
+- **Settled 2026-12-31:** for a person who switches it on, the online service may
+  read the copy of their library while their computer is off, and never changes it.
+  It is part of 0.25. Everyone else's library stays out of its reach, and it keeps
+  no page.
+- **Open, waiting for Qi-Xuan:** saving from a web AI tool while the computer is
+  off. It comes after reading and is not built before their yes.
 - **Open:** how good search is without the computer, and whether iCloud can be
   used at all while the computer is asleep.
 
@@ -6835,7 +6837,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Test to write:
   `ux_anywhere_1_a_change_made_while_a_computer_sleeps_meets_its_own_and_nothing_is_lost`,
   and the same tried by hand on two real computers and one real web AI tool.
-  原文：「it lets the web AI tools and or other local app or the web or the CLI, whatever on another device can also access the shared data on the cloud, even when their own device, the first device, is not woken up. That's the whole point.」（2026-12-29 05:45Z）；「With gh/gdrive, WHY can't we support the mcp access even when local Mac sleep」（2026-12-29 05:27Z）
+  原文：「it lets the web AI tools and or other local app or the web or the CLI, whatever on another device can also access the shared data on the cloud, even when their own device, the first device, is not woken up. That's the whole point.」（2026-12-29 05:45Z）；「With gh/gdrive, WHY can't we support the mcp access even when local Mac sleep」（2026-12-29 05:27Z）；「maybe the chatgpt.com or claude.ai or muse personal agent can access wenlan even the computer is off.」（2026-12-31 03:08Z）；選擇卡「Yes, make it part of 0.25」（2026-12-31 03:10Z）
 - **UX-ANYWHERE-2** `planned` What makes this work is one small online service:
   signing in and out, the account and its devices, syncing, and reading and saving
   for web AI tools. It is never the full Wenlan running in the cloud. Its host, the

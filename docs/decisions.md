@@ -24,8 +24,12 @@ through our own relay" (2026-09-23), once the question under "Not decided" is an
   their computers is asleep, and a service this size does not need the full app.
 - **Turned down:** running the full app in the cloud to do this. Left for later: a
   web version in the cloud, with storage Wenlan provides.
-- **Not decided:** whether the service may have lasting access to a library. Reading
-  and saving for web AI tools waits for that. The other open points are in the spec.
+- **Decided 2026-12-31:** the service may read the library of a person who switches
+  this on, and never change it. Turned down: letting each AI tool read the
+  repository with its own GitHub connection. It would have to be added to every chat
+  in Claude, and rules and limits per Space would not come along.
+- **Not decided:** saving while the computer is off. The other open points are in the
+  spec.
 - **Source:** [UX spec](ux/spec.md#your-library-from-anywhere), UX-ANYWHERE-1 to 4.
 
 ## 2026-12-28: About you is one file, not a page of the library
