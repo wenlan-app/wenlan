@@ -137,9 +137,10 @@ through: `.github/ci-time-budget.txt` waits for the maintainer's yes. The rest i
 - Simple design, five rules (sources: `docs/decisions.md`, 2026-12-31):
   - Build only what is needed today: a guessed need costs building, carrying and often
     repair. This never cuts tests or work that keeps the code easy to change.
-  - Pick the simplest thing that works: it passes the tests, shows its intent, repeats
-    nothing and has the fewest parts, in that order.
-  - Do not generalize before the third case: two cases do not show what they share.
+  - Pick the simplest thing that works: it passes the tests, shows its intent, says each
+    fact once and has the fewest parts, in that order.
+  - Code that only looks alike is not the same fact: do not join it or generalize before
+    the third case, because two cases do not show what they share.
   - Use something proven before writing our own, and prefer deleting to adding: proven
     tools fail in known ways, and every line or dependency we add is ours to maintain.
   - One home for every fact or rule; other places link to it. Two copies drift, and a

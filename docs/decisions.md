@@ -25,8 +25,9 @@ already public.
   ([Fowler, Yagni](https://www.martinfowler.com/bliki/Yagni.html)). The order of
   the second rule is Kent Beck's rules of simple design
   ([Fowler, Beck Design Rules](https://www.martinfowler.com/bliki/BeckDesignRules.html)).
-  The third is the rule of three, which Fowler's *Refactoring* (1999) credits to
-  Don Roberts; it speaks of repeated code. The fourth follows Dan McKinley's
+  The third is the
+  [rule of three](https://en.wikipedia.org/wiki/Rule_of_three_(computer_programming)),
+  which Fowler's *Refactoring* (1999) credits to Don Roberts; it speaks of repeated code. The fourth follows Dan McKinley's
   [Choose Boring Technology](https://mcfunley.com/choose-boring-technology) (2015)
   for "proven"; "prefer deleting to adding" is the maintainer's own.
   The fifth is "Don't repeat yourself" from Hunt and Thomas, *The Pragmatic
