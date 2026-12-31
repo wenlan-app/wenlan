@@ -160,7 +160,10 @@ export function SectionListPage({
   const rulesSide = section === "rules" && !member ? teamRulesSide : null;
   const teamRules = useShownTeamRules(showStore, rulesSide);
   const waitingReview = useRulesSetupReview(showStore || (section === "skills" && !!rulesSetup));
-  const waitingSpaces = useSpaceRulesWaiting(section === "rules");
+  // What Wenlan asks about the person's own library waits on Private, never beside a team's things.
+  const ownSide = scope.team === null && !scope.teamPending;
+  const asksSpaceRules = section === "rules" && ownSide;
+  const waitingSpaces = useSpaceRulesWaiting(asksSpaceRules);
   const waitingReviewKeys = new Map<string, string>();
   if (readHealth(waitingReview) !== "failed" && waitingReview.data) {
     for (const item of waitingReview.data.items) {
@@ -632,8 +635,8 @@ export function SectionListPage({
       {section === "rules" && (rulesSide ? teamRules.loading && !notAskedYet : rulesRead.loading && rulesRead.health === "ok") && !sections.pending
         && <p className="section-list-state" role="status">{t("rulesSetup.loadingRules")}</p>}
       {/* The Spaces don't need the setup: only a busy setup read holds them back. */}
-      {section === "rules" && !rulesSetup && !(rulesSetupUnknown && rulesRead.health !== "failed") && <SpaceRulesWaiting onOpenPage={onOpenPageId} />}
-      {section === "docs" && folder === null && !exampleWiki && <SpaceFoldersPrompt noteCount={sections.loaded ? sections.pages.length : null} />}
+      {asksSpaceRules && !rulesSetup && !(rulesSetupUnknown && rulesRead.health !== "failed") && <SpaceRulesWaiting onOpenPage={onOpenPageId} />}
+      {section === "docs" && ownSide && folder === null && !exampleWiki && <SpaceFoldersPrompt noteCount={sections.loaded ? sections.pages.length : null} />}
 
       {creating && (
         <form className="notes-folder-create section-list-folder-form" onSubmit={createFolder} onKeyDown={(event) => { if (event.key === "Escape" && !createPending) { event.preventDefault(); event.stopPropagation(); closeFolderForm(); } }}>
