@@ -432,7 +432,8 @@ and wait for evidence that people need them.
   Zotero papers and source-library documents; the test lists those keys, each
   kept only for that one word, with a reason. "Docs"/文件/文档 stays only as
   the kind of page next to Skills and Rules (sidebar section, README banner),
-  never as another word for page (decided 2026-11-27). Test:
+  never as another word for page (decided 2026-11-27). Where English says "your
+  library", Chinese says 資料庫/资料库, never your files (檔案/文件). Test:
   `app/ui/i18n/pageNaming.test.ts`, which covers the app's copy only; the CLI,
   MCP tool text, plugins and docs follow the same rule and are reviewed by
   hand.
@@ -1237,7 +1238,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 ## Who said each sentence
 
 - **UX-WHO-1** `shipped` Each sentence retains whether it is yours (including
-  ones you approved) or the AI's, inspectable in Info. Ordinary prose has no
+  ones you approved) or the AI's, inspectable in Info. When nobody kept who
+  wrote it, Info says so and never calls it yours. Ordinary prose has no
   permanent authorship underline. Citation links and weak-source notices keep
   their own visible cues; authorship does not decorate the whole page.
   原文：每一句都分得出是你的（含你點頭的）還是 AI 的，看得出來但不吵。
@@ -2784,7 +2786,8 @@ Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問
   parts: "New since you were last here" and "Earlier". What waits for you
   stands above both.
 - **UX-ACT-2** `shipped` On your own side, a "Who" filter offers you, each AI
-  tool and Wenlan. Each row shows the same name the filter offers.
+  tool and Wenlan. Each row shows the same name the filter offers. A page Wenlan
+  added to by itself shows under Wenlan and under the tool its words came from.
 - **UX-ACT-3** `shipped` A run of your own saves of one page shows as one row,
   with See what changed.
 - **UX-ACT-4** `shipped` Steeping and suggestions stay folded at the bottom,
@@ -2819,7 +2822,8 @@ Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問
   original.
   原文：存進來的 HTML 在文瀾打開，跟原本一樣。
 - **UX-ART-2** `shipped` It is a page with its source: which conversation, and
-  when.
+  when. That is the conversation that saved it and the day it did, also after
+  another conversation added a note.
   原文：它是一頁，帶出處：哪段對話、什麼時候。
 - **UX-ART-3** `shipped` The AI never rewrites it. If the facts change later, it
   only adds a note.
@@ -7344,6 +7348,17 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   there says that `Pages` is for reading.
   Test to write:
   `ux_anywhere_21_an_edit_made_on_github_is_kept_aside_and_said`.
+- **UX-ANYWHERE-22** `planned` A person who keeps the library in Google Drive needs only
+  a Google account, not Google's Drive app on the computer. Today a library in Google
+  Drive is a folder that Google's app keeps in step. All of what follows is proposed by
+  the agents, not yet confirmed by Qi-Xuan: Wenlan asks Google only for the files it made
+  or the person picked, so it cannot open anything else of theirs. A library that
+  Google's app put there is copied over once, after the person's yes, compared before the
+  old folder is left, and the old folder stays until the person removes it.
+  Tests to write:
+  `ux_anywhere_22_a_library_syncs_through_google_drive_without_googles_app`,
+  `ux_anywhere_22_a_folder_from_googles_app_is_copied_once_after_a_yes`.
+  原文：「it's not an ideal experiences where people experiences to use the Drive app. What if the users, they don't have the Google Drive app, but they still have the Google Drive services, right? And would OpenDAL help us to have a better experience to just not having it」（2027-01-01 03:27Z, voice-typed）
 
 ### How a build is checked against this section
 
@@ -7364,6 +7379,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
 |6, 16 private, and what the service may open|First|the limits and the switch|the access list at GitHub before and after switching off; the privacy page read against the code|
 |8 upkeep by the person's AI|First|the pages named after a save|one real chat|
 |20 a lost computer or account|First|the tests named there|one of two computers removed from the other|
+|22 Google Drive without its app|Later, with Google Drive|the tests named there|a Mac and a Windows computer without the Drive app, one real Google account|
 |2, 3, 17 another place, moving, leaving|Later, with Google Drive|the same tests on each place we offer|a move between two places with a computer asleep|
 |6 end-to-end encryption|Later|the test named there|set when it is designed, with what happens when the key is lost|
 |10 room for a phone app|Later|none|read by a reviewer when the service is designed|

@@ -5343,7 +5343,7 @@ const zhHans = {
     intelligence: {
       title: "选择文澜的智能方式",
       description:
-        "配置模型后，文澜会在后台维护你的文件。跳过也没关系，每当你的 AI 工具使用文澜时，你的文件依然会更新。你之后可以在设置中更改。",
+        "配置模型后，文澜会在后台维护你的资料库。跳过也没关系，每当你的 AI 工具使用文澜时，你的资料库依然会更新。你之后可以在设置中更改。",
       deviceOption: "本地模型",
       cloudOption: "云端模型",
       localOption: "你自己的本地服务器",
@@ -5445,12 +5445,12 @@ const zhHans = {
       allSetTitle: "全部设置完成。",
       allSetBody1: "继续照常使用你的 AI 工具。文澜会把它们学到的内容变成可阅读、可引用的页面。",
       addedTitle: "工具已添加",
-      restartHint: "重启这些工具一次，之后它们就能读写你的文件。",
+      restartHint: "重启这些工具一次，之后它们就能读写你的资料库。",
       backToWiki: "回到首页",
       routingSummary:
         "日常任务：{{everyday}}。页面整理：{{synthesis}}。可随时在“设置 → 智能”中更改。",
       noModelAssurance:
-        "每当你的 AI 工具使用文澜时，你的文件就会更新。在“设置 → 智能”中添加模型，文澜还会在后台维护它。",
+        "每当你的 AI 工具使用文澜时，你的资料库就会更新。在“设置 → 智能”中添加模型，文澜还会在后台维护它。",
       memoriesImported_one: "已导入 {{count}} 条记忆",
       memoriesImported_other: "已导入 {{count}} 条记忆",
       topics: "主题",
@@ -5691,7 +5691,7 @@ const zhHans = {
       unavailableDescription: "后台服务没有响应，可以在左下角重启服务。",
       allPages: "所有页面",
       pageCount: "{{count}} 个页面",
-      filtersLabel: "文件筛选",
+      filtersLabel: "资料库筛选",
       spaceLabel: "空间",
       spaceAll: "全部空间",
       sortLabel: "排序",
@@ -8964,7 +8964,7 @@ const zhHans = {
     relationConflictHint: "两条关系相互矛盾。批准将保留较新的关系并移除旧的。",
     relationOld: "当前关系",
     relationNew: "拟定关系",
-    pageArchiveHint: "封存会将此页面移出使用中的文件。请先查阅内容与来源；选择保留页面则维持现状。",
+    pageArchiveHint: "封存会将此页面移出使用中的页面。请先查阅内容与来源；选择保留页面则维持现状。",
     crossSpaceHint:
       "这些记忆跨越多个空间。应用内暂不支持选择空间。忽略即可清除该建议。",
     crossSpaceSpaces: "{{count}} 条记忆分布于：{{spaces}}",
@@ -9003,7 +9003,7 @@ const zhHans = {
     revisionsEmptyBody:
       "当代理重写你的某条记忆时，改动前后的对比会先出现在这里。已应用的改动请查看下方的「最近修订」。",
     sectionRecentRevisions: "最近修订",
-    recentRevisionsHint: "只读。这是你文件的更新日志，不是待办队列。",
+    recentRevisionsHint: "只读。这是你页面的更新日志，不是待办队列。",
     recentRevisionsEmpty: "暂无页面修订，一旦守护进程开始整理，每次变更都会记录在这里。",
     recentRevisionsFailed: "无法加载最近修订。",
     changeRevised: "已修订",
@@ -9431,7 +9431,7 @@ const zhHans = {
     chooseRoutineModel: "选择日常模型",
     synthesisModel: "整理模型",
     synthesisModelDescription: "在后台起草并更新你的页面",
-    synthesisModelTipTitle: "后台文件维护",
+    synthesisModelTipTitle: "后台维护资料库",
     synthesisModelTipBody:
       "随着记忆的积累，整理模型会在后台起草并修订你的页面，并把矛盾之处和修订建议呈现给你审阅。未配置模型时，页面只在你的 AI 工具整理时才会更新。",
     synthesisNoModelTipBody:
@@ -10215,7 +10215,7 @@ const zhHant = {
     intelligence: {
       title: "選擇文瀾的智慧方式",
       description:
-        "設定模型後，文瀾會在背景維護你的檔案。跳過也沒關係，每當你的 AI 工具使用文瀾時，你的檔案仍會更新。你之後可以在設定中更改。",
+        "設定模型後，文瀾會在背景維護你的資料庫。跳過也沒關係，每當你的 AI 工具使用文瀾時，你的資料庫仍會更新。你之後可以在設定中更改。",
       deviceOption: "本機模型",
       cloudOption: "雲端模型",
       localOption: "你自己的本機伺服器",
@@ -10317,12 +10317,12 @@ const zhHant = {
       allSetTitle: "全部設定完成。",
       allSetBody1: "繼續照常使用你的 AI 工具。文瀾會把它們學到的內容變成可閱讀、可引用的頁面。",
       addedTitle: "工具已新增",
-      restartHint: "重新啟動這些工具一次，之後它們就能讀寫你的檔案。",
+      restartHint: "重新啟動這些工具一次，之後它們就能讀寫你的資料庫。",
       backToWiki: "回到首頁",
       routingSummary:
         "日常任務：{{everyday}}。頁面整理：{{synthesis}}。可隨時在「設定 → 智慧」中更改。",
       noModelAssurance:
-        "每當你的 AI 工具使用文瀾時，你的檔案就會更新。在「設定 → 智慧」中新增模型，文瀾還會在背景維護它。",
+        "每當你的 AI 工具使用文瀾時，你的資料庫就會更新。在「設定 → 智慧」中新增模型，文瀾還會在背景維護它。",
       memoriesImported_one: "已匯入 {{count}} 則記憶",
       memoriesImported_other: "已匯入 {{count}} 則記憶",
       topics: "主題",
@@ -10563,7 +10563,7 @@ const zhHant = {
       unavailableDescription: "背景服務沒有回應，可以在左下角重新啟動服務。",
       allPages: "所有頁面",
       pageCount: "{{count}} 個頁面",
-      filtersLabel: "檔案篩選",
+      filtersLabel: "資料庫篩選",
       spaceLabel: "空間",
       spaceAll: "所有空間",
       sortLabel: "排序",
@@ -13836,7 +13836,7 @@ const zhHant = {
     relationConflictHint: "兩條關係相互矛盾。核准將保留較新的關係並移除舊的。",
     relationOld: "目前關係",
     relationNew: "擬定關係",
-    pageArchiveHint: "封存會將此頁面移出使用中的檔案。請先查閱內容與來源；選擇保留頁面則維持現狀。",
+    pageArchiveHint: "封存會將此頁面移出使用中的頁面。請先查閱內容與來源；選擇保留頁面則維持現狀。",
     crossSpaceHint:
       "這些記憶跨越多個空間。應用程式內暫不支援選擇空間。忽略即可清除該建議。",
     crossSpaceSpaces: "{{count}} 條記憶分布於：{{spaces}}",
@@ -13875,7 +13875,7 @@ const zhHant = {
     revisionsEmptyBody:
       "當代理重寫你的某條記憶時，異動前後的對比會先出現在這裡。已套用的異動請查看下方的「最近修訂」。",
     sectionRecentRevisions: "最近修訂",
-    recentRevisionsHint: "唯讀。這是檔案的更新日誌，不是待辦佇列。",
+    recentRevisionsHint: "唯讀。這是頁面的更新日誌，不是待辦佇列。",
     recentRevisionsEmpty: "尚無頁面修訂，一旦守護程序開始整理，每次異動都會記錄在這裡。",
     recentRevisionsFailed: "無法載入最近修訂。",
     changeRevised: "已修訂",
@@ -14303,7 +14303,7 @@ const zhHant = {
     chooseRoutineModel: "選擇日常模型",
     synthesisModel: "整理模型",
     synthesisModelDescription: "在背景起草並更新你的頁面",
-    synthesisModelTipTitle: "背景檔案維護",
+    synthesisModelTipTitle: "背景維護資料庫",
     synthesisModelTipBody:
       "隨著記憶的累積，整理模型會在背景起草並修訂你的頁面，並把矛盾之處與修訂建議呈現給你審閱。未設定模型時，頁面只在你的 AI 工具執行整理時才會更新。",
     synthesisNoModelTipBody:
