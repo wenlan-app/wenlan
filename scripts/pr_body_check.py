@@ -25,7 +25,7 @@ SAME_CAUSE = re.compile(r"^(?![^\n]*(?:<what>|<each place, or none>|<fixed here,
 
 
 # Which AI did most of the building, so who builds what is counted, not guessed.
-BUILT_BY = re.compile(r"^[ \t>*+-]*Built by:?\**:?[ \t]+\**(Terra|Muse|Claude|Luna|Sonnet|a person|automation)\b(?!\**[ \t]*(?:or\b|/))", re.M | re.I)
+BUILT_BY = re.compile(r"^[ \t>*+-]*Built by:?\**:?[ \t]+\**(?:Claude\**[ \t]*,[ \t]*(?![^\n]*[<>])(?:[^\W_]+\b[^\w\n]*){2}[^\W_]+\b|(?:Terra|Muse|Luna|Sonnet|a person|automation)\b(?!\**[ \t]*(?:or\b|/)))", re.M | re.I)
 
 
 def intent_ids():

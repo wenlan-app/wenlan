@@ -52,6 +52,9 @@ class PrBodyCheck(unittest.TestCase):
 
     def test_the_builder_is_named(self):
         for line, ok in (("Built by: Muse", True), ("- Built by Terra, from a brief", True), ("**Built by:** Claude, it could not wait", True),
+                         ("Built by: Claude", False), ("Built by: Claude, too slow", False),
+                         ("Built by: Claude, <why neither of them>", False), ("Built by: Claude, neither was available", True),
+                         ("Built by: Luna", True), ("Built by: Sonnet", True), ("Built by: a person", True), ("Built by: automation", True),
                          ("Built by: ", False), ("Built by: me", False), ("Built by: Terra or Muse", False),
                          ("Built by: **Terra** or Muse", False), ("Built by: Terra/Muse", False), ("```\nBuilt by: Muse\n```", False), ("<!-- Built by: Muse -->", False)):
             with self.subTest(line=line):

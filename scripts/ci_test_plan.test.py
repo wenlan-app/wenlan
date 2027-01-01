@@ -1459,6 +1459,8 @@ class NonRustOwnerTests(unittest.TestCase):
             "docs/windows-vulkan.md",
             "crates/wenlan-core/AGENTS.md",
             "LICENSE",
+            ".githooks/commit-msg",
+            "scripts/commit-msg.test.sh",
             "scripts/check-readme-translations.py",
             "scripts/check-readme-translations.test.sh",
             "scripts/update-readme-eval.py",
