@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import type { PageChangelogEntry, PageHistoryItem } from "../../../lib/tauri";
 
 vi.mock("../../../lib/tauri", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../lib/tauri")>()),
   getPageRevisions: vi.fn(() => new Promise(() => {})),
+  getPageVersion: vi.fn(async (_page: string, version: number) => ({
+    3: "Bread at eight.\n\nAsk Tomas about the oven.",
+    4: "Bread at eight.\n\nAsk Tomas about the oven.\n\nSummary by an AI tool.",
+    6: "Bread at nine.",
+  })[version]),
 }));
 
 import PageInfo from "./PageInfo";
@@ -78,6 +83,20 @@ describe("PageInfo history", () => {
   it("UX-HIST-3: a version inside a folded run still opens its change", () => {
     const { onOpenedVersion } = setup(3);
     expect(onOpenedVersion).toHaveBeenCalled();
+  });
+
+  it("ux_sign_9 shows all that only this computer's version has, also what was typed before an AI tool's edit", async () => {
+    setup(4, [
+      { kind: "person_edit", at: 106, version: 6, edited_by: "own_device" },
+      { kind: "ai_edit", at: 104, version: 4, edited_by: "agent_refresh" },
+      { kind: "person_edit", at: 103, version: 3, edited_by: "manual_edit" },
+    ], [entry(3), entry(4), { ...entry(6), edited_by: "own_device", concurrent_with: 4 }]);
+    expect(await screen.findByRole("dialog", { name: "This computer's version" })).toBeVisible();
+    expect(screen.getByText("Compared with the page as it is now")).toBeVisible();
+    const text = await screen.findByTestId("history-change-text");
+    for (const only of [/Ask Tomas about the oven/, /Summary by an AI tool/]) {
+      expect(within(text).getByText(only).closest("ins, [data-page-change]")).not.toBeNull();
+    }
   });
 
   it("UX-HIST-3: a folded run's summary adds up every save in it", () => {

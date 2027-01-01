@@ -24,6 +24,8 @@ interface HistoryChangeDialogProps {
   title?: string;
   /** The page's name, when the dialog opens away from the page, as from Activity. */
   pageTitle?: string;
+  /** The page's version now. The entry's text is then shown against the page as it is, not against what came before it. */
+  againstNow?: number;
 }
 
 function sameItem(a: PageHistoryItem, b: PageHistoryItem): boolean {
@@ -63,11 +65,12 @@ export function historyTexts(
 }
 
 /** What one entry of the page's history changed (docs/ux/spec.md, UX-HIST-2). */
-export function HistoryChangeDialog({ pageId, item, onClose, shares, action, title, pageTitle, exact = false }: HistoryChangeDialogProps) {
+export function HistoryChangeDialog({ pageId, item, onClose, shares, action, title, pageTitle, againstNow, exact: exactBefore = false }: HistoryChangeDialogProps) {
   const { t, i18n } = useTranslation();
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLDivElement>(null);
+  const exact = exactBefore || againstNow != null;
   const historyQuery = useQuery({
     queryKey: ["page-revisions-text", pageId],
     queryFn: () => getPageRevisions(pageId, true),
@@ -78,10 +81,10 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action, tit
   // A run of saves compares from before its first save.
   const firstVersion = item.first_version ?? item.version!;
   const versionsQuery = useQuery({
-    queryKey: ["page-version-texts", pageId, firstVersion, item.version],
+    queryKey: ["page-version-texts", pageId, againstNow ?? firstVersion - 1, item.version],
     // Version 1 has nothing before it.
     queryFn: async () => ({
-      before: firstVersion === 1 ? "" : await getPageVersion(pageId, firstVersion - 1),
+      before: againstNow == null && firstVersion === 1 ? "" : await getPageVersion(pageId, againstNow ?? firstVersion - 1),
       after: await getPageVersion(pageId, item.version!),
     }),
     staleTime: 30_000,
@@ -199,6 +202,7 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action, tit
       >
         <h2 id={titleId} className="basis-diff__title">{title ?? historyItemLabel(t, item, shares)}</h2>
         <p className="basis-diff__versions">{pageTitle ? `${pageTitle} · ${when}` : when}</p>
+        {againstNow != null && <p className="basis-diff__versions">{t("pageHistory.againstNow")}</p>}
         {historyItemQuote(item) && (
           <p className="basis-diff__versions">{t("pageHistory.yourWords", { quote: historyItemQuote(item) })}</p>
         )}

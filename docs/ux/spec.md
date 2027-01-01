@@ -8248,7 +8248,8 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   on two computers come together. When an AI tool made one of two edits of the
   same page, the newest one is shown, the other stays in the revision history of
   the computer it was made on, and the page says so there once, with a button
-  that opens it. Signing out leaves every page here and on
+  that opens it against the page as it is now, so that everything only that
+  version has is marked. Signing out leaves every page here and on
   GitHub. When the same person signs in again here, the library comes back to
   the same repository by itself, unless they had stopped it, also when GitHub
   cannot be reached just then or Wenlan restarts. While it waits, Settings and
