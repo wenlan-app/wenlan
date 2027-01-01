@@ -1920,6 +1920,33 @@ describe("new sidebar page change line", () => {
     expect(await screen.findByText(/You and Ben edited this page at the same time/)).toBeVisible();
   });
 
+  it("ux_sign_9 says once that another of the person's computers won, and opens what was here", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(REVISIONS_KEY, { ...revisions, entries: [
+      // The other computer moved the page too, which is an entry of its own.
+      { version: 3, at: editedAt, edited_by: "space_move", concurrent_with: 1 },
+      { version: 2, at: editedAt, edited_by: "own_device" },
+      { version: 1, at: editedAt, edited_by: "agent_refresh" },
+    ] });
+    renderWithQuery(<PageDetail {...props} />, client);
+    const line = /Edited on two of your computers at once/;
+    expect(await screen.findByText(line)).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "See this computer's" }));
+    expect(await screen.findByRole("dialog")).toBeVisible();
+    expect(screen.queryByText(line)).not.toBeInTheDocument();
+  });
+
+  it.each(["shared_person:gone", "shared_ai:ben", "shared_unknown:ben", "archive", "manual_edit"])("never calls an edit by %s one of the person's own computers", async (edited_by) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(REVISIONS_KEY, { ...revisions, entries: [
+      { version: 3, at: editedAt, edited_by, concurrent_with: 2 },
+      { version: 2, at: editedAt, edited_by: "own_device" },
+    ] });
+    renderWithQuery(<PageDetail {...props} />, client);
+    expect(await screen.findByText(/Changed /)).toBeVisible();
+    expect(screen.queryByText(/Edited on two of your computers/)).not.toBeInTheDocument();
+  });
+
   it("keeps stating it after the page is recorded as opened and the view rerenders", async () => {
     opened();
     const { rerender } = setup();
