@@ -2279,7 +2279,7 @@ carrying the authority of agreement.
 | `server/skill_grow/page_rules.rs::read_pages` | `private` | yes | no | — | `core/db.rs::get_page` |
 | `server/skill_grow/page_rules.rs::revisions_match` | `pub(crate)` | no | no | `server/rulesync_routes/personal_rules.rs::apply_waiting` | `core/db.rs::get_page` |
 | `server/skill_grow/saved_rules.rs::make_page` | `private` | no | no | `server/skill_grow/saved_rules.rs::save_rule_in` | `core/db.rs::get_page` |
-| `server/skill_grow/saved_rules.rs::page_of` | `pub(super)` | no | no | `server/skill_grow.rs::load_saved`, `server/skill_grow/saved_rules.rs::page_ids`, `server/skill_grow/saved_rules.rs::remove_rule_in`, `server/skill_grow/saved_rules.rs::save_rule_in` | `core/db.rs::get_page` |
+| `server/skill_grow/saved_rules.rs::page_of` | `pub(super)` | yes | no | — | `core/db.rs::get_page` |
 | `server/skill_grow/saved_rules.rs::save_rule_in` | `pub(super)` | no | no | `server/skill_grow/saved_rules.rs::handle_save_rule` | `core/db.rs::get_page` |
 | `server/skill_grow/saved_rules.rs::write_rule_change` | `private` | no | no | `server/skill_grow/saved_rules.rs::remove_rule_in`, `server/skill_grow/saved_rules.rs::save_rule_in` | `core/db.rs::get_page` |
 | `server/source_lifecycle_routes.rs::write` | `private` | yes | no | — | `core/db/citation_provenance.rs::set_source_lifecycle` |

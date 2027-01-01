@@ -918,10 +918,18 @@ pub(super) async fn drop_source_titles_on(
         .map_err(sql)?;
     let mut changed = Vec::new();
     let mut unreadable = Vec::new();
+    // Per page: how many copies it has, and the newest one's number.
+    let mut copies = std::collections::BTreeMap::<String, (u64, u64)>::new();
     while let Some(row) = rows.next().await.map_err(sql)? {
         let key: String = row.get(0).map_err(sql)?;
         let value: String = row.get(1).map_err(sql)?;
-        let Ok(mut bundle) = serde_json::from_str::<PageExportBundle>(&value) else {
+        let bundle = serde_json::from_str::<PageExportBundle>(&value);
+        if let Some(page) = page_of(&key) {
+            let (count, newest) = copies.entry(page.into()).or_default();
+            *count += 1;
+            *newest = (*newest).max(bundle.as_ref().map_or(0, |b| b.export_revision));
+        }
+        let Ok(mut bundle) = bundle else {
             if may_name(&value, ids) {
                 unreadable.push(key);
             }
@@ -949,11 +957,33 @@ pub(super) async fn drop_source_titles_on(
     }
     for key in &unreadable {
         log::warn!("[page_export] {key} cannot be read; removed with a deleted memory");
+        // The last sign that the page lost a copy can go with it, so a page
+        // without a counter gets one that is too high for the copies left.
+        if let Some((page, (count, newest))) = page_of(key).and_then(|p| copies.get_key_value(p)) {
+            let head = Head {
+                revision: count.max(newest) + 1,
+                last_id: None,
+            };
+            conn.execute(
+                "INSERT OR IGNORE INTO app_metadata(key,value) VALUES(?1,?2)",
+                libsql::params![
+                    format!("export_v1:head:{page}"),
+                    serde_json::to_string(&head)?
+                ],
+            )
+            .await
+            .map_err(sql)?;
+        }
         conn.execute("DELETE FROM app_metadata WHERE key=?1", [key.as_str()])
             .await
             .map_err(sql)?;
     }
     Ok((changed.len() + unreadable.len()) as u64)
+}
+/// The page part of a saved copy's key, which its counter's key has too.
+fn page_of(key: &str) -> Option<&str> {
+    let (page, _) = key.strip_prefix("export_v1:bundle:")?.split_once(':')?;
+    Some(page)
 }
 /// Whether an export that cannot be read names a memory in `ids`. One that is
 /// not even JSON may have lost the id and kept the title.
