@@ -265,7 +265,7 @@ pub(super) async fn run(
     {
         return failed_generation(context, LintReasonCode::SemanticExecutionFailure);
     }
-    let candidates = match candidates::load(context).await {
+    let candidates = match candidates::load(context, agent_request.is_enabled()).await {
         Ok(candidates) => candidates,
         Err(()) => {
             return failed_generation(context, LintReasonCode::SemanticCandidateGenerationFailure)

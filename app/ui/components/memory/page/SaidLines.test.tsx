@@ -42,7 +42,7 @@ function renderIt(value: PageSentence) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <ThisSentence pageId="page-1" sentence={value} onFixMyself={vi.fn()} disabled={false} />
+      <ThisSentence pageId="page-1" sentence={value} disabled={false} />
     </QueryClientProvider>,
   );
 }

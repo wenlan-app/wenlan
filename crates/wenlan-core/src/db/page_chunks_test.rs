@@ -168,7 +168,7 @@ async fn page_search_finds_a_page_by_a_late_section() {
     insert(
         &db,
         "b-chiller",
-        &format!("# Routine\n\n{opening}\n\n## Plant room\n\nThe chiller in building four gets serviced every March by the HVAC contractor."),
+        &format!("# Routine\n\n{opening}\n\n<!-- wenlan:not-for-ai-tools -->\n\n## Plant room\n\nThe chiller in building four gets serviced every March by the HVAC contractor."),
     )
     .await;
     // Same page vector for both: only their sections can tell them apart.
@@ -216,6 +216,21 @@ async fn page_search_finds_a_page_by_a_late_section() {
         let body = &results[0].content[matched.byte_start as usize..matched.byte_end as usize];
         assert!(body.contains("chiller"), "{body}");
     }
+
+    let grant = crate::truth_contract::TruthGrant::Automatic.for_tool();
+    let hits = db
+        .search_pages_for(
+            question,
+            10,
+            None,
+            &scopes[1],
+            crate::db::PageReader::Internal,
+            &grant,
+        )
+        .await
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].id, "a-unrelated");
 
     // A new version hides the old chunks until they are rebuilt.
     {

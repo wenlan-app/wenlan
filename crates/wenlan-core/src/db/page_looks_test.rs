@@ -31,7 +31,17 @@ async fn migration_164_adds_the_table_and_is_safe_to_run_again() {
     assert_eq!(scalar(&db, "PRAGMA user_version").await, 164);
     assert_eq!(scalar(&db, "SELECT COUNT(*) FROM page_looks").await, 0);
     // A replay after a crash before the version bump keeps rows.
-    db.set_page_look("p1", "<p>one</p>", 1, None).await.unwrap();
+    // Written as 164 left it: `set_page_look` needs migration 179's column.
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "INSERT INTO page_looks (page_id, html, kept_at, active)
+             VALUES ('p1', '<p>one</p>', 100, 1)",
+            (),
+        )
+        .await
+        .unwrap();
+    }
     db.migrate_164_page_looks(163).await.unwrap();
     assert_eq!(scalar(&db, "SELECT COUNT(*) FROM page_looks").await, 1);
 }
@@ -61,7 +71,7 @@ async fn a_page_has_one_active_look_and_earlier_ones_are_kept() {
     let versions = db.list_page_look_versions("p1").await.unwrap();
     assert_eq!(versions.len(), 2);
     assert_eq!(versions.iter().filter(|v| v.active).count(), 1);
-    assert_eq!(versions[0].id, second, "newest first");
+    assert_eq!(versions[0].id, second, "the one showing first");
     assert_eq!(
         versions[1].session.as_deref(),
         Some("claude-code:s1"),
@@ -109,7 +119,7 @@ async fn removing_a_look_keeps_every_version_and_restore_brings_it_back() {
         .collect();
     assert_eq!(active.len(), 1, "exactly one active");
     assert_eq!(active[0].id, first);
-    // No id: the newest version that is not active.
+    // No id: the version shown most recently that is not active.
     assert_eq!(
         db.restore_page_look("p1", None).await.unwrap(),
         Some(second)
@@ -243,4 +253,109 @@ async fn ux_look_6_a_look_is_its_own_local_row_and_leaves_the_page_untouched() {
         )
     );
     assert_eq!(table_class("page_looks"), Some(TableClass::File));
+}
+
+/// UX-LOOK-5: the look before a new one is the one that was showing. The AI
+/// draws one, then a second; the person puts the first back; the AI draws a
+/// third. The second was made later, but the first is the one the third
+/// replaced. All of it inside one second, as it is here, orders the same.
+#[tokio::test]
+async fn the_look_before_a_new_one_is_the_one_that_was_showing() {
+    let (db, _dir) = test_db().await;
+    let (first, _) = db.set_page_look("p1", "<p>one</p>", 1, None).await.unwrap();
+    let (second, _) = db.set_page_look("p1", "<p>two</p>", 1, None).await.unwrap();
+    assert_eq!(
+        db.restore_page_look("p1", Some(first)).await.unwrap(),
+        Some(first)
+    );
+    let (third, _) = db
+        .set_page_look("p1", "<p>three</p>", 1, None)
+        .await
+        .unwrap();
+
+    let versions = db.list_page_look_versions("p1").await.unwrap();
+    assert_eq!(
+        versions.iter().map(|v| v.id).collect::<Vec<_>>(),
+        vec![third, first, second],
+        "showing, then shown most recently, not newest made"
+    );
+    assert_eq!(versions[0].shown_until, None, "still showing");
+    assert!(
+        versions[1].shown_until.unwrap() > versions[2].shown_until.unwrap(),
+        "the first stopped being shown after the second did"
+    );
+
+    // Putting the earlier look back returns the one the third replaced, and
+    // asking again returns the third.
+    assert_eq!(db.restore_page_look("p1", None).await.unwrap(), Some(first));
+    assert_eq!(
+        db.get_active_page_look("p1").await.unwrap().unwrap().id,
+        first
+    );
+    assert_eq!(db.restore_page_look("p1", None).await.unwrap(), Some(third));
+}
+
+/// Taking a look off after it was put back: it is the one shown most
+/// recently, so undoing the removal brings it back and not the newest one
+/// made. The earlier look keeps the time it stopped.
+#[tokio::test]
+async fn removing_a_look_that_was_put_back_leaves_it_shown_most_recently() {
+    let (db, _dir) = test_db().await;
+    let (first, _) = db.set_page_look("p1", "<p>one</p>", 1, None).await.unwrap();
+    let (second, _) = db.set_page_look("p1", "<p>two</p>", 1, None).await.unwrap();
+    db.restore_page_look("p1", Some(first)).await.unwrap();
+    let second_stopped = db.list_page_look_versions("p1").await.unwrap()[1].shown_until;
+
+    assert_eq!(db.remove_page_look("p1").await.unwrap(), Some(first));
+    let versions = db.list_page_look_versions("p1").await.unwrap();
+    assert_eq!(
+        versions.iter().map(|v| v.id).collect::<Vec<_>>(),
+        vec![first, second]
+    );
+    assert!(versions.iter().all(|v| !v.active));
+    assert!(
+        versions[0].shown_until.unwrap() > versions[1].shown_until.unwrap(),
+        "the first was showing until it was taken off"
+    );
+    assert_eq!(
+        versions[1].shown_until, second_stopped,
+        "taking one look off does not restamp the others"
+    );
+    assert_eq!(db.restore_page_look("p1", None).await.unwrap(), Some(first));
+}
+
+/// A database kept before migration 179: its looks stay, no time is guessed
+/// for them, and they order by when they were made.
+#[tokio::test]
+async fn migration_179_keeps_earlier_looks_and_orders_them_by_kept_at() {
+    let (db, _dir) = test_db_at(178).await;
+    assert_eq!(scalar(&db, "PRAGMA user_version").await, 178);
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "INSERT INTO page_looks (page_id, html, kept_at, active)
+             VALUES ('p1', '<p>one</p>', 100, 0), ('p1', '<p>two</p>', 200, 0)",
+            (),
+        )
+        .await
+        .unwrap();
+    }
+    db.run_migrations_up_to(&crate::events::NoopEmitter, 179)
+        .await
+        .unwrap();
+    // A replay after a crash before the version bump keeps rows.
+    db.migrate_179_page_look_shown_until(178).await.unwrap();
+    assert_eq!(scalar(&db, "PRAGMA user_version").await, 179);
+
+    let versions = db.list_page_look_versions("p1").await.unwrap();
+    assert_eq!(versions.len(), 2);
+    assert!(versions.iter().all(|v| v.shown_until.is_none()));
+    assert_eq!(
+        versions[0].kept_at, 200,
+        "when it was made is all that is known about it"
+    );
+    assert_eq!(
+        db.restore_page_look("p1", None).await.unwrap(),
+        Some(versions[0].id)
+    );
 }

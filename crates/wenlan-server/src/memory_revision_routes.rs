@@ -43,6 +43,7 @@ fn default_pending_revisions_limit() -> usize {
 pub async fn handle_list_pending_revisions(
     State(state): State<Arc<RwLock<ServerState>>>,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    view: crate::truth_guard::TruthView,
     axum::extract::Query(q): axum::extract::Query<PendingRevisionsQuery>,
 ) -> Result<Json<Vec<wenlan_types::responses::PendingRevisionItem>>, ServerError> {
     let db = {
@@ -51,10 +52,12 @@ pub async fn handle_list_pending_revisions(
     };
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
     let limit = q.limit.clamp(1, 500);
-    let items = db
+    let mut items = db
         .list_pending_revisions_scoped(limit, &scope)
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
+    view.keep_open(&db, &mut items, |item| &item.revision_source_id)
+        .await?;
     Ok(Json(items))
 }
 

@@ -34,13 +34,16 @@ fn response(body: &str) -> String {
     )
 }
 
+/// Give `responses` in order. A health request, which a command sends to find
+/// the person's key, is answered without taking one or being recorded.
 fn spawn_stub(responses: Vec<String>) -> (String, Arc<Mutex<Vec<Recorded>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let host = format!("http://{}", listener.local_addr().unwrap());
     let recorded = Arc::new(Mutex::new(Vec::new()));
     let recorded_for_thread = Arc::clone(&recorded);
     thread::spawn(move || {
-        for response in responses {
+        let mut responses = responses.into_iter().peekable();
+        while responses.peek().is_some() {
             let (stream, _) = listener.accept().unwrap();
             let mut reader = BufReader::new(stream);
             let mut request_line = String::new();
@@ -68,13 +71,19 @@ fn spawn_stub(responses: Vec<String>) -> (String, Arc<Mutex<Vec<Recorded>>>) {
             }
             let mut body = vec![0; content_length];
             reader.read_exact(&mut body).unwrap();
+            if path == "/api/health" {
+                let answer = response("{}");
+                reader.get_mut().write_all(answer.as_bytes()).unwrap();
+                continue;
+            }
+            let answer = responses.next().unwrap();
             recorded_for_thread.lock().unwrap().push(Recorded {
                 method,
                 path,
                 body: String::from_utf8(body).unwrap(),
                 session_header,
             });
-            reader.get_mut().write_all(response.as_bytes()).unwrap();
+            reader.get_mut().write_all(answer.as_bytes()).unwrap();
         }
     });
     (host, recorded)
@@ -686,11 +695,7 @@ fn recall_uses_memory_search_instead_of_legacy_context() {
         "took_ms": 1.0
     })
     .to_string();
-    let (host, recorded) = spawn_stub(vec![
-        response(&space_list()),
-        response("{}"),
-        response(&search),
-    ]);
+    let (host, recorded) = spawn_stub(vec![response(&space_list()), response(&search)]);
 
     let data = tempfile::tempdir().unwrap();
     cli()
@@ -701,10 +706,8 @@ fn recall_uses_memory_search_instead_of_legacy_context() {
         .success();
 
     let recorded = recorded.lock().unwrap();
-    // The health call asks where the person key is.
-    assert_eq!(recorded.len(), 3);
-    assert_eq!(recorded[1].path, "/api/health");
-    assert_eq!(recorded[2].path, "/api/memory/search");
+    assert_eq!(recorded.len(), 2);
+    assert_eq!(recorded[1].path, "/api/memory/search");
     assert!(recorded
         .iter()
         .all(|request| request.path != "/api/context"));

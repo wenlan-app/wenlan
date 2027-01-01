@@ -578,9 +578,10 @@ pub const ESTABLISHED_LIBRARY_NOTES: i64 = 10;
 /// has asked an AI tool about their notes (the checklist's last step).
 pub async fn getting_started(
     db: &MemoryDB,
+    grant: &crate::truth_contract::TruthGrant,
 ) -> Result<Option<wenlan_types::GettingStarted>, WenlanError> {
     use wenlan_types::GettingStartedStep;
-    let notes = db.count_notes().await?;
+    let notes = db.count_notes(grant).await?;
     if notes >= ESTABLISHED_LIBRARY_NOTES {
         return Ok(None);
     }
@@ -620,6 +621,23 @@ pub async fn list_new(
     limit: usize,
     cursor: Option<&str>,
 ) -> Result<NewList, WenlanError> {
+    list_new_for(
+        &crate::truth_contract::TruthGrant::Automatic,
+        db,
+        scope,
+        limit,
+        cursor,
+    )
+    .await
+}
+
+pub async fn list_new_for(
+    grant: &crate::truth_contract::TruthGrant,
+    db: &MemoryDB,
+    scope: &ReadScope,
+    limit: usize,
+    cursor: Option<&str>,
+) -> Result<NewList, WenlanError> {
     let all = new_material(db, scope).await?;
     let total = all.len();
     let start = cursor
@@ -635,9 +653,20 @@ pub async fn list_new(
     // On the first page only: grouping reads them once.
     let mut page_titles: Vec<String> = Vec::new();
     if total > 0 && start == 0 {
-        match db.recent_notes(MAX_PAGE_TITLES * 4).await {
+        match db
+            .recent_notes(MAX_PAGE_TITLES * 4 + db.stopped_page_count(grant).await?)
+            .await
+        {
             Ok(notes) => {
-                for (_, title, space) in notes {
+                let ids = notes
+                    .iter()
+                    .map(|(id, _, _)| id.clone())
+                    .collect::<Vec<_>>();
+                let stopped = db.stopped_pages(grant, &ids).await?;
+                for (id, title, space) in notes {
+                    if stopped.contains(&id) {
+                        continue;
+                    }
                     if page_titles.len() < MAX_PAGE_TITLES
                         && scope.matches(space.as_deref())
                         && !page_titles.contains(&title)
@@ -760,7 +789,26 @@ pub async fn claim_new_on(
     organize: Option<&OrganizeOptions>,
     topic: Option<&str>,
 ) -> Result<NewPageClaim, SteepError> {
-    claim_items(db, scope, item_ids, organize, topic, true).await
+    claim_new_on_for(
+        &crate::truth_contract::TruthGrant::Automatic,
+        db,
+        scope,
+        item_ids,
+        organize,
+        topic,
+    )
+    .await
+}
+
+pub async fn claim_new_on_for(
+    grant: &crate::truth_contract::TruthGrant,
+    db: &MemoryDB,
+    scope: &ReadScope,
+    item_ids: &[String],
+    organize: Option<&OrganizeOptions>,
+    topic: Option<&str>,
+) -> Result<NewPageClaim, SteepError> {
+    claim_items(db, scope, item_ids, organize, topic, true, grant).await
 }
 
 /// [`claim_new_on`] for Automatic. Whether one short item belongs on the page
@@ -772,7 +820,16 @@ pub(crate) async fn claim_unattended(
     item_ids: &[String],
     topic: Option<&str>,
 ) -> Result<NewPageClaim, SteepError> {
-    claim_items(db, scope, item_ids, None, topic, false).await
+    claim_items(
+        db,
+        scope,
+        item_ids,
+        None,
+        topic,
+        false,
+        &crate::truth_contract::TruthGrant::Automatic,
+    )
+    .await
 }
 
 async fn claim_items(
@@ -782,6 +839,7 @@ async fn claim_items(
     organize: Option<&OrganizeOptions>,
     topic: Option<&str>,
     attended: bool,
+    grant: &crate::truth_contract::TruthGrant,
 ) -> Result<NewPageClaim, SteepError> {
     let topic = topic
         .map(str::trim)
@@ -998,6 +1056,18 @@ async fn claim_items(
         Some(page) => Some(page),
         None => existing_page(db, scope, space.as_deref(), &source_ids, topic.as_deref()).await,
     };
+    if let Some(page) = &existing_page {
+        if !db
+            .stopped_pages(grant, std::slice::from_ref(&page.page_id))
+            .await?
+            .is_empty()
+        {
+            holds().drop_token(&token);
+            return Err(
+                WenlanError::AgentDisabled(crate::truth_contract::PAGE_STOPPED.into()).into(),
+            );
+        }
+    }
     let page_stays = match &existing_page {
         Some(page) => only_what_may_join(db, &page.page_id, &source_ids)
             .await
@@ -1010,6 +1080,7 @@ async fn claim_items(
         refused_to_a_run(db, &page.page_id, &items.unwrap_or_default()).await?;
     }
     let link_targets = link_targets(
+        grant,
         db,
         scope,
         space.as_deref(),
@@ -1381,12 +1452,21 @@ async fn existing_page(
 /// written since the claim (by this run's earlier groups) count. Needs no
 /// model, and leaves the claim as it is.
 pub async fn links_new(db: &MemoryDB, token: &str) -> Result<SteepNewLinksResponse, SteepError> {
+    links_new_for(&crate::truth_contract::TruthGrant::Automatic, db, token).await
+}
+
+pub async fn links_new_for(
+    grant: &crate::truth_contract::TruthGrant,
+    db: &MemoryDB,
+    token: &str,
+) -> Result<SteepNewLinksResponse, SteepError> {
     let claim = renew(token)?;
     let source_ids: Vec<String> = claim.sources.iter().map(|(id, _)| id.clone()).collect();
     let space = claim.space.as_deref();
     let existing_page =
         existing_page(db, &claim.scope, space, &source_ids, claim.topic.as_deref()).await;
     let link_targets = link_targets(
+        grant,
         db,
         &claim.scope,
         space,
@@ -1394,6 +1474,17 @@ pub async fn links_new(db: &MemoryDB, token: &str) -> Result<SteepNewLinksRespon
         existing_page.as_ref().map(|page| page.page_id.as_str()),
     )
     .await;
+    let existing_page = match existing_page {
+        Some(page)
+            if db
+                .stopped_pages(grant, std::slice::from_ref(&page.page_id))
+                .await?
+                .is_empty() =>
+        {
+            Some(page)
+        }
+        _ => None,
+    };
     Ok(SteepNewLinksResponse {
         link_targets,
         existing_page,
@@ -1413,6 +1504,7 @@ pub async fn links_new(db: &MemoryDB, token: &str) -> Result<SteepNewLinksRespon
 /// wikilink never resolves to one. A note in a Space shared with other people
 /// is offered only that Space's titles. Best effort: a failed read offers none.
 async fn link_targets(
+    grant: &crate::truth_contract::TruthGrant,
     db: &MemoryDB,
     scope: &ReadScope,
     space: Option<&str>,
@@ -1432,10 +1524,23 @@ async fn link_targets(
             log::warn!("[steep-new] link targets: {error}");
             Vec::new()
         });
+    let Ok(extra) = db.stopped_page_count(grant).await else {
+        return Vec::new();
+    };
     let mut named = 0;
-    match db.recent_notes(TITLE_MATCH_NOTES).await {
+    match db.recent_notes(TITLE_MATCH_NOTES + extra).await {
         Ok(notes) => {
+            let ids = notes
+                .iter()
+                .map(|(id, _, _)| id.clone())
+                .collect::<Vec<_>>();
+            let Ok(stopped) = db.stopped_pages(grant, &ids).await else {
+                return Vec::new();
+            };
             for (page_id, title, page_space) in notes {
+                if stopped.contains(&page_id) {
+                    continue;
+                }
                 if named < MAX_LINK_TARGETS * 2
                     && names_in_text(&text, &title)
                     && !named_only_in_passing(&raw, &title)
@@ -1457,7 +1562,7 @@ async fn link_targets(
     entity_ids.sort();
     entity_ids.dedup();
     match db
-        .notes_sharing_entities(&entity_ids, MAX_LINK_TARGETS * 3)
+        .notes_sharing_entities(&entity_ids, MAX_LINK_TARGETS * 3 + extra)
         .await
     {
         Ok(pages) => candidates.extend(
@@ -1474,7 +1579,17 @@ async fn link_targets(
         .unwrap_or_default();
     let mut seen: HashSet<String> = HashSet::new();
     let mut out: Vec<String> = Vec::new();
+    let ids = candidates
+        .iter()
+        .map(|(id, _, _)| id.clone())
+        .collect::<Vec<_>>();
+    let Ok(stopped) = db.stopped_pages(grant, &ids).await else {
+        return Vec::new();
+    };
     for (page_id, title, page_space) in candidates {
+        if stopped.contains(&page_id) {
+            continue;
+        }
         if out.len() >= MAX_LINK_TARGETS {
             break;
         }
@@ -1534,7 +1649,28 @@ pub async fn unused_link_targets(
     page_id: &str,
     content: &str,
 ) -> Vec<String> {
-    let candidates = link_targets(db, scope, space, sources, Some(page_id)).await;
+    unused_link_targets_for(
+        &crate::truth_contract::TruthGrant::Automatic,
+        db,
+        scope,
+        space,
+        sources,
+        page_id,
+        content,
+    )
+    .await
+}
+
+pub async fn unused_link_targets_for(
+    grant: &crate::truth_contract::TruthGrant,
+    db: &MemoryDB,
+    scope: &ReadScope,
+    space: Option<&str>,
+    sources: &[(String, String)],
+    page_id: &str,
+    content: &str,
+) -> Vec<String> {
+    let candidates = link_targets(grant, db, scope, space, sources, Some(page_id)).await;
     if candidates.is_empty() {
         return candidates;
     }
@@ -1826,6 +1962,21 @@ pub async fn organize_new(
     token: &str,
     answers: &[SteepCodeAnswer],
 ) -> Result<SteepOrganizeCommitResponse, SteepError> {
+    organize_new_for(
+        &crate::truth_contract::TruthGrant::Automatic,
+        db,
+        token,
+        answers,
+    )
+    .await
+}
+
+pub async fn organize_new_for(
+    grant: &crate::truth_contract::TruthGrant,
+    db: &MemoryDB,
+    token: &str,
+    answers: &[SteepCodeAnswer],
+) -> Result<SteepOrganizeCommitResponse, SteepError> {
     let claim = holds()
         .by_token
         .get(token)
@@ -1921,7 +2072,17 @@ pub async fn organize_new(
         topic.as_deref(),
     )
     .await;
+    if let Some(page) = &out.existing_page {
+        if !db
+            .stopped_pages(grant, std::slice::from_ref(&page.page_id))
+            .await?
+            .is_empty()
+        {
+            out.existing_page = None;
+        }
+    }
     out.link_targets = link_targets(
+        grant,
         db,
         &scope,
         space_now.as_deref(),
@@ -2024,6 +2185,8 @@ async fn sources_as_claimed(
 /// token waits for a save still running and gets its answer. A refused save
 /// may run again; another call after a save that worked finds the token gone.
 async fn save_once(
+    grant: &crate::truth_contract::TruthGrant,
+    db: &MemoryDB,
     token: &str,
     call: Vec<String>,
     save: impl std::future::Future<Output = Result<NewPageCommit, SteepError>>,
@@ -2047,7 +2210,34 @@ async fn save_once(
     };
     let mut done = done.lock().await;
     match done.as_ref() {
-        Some((earlier, saved)) if *earlier == call => return Ok(saved.clone()),
+        Some((earlier, saved)) if *earlier == call => {
+            if let Some(page_id) = &saved.page_id {
+                if !db
+                    .stopped_pages(grant, std::slice::from_ref(page_id))
+                    .await?
+                    .is_empty()
+                {
+                    return Err(WenlanError::AgentDisabled(
+                        crate::truth_contract::PAGE_STOPPED.into(),
+                    )
+                    .into());
+                }
+            }
+            let stopped_titles = db.stopped_activity_titles(grant).await?;
+            if saved.link_targets.iter().any(|label| {
+                stopped_titles.iter().any(|title| {
+                    label == title
+                        || label
+                            .strip_suffix(title)
+                            .is_some_and(|prefix| prefix.ends_with('/'))
+                })
+            }) {
+                return Err(SteepError::Invalid(
+                    "a page suggested by the earlier save is no longer available. Nothing was written; list again".into(),
+                ));
+            }
+            return Ok(saved.clone());
+        }
         Some(_) => return Err(SteepError::TokenGone),
         None => {}
     }
@@ -2066,11 +2256,34 @@ pub async fn attach_new(
     token: &str,
     agent: &str,
 ) -> Result<NewPageCommit, SteepError> {
+    attach_new_for(
+        &crate::truth_contract::TruthGrant::Automatic,
+        db,
+        token,
+        agent,
+    )
+    .await
+}
+
+pub async fn attach_new_for(
+    grant: &crate::truth_contract::TruthGrant,
+    db: &MemoryDB,
+    token: &str,
+    agent: &str,
+) -> Result<NewPageCommit, SteepError> {
     let call = vec![STEEP_NEW_ACTION_ATTACH.to_string()];
-    save_once(token, call, attach_claimed(db, token, agent)).await
+    save_once(
+        grant,
+        db,
+        token,
+        call,
+        attach_claimed(grant, db, token, agent),
+    )
+    .await
 }
 
 async fn attach_claimed(
+    grant: &crate::truth_contract::TruthGrant,
     db: &MemoryDB,
     token: &str,
     agent: &str,
@@ -2102,7 +2315,7 @@ async fn attach_claimed(
         ));
     };
     let ids = sources_as_claimed(db, token, &claim).await?;
-    attach_sources(db, token, &ids, page, agent).await
+    attach_sources(grant, db, token, &ids, page, agent).await
 }
 
 /// Add those of a claim's sources that are in `keep` to `page`, and end the
@@ -2117,7 +2330,15 @@ async fn attach_some(
     let claim = renew(token)?;
     let mut ids = sources_as_claimed(db, token, &claim).await?;
     ids.retain(|id| keep.contains(id));
-    attach_sources(db, token, &ids, page, agent).await
+    attach_sources(
+        &crate::truth_contract::TruthGrant::Automatic,
+        db,
+        token,
+        &ids,
+        page,
+        agent,
+    )
+    .await
 }
 
 /// Refuse to add what would only mark the page as out of date: nothing would
@@ -2141,12 +2362,20 @@ async fn only_what_may_join(
 
 /// Add `ids` to `page`, end the claim, and say so.
 async fn attach_sources(
+    grant: &crate::truth_contract::TruthGrant,
     db: &MemoryDB,
     token: &str,
     ids: &[String],
     page: SteepExistingPage,
     agent: &str,
 ) -> Result<NewPageCommit, SteepError> {
+    if !db
+        .stopped_pages(grant, std::slice::from_ref(&page.page_id))
+        .await?
+        .is_empty()
+    {
+        return Err(WenlanError::AgentDisabled(crate::truth_contract::PAGE_STOPPED.into()).into());
+    }
     only_what_may_join(db, &page.page_id, ids).await?;
     let claim = renew(token)?;
     let result = page_write_with_citation_snapshot(
@@ -2183,7 +2412,8 @@ async fn attach_sources(
         },
         None => claim.sources.clone(),
     };
-    let link_targets = unused_link_targets(
+    let link_targets = unused_link_targets_for(
+        grant,
         db,
         &claim.scope,
         page_space,
@@ -2231,14 +2461,36 @@ pub async fn commit_new(
     agent: &str,
     knowledge_path: Option<&Path>,
 ) -> Result<NewPageCommit, SteepError> {
+    commit_new_for(
+        &crate::truth_contract::TruthGrant::Automatic,
+        db,
+        token,
+        title,
+        content,
+        agent,
+        knowledge_path,
+    )
+    .await
+}
+
+pub async fn commit_new_for(
+    grant: &crate::truth_contract::TruthGrant,
+    db: &MemoryDB,
+    token: &str,
+    title: &str,
+    content: &str,
+    agent: &str,
+    knowledge_path: Option<&Path>,
+) -> Result<NewPageCommit, SteepError> {
     let call = [STEEP_NEW_ACTION_WRITE, title, content]
         .map(str::to_string)
         .to_vec();
-    let write = write_claimed(db, token, title, content, agent, knowledge_path);
-    save_once(token, call, write).await
+    let write = write_claimed(grant, db, token, title, content, agent, knowledge_path);
+    save_once(grant, db, token, call, write).await
 }
 
 async fn write_claimed(
+    grant: &crate::truth_contract::TruthGrant,
     db: &MemoryDB,
     token: &str,
     title: &str,
@@ -2286,6 +2538,7 @@ async fn write_claimed(
             return Err(SteepError::PageExists(page.title));
         }
         return attach_sources(
+            grant,
             db,
             token,
             &ids,
@@ -2419,7 +2672,7 @@ async fn write_claimed(
     let result = if claim.new_page_only {
         page_write_new_only(db, write, &claim.snapshots).await
     } else {
-        page_write_with_citation_snapshot(db, write, &claim.snapshots).await
+        crate::post_write::page_write_for(db, write, &claim.snapshots, grant).await
     };
     holds().drop_token(token);
     let result = result?;
@@ -2477,7 +2730,8 @@ async fn write_claimed(
         },
         None => claim.sources.clone(),
     };
-    let link_targets = unused_link_targets(
+    let link_targets = unused_link_targets_for(
+        grant,
         db,
         &claim.scope,
         page_space,
