@@ -236,6 +236,34 @@ impl MemoryDB {
         receipt(&conn, undo_id).await
     }
 
+    /// The correction that wrote this memory, if one did.
+    pub(crate) async fn correction_that_wrote(
+        &self,
+        memory_id: &str,
+    ) -> Result<Option<Receipt>, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT value FROM app_metadata
+                 WHERE key GLOB 'source_correction:*' AND instr(value, ?1) > 0",
+                libsql::params![memory_id],
+            )
+            .await
+            .map_err(|_| error())?;
+        while let Some(row) = rows.next().await.map_err(|_| error())? {
+            let raw: String = row.get(0).map_err(|_| error())?;
+            let receipt: Receipt = serde_json::from_str(&raw).map_err(|_| error())?;
+            if receipt
+                .entries
+                .iter()
+                .any(|entry| entry.new_id == memory_id)
+            {
+                return Ok(Some(receipt));
+            }
+        }
+        Ok(None)
+    }
+
     /// The pages that cite this page or are based on it.
     pub(crate) async fn pages_using_page(&self, id: &str) -> Result<Vec<PageToCheck>, WenlanError> {
         let conn = self.conn.lock().await;
