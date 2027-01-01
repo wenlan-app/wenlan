@@ -714,7 +714,9 @@ it.each([
   mount(<RulesSetupSettings />);
   expect(await screen.findByText(line)).toBeInTheDocument();
   expect(await screen.findByText(pill)).toBeInTheDocument();
-  expect(screen.getAllByText(keyNotice)).toHaveLength(1);
+  // The server's sentence is in the page's language, with its own names kept (UX-SKILL-23).
+  expect(screen.getAllByText(locale === "en" ? keyNotice : /^billing .*Codex.*\$\{NAME\}/)).toHaveLength(1);
+  if (locale !== "en") expect(screen.queryByText(/keeps its key/)).toBeNull();
   // The removed file's card and the linked tool: the pill is the number of rows the
   // person sees, and no second count sits beside it. OpenCode, not managed yet, is
   // no row: Bring in sits in "⋯".

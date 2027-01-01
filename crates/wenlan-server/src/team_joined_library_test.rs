@@ -454,6 +454,12 @@ async fn a_refused_link_is_not_an_unreachable_server() {
         .unwrap()["library"];
     assert_eq!(library["state"], "unreachable");
     assert_eq!(library["reason"], "link_ended");
+    // UX-TEAM-MEMBER-8: an opened page says the same, not that it was withdrawn.
+    let (status, _, page) =
+        daemon_get("/api/team/joined/team-removed/pages/p1", person_headers()).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["state"], "unreachable");
+    assert_eq!(page["reason"], "link_ended");
 
     let settings = shared_space::settings_path();
     let scratch = tempfile::tempdir().unwrap();

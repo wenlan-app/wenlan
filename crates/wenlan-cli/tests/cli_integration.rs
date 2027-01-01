@@ -1363,6 +1363,16 @@ fn top_level_help() {
         .stdout(predicate::str::contains("\n  agents ").not());
 }
 
+/// The short help fits a window of 80 by 24, with a line left for the prompt.
+#[test]
+fn ux_cli_2_the_short_help_fits_one_screen() {
+    let out = cli().arg("--help").assert().success();
+    let help = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+    let long: Vec<&str> = help.lines().filter(|l| l.chars().count() > 80).collect();
+    assert!(long.is_empty(), "{long:?}");
+    assert!(help.lines().count() < 24, "{help}");
+}
+
 /// UX-CLI-14: `open` is the first command `wenlan --help` lists.
 #[test]
 fn ux_cli_14_open_is_the_first_command_in_the_short_help() {
@@ -1594,6 +1604,44 @@ fn entities_archive_dry_run_names_what_would_change() {
     let sent: serde_json::Value = serde_json::from_str(&sent).unwrap();
     assert_eq!(sent["ids"], serde_json::json!(["ent_1", "ent_2"]));
     assert_eq!(sent["dry_run"], true);
+}
+
+#[test]
+fn ux_cli_4_a_refused_entity_command_shows_only_wenlans_sentence() {
+    let entity = serde_json::json!({
+        "entity": {
+            "id": "ent_1",
+            "name": "Alicia",
+            "entity_type": "person",
+            "space": null,
+            "source_agent": null,
+            "confidence": null,
+            "confirmed": true,
+            "created_at": 1,
+            "updated_at": 1
+        },
+        "observations": [],
+        "relations": []
+    })
+    .to_string();
+    let (host, _requests) = common::spawn_stub(vec![
+        ("GET /api/memory/entities/ent_1", entity),
+        (
+            "POST /api/memory/entities/ent_1/aliases",
+            "409:{\"error\":\"alias ali is already owned by entity ent_2\"}".to_string(),
+        ),
+    ]);
+
+    cli()
+        .env("WENLAN_HOST", &host)
+        .args(["entities", "alias", "ent_1", "ali"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "alias ali is already owned by entity ent_2",
+        ))
+        .stderr(predicate::str::contains("409").not())
+        .stderr(predicate::str::contains(&host).not());
 }
 
 #[test]
@@ -2704,7 +2752,7 @@ fn ux_cli_6_setup_starts_wenlan_unless_it_was_turned_off() {
 
     for args in [&["setup", "--basic"][..], &["setup", "--finish"]] {
         setup(args)
-            .stdout(predicate::str::contains("Starting Wenlan"))
+            .stdout(predicate::str::contains("Starting Wenlan").not())
             .stdout(predicate::str::contains("Wenlan did not start."))
             .stdout(predicate::str::contains("Run `wenlan start` to try again."));
         assert!(output.exists(), "{args:?} did not start Wenlan");

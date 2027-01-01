@@ -22,7 +22,7 @@ import {
 } from "../../../lib/tauri";
 import { useSyncSectionName } from "../settings/sections/accountQueries";
 import { FolderIcon } from "./ShareDialog";
-import { SHARES_KEY, shortFolder, teamLabel, useShares } from "./sharing";
+import { SHARES_KEY, shareFailure, shortFolder, teamLabel, useShares } from "./sharing";
 import { TEAM_KEY, TEAM_MEMBERSHIPS_KEY, hostName } from "./team";
 import { JOINED_TEAM_LIBRARY_QUERY_KEY } from "../team/joinedLibrary";
 import "./sharing.css";
@@ -62,6 +62,7 @@ export function JoinSharedDialog({ onClose, onJoined, only, code: given }: JoinS
   const [localName, setLocalName] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const failureText = (caught: unknown) => shareFailure(t, caught, (message) => t("sharing.joinFailed", { message }));
   useEffect(() => {
     const dialog = dialogRef.current;
     if (dialog && !dialog.open) dialog.showModal();
@@ -83,7 +84,7 @@ export function JoinSharedDialog({ onClose, onJoined, only, code: given }: JoinS
       if (shared) setLocalName(shared.name);
     } catch (caught) {
       setFound(null);
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(failureText(caught));
     }
   };
 
@@ -97,7 +98,7 @@ export function JoinSharedDialog({ onClose, onJoined, only, code: given }: JoinS
       const response = await teamJoin(trimmed);
       setChecked({ code: trimmed, response });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(failureText(caught));
     } finally {
       setChecking(false);
     }
@@ -170,7 +171,7 @@ export function JoinSharedDialog({ onClose, onJoined, only, code: given }: JoinS
       onJoined?.("team", checked.response.me.team?.id ?? checked.response.url);
     } catch (caught) {
       if (joined.length > 0) await refreshAfterJoin();
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(failureText(caught));
     } finally {
       setPending(false);
     }
@@ -200,7 +201,7 @@ export function JoinSharedDialog({ onClose, onJoined, only, code: given }: JoinS
       onClose();
       onJoined?.(found.kind === "space" ? "space" : "page", found.kind === "space" ? chosenName : found.page_id ?? "");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(failureText(caught));
     } finally {
       setPending(false);
     }
@@ -308,7 +309,7 @@ export function JoinSharedDialog({ onClose, onJoined, only, code: given }: JoinS
             <p className="share-hint">{t("team.join.privacy")}</p>
           </div>
         )}
-        {error && <p className="share-warning" role="alert">{t("sharing.joinFailed", { message: error })}</p>}
+        {error && <p className="share-warning" role="alert">{error}</p>}
         <div className="share-actions">
           <button type="button" className="share-secondary" onClick={onClose} disabled={pending}>{t("sharing.cancel")}</button>
           {mode === "code" && checked && (

@@ -8,7 +8,7 @@ import { targetDisplayName } from "../../skills/RulesToolsHeader";
 import "./githubFolders.css";
 
 const SHOWN = 3;
-const TO_COME: readonly NotSynced["why"][] = ["needs_answer", "not_written"];
+const TO_COME: readonly NotSynced["why"][] = ["needs_answer", "not_written", "all_gone"];
 
 function what({ kind, name = "" }: NotSynced, t: TFunction): string {
   if (kind === "picture") return name;

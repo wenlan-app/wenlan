@@ -89,6 +89,7 @@ FULL_INPUTS = {
 CLIPPY_INPUTS = {
     "Cargo.lock",
     "clippy.toml",
+    "deny.toml",
     "rust-toolchain.toml",
 }
 

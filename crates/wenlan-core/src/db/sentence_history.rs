@@ -409,8 +409,9 @@ pub(super) async fn cited_source_state_on(
     let mut rows = conn
         .query(
             "SELECT MAX(COALESCE(version, 1)), GROUP_CONCAT(content, char(10)), COUNT(*)
-             FROM (SELECT version, content FROM memories
+             FROM (SELECT version, content FROM memories m
                    WHERE source_id = ?1 AND COALESCE(pending_revision, 0) = 0
+                     AND COALESCE(m.supersede_mode, '') <> 'evicted'
                    ORDER BY COALESCE(chunk_index, 0))",
             libsql::params![locator],
         )
