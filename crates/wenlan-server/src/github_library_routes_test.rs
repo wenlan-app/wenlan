@@ -292,6 +292,7 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
         person,
         Json(ConnectLibraryRequest {
             repository: Some("alex/notes".into()),
+            ..Default::default()
         }),
     )
     .await
@@ -406,6 +407,7 @@ async fn ux_sign_9_the_old_library_stays_away_after_a_restart() {
     );
     let other = ConnectLibraryRequest {
         repository: Some("alex/other".into()),
+        ..Default::default()
     };
     let picked = connect(State(alex.clone()), person, Json(other))
         .await
@@ -491,6 +493,7 @@ async fn an_unreachable_github_plans_a_retry_through_start() {
         "alex/notes".into(),
         By::SigningIn,
         STOPS.load(Ordering::SeqCst),
+        false,
     )
     .await
     .unwrap();
@@ -522,6 +525,7 @@ async fn ux_sign_9_one_that_waits_can_be_stopped_and_another_repository_waits_fo
             "alex/notes".into(),
             By::SigningIn,
             STOPS.load(Ordering::SeqCst),
+            false,
         )
     };
     // This GitHub opens no repository, so one that is looked at says so.
@@ -601,6 +605,7 @@ async fn ux_sign_9_waiting_for_a_folder_does_not_connect_another_persons_library
         "alex/notes".into(),
         By::SigningIn,
         STOPS.load(Ordering::SeqCst),
+        false,
     );
     tokio::task::yield_now().await;
     let sam_sign_in = sam.read().await.github_sign_in.clone();
@@ -640,6 +645,7 @@ async fn ux_sign_9_manual_start_waiting_for_a_folder_does_not_connect_another_pe
             "alex/notes".into(),
             By::ThePerson,
             STOPS.load(Ordering::SeqCst),
+            false,
         );
         tokio::task::yield_now().await;
         alex.write().await.github_sign_in = replacement;

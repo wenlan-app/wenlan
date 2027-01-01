@@ -639,6 +639,23 @@ struct Write {
     only_joins: bool,
 }
 
+/// How many rules these are, without their headings.
+pub fn how_many(texts: &Texts) -> usize {
+    let layers = texts.iter().filter(|(part, _)| **part != Part::Undone);
+    let rules = layers.flat_map(|(_, text)| blocks(text));
+    rules.filter(|block| !is_heading(block.trim_end())).count()
+}
+
+/// How many rules the library in this folder holds.
+pub(super) fn how_many_in(folder: &Path) -> Result<usize, WenlanError> {
+    let newest = read_folder(folder)?.parts.into_iter();
+    let newest = newest.filter_map(|(part, versions)| {
+        let text = tip_of(&part, &versions).1?;
+        Some((part, text))
+    });
+    Ok(how_many(&newest.collect()))
+}
+
 /// What one part needs.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Step {

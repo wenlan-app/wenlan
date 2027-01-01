@@ -4,6 +4,7 @@
 
 use super::*;
 use wenlan_types::github_folder::LibraryOnGithub;
+use wenlan_types::shared_space::{LibraryHolds, TwoLibraries};
 
 pub(super) async fn keep(client: &WenlanClient, repository: Option<String>) -> Result<()> {
     signed_in(client).await?;
@@ -73,11 +74,44 @@ fn question(repository: &str) -> String {
     )
 }
 
+/// The one question before two libraries that never met come together.
+fn two_libraries(two: &TwoLibraries, repository: &str) -> String {
+    format!(
+        "There is a library in github.com/{} already, and this computer has one too.\n  Here: \
+         {}\n  On GitHub: {}\nBring them together? Nothing is deleted.",
+        one_line(repository),
+        holds(&two.here),
+        holds(&two.there)
+    )
+}
+
+fn holds(library: &LibraryHolds) -> String {
+    let count = |count: usize, one: &str, many: &str| {
+        let kind = if count == 1 { one } else { many };
+        (count > 0).then(|| format!("{count} {kind}"))
+    };
+    let kinds = [
+        count(library.pages, "page", "pages"),
+        count(library.memories, "memory", "memories"),
+        count(library.rules, "rule", "rules"),
+        count(library.skills, "skill", "skills"),
+    ];
+    kinds.into_iter().flatten().collect::<Vec<_>>().join(", ")
+}
+
 async fn connect(client: &WenlanClient, repository: &str) -> Result<()> {
     println!("Bringing your library and GitHub together. The first time can take a while.");
+    let mut together = false;
     loop {
-        let answer = client.keep_library_on_github(repository).await?;
+        let answer = client.keep_library_on_github(repository, together).await?;
         match (&answer.problem, &answer.library) {
+            (Some(FolderSyncProblem::TwoLibraries(two)), _) if !together => {
+                if !ask(&two_libraries(two, repository))? {
+                    println!("Nothing was sent. Your library here stays as it is.");
+                    return Ok(());
+                }
+                together = true;
+            }
             (Some(FolderSyncProblem::NotAllowed), _) => {
                 println!("{}", to_do(repository, &answer));
                 if !waits_for_enter("Then press Enter here. ")? {
@@ -216,6 +250,32 @@ pub(super) async fn stop(client: &WenlanClient) -> Result<()> {
 #[cfg(test)]
 mod library_test {
     use super::*;
+
+    #[test]
+    fn ux_anywhere_14_the_terminal_shows_both_libraries_before_it_asks() {
+        let two = TwoLibraries {
+            here: LibraryHolds {
+                pages: 1,
+                memories: 40,
+                ..LibraryHolds::default()
+            },
+            there: LibraryHolds {
+                pages: 120,
+                memories: 900,
+                rules: 14,
+                skills: 1,
+            },
+        };
+        let asked = two_libraries(&two, "alex/wenlan");
+        for part in [
+            "github.com/alex/wenlan",
+            "Here: 1 page, 40 memories\n",
+            "On GitHub: 120 pages, 900 memories, 14 rules, 1 skill\n",
+            "Nothing is deleted",
+        ] {
+            assert!(asked.contains(part), "{part}: {asked}");
+        }
+    }
 
     #[test]
     fn ux_sign_9_the_question_and_the_steps_name_the_repository() {

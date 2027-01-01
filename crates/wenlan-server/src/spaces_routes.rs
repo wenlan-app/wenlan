@@ -377,6 +377,24 @@ fn shared_folder_path(folder: &str) -> Result<std::path::PathBuf, ServerError> {
     Ok(path)
 }
 
+/// The library in `folder` and the one here, when the person has to say yes
+/// before they come together.
+pub(crate) async fn two_libraries(
+    state: &SharedState,
+    folder: &std::path::Path,
+) -> Result<Option<wenlan_types::shared_space::TwoLibraries>, ServerError> {
+    let db = state.read().await.db.clone();
+    let db = db.ok_or(ServerError::DbNotInitialized)?;
+    let rules = crate::rulesync_routes::rules_and_skills_here(state).await;
+    let settings = wenlan_core::shared_space::settings_path();
+    Ok(wenlan_core::shared_space::two_libraries(&db, &settings, folder, rules).await?)
+}
+
+/// What a caller that did not ask the person is told.
+const TWO_LIBRARIES: &str = "This folder already holds another library, and this computer has \
+    pages too. Nothing was sent. Wenlan asks you once before it brings the two together: open \
+    Settings, then Account.";
+
 pub(crate) async fn shared_sync(
     state: &Arc<RwLock<ServerState>>,
     scope: wenlan_core::shared_space::Scope,
@@ -394,6 +412,10 @@ pub(crate) async fn shared_sync(
         return host_sync(&db, scope, host, &settings, page_root.as_deref()).await;
     }
     let folder = shared_folder_path(&req.folder)?;
+    let asks = matches!(scope, wenlan_core::shared_space::Scope::Library) && !req.bring_together;
+    if asks && two_libraries(state, &folder).await?.is_some() {
+        return Err(ServerError::Conflict(TWO_LIBRARIES.into()));
+    }
     let member_name = shared_member_name(&db, req.member_name.as_deref()).await?;
     let scope = match scope {
         wenlan_core::shared_space::Scope::Space(name) => wenlan_core::shared_space::Scope::Space(
@@ -773,9 +795,13 @@ pub async fn handle_page_shared_leave(
 /// stay in that share. Returns counts only.
 pub async fn handle_library_shared_sync(
     State(state): State<Arc<RwLock<ServerState>>>,
+    headers: axum::http::HeaderMap,
     Json(req): Json<wenlan_types::shared_space::SharedSyncRequest>,
 ) -> Result<Json<wenlan_types::shared_space::SharedSyncCounts>, ServerError> {
     crate::github_library_routes::not_a_way_in(req.folder.trim())?;
+    if req.bring_together {
+        crate::github_folder_routes::only_the_person(&headers)?;
+    }
     shared_sync(&state, wenlan_core::shared_space::Scope::Library, req).await
 }
 
@@ -876,14 +902,22 @@ pub async fn handle_shared_list(
 /// the folder shares nothing yet.
 pub async fn handle_shared_folder(
     State(state): State<SharedState>,
+    headers: axum::http::HeaderMap,
     view: crate::truth_guard::TruthView,
     Json(req): Json<wenlan_types::shared_space::SharedFolderRequest>,
 ) -> Result<Json<wenlan_types::shared_space::SharedFolderResponse>, ServerError> {
     let folder = shared_folder_path(&req.folder)?;
-    let shared =
+    let chosen = folder.clone();
+    let mut shared =
         tokio::task::spawn_blocking(move || wenlan_core::shared_space::peek_folder(&folder))
             .await
             .map_err(|e| ServerError::Internal(e.to_string()))??;
+    let library = shared
+        .as_mut()
+        .filter(|shared| shared.kind == wenlan_types::shared_space::SharedKind::Library);
+    if let Some(library) = library.filter(|_| crate::memory_routes::caller_is_person(&headers)) {
+        library.two_libraries = two_libraries(&state, &chosen).await?;
+    }
     if view.grant.is_tool() {
         if let Some(id) = shared.as_ref().and_then(|folder| folder.page_id.as_ref()) {
             let db = state

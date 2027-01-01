@@ -466,6 +466,10 @@ fn why(problem: &FolderSyncProblem, repository: &str) -> String {
         ),
         TooLarge { file } => format!("{} is larger than GitHub takes.", one_line(file)),
         SendRefused { said } => format!("GitHub did not take the change: {}", one_line(said)),
+        TwoLibraries(_) => "It holds a library of its own, and this computer has pages too. \
+                            Nothing was sent. `wenlan github library` asks you before the two \
+                            come together."
+            .into(),
         KeepsChanging { file } => format!(
             "{} changes all the time. Leave it out with a .gitignore file.",
             one_line(file)

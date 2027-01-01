@@ -368,7 +368,7 @@ async fn bring_back(state: &SharedState) {
         return;
     };
     if library_folder().is_none() && !starting() {
-        start(state, repository, By::SigningIn, since);
+        start(state, repository, By::SigningIn, since, false);
     }
 }
 
@@ -468,6 +468,7 @@ pub async fn connect(
 ) -> Result<Json<LibraryOnGithub>, ServerError> {
     only_the_person(&headers)?;
     let suggested = answer(&state, None).await?.0.suggested;
+    let together = request.bring_together;
     let named = request.repository.map(|name| name.trim().to_owned());
     let Some(repository) = named.filter(|name| !name.is_empty()).or(suggested) else {
         return answer(&state, Some((None, FolderSyncProblem::SignInAgain))).await;
@@ -494,7 +495,7 @@ pub async fn connect(
     };
     NOT_BY_ITSELF.store(another, Ordering::SeqCst);
     let since = STOPS.load(Ordering::SeqCst);
-    let problem = start(&state, repository.clone(), By::ThePerson, since)
+    let problem = start(&state, repository.clone(), By::ThePerson, since, together)
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))??;
     answer(&state, problem.map(|problem| (Some(repository), problem))).await
@@ -522,11 +523,12 @@ fn start(
     repository: String,
     by: By,
     since: u64,
+    together: bool,
 ) -> JoinHandle<Result<Option<FolderSyncProblem>, ServerError>> {
     let starting = Starting::now(&repository);
     let state = state.clone();
     tokio::spawn(async move {
-        let ended = first(&state, &repository, by, since).await;
+        let ended = first(&state, &repository, by, since, together).await;
         // Signing in again tells the account nothing new: it may know by now
         // that the other computers have it elsewhere.
         if by == By::ThePerson && matches!(ended, Ok(None)) && connected().is_some() {
@@ -545,12 +547,14 @@ fn start(
 
 /// The first time on this computer. What another computer has put on GitHub
 /// must be here before the library looks at the folder, or the library would
-/// start a second one.
+/// start a second one. Two libraries that never met wait for the person's yes
+/// (`together`): nothing was sent by then.
 async fn first(
     state: &SharedState,
     repository: &str,
     by: By,
     since: u64,
+    together: bool,
 ) -> Result<Option<FolderSyncProblem>, ServerError> {
     let Some(sign_in) = state.read().await.github_sign_in.clone() else {
         return Ok(Some(FolderSyncProblem::SignInAgain));
@@ -611,6 +615,11 @@ async fn first(
     }
     let folder = library::folder_for(&root, repository)
         .ok_or_else(|| ServerError::Internal("the repository has no folder".into()))?;
+    if !together {
+        if let Some(two) = crate::spaces_routes::two_libraries(state, &folder).await? {
+            return Ok(Some(FolderSyncProblem::TwoLibraries(two)));
+        }
+    }
     library_with(state, &folder, since).await?;
     look_in_turn(state, &folder, MayDelete::default(), Which::Here).await;
     Ok(None)
@@ -643,6 +652,7 @@ async fn library_with(state: &SharedState, folder: &Path, since: u64) -> Result<
         host: None,
         member_id: None,
         member_name: None,
+        bring_together: true,
     };
     let done = crate::spaces_routes::shared_sync(state, Scope::Library, request).await;
     if stopped() {

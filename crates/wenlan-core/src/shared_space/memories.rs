@@ -404,6 +404,25 @@ async fn local_memories(
     Ok((local, left_out))
 }
 
+/// How many memories the library would take from here.
+pub(super) async fn how_many_here(
+    db: &MemoryDB,
+    own_spaces: &HashSet<String>,
+) -> Result<usize, WenlanError> {
+    let (local, _) = local_memories(db, own_spaces).await?;
+    Ok(local.values().filter(|memory| !memory.forgotten).count())
+}
+
+/// How many memories the library in this folder holds.
+pub(super) fn how_many_in(folder: &Path) -> usize {
+    let read = read_folder(folder);
+    let newest = read.memories.values().map(|versions| {
+        let versions: Vec<MemVersion> = versions.iter().map(|one| (**one).clone()).collect();
+        head_of(&versions).is_some_and(|head| !head.winner.meta.deleted)
+    });
+    newest.filter(|kept| *kept).count()
+}
+
 /// One memory here, after something was written.
 async fn local_memory(db: &MemoryDB, id: &str) -> Result<Option<Local>, WenlanError> {
     if !is_safe_id(id) {

@@ -92,6 +92,7 @@
 mod follow;
 pub mod library;
 mod linked_notes;
+mod meeting;
 mod member_import;
 mod memories;
 pub mod merge;
@@ -103,6 +104,7 @@ pub mod rules;
 pub mod skills;
 mod team_offer;
 mod team_skill_offer;
+pub use meeting::two_libraries;
 #[cfg(any(test, feature = "scratch-config"))]
 pub use received_rules::keep_received_for_test;
 pub(crate) use received_rules::project_layers as received_project_layers;
@@ -1978,6 +1980,7 @@ pub fn peek_folder(
                 name: member.name,
             })
             .collect(),
+        two_libraries: None,
     }))
 }
 

@@ -4280,3 +4280,65 @@ async fn edits_on_three_computers_keep_one_page_and_every_memory_text() {
         assert_eq!(texts, ["TUESDAY", "WEDNESDAY"]);
     }
 }
+
+// ===== Two libraries that never met =====
+
+async fn asked(one: &Member, folder: &Path) -> Option<wenlan_types::shared_space::TwoLibraries> {
+    super::two_libraries(&one.db, &one.settings(), folder, Some((3, 1)))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn ux_anywhere_14_two_libraries_come_together_only_after_a_yes() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    let a = Member::new("Lucian").await;
+    let b = Member::new("h1646").await;
+    let space = || WriteSpaceTarget::Uncategorized;
+    for title in ["Bread", "Ovens"] {
+        a.write(title, "Rye on Mondays.", space()).await;
+    }
+    let old = a.write("Old list", "Flour.", space()).await;
+    a.archive(&old).await;
+    a.lib_sync(folder, None).await.unwrap();
+    let only_here = b.write("Trip", "Two days in Lisbon.", space()).await;
+
+    let two = asked(&b, folder).await.expect("both have pages");
+    assert_eq!((two.here.pages, two.there.pages), (1, 2), "{two:?}");
+    assert_eq!((two.here.rules, two.here.skills), (3, 1));
+    assert_eq!((two.there.rules, two.there.skills), (0, 0));
+
+    // After the yes both are one, and a computer that leaves and comes back
+    // is asked nothing, also with a page written meanwhile.
+    let me = a.library_member_id();
+    b.lib_sync(folder, Some(&me)).await.unwrap();
+    assert_eq!(asked(&b, folder).await, None, "it syncs there already");
+    a.lib_sync(folder, None).await.unwrap();
+    assert!(a.page(&only_here).await.is_some());
+    leave_at(&b.settings(), &library()).unwrap();
+    b.write("Packing", "Boots.", space()).await;
+    assert_eq!(asked(&b, folder).await, None, "it was there before");
+
+    // Another folder holds another library.
+    let elsewhere = tempfile::tempdir().unwrap();
+    let c = Member::new("Ana").await;
+    c.write("Chess", "Openings.", space()).await;
+    c.lib_sync(elsewhere.path(), None).await.unwrap();
+    assert!(asked(&a, elsewhere.path()).await.is_some());
+}
+
+#[tokio::test]
+async fn ux_anywhere_14_an_empty_computer_is_asked_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let a = Member::new("Lucian").await;
+    let b = Member::new("h1646").await;
+    let space = || WriteSpaceTarget::Uncategorized;
+    a.write("Bread", "Rye on Mondays.", space()).await;
+    a.lib_sync(folder.path(), None).await.unwrap();
+    assert_eq!(asked(&b, folder.path()).await, None);
+
+    // Nor one that starts a library in a folder with none.
+    let empty = tempfile::tempdir().unwrap();
+    assert_eq!(asked(&a, empty.path()).await, None);
+}

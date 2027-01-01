@@ -680,6 +680,11 @@ fn settle_in(
     Ok(written.is_some())
 }
 
+/// How many skills the library in this folder holds.
+pub(super) fn how_many_in(folder: &Path) -> Result<usize, WenlanError> {
+    Ok(read_versions(folder, SKILLS_DIR, a_skill)?.parts.len())
+}
+
 fn a_skill(id: &str) -> Option<String> {
     skill_name(id).then(|| id.to_owned())
 }

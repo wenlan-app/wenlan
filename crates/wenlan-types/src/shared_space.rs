@@ -35,6 +35,28 @@ pub struct SharedSyncRequest {
     /// this Wenlan's profile; the call is refused when that is empty too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub member_name: Option<String>,
+    /// The person has said yes to bringing together the two libraries of
+    /// [`TwoLibraries`]. Only theirs to say.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bring_together: bool,
+}
+
+/// How much a library holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryHolds {
+    pub pages: usize,
+    pub memories: usize,
+    /// 0 as well while rules and skills do not travel with the library.
+    pub rules: usize,
+    pub skills: usize,
+}
+
+/// The library here and one in another place, both with pages, that never
+/// were one. They come together only after the person says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TwoLibraries {
+    pub here: LibraryHolds,
+    pub there: LibraryHolds,
 }
 
 /// A team server to sync a Space through.
@@ -85,6 +107,10 @@ pub struct SharedFolder {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_id: Option<String>,
     pub members: Vec<SharedMember>,
+    /// A library that never met the one here, which has pages too: the person
+    /// says yes before they come together. Only the person is told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub two_libraries: Option<TwoLibraries>,
 }
 
 /// `POST /api/shared/folder` answer: `shared` is `None` when the folder

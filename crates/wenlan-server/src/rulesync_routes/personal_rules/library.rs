@@ -88,6 +88,29 @@ pub(super) fn travels(account: Option<AccountState>, on_github: bool) -> bool {
     on_github || account.is_some_and(|state| state != AccountState::Off)
 }
 
+/// How many rules and skills of this computer go along with the library,
+/// `None` while they do not travel. Counted for a question only, so what
+/// cannot be read counts as none.
+pub(crate) async fn how_many_here(state: &SharedState) -> Option<(usize, usize)> {
+    if !travels_now(state).await {
+        return None;
+    }
+    let counted = tokio::task::spawn_blocking(|| {
+        let setup = pages_setup()?;
+        let rules = rules_here(&setup)?.and_then(|(texts, _)| texts);
+        let registry = wenlan_core::skill_registry::default_wenlan_root();
+        let skills = crate::rulesync_routes::held_skills::skills_for_library(&setup, &registry)?;
+        let rules = rules.as_ref().map_or(0, shared::how_many);
+        anyhow::Ok((rules, skills.travel.len()))
+    })
+    .await;
+    let counted = counted.map_err(anyhow::Error::from).and_then(|found| found);
+    Some(counted.unwrap_or_else(|error| {
+        tracing::warn!("[rules] the rules here could not be counted: {error:#}");
+        (0, 0)
+    }))
+}
+
 async fn pass(state: &SharedState, db: &wenlan_core::db::MemoryDB) -> Result<()> {
     let Some((take, seen)) = exchange(db).await? else {
         return Ok(());

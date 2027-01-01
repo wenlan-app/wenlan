@@ -1039,9 +1039,11 @@ impl WenlanClient {
     pub async fn keep_library_on_github(
         &self,
         repository: &str,
+        bring_together: bool,
     ) -> Result<wenlan_types::github_folder::LibraryOnGithub> {
         let request = wenlan_types::github_folder::ConnectLibraryRequest {
             repository: Some(repository.to_owned()),
+            bring_together,
         };
         self.post_json_as_person("/api/library/github", &request, None, true)
             .await

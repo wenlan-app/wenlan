@@ -25,6 +25,7 @@ import { Button, SettingRow } from "../primitives";
 import { pickFolder } from "../../../../lib/pickFolder";
 import { useSyncSectionName } from "./accountQueries";
 import { NotSyncedLines } from "./NotSynced";
+import { LibrariesHold } from "./TwoLibraries";
 import { isWebBuild } from "../../../../web/runtime";
 import "../../sharing/sharing.css";
 import "./librarySync.css";
@@ -326,6 +327,8 @@ export function LibrarySyncDialog({ onClose }: { readonly onClose: () => void })
     await lookIn(chosen);
   };
   const merging = found?.kind === "library";
+  /** Both have pages and never met: the person sees what each holds. */
+  const two = found?.two_libraries;
   // A Space or a page share keeps its folder to itself.
   const taken = found !== null && !merging;
   const start = async (event: React.FormEvent) => {
@@ -335,7 +338,7 @@ export function LibrarySyncDialog({ onClose }: { readonly onClose: () => void })
     setError(null);
     try {
       // One person, one member: the other computer's member is this one's.
-      await shareLibrary(folder, merging ? found.members[0]?.id : null);
+      await shareLibrary(folder, merging ? found.members[0]?.id : null, two !== undefined);
       await queryClient.invalidateQueries({ queryKey: SHARES_KEY });
       onClose();
     } catch (caught) {
@@ -357,9 +360,11 @@ export function LibrarySyncDialog({ onClose }: { readonly onClose: () => void })
       <form onSubmit={start}>
         {merging ? (
           <>
-            <h2 id="library-sync-title">{t("librarySync.mergeTitle")}</h2>
-            <p className="library-sync-text">{t("librarySync.mergeText")}</p>
-            {folder && <p className="share-hint">{shortFolder(folder, t)}</p>}
+            <h2 id="library-sync-title">{t(two ? "twoLibraries.title" : "librarySync.mergeTitle")}</h2>
+            <p className="library-sync-text">{t(two ? "twoLibraries.line" : "librarySync.mergeText")}</p>
+            {folder && (two
+              ? <LibrariesHold two={two} place={shortFolder(folder, t)} />
+              : <p className="share-hint">{shortFolder(folder, t)}</p>)}
           </>
         ) : (
           <>
@@ -396,10 +401,10 @@ export function LibrarySyncDialog({ onClose }: { readonly onClose: () => void })
         )}
         {error && <p className="share-warning" role="alert">{t("librarySync.failed", { message: error })}</p>}
         <div className="share-actions">
-          <button type="button" className="share-secondary" onClick={onClose} disabled={pending}>{t("sharing.cancel")}</button>
+          <button type="button" className="share-secondary" onClick={onClose} disabled={pending}>{t(two ? "twoLibraries.no" : "sharing.cancel")}</button>
           <button type="submit" className="share-primary" disabled={!folder || taken || pending || lookedAt !== folder}>
             {merging
-              ? t(pending ? "librarySync.merging" : "librarySync.merge")
+              ? t(pending ? "librarySync.merging" : two ? "twoLibraries.yes" : "librarySync.merge")
               : t(pending ? "librarySync.starting" : "librarySync.start")}
           </button>
         </div>
