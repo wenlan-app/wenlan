@@ -6969,8 +6969,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **Works today:** a web AI tool can use the library while the person's computer
   is on and online (Web access, experimental), and a synced folder in Google Drive
   or iCloud keeps the library the same on the person's computers.
-- **Built, not merged:** keeping the library in the person's own GitHub and a
-  Wenlan account, whose service is not live
+- **Merged, not yet proven in real use:** keeping the library in the person's own
+  GitHub, and a Wenlan account, whose service is not live
   ([#2120](https://github.com/wenlan-app/wenlan/pull/2120)). Tried with the real
   GitHub between two copies of Wenlan on one Mac, not yet between two real
   computers.
@@ -6987,8 +6987,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   of 0.25 too, with reading (to "Do you want saving in the plan for 0.25, or reading
   first?": 「Yes both」, 2026-12-31 18:27Z). The service still never changes the library
   itself.
-  Settled about a save: it can be read at once (UX-ANYWHERE-5). **Still open:**
-  what the tool answers and how a computer takes it in.
+  Settled about a save: it can be read at once (UX-ANYWHERE-5). What the tool
+  answers is proposed there, and what happens when it meets another edit in
+  UX-ANYWHERE-12.
 - **Settled 2026-12-31:** two goals judge every design here: the library syncs
   everywhere quickly enough to stay reachable, and it is private by design (「I can
   have that update um, quickly enough, so it stays accessible […] First is sync
@@ -7006,6 +7007,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   github, gdrive I gues?」, 2026-12-31 23:18Z). GitHub comes first: a Google Drive
   library is today a synced folder on the computer, whose files an online service
   cannot see. Nothing here is built.
+- **Settled 2027-01-01:** the design is finished and accepted by Qi-Xuan before any of
+  it is built (「The design should be ready first」, 00:41Z).
 - **Open:** how good search is without the computer, and whether iCloud can be
   used at all while the computer is asleep.
 
@@ -7169,6 +7172,27 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_anywhere_11_an_emptied_storage_empties_no_computer`,
   `ux_anywhere_11_a_computer_away_for_weeks_takes_the_newer_first`.
   原文：「I mean, what do we view them as the truth? Which copy, right?」（2027-01-01 01:22Z，提問）
+- **UX-ANYWHERE-12** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan:
+  nothing a person wrote disappears when one page is changed in two places. Changes to
+  different lines both stay, whoever made them. Where a person and an AI changed the
+  same lines, the person's stay and the AI's become a suggestion on the page. Where
+  two people did, both pages stay. This holds whichever computer wakes first, when a
+  computer's clock is wrong, when a connection or the power goes in the middle, and for
+  a page deleted in one place and edited in the other: nothing the person wrote goes
+  without them seeing it. A computer whose disk is full says so, sends nothing
+  half-written, and keeps what it has until there is room.
+  Tests to write:
+  `ux_anywhere_12_edits_to_different_lines_both_stay`,
+  `ux_anywhere_12_an_ai_that_loses_a_line_leaves_a_suggestion`,
+  `ux_anywhere_12_a_wrong_clock_loses_nothing`.
+  原文：「I believe we should follow Obsidian's panel, and I'm desperate for beta tested library which provide the functionality, the mature like syncing, conflicts resolution」（2027-01-01 01:27Z, voice-typed: "pattern", "battle-tested"）
+- **UX-ANYWHERE-13** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: a
+  person who keeps the library on GitHub never needs to know Git. No Git word appears
+  in Wenlan, and nothing has to be installed for it. Today a computer without Git is
+  told to install it.
+  Test to write:
+  `ux_anywhere_13_a_computer_without_git_syncs`.
+  原文：「Thought that it's a tool only for the development. […] But I'm open to that.」（2027-01-01 01:44Z）
 
 ## From the terminal
 

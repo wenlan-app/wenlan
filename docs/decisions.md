@@ -61,6 +61,15 @@ carry a synced folder, and the line merge is our own.
   (computer to computer, nothing in the person's GitHub or Drive), a CRDT library (the
   stored file would be its format, not readable Markdown), one adapter of our own per
   place.
+- **Agreed 2027-01-01** (「Sounds good」): Git for GitHub, OpenDAL for Google Drive and
+  later places, one shared way of working above them. Why not OpenDAL for GitHub: it
+  saves one file per request there, and a save of many pages is one step with Git.
+- **Proposed 2027-01-01, not yet confirmed:** the merge library is Git's own, through
+  [libgit2](https://github.com/libgit2/libgit2). On 3,000 random pairs of edits it gave
+  the same answer as the git program each time and lost no changed line. Not tried: our
+  sync tests, and fetching and sending through it so that nobody installs Git. Turned
+  down by the maintainer: diffy, too few people use it.
+- **Later:** session handoffs and the Brief also sync (the maintainer, 2027-01-01).
 - **Not yet shown:** OpenDAL's Google Drive on all three systems and in the web version.
   A try comes before anything is built on it.
 - **Source:** the maintainer, 2026-12-31.
@@ -86,9 +95,7 @@ through our own relay" (2026-09-23).
 - **Decided 2026-12-31:** saving while the computer is off is planned with reading. The
   service still never changes the library itself. Settled the same day: such a save
   can be read by the person's AI tools at once, and end-to-end encryption is a setting
-  for people who want it, with its limit said. Where a save waits, what the tool
-  answers and how a computer takes it in are not settled yet. The other open points
-  are in the spec.
+  for people who want it, with its limit said. The open points are in the spec.
 - **Decided 2026-12-31, later the same day:** for people who connect a web AI
   tools, the service reads and saves while the computer is off. This replaces "never
   change it" above for those people. The person picks between that and end-to-end
@@ -96,7 +103,7 @@ through our own relay" (2026-09-23).
   the person's own GitHub or Google Drive and Wenlan keeps no copy. An encrypted copy
   kept by Wenlan may come later. Upkeep is done by the person's own AI, in chats or on
   a schedule. Not built.
-- **Source:** [UX spec](ux/spec.md#your-library-from-anywhere), UX-ANYWHERE-1 to 9.
+- **Source:** [UX spec](ux/spec.md#your-library-from-anywhere), UX-ANYWHERE-1 to 13.
 
 ## 2026-12-28: About you is one file, not a page of the library
 
