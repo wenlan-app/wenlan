@@ -31,9 +31,9 @@ import {
 } from "../../../lib/tauri";
 import { confirmAction } from "../../../lib/confirmAction";
 import { SpaceRecentChanges } from "../space-detail/SpaceRecentChanges";
-import { SHARES_KEY, sharedWriter, teamKeyOf, teamLabel, useShares } from "../sharing/sharing";
+import { SHARES_KEY, shareFailure, sharedWriter, teamKeyOf, teamLabel, useShares } from "../sharing/sharing";
 import { TEAM_KEY, TEAM_MEMBERSHIPS_KEY, activeMembers, prefillTeamUrl, rememberTeamUrl, sameName, useTeamMemberships, useTeamStatus } from "../sharing/team";
-import { IssuedCode, MemberMenu, codeOf, errorText, memberTag, usesSignIn } from "../sharing/TeamMembers";
+import { IssuedCode, MemberMenu, codeOf, memberTag, usesSignIn } from "../sharing/TeamMembers";
 import { shortDate } from "../../../web/TeamOwnDialogs";
 import { JOINED_TEAM_LIBRARY_QUERY_KEY } from "./joinedLibrary";
 import "../sharing/sharing.css";
@@ -183,6 +183,7 @@ export function TeamPeopleDialog({ group, inviteFirst = false, onClose }: {
 type Run = (action: () => Promise<void>) => Promise<boolean>;
 
 function useRun(setError: (message: string | null) => void): Run {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   return async (action) => {
     setError(null);
@@ -194,7 +195,7 @@ function useRun(setError: (message: string | null) => void): Run {
       ]);
       return true;
     } catch (caught) {
-      setError(errorText(caught));
+      setError(shareFailure(t, caught));
       return false;
     }
   };

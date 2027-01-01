@@ -6,14 +6,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Laptop } from "@phosphor-icons/react";
 import {
-  daemonErrorMessage,
   removeAccountComputer,
   setLibraryMainDevice,
   type AccountComputer,
   type SharedStatus,
 } from "../../../../lib/tauri";
 import { ConfirmDialog } from "../../../ConfirmDialog";
-import { SHARES_KEY } from "../../sharing/sharing";
+import { SHARES_KEY, shareFailure } from "../../sharing/sharing";
 import { SettingsGroup } from "../SettingsView";
 import { Button, Select } from "../primitives";
 import { ACCOUNT_KEY } from "./accountQueries";
@@ -61,7 +60,7 @@ export function Computers({ account, onGithub, library }: {
     try {
       await action();
     } catch (error) {
-      setFailed(daemonErrorMessage(error) ?? t("githubFolder.failed"));
+      setFailed(shareFailure(t, error));
     }
     await queryClient.invalidateQueries({ queryKey: ACCOUNT_KEY });
     await queryClient.invalidateQueries({ queryKey: SHARES_KEY });

@@ -222,6 +222,11 @@ function sameDestination(current: View, next: View): boolean {
   }
 }
 
+// Entries that a delete made the same are one press of Back or Forward; the nearest is last in both.
+function distinct(entries: View[], now: View): View[] {
+  return entries.filter((entry, index) => !sameDestination(entry, entries[index + 1] ?? now));
+}
+
 function navigationSettlement(callback?: () => void) {
   let settled = false;
   return {
@@ -704,9 +709,7 @@ export default function Main({
     updateNoteTabs(noteTabsRef.current.map(tab => ({ ...tab, view: followFolderInView(tab.view, move) })));
     const follow = (entry: View) => followFolderInView(entry, move);
     const [past, now, forward] = [viewHistoryRef.current.map(follow), follow(viewRef.current), viewForwardRef.current.map(follow)];
-    // Entries that a delete made the same are one press of Back or Forward; the nearest is last in both.
-    const distinct = (entries: View[]) => entries.filter((entry, index) => !sameDestination(entry, entries[index + 1] ?? now));
-    updateHistory(distinct(past), distinct(forward));
+    updateHistory(distinct(past, now), distinct(forward, now));
     viewRef.current = now;
     setView(viewRef.current);
   }), []);
@@ -1401,8 +1404,13 @@ export default function Main({
     const pruned = pruneStalePages(noteTabsRef.current, viewRef.current, restoredPageIds.current!, live);
     if (pruned.tabs.length !== noteTabsRef.current.length) updateNoteTabs(pruned.tabs);
     if (pruned.view !== viewRef.current) setView(pruned.view);
-    const past = viewHistoryRef.current.filter(entry => pruneStalePages([], entry, restoredPageIds.current!, live).view === entry);
-    if (past.length !== viewHistoryRef.current.length) updateHistory(past, viewForwardRef.current);
+    const kept = (entries: View[]) => entries.filter(entry => pruneStalePages([], entry, restoredPageIds.current!, live).view === entry);
+    const [past, forward] = [kept(viewHistoryRef.current), kept(viewForwardRef.current)];
+    // A page dropped here, or the one showing, can leave the screen now shown
+    // nearest behind or ahead of itself: one press must still move.
+    if (past.length !== viewHistoryRef.current.length || forward.length !== viewForwardRef.current.length || pruned.view !== viewRef.current) {
+      updateHistory(distinct(past, pruned.view), distinct(forward, pruned.view));
+    }
     secondaryGroupRef.current?.pruneRestoredPages(restoredPageIds.current!, live);
     // The sides set aside before the refresh lose them too, right-hand group and all.
     for (const [key, parked] of parkedSides.current) {

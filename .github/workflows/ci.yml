@@ -385,6 +385,7 @@ jobs:
             # every other folder is named here: a frontend-only PR must not
             # compile the app. A new Rust folder under app/ needs a line.
             app-rust:
+              - 'clippy.toml'
               - 'app/*'
               - 'app/capabilities/**'
               - 'app/eval/**'
@@ -1690,6 +1691,12 @@ jobs:
                      | select(.name == "wenlan-types")
                      | .source // "PATH"')
           [[ "$SOURCE" == "PATH" ]] || { echo "ERROR: wenlan-mcp must use path dep for wenlan-types"; exit 1; }
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@3235f8901fd37ffed0052b276cec25a362fb82e9 # v2
+        with:
+          tool: cargo-deny@0.22.3
+      - name: Crates, licences and sources allowed by deny.toml
+        run: cargo deny --locked check bans licenses sources
 
   # Compile the affected Linux workspace-lib inventory once, then fan the
   # self-contained nextest archive out to five runners. Filterset test-name
@@ -3924,7 +3931,7 @@ jobs:
       - name: Rust format (app)
         run: cargo fmt --check -p wenlan-app
       - name: Clippy (app)
-        run: cargo clippy -p wenlan-app --all-targets -- -D warnings
+        run: cargo clippy -p wenlan-app --all-targets --features dev-control -- -D warnings
       - name: Rust tests (app)
         run: cargo test -p wenlan-app --lib
       - name: macOS updater bundle recovery tests

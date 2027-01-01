@@ -436,3 +436,38 @@ async fn ux_ask_9_only_pages_written_since_the_mark_are_looked_at() {
     assert_eq!(read(9, ReadScope::Space("sp".into())).await.len(), 3);
     assert!(read(9, ReadScope::Space("other".into())).await.is_empty());
 }
+
+#[tokio::test]
+async fn a_forgotten_decision_leaves_the_page_history() {
+    let (db, _dir) = test_db().await;
+    page(&db, "a", "Alpha", "The launch is on 2026-03-01.").await;
+    for id in ["mem_live", "mem_forgotten"] {
+        db.upsert_documents(vec![crate::sources::RawDocument {
+            source: "memory".into(),
+            source_id: id.into(),
+            title: id.into(),
+            content: format!("The kestrel launch moved, says {id}."),
+            space: Some("sp".into()),
+            ..Default::default()
+        }])
+        .await
+        .unwrap();
+    }
+    exec(
+        &db,
+        "UPDATE memories SET supersede_mode = 'evicted' WHERE source_id = 'mem_forgotten'",
+    )
+    .await;
+    let entries: Vec<PageChangelogEntry> = ["mem_live", "mem_forgotten"]
+        .iter()
+        .map(|id| {
+            serde_json::from_value(serde_json::json!({
+                "version": 2, "at": 1, "edited_by": "distill", "decision": id,
+            }))
+            .unwrap()
+        })
+        .collect();
+    let alpha = db.get_page("a").await.unwrap().unwrap();
+    let found = decisions_of(&db, &alpha, &entries).await.unwrap();
+    assert_eq!(found.keys().collect::<Vec<_>>(), ["mem_live"]);
+}
