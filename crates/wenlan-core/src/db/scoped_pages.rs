@@ -218,7 +218,7 @@ fn member_page_predicate(alias: &str, target: MemberPageTarget<'_>) -> String {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum PageReader {
+pub enum PageReader {
     Browse,
     Internal,
     Shared,
@@ -523,8 +523,15 @@ impl MemoryDB {
         page_type: Option<&str>,
         scope: &ReadScope,
     ) -> Result<Vec<Page>, WenlanError> {
-        self.search_pages_scoped_inner(query, limit, page_type, scope, PageReader::Internal)
-            .await
+        self.search_pages_for(
+            query,
+            limit,
+            page_type,
+            scope,
+            PageReader::Internal,
+            &crate::truth_contract::TruthGrant::Automatic,
+        )
+        .await
     }
 
     /// Browse-facing twin of `search_pages_scoped`: backs `/api/pages/search`
@@ -539,8 +546,15 @@ impl MemoryDB {
         page_type: Option<&str>,
         scope: &ReadScope,
     ) -> Result<Vec<Page>, WenlanError> {
-        self.search_pages_scoped_inner(query, limit, page_type, scope, PageReader::Browse)
-            .await
+        self.search_pages_for(
+            query,
+            limit,
+            page_type,
+            scope,
+            PageReader::Browse,
+            &crate::truth_contract::TruthGrant::Automatic,
+        )
+        .await
     }
 
     pub async fn search_shared_pages_scoped(
@@ -550,29 +564,43 @@ impl MemoryDB {
         page_type: Option<&str>,
         scope: &ReadScope,
     ) -> Result<Vec<Page>, WenlanError> {
-        self.search_pages_scoped_inner(query, limit, page_type, scope, PageReader::Shared)
-            .await
+        self.search_pages_for(
+            query,
+            limit,
+            page_type,
+            scope,
+            PageReader::Shared,
+            &crate::truth_contract::TruthGrant::Automatic,
+        )
+        .await
     }
 
-    async fn search_pages_scoped_inner(
+    pub async fn search_pages_for(
         &self,
         query: &str,
         limit: usize,
         page_type: Option<&str>,
         scope: &ReadScope,
         reader: PageReader,
+        grant: &crate::truth_contract::TruthGrant,
     ) -> Result<Vec<Page>, WenlanError> {
         if matches!(scope, ReadScope::Global) && reader != PageReader::Shared {
-            return if reader == PageReader::Internal {
-                self.search_pages(query, limit, page_type).await
-            } else {
-                self.search_pages_browse(query, limit, page_type).await
-            };
+            return self
+                .search_pages_inner(
+                    query,
+                    limit,
+                    page_type,
+                    reader == PageReader::Internal,
+                    false,
+                    grant,
+                )
+                .await;
         }
 
         // No model yet: the keyword channel below runs alone.
         let query_vector = self.search_vector_sql(query)?;
         let fetch_limit = (limit * 3) as i64;
+        let fetch = fetch_limit.saturating_add(self.stopped_page_count(grant).await? as i64);
         let conn = self.conn.lock().await;
 
         // #708: `entity_id` filled in from `entity_page_map` for the
@@ -624,7 +652,7 @@ impl MemoryDB {
         if let Some(vec_str) = &query_vector {
             let mut vector_params = vec![
                 libsql::Value::Text(vec_str.clone()),
-                libsql::Value::Integer(fetch_limit),
+                libsql::Value::Integer(fetch),
             ];
             vector_params.extend(values.clone());
             match conn.query(&vector_sql, vector_params).await {
@@ -643,7 +671,11 @@ impl MemoryDB {
                                 "search_pages_scoped vector distance: {error}"
                             ))
                         })?;
-                        vector_results.push((page.id.clone(), distance, page));
+                        if grant.allows_page(&page.content)
+                            && vector_results.len() < fetch_limit as usize
+                        {
+                            vector_results.push((page.id.clone(), distance, page));
+                        }
                     }
                 }
                 Err(error) => {
@@ -657,7 +689,7 @@ impl MemoryDB {
                 let chunk_sql = super::page_chunks::page_chunk_vector_sql(&select, &where_clause);
                 let mut chunk_params = vec![
                     libsql::Value::Text(vec_str.clone()),
-                    libsql::Value::Integer(fetch_limit),
+                    libsql::Value::Integer(fetch),
                 ];
                 chunk_params.extend(values.clone());
                 let chunk_hits =
@@ -665,7 +697,10 @@ impl MemoryDB {
                         .await;
                 super::page_chunks::merge_page_chunk_hits(
                     &mut vector_results,
-                    chunk_hits,
+                    chunk_hits
+                        .into_iter()
+                        .filter(|(_, _, page)| grant.allows_page(&page.content))
+                        .collect(),
                     fetch_limit as usize,
                 );
             }
@@ -693,7 +728,7 @@ impl MemoryDB {
         for (fts_index, fts_query) in fts_queries.into_iter().enumerate() {
             let mut params = vec![
                 libsql::Value::Text(fts_query),
-                libsql::Value::Integer(fetch_limit),
+                libsql::Value::Integer(fetch),
             ];
             params.extend(values.clone());
             match conn.query(&fts_sql, params).await {
@@ -707,7 +742,11 @@ impl MemoryDB {
                                 "search_pages_scoped FTS decode: {error}"
                             ))
                         })?;
-                        fts_results.push((page.id.clone(), page));
+                        if grant.allows_page(&page.content)
+                            && fts_results.len() < fetch_limit as usize
+                        {
+                            fts_results.push((page.id.clone(), page));
+                        }
                     }
                 }
                 Err(error) => {

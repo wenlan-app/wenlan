@@ -148,6 +148,9 @@ pub struct WenlanClient {
     /// Where the person key is read; `None` is the data root this command
     /// uses (`wenlan_core::config::data_root`).
     person_key_root: Option<std::path::PathBuf>,
+    /// The person key found through the daemon's data root, so one command
+    /// asks for it once however many page requests it makes.
+    page_key: tokio::sync::OnceCell<String>,
 }
 
 /// The icon destination saved in daemon config. `None` means automatic.
@@ -264,6 +267,7 @@ impl WenlanClient {
             session: None,
             session_announced: tokio::sync::OnceCell::new(),
             person_key_root: None,
+            page_key: tokio::sync::OnceCell::new(),
         })
     }
 
@@ -288,6 +292,7 @@ impl WenlanClient {
             session: self.session.clone(),
             session_announced: tokio::sync::OnceCell::new(),
             person_key_root: self.person_key_root.clone(),
+            page_key: self.page_key.clone(),
         })
     }
 
@@ -303,6 +308,7 @@ impl WenlanClient {
             session: None,
             session_announced: tokio::sync::OnceCell::new(),
             person_key_root: None,
+            page_key: tokio::sync::OnceCell::new(),
         }
     }
 
@@ -491,8 +497,83 @@ impl WenlanClient {
     // rather than each endpoint's previous literal wording; nothing in
     // crates/wenlan-cli/tests asserts the old text.
 
+    pub(crate) async fn run_page_get(path: &str) -> Result<reqwest::RequestBuilder> {
+        let agent = RUN_AGENT.get().and_then(|name| name.to_str().ok());
+        Self::from_env_with_context(agent, None)?
+            .page_request(reqwest::Method::GET, path)
+            .await
+    }
+
+    async fn page_request(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+    ) -> Result<reqwest::RequestBuilder> {
+        let url = format!("{}{path}", self.base_url);
+        // A terminal too, as every other step of the person's own: an AI tool
+        // whose shell is not known by name runs this with none.
+        if self.is_the_persons_command()
+            && (cfg!(test) || crate::commands::person_way::in_a_terminal())
+            && RUN_AGENT.get().is_none()
+            && !self.headers.contains_key(SESSION_HEADER)
+            && self.is_local()
+        {
+            let key = match self.page_key.get() {
+                Some(key) => Some(key.clone()),
+                None => self.person_key().await,
+            };
+            if let Some(key) = key {
+                let http = reqwest::Client::builder()
+                    .default_headers(self.headers.clone())
+                    .no_proxy()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .build()?;
+                return Ok(http
+                    .request(method, url)
+                    .header(
+                        wenlan_types::requests::CALLER_HEADER,
+                        wenlan_types::requests::PERSON_CALLER_VALUE,
+                    )
+                    .header(wenlan_types::requests::PERSON_KEY_HEADER, key));
+            }
+        }
+        Ok(self.http.request(method, url))
+    }
+
+    /// Send a request about a page, as the person when they typed the command.
+    pub(crate) async fn page_json<B: Serialize, R: DeserializeOwned>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&B>,
+    ) -> Result<R> {
+        let url = format!("{}{path}", self.base_url);
+        let what = format!("{method} {url} failed (is the daemon running?)");
+        let mut request = self.page_request(method, path).await?;
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        let resp = ensure_ok(self.send(request, &what).await?, &url).await?;
+        self.answer_of(resp, path).await
+    }
+
+    /// A change that can touch a page, asked as the person's when they typed it.
+    async fn typed_json<R: DeserializeOwned>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+    ) -> Result<R> {
+        if cfg!(test) || crate::commands::person_way::in_a_terminal() {
+            return self.page_json(method, path, None::<&()>).await;
+        }
+        let url = format!("{}{path}", self.base_url);
+        let what = format!("{method} {url} failed (is the daemon running?)");
+        let resp = self.send(self.http.request(method, &url), &what).await?;
+        self.answer_of(ensure_ok(resp, &url).await?, path).await
+    }
+
     /// GET `path` (e.g. "/api/health") and deserialize the JSON response.
-    async fn get_json<R: DeserializeOwned>(
+    pub(crate) async fn get_json<R: DeserializeOwned>(
         &self,
         path: &str,
         hint_daemon_running: bool,
@@ -503,7 +584,16 @@ impl WenlanClient {
         } else {
             format!("GET {} failed", url)
         };
-        let resp = self.send(self.http.get(&url), &what).await?;
+        let request = if path.starts_with("/api/pages")
+            || path.starts_with("/api/activities?")
+            || path.starts_with("/api/steep/new?")
+            || path.starts_with("/api/memory/pending-revisions?")
+        {
+            self.page_request(reqwest::Method::GET, path).await?
+        } else {
+            self.http.get(&url)
+        };
+        let resp = self.send(request, &what).await?;
         let resp = ensure_ok(resp, &url).await?;
         self.answer_of(resp, path).await
     }
@@ -533,11 +623,13 @@ impl WenlanClient {
         body: &B,
     ) -> Result<R> {
         let url = format!("{}{}", self.base_url, path);
+        let request = if path == "/api/brief" {
+            self.page_request(reqwest::Method::POST, path).await?
+        } else {
+            self.http.post(&url)
+        };
         let resp = self
-            .send(
-                self.http.post(&url).json(body),
-                &format!("POST {} failed", url),
-            )
+            .send(request.json(body), &format!("POST {} failed", url))
             .await?;
         let resp = ensure_ok(resp, &url).await?;
         self.answer_of(resp, path).await
@@ -556,11 +648,13 @@ impl WenlanClient {
     /// PUT `path` with a JSON `body` and deserialize the JSON response.
     async fn put_json<B: Serialize, R: DeserializeOwned>(&self, path: &str, body: &B) -> Result<R> {
         let url = format!("{}{}", self.base_url, path);
+        let request = if path.starts_with("/api/pages/") {
+            self.page_request(reqwest::Method::PUT, path).await?
+        } else {
+            self.http.put(&url)
+        };
         let resp = self
-            .send(
-                self.http.put(&url).json(body),
-                &format!("PUT {} failed", url),
-            )
+            .send(request.json(body), &format!("PUT {} failed", url))
             .await?;
         let resp = ensure_ok(resp, &url).await?;
         self.answer_of(resp, path).await
@@ -668,36 +762,13 @@ impl WenlanClient {
         };
         self.announce_session().await;
         let path = "/api/memory/search";
-        let key = if self.names_an_agent() || self.session().is_some() {
-            None
-        } else {
-            self.person_key().await
-        };
-        let Some(key) = key else {
-            return self.post_json(path, &request).await;
-        };
-        // The key never goes through a proxy or a redirect.
-        let http = reqwest::Client::builder()
-            .default_headers(self.headers.clone())
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .context("building Wenlan HTTP client")?;
         let url = format!("{}{path}", self.base_url);
-        let post = http
-            .post(&url)
-            .header(
-                wenlan_types::requests::CALLER_HEADER,
-                wenlan_types::requests::PERSON_CALLER_VALUE,
-            )
-            .header(wenlan_types::requests::PERSON_KEY_HEADER, key)
+        let post = self
+            .page_request(reqwest::Method::POST, path)
+            .await?
             .json(&request);
         let resp = self.send(post, &format!("POST {url} failed")).await?;
-        ensure_ok(resp, &url)
-            .await?
-            .json()
-            .await
-            .with_context(|| format!("parsing {path} response"))
+        self.answer_of(ensure_ok(resp, &url).await?, path).await
     }
 
     /// Whether this client reads one Space (it sends `x-wenlan-space`).
@@ -723,8 +794,8 @@ impl WenlanClient {
         let url = format!("{}/api/memory/search", self.base_url);
         let resp = self
             .send(
-                self.http
-                    .post(&url)
+                self.page_request(reqwest::Method::POST, "/api/memory/search")
+                    .await?
                     .header("x-wenlan-space", "")
                     .json(&request),
                 &format!("POST {url} failed"),
@@ -1234,7 +1305,10 @@ impl WenlanClient {
 
     /// DELETE /api/spaces/{name} — remove the Space. Its pages and memories stay, unfiled.
     pub async fn delete_space(&self, name: &str) -> Result<()> {
-        self.delete_segments(&["api", "spaces", name]).await
+        let url = self.team_url(&["api", "spaces", name], &[])?;
+        let path = self.path_of(&url)?;
+        let _: serde_json::Value = self.typed_json(reqwest::Method::DELETE, path).await?;
+        Ok(())
     }
 
     /// [`Self::delete_space`] for a Space this computer hosts for a team: its
@@ -1285,12 +1359,8 @@ impl WenlanClient {
 
     /// POST /api/spaces/{from}/move-to/{to} — bulk reassign memories from one space to another.
     pub async fn move_space(&self, from: &str, to: &str) -> Result<usize> {
-        let url = format!("{}/api/spaces/{}/move-to/{}", self.base_url, from, to);
-        let resp = self
-            .send(self.http.post(&url), &format!("POST {} failed", url))
-            .await?;
-        let resp = ensure_ok(resp, &url).await?;
-        let json: serde_json::Value = resp.json().await.context("parsing move-to response")?;
+        let path = format!("/api/spaces/{from}/move-to/{to}");
+        let json: serde_json::Value = self.typed_json(reqwest::Method::POST, &path).await?;
         Ok(json["affected"].as_u64().unwrap_or(0) as usize)
     }
 
@@ -1404,8 +1474,14 @@ impl WenlanClient {
     /// POST /api/memory/revision/{id}/dismiss — unstage the false revision: keep BOTH it and the original.
     /// `id` is the revision's own `source_id` (the daemon also accepts a target id, legacy).
     pub async fn dismiss_revision(&self, id: &str) -> Result<RevisionDismissResponse> {
-        self.post_empty_json(&format!("/api/memory/revision/{}/dismiss", id))
-            .await
+        let path = format!("/api/memory/revision/{id}/dismiss");
+        self.typed_json(reqwest::Method::POST, &path).await
+    }
+
+    /// The path of one memory's `tail`, with its id as one segment.
+    pub(crate) fn memory_path(&self, id: &str, tail: &str) -> Result<String> {
+        let url = self.team_url(&["api", "memory", id, tail], &[])?;
+        Ok(self.path_of(&url)?.to_string())
     }
 
     /// GET /api/memory/{id}/detail — the assembled (chunks-joined) memory by source_id.
@@ -1414,9 +1490,10 @@ impl WenlanClient {
     pub async fn get_memory_detail(&self, source_id: &str) -> Result<MemoryDetailResponse> {
         // The id is one path segment: a "/" or "?" in it must not reshape the URL.
         let url = self.team_url(&["api", "memory", source_id, "detail"], &[])?;
+        let path = self.path_of(&url)?;
         let resp = self
             .send(
-                self.http.get(&url),
+                self.page_request(reqwest::Method::GET, path).await?,
                 &format!("GET {url} failed (is the daemon running?)"),
             )
             .await?;
@@ -1498,8 +1575,7 @@ impl WenlanClient {
     ) -> Result<reqwest::RequestBuilder> {
         anyhow::ensure!(
             self.is_local()
-                && !self.names_an_agent()
-                && self.session().is_none()
+                && self.is_the_persons_command()
                 && !self.headers.contains_key(SESSION_HEADER),
             "Only you can ask for a fix, from your own terminal on this computer. An AI tool can't run `wenlan fix`."
         );
@@ -1678,7 +1754,8 @@ impl WenlanClient {
         id: &str,
     ) -> Result<wenlan_types::responses::ListPageRevisionsResponse> {
         let url = self.team_url(&["api", "pages", id, "revisions"], &[("include", "text")])?;
-        self.team_call(reqwest::Method::GET, url, None).await
+        let path = self.path_of(&url)?;
+        self.get_json(path, true).await
     }
 
     pub(crate) async fn activities(
@@ -2591,7 +2668,12 @@ impl WenlanClient {
     ) -> Result<R> {
         let url = format!("{}{}", self.base_url, path);
         let what = format!("GET {url} failed (is the daemon running?)");
-        let resp = self.send(self.http.get(&url).query(query), &what).await?;
+        let request = if path.starts_with("/api/pages/") {
+            self.page_request(reqwest::Method::GET, path).await?
+        } else {
+            self.http.get(&url)
+        };
+        let resp = self.send(request.query(query), &what).await?;
         let resp = ensure_ok(resp, &url).await?;
         resp.json()
             .await
@@ -2726,6 +2808,7 @@ impl WenlanClient {
                     .data_root
                     .and_then(|root| wenlan_types::person_key::read(std::path::Path::new(&root)))
                 {
+                    let _ = self.page_key.set(key.clone());
                     return Some(key);
                 }
             }
@@ -2836,13 +2919,25 @@ impl WenlanClient {
         Ok(url.into())
     }
 
+    /// The path of a [`Self::team_url`]. `Url` may write the address another
+    /// way than the person did.
+    fn path_of<'a>(&self, url: &'a str) -> Result<&'a str> {
+        let base = self.team_url(&[], &[])?;
+        url.strip_prefix(base.trim_end_matches('/'))
+            .context("invalid address")
+    }
+
     async fn team_call<T: serde::de::DeserializeOwned>(
         &self,
         method: reqwest::Method,
         url: String,
         body: Option<serde_json::Value>,
     ) -> Result<T> {
-        let mut req = self.http.request(method.clone(), &url);
+        let mut req = if url.ends_with("/api/shared") {
+            self.page_request(method.clone(), "/api/shared").await?
+        } else {
+            self.http.request(method.clone(), &url)
+        };
         if let Some(body) = body {
             req = req.json(&body);
         }
@@ -3112,8 +3207,12 @@ impl WenlanClient {
         space: &str,
     ) -> Result<Option<wenlan_types::repo_wiki::RepoWikiBinding>> {
         let url = self.space_wiki_url(space, &["repo"])?;
+        let path = self.path_of(&url)?;
         let resp = self
-            .send(self.http.get(&url), &format!("GET {url} failed"))
+            .send(
+                self.page_request(reqwest::Method::GET, path).await?,
+                &format!("GET {url} failed"),
+            )
             .await?;
         let resp = ensure_daemon_success(resp, &url).await?;
         resp.json().await.context("parsing wiki repo response")
@@ -3156,9 +3255,12 @@ impl WenlanClient {
         req: &wenlan_types::repo_wiki::RepoDocsRequest,
     ) -> Result<wenlan_types::repo_wiki::RepoDocsReply> {
         let url = self.space_wiki_url(space, &["docs"])?;
+        let path = self.path_of(&url)?;
         let resp = self
             .send(
-                self.http.post(&url).json(req),
+                self.page_request(reqwest::Method::POST, path)
+                    .await?
+                    .json(req),
                 &format!("POST {url} failed"),
             )
             .await?;
@@ -3173,8 +3275,12 @@ impl WenlanClient {
         space: &str,
     ) -> Result<wenlan_types::repo_wiki::RepoWikiPublishResult> {
         let url = self.space_wiki_url(space, &["publish"])?;
+        let path = self.path_of(&url)?;
         let resp = self
-            .send(self.http.post(&url), &format!("POST {url} failed"))
+            .send(
+                self.page_request(reqwest::Method::POST, path).await?,
+                &format!("POST {url} failed"),
+            )
             .await?;
         let resp = ensure_daemon_success(resp, &url).await?;
         resp.json().await.context("parsing wiki publish response")
@@ -3551,7 +3657,9 @@ impl WenlanClient {
         };
         let resp = self
             .send(
-                self.http.post(&url).json(&req),
+                self.page_request(reqwest::Method::POST, "/api/pages/export")
+                    .await?
+                    .json(&req),
                 &format!("POST {} failed", url),
             )
             .await?;
@@ -3983,6 +4091,7 @@ mod tests {
         let (base, stop, handle) = fake_daemon("0.18.9");
         let stats = client_for(&base)
             .with_recovery(false)
+            .with_person_key_root(std::path::Path::new("/no-such-folder"))
             .export_pages_okf("/tmp/okf-bundle".to_string())
             .await
             .expect("a 0.18.9 daemon writes the bundle");
@@ -4151,6 +4260,34 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn ux_skill_2_page_requests_carry_the_person_mark() {
+        let keys = tempfile::tempdir().unwrap();
+        let key = "5e".repeat(32);
+        std::fs::write(wenlan_types::person_key::path_in(keys.path()), &key).unwrap();
+        let mut client =
+            WenlanClient::for_test("http://127.0.0.1:1").with_person_key_root(keys.path());
+        for tool in [false, true] {
+            if tool {
+                client.headers.insert(
+                    "x-agent-name",
+                    reqwest::header::HeaderValue::from_static("tool"),
+                );
+            }
+            let request = client
+                .page_request(reqwest::Method::GET, "/api/pages/id")
+                .await
+                .unwrap()
+                .build()
+                .unwrap();
+            assert_eq!(request.headers().contains_key("x-wenlan-caller"), !tool);
+            assert_eq!(request.headers().contains_key("x-wenlan-person-key"), !tool);
+        }
+        // A named tool is refused before restore sends anything.
+        let error = client.restore_archived_page("id", 2).await.unwrap_err();
+        assert!(error.to_string().contains("running as an AI tool"));
+    }
+
     /// UX-FIND-7: a recall with no AI tool named carries the person key, in the
     /// Space it was given; one that names a tool or its session goes as that tool.
     #[tokio::test]
@@ -4278,6 +4415,7 @@ mod tests {
             session: None,
             session_announced: tokio::sync::OnceCell::new(),
             person_key_root: None,
+            page_key: tokio::sync::OnceCell::new(),
         }
     }
 

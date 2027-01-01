@@ -29,6 +29,7 @@ pub mod mcp;
 pub mod outbox;
 pub mod page_tools;
 pub mod pages;
+pub(crate) mod person_way;
 pub mod recall;
 mod receipt;
 pub mod rulesync;

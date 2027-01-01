@@ -205,12 +205,13 @@ pub(crate) async fn non_ok_basis_by_citer(
 /// shown under the mutation grant, within the writer's Space.
 pub(crate) async fn written_basis(
     db: &MemoryDB,
+    grant: &TruthGrant,
     scope: &ReadScope,
     page_id: &str,
     private: bool,
 ) -> Result<Vec<BasisRef>, ServerError> {
     let entries = db.list_page_basis(page_id).await?;
-    basis_refs(db, &MUTATION_GRANT, scope, entries, private).await
+    basis_refs(db, grant, scope, entries, private).await
 }
 
 /// A source list is for memories. A note id in one is a mistake an agent can

@@ -50,7 +50,12 @@ async fn page_text(
         .clone()
         .ok_or(ServerError::DbNotInitialized)?;
     let scope = crate::read_scope::effective_read_scope(&db, None, space.0.as_deref()).await?;
-    let visible = visible_ids(&db, &MUTATION_GRANT, &scope, &[id.to_owned()]).await?;
+    let grant = if crate::memory_routes::caller_is_person(headers) {
+        MUTATION_GRANT
+    } else {
+        MUTATION_GRANT.for_tool()
+    };
+    let visible = visible_ids(&db, &grant, &scope, &[id.to_owned()]).await?;
     match db.get_page(id).await? {
         Some(page) if visible.contains(id) => Ok((db, page.content)),
         _ => Err(not_found()),
@@ -65,6 +70,7 @@ pub async fn handle_page_files(
     State(state): State<SharedState>,
     space: crate::space_header::SpaceHeader,
     headers: HeaderMap,
+    view: crate::truth_guard::TruthView,
     Path(id): Path<String>,
 ) -> Result<Json<PageFilesResponse>, ServerError> {
     let held_to = space.0.clone();
@@ -74,7 +80,12 @@ pub async fn handle_page_files(
         let mut others = db.other_card_pages(&id, &files).await?;
         let ids: Vec<String> = others.iter().map(|page| page.id.clone()).collect();
         let scope = crate::read_scope::effective_read_scope(&db, None, held_to.as_deref()).await?;
-        let visible = visible_ids(&db, &MUTATION_GRANT, &scope, &ids).await?;
+        let grant = if view.grant.is_tool() {
+            &view.grant
+        } else {
+            &MUTATION_GRANT
+        };
+        let visible = visible_ids(&db, grant, &scope, &ids).await?;
         others.retain(|page| visible.contains(&page.id));
         page_files::compare_with_pages(&mut files, &others);
     }
