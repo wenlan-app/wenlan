@@ -530,7 +530,6 @@ pub(super) async fn capture_on(
     .await?;
     Ok(Some(append_on(conn, &page, value).await?))
 }
-
 pub(super) async fn capture_history_on(
     conn: &libsql::Connection,
     id: &str,
@@ -837,7 +836,7 @@ pub(super) async fn purge_on(conn: &libsql::Connection, id: &str) -> Result<(), 
 pub(super) async fn drop_source_titles_on(
     conn: &libsql::Connection,
     ids: &std::collections::HashSet<String>,
-) -> Result<(u64, u64), WenlanError> {
+) -> Result<u64, WenlanError> {
     let mut rows = conn
         .query(
             "SELECT key, value FROM app_metadata
@@ -883,10 +882,7 @@ pub(super) async fn drop_source_titles_on(
             .await
             .map_err(sql)?;
     }
-    Ok((
-        (changed.len() + unreadable.len()) as u64,
-        unreadable.len() as u64,
-    ))
+    Ok((changed.len() + unreadable.len()) as u64)
 }
 /// Whether an export that cannot be read names a memory in `ids`. One that is
 /// not even JSON may have lost the id and kept the title.

@@ -878,9 +878,6 @@ pub struct ForgetMemoryResponse {
     /// `None` when the memory was already forgotten.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forgotten_version: Option<i64>,
-    /// Unreadable stored exports removed alongside a permanent deletion.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unreadable_exports_removed: Option<u64>,
 }
 
 /// Result of `POST /api/memory/restore/{source_id}`.
@@ -1117,6 +1114,77 @@ pub struct PageReadResponse {
     /// it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<crate::chat_check::PageBodyParts>,
+}
+
+impl PageReadResponse {
+    /// What a reader is told beside the page, each with what it means, as the
+    /// read_page tool and the command line answer it. `day` writes a time as a
+    /// day where the reader is.
+    pub fn waiting_notes(
+        &self,
+        day: impl Fn(i64) -> Option<String>,
+    ) -> serde_json::Map<String, serde_json::Value> {
+        let mut notes = serde_json::Map::new();
+        // The page still says these until the person answers.
+        if !self.sentences_waiting.is_empty() {
+            notes.insert(
+                "sentences_waiting".into(),
+                serde_json::json!({
+                    "sentences": &self.sentences_waiting,
+                    "note": "These may be out of date: a newer decision contradicts them, or \
+                             their source no longer backs them. The user has a suggestion to \
+                             answer for each on this page. Until then use recall and trust \
+                             the newer memory.",
+                }),
+            );
+        }
+        if self.update_waiting {
+            notes.insert(
+                "update_waiting".into(),
+                "This page may be out of date: its sources changed, and a suggested update \
+                 waits for the user's answer. Until then use recall and trust the newer memory."
+                    .into(),
+            );
+        }
+        if !self.turned_down.is_empty() {
+            let changes: Vec<serde_json::Value> = self
+                .turned_down
+                .iter()
+                .map(|no| {
+                    let mut value = serde_json::json!({
+                        "sentence": no.sentence,
+                        "suggested": no.suggested,
+                    });
+                    if let Some(day) = day(no.ts) {
+                        value["day"] = day.into();
+                    }
+                    value
+                })
+                .collect();
+            notes.insert(
+                "turned_down".into(),
+                serde_json::json!({
+                    "changes": changes,
+                    "note": "The user said no to these suggestions (an empty one was to take \
+                             the sentence out). Do not suggest or write the same again \
+                             unless the user asks or something newer than that day speaks for it.",
+                }),
+            );
+        }
+        if !self.undone.is_empty() {
+            notes.insert(
+                "undone".into(),
+                serde_json::json!({
+                    "changes": &self.undone,
+                    "note": "Wenlan corrected these after a newer decision and the user undid it, \
+                             so the page has the old words again. The newer decision still stands. \
+                             Say so when your answer rests on it; do not correct the page again \
+                             unless the user asks.",
+                }),
+            );
+        }
+        notes
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -3712,3 +3780,5 @@ mod restore_page_error_code_tests {
         }
     }
 }
+
+pub const PAGE_STOPPED: &str = "The person stopped AI tools from reading this page.";

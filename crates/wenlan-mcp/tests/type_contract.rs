@@ -638,7 +638,6 @@ async fn t8_forget_roundtrip() {
         deleted: true,
         restorable: true,
         forgotten_version: Some(2),
-        unreadable_exports_removed: None,
     };
     Mock::given(method("DELETE"))
         .and(path("/api/memory/delete/mem_xyz"))
@@ -673,7 +672,6 @@ async fn t8_forget_roundtrip() {
         deleted: false,
         restorable: false,
         forgotten_version: None,
-        unreadable_exports_removed: None,
     };
     Mock::given(method("DELETE"))
         .and(path("/api/memory/delete/mem_missing"))
