@@ -95,7 +95,11 @@ pub async fn run_connect(
                     .await
                     .is_ok_and(|status| status.enabled && status.adopted);
                 if adopted {
-                    if agent_identity.is_some() || session.session.is_some() {
+                    // An AI tool's shell counts too when it gave no name or session.
+                    if agent_identity.is_some()
+                        || session.session.is_some()
+                        || super::page_tools::in_an_ai_tools_shell()
+                    {
                         if explain_ai {
                             println!("If your rules are not in {} yet, run `wenlan rules sync` from your own terminal.", display_name(agent));
                         }
