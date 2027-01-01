@@ -7010,6 +7010,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     github, can be other backend」, 2026-12-31 03:12Z). A Google Drive library is today a
     synced folder on the computer, whose files an online service cannot see.
 - **Open:** whether iCloud can be used at all while the computer is asleep.
+- **Tried before the online part is built:** ChatGPT's and Claude's own GitHub
+  connections, on a made-up library, measured by UX-ANYWHERE-1, 5, 9 and 16 (proposed by
+  the agents, not yet confirmed). The requirements say what the person gets. Where those
+  connections already give it, Wenlan's service does less.
 
 - **UX-ANYWHERE-1** `planned` The person signs in once and connects each tool once.
   After that, what is saved to their GitHub or Google Drive can be found, read and
