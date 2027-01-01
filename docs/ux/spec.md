@@ -705,6 +705,37 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   appears only once in a Claude Code or Codex session.
   Test `ux_hand_2_stop_reminder_is_wired_to_its_behavioral_test` and
   `plugin/hooks/test-handoff-reminder.sh`.
+- **UX-HAND-18** `planned` An AI tool hands off by itself after real work, so the next
+  chat, in any AI tool, knows where the work stands without the person asking.
+  Qi-Xuan, 2027-01-01: "We should handoff automatically even without me remembering to
+  ask" (18:13Z), "And that apply not only to the project, the cloud, or the local"
+  (18:31Z), and "Yes" to building it into Wenlan (19:05Z).
+  Proposed by the agents, not yet confirmed by Qi-Xuan, the rest:
+  - **When.** Since the last handoff of this chat there was a commit, a push, a pull
+    request or a finished change to files, and 30 minutes have passed. A chat of only
+    questions and answers is never asked, and never twice for the same work. The
+    reminder at 80% (UX-HAND-2) stays. One switch turns it off.
+  - **What it saves.** The chat's own line in the Brief with its details: what is done,
+    what is open, the next step. A finished line leaves the list and stays findable. A
+    summary older than the newest lines is replaced too. The person sees at most one
+    short line about it.
+  - **What it leaves alone.** It writes no memory and changes no page, rule or skill. A
+    decision is saved as a memory when it is made, not at the handoff, and pages follow a
+    changed decision on their own way (UX-HAND-7, UX-HAND-9, UX-HAND-17). It touches no
+    line of another chat and writes nothing into a team Space.
+  - **Before the turn can end.** A reminder that comes only after the last step is too
+    late in a tool whose last step already ends its turn. Each tool is tried for this,
+    and where it happens the AI tool is told right after the commit or push instead.
+  - **Where.** Claude Code on the computer and in the cloud, Codex in the terminal and in
+    the ChatGPT app once its hooks are approved. Where a tool has no such check (Codex in
+    the cloud, web chats, Muse), Wenlan only asks for it in its instructions, and the next
+    chat is told when the last handoff was and that newer work may be missing.
+  Tests to write: `ux_hand_18_a_commit_since_the_last_handoff_asks_once`,
+  `ux_hand_18_a_chat_of_questions_is_never_asked`,
+  `ux_hand_18_it_changes_only_its_own_line_and_no_memory_or_page`,
+  `ux_hand_18_a_finished_line_leaves_the_list_and_is_found`,
+  `ux_hand_18_an_old_summary_is_named_with_its_date`,
+  `ux_hand_18_an_old_handoff_tells_its_age`, and a real try in each tool named above.
 - **UX-HAND-3** `shipped` If a conversation stops without a newer handoff,
   after 50 minutes Wenlan fills its last item from the prior line and details
   plus the later local conversation. When the everyday model is available it
