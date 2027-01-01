@@ -27,7 +27,7 @@ describe("translation resources", () => {
     }
   });
 
-  it.each(supportedAppLocales)("%s tells people to stop Wenlan with the Quit the tray really shows", (locale) => {
+  it.each(supportedAppLocales)("%s tells people to stop Wenlan with the Quit in the tray's own panel", (locale) => {
     const copy = resources[locale].translation;
     expect(copy.settings.general.runAtLoginDescription).toContain(copy.trayPanel.quit);
     expect(copy.settings.general.runAtLoginDescription).not.toContain("background service");

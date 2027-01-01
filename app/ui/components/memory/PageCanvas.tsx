@@ -77,7 +77,7 @@ import {
 import { hopBack, popHop, pushHop, setPendingJump } from "../../lib/pageMap/doorTrail";
 import { mixOver, useGraphPalette } from "../../lib/graph/palette";
 import { applyOutlineEdit, editableText, type MovePlace, type OutlineEdit } from "../../lib/pageMap/outlineEdits";
-import CanvasNode, { DIMMED_OPACITY, underlineInk, type CanvasNodeData } from "./canvas/CanvasNode";
+import CanvasNode, { DIMMED_OPACITY, MapMenuOpen, underlineInk, type CanvasNodeData } from "./canvas/CanvasNode";
 import SpineEdge, { SAME_PAGE_MARGIN } from "./canvas/SpineEdge";
 import "./canvas/pageCanvasApply.css";
 
@@ -2979,6 +2979,7 @@ function PageCanvasInner({
           )) surfaceRef.current?.focus({ preventScroll: true });
         }}
       >
+        <MapMenuOpen.Provider value={menu !== null}>
         <ReactFlow
           nodes={displayNodes}
           edges={rfEdges}
@@ -3055,6 +3056,7 @@ function PageCanvasInner({
             )}
           </Controls>
         </ReactFlow>
+        </MapMenuOpen.Provider>
         {menu && menuItems.length > 0 && (
           <ContextMenu
             menuRef={menuElementRef}
