@@ -35,6 +35,8 @@ export interface GrantView {
   clientName: string | null; redirectHost: string | null; knownClient: boolean;
   lastUsedAt: number | null;
   access: WebAccess;
+  /** Came through the directory host. Left out otherwise. */
+  directory?: true;
   endReason?: GrantEndReason;
 }
 /** lastUsedAt is written at most once per window per grant. */
@@ -137,6 +139,7 @@ export async function listDeviceGrants(store: PairingStore, deviceId: string, cr
         knownClient: record.knownClient === true,
         lastUsedAt: Number.isFinite(record.lastUsedAt) ? record.lastUsedAt! : null,
         access: record.access === 'write' ? 'write' : 'query',
+        ...(record.muse === true ? { directory: true } : {}),
         ...(endReason ? { endReason } : {}) });
     }
     return { items, ...(records.size > 25 ? { cursor: page.at(-1)!.id } : {}) };

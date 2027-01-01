@@ -36,6 +36,16 @@ test('claimed grants carry the consent display identity and no end reason while 
   assert.equal('endReason' in view, false);
 });
 
+test('UX-CLOUD-12: the list tells a directory connection from the person\'s own', async () => {
+  const { store, permission, first, list } = await managed();
+  const directory = { grantId: 'b'.repeat(16), clientId: first.clientId };
+  await replaceClientAuthorization(store, permission.subject, directory.clientId, 'd'.repeat(64), claude, true);
+  assert.equal(await claimAuthorizationGrant(store, directory, permission, 'd'.repeat(64), true), true);
+  const items = await list();
+  assert.equal(items.find(entry => entry.id === directory.grantId)!.directory, true);
+  assert.equal('directory' in items.find(entry => entry.id === first.grantId)!, false);
+});
+
 test('receipts written before the display fields list as null and false', async () => {
   const { store, item } = await managed();
   const [key, receipt] = [...store.data.entries()].find(([name]) => name.startsWith('oauth-grant:')) as [string, GrantReceipt];
