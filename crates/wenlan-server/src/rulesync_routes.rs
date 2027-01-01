@@ -74,7 +74,7 @@ mod read_when_needed;
 #[cfg(test)]
 pub(crate) mod real_setup_home;
 #[cfg(test)]
-mod real_setup_tests;
+pub(crate) mod real_setup_tests;
 mod restore_rules;
 mod review_ai_tool;
 mod review_list;
@@ -100,8 +100,10 @@ pub(crate) use skill_remove::validate_expected_skill_folders;
 pub(crate) use skill_remove::RemoveRefused;
 mod skill_update;
 mod storage;
+mod team_rules_off;
 #[cfg(test)]
 mod team_skill_share_test;
+pub(crate) use team_rules_off::take_out_team_rules_while_off;
 mod team_skills;
 #[cfg(test)]
 mod team_skills_test;
@@ -3082,6 +3084,10 @@ enum Kind {
     },
     RuleRevocation {
         accessible: BTreeSet<String>,
+        /// Takes the Everywhere team part out of the file instead: tool sync
+        /// went off (UX-RULE-SHARE-9).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        team_part: bool,
     },
     /// The full text of a read-when-needed rule, delivered under the home
     /// folder's `.wenlan/rules`. Tool rule files point to it.
@@ -6684,6 +6690,7 @@ impl Setup {
                     desired,
                     kind: Some(Kind::RuleRevocation {
                         accessible: keys.clone(),
+                        team_part: false,
                     }),
                     allow_link: false,
                 });
@@ -10225,14 +10232,22 @@ fn check_windows_restore(
 
 fn settle(manifest: &mut Manifest, operation: Pending) -> Result<()> {
     // Withdraw shared content from the receipts without accepting the member's unseen edits.
-    if let Some(Kind::RuleRevocation { accessible }) = &operation.kind {
+    if let Some(Kind::RuleRevocation {
+        accessible,
+        team_part,
+    }) = &operation.kind
+    {
         let record = manifest
             .delivered
             .get_mut(&operation.path)
             .context("missing rule delivery during revocation")?;
-        record.delivered = without_revoked_rules(&record.delivered, accessible)?;
-        if let Some(observed) = &mut record.observed {
-            *observed = without_revoked_rules(observed, accessible)?;
+        if *team_part {
+            team_rules_off::settle_without_part(record);
+        } else {
+            record.delivered = without_revoked_rules(&record.delivered, accessible)?;
+            if let Some(observed) = &mut record.observed {
+                *observed = without_revoked_rules(observed, accessible)?;
+            }
         }
         record.rule_revision = Some(uuid::Uuid::new_v4().simple().to_string());
         return Ok(());

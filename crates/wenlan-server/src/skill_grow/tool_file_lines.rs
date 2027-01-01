@@ -45,7 +45,13 @@ impl ToolFileLines {
                 .map(|(_, line)| line)
                 .collect()
         };
-        let team_part = crate::rulesync_layers::team_part_now().await;
+        // A rule changed in Wenlan still reaches the tools' files while tool
+        // sync is off; the team's rules do not (UX-RULE-SHARE-9).
+        let team_part = if wenlan_core::rulesync_personal::enabled() {
+            crate::rulesync_layers::team_part_now().await
+        } else {
+            None
+        };
         Ok(Self::from_parts(merged, &general, team_part.as_deref()))
     }
 
@@ -196,6 +202,7 @@ mod drift_guard {
             ("skill_grow.rs", "AUTHORED_ONLY", 1),
             ("web_suggestions.rs", "nothing_generated()", 1),
             ("review_ai_tool.rs", "nothing_generated()", 1),
+            ("team_rules_off.rs", "nothing_generated()", 1),
             ("skill_flow_tests.rs", "nothing_generated()", 4),
         ];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

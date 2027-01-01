@@ -1012,7 +1012,8 @@ pub enum RulesSetupCmd {
     SharedEdits,
     /// Turn on personal tool sync for this data root.
     On,
-    /// Turn off personal tool sync without restoring files.
+    /// Turn off personal tool sync. A team's rules leave your AI tools'
+    /// files; your own rules stay in them as they are.
     Off,
     /// Learn from the week: once a week, at night, what you told your tools
     /// more than once becomes a rule. Wenlan tells you after, with Undo.
@@ -1142,6 +1143,14 @@ impl ReviewAction {
 /// The word `spaces` stands for in `wenlan rules review spaces <answer>`.
 const SPACES_ID: &str = "spaces";
 
+/// What `wenlan rules off` adds for a person on a team (UX-RULE-SHARE-9).
+const TEAM_RULES_LEAVE: &str = "While Wenlan runs, it takes your team's rules out of your AI tools' files within about a minute. Some may stay, like a section you changed by hand; see wenlan team rules received.";
+
+fn on_a_team() -> bool {
+    use wenlan_core::shared_space::{memberships_at, settings_path};
+    memberships_at(&settings_path()).is_ok_and(|teams| !teams.is_empty())
+}
+
 pub async fn run(
     command: &RulesSetupCmd,
     format: ResolvedFormat,
@@ -1201,6 +1210,9 @@ async fn run_inner(
         let on = matches!(command, RulesSetupCmd::On);
         rulesync_personal::set_enabled(on)?;
         println!("Tool sync is {}.", if on { "on" } else { "off" });
+        if !on && on_a_team() {
+            println!("{TEAM_RULES_LEAVE}");
+        }
         return Ok(());
     }
     if matches!(command, RulesSetupCmd::SharedEdits) {

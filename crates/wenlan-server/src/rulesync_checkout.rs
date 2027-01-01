@@ -613,6 +613,35 @@ pub(crate) fn team_skills_held_here(
     held
 }
 
+/// Whether a copy of a repository here may still hold a team's rules, by
+/// what the receipts say Wenlan wrote. Only reads.
+pub(crate) fn may_hold_team_rules(setup: &Setup) -> bool {
+    let Ok(entries) = std::fs::read_dir(setup.data.join("checkouts")) else {
+        return false;
+    };
+    let Ok(root) = setup.data_files() else {
+        return false;
+    };
+    entries
+        .filter_map(|entry| receipt_path(&entry.ok()?).ok().flatten())
+        .filter_map(|(_, state_path)| match root.read(&state_path, false) {
+            Ok(Snapshot::File { bytes, .. }) => read_checkout(&bytes).ok(),
+            _ => None,
+        })
+        .any(|checkout| {
+            checkout.pending.is_some()
+                || !checkout.skills.is_empty()
+                || !checkout.team_skills.paths.is_empty()
+                || checkout.local_claude.is_some()
+                || checkout.local_codex.is_some()
+                || checkout.files.values().any(|file| {
+                    text(file)
+                        .and_then(rulesync_layers::blocks)
+                        .is_ok_and(|blocks| !blocks.is_empty())
+                })
+        })
+}
+
 /// Whether the approved Rules of the team Space `space` (the team-wide page
 /// for [`rulesync_team::SPACE`]) go into a checkout this computer keeps a
 /// receipt for. It reads the receipts the way [`refresh`] does.

@@ -769,7 +769,7 @@ wenlan rules on [OPTIONS]
 
 #### `wenlan rules off`
 
-Turn off personal tool sync without restoring files.
+Turn off personal tool sync. A team's rules leave your AI tools' files; your own rules stay in them as they are.
 
 ```text
 wenlan rules off [OPTIONS]

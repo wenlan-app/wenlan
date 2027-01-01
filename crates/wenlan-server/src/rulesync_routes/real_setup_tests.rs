@@ -563,6 +563,103 @@ fn real_setup_locked_team_rules_come_last_and_stay_on() {
     }
 }
 
+/// UX-RULE-SHARE-9: tool sync off takes the team's rules, the locked one too,
+/// out of every tool's file, once, and nothing else in it changes. Tool sync
+/// on writes them back with nothing asked.
+#[test]
+fn real_setup_tool_sync_off_takes_the_team_rules_out() {
+    for user in NewUser::ALL {
+        let fixture = Fixture::plain();
+        user.build(&fixture.setup.home);
+        discover(&fixture);
+        let adopted = fixture.adopt_from_plan();
+        assert!(adopted.blocked.is_empty(), "{user:?}: {adopted:?}");
+        let settings = fixture
+            .setup
+            .data
+            .join(wenlan_core::shared_space::SETTINGS_FILE);
+        let without_team = fixture.sync_generated(&[]);
+        assert!(without_team.blocked.is_empty(), "{without_team:?}");
+        let files = rule_files(&fixture);
+        let own: Vec<String> = files.iter().map(|path| fixture.text(path)).collect();
+        let generated = with_locked_team_rules(&settings);
+        assert!(fixture.sync_generated(&generated).blocked.is_empty());
+        let delivered: Vec<String> = files.iter().map(|path| fixture.text(path)).collect();
+        for text in &delivered {
+            assert!(text.contains(LOCKED_RULE), "{user:?}: {text}");
+        }
+
+        let taken = fixture.setup.take_out_team_rules(&settings).unwrap();
+        assert!(taken.blocked.is_empty(), "{user:?}: {taken:?}");
+        assert_eq!(taken.written.len(), files.len(), "{user:?}: {taken:?}");
+        for (path, own) in files.iter().zip(&own) {
+            assert_eq!(fixture.text(path).trim_end(), own.trim_end(), "{user:?}");
+        }
+        let again = fixture.setup.take_out_team_rules(&settings).unwrap();
+        assert!(
+            again.written.is_empty() && again.blocked.is_empty(),
+            "{user:?}: {again:?}"
+        );
+
+        let back = fixture.sync_generated(&generated);
+        assert!(
+            back.blocked.is_empty() && back.proposals.is_empty(),
+            "{user:?}: {back:?}"
+        );
+        for (path, delivered) in files.iter().zip(&delivered) {
+            assert_eq!(&fixture.text(path), delivered, "{user:?}");
+        }
+        assert_own_words_and_clean_overlay(&fixture, user);
+    }
+}
+
+/// UX-RULE-SHARE-9: with tool sync off, a line the person added that Wenlan
+/// has not seen yet stays in the file and is still offered as theirs once
+/// tool sync is on, and a team part changed by hand is left as it is.
+#[test]
+fn real_setup_tool_sync_off_keeps_the_persons_edits() {
+    let fixture = Fixture::plain();
+    NewUser::OnlyClaude.build(&fixture.setup.home);
+    discover(&fixture);
+    assert!(fixture.adopt_from_plan().blocked.is_empty());
+    let settings = fixture
+        .setup
+        .data
+        .join(wenlan_core::shared_space::SETTINGS_FILE);
+    let generated = with_locked_team_rules(&settings);
+    assert!(fixture.sync_generated(&generated).blocked.is_empty());
+    let path = rule_files(&fixture).remove(0);
+    let delivered = fixture.text(&path);
+
+    let changed = delivered.replace(LOCKED_RULE, "Push to main when sure.");
+    fixture.write(&path, &changed);
+    let left = fixture.setup.take_out_team_rules(&settings).unwrap();
+    assert!(left.written.is_empty(), "{left:?}");
+    assert!(
+        left.blocked
+            .iter()
+            .any(|line| line.contains("changed by hand")),
+        "{left:?}"
+    );
+    assert_eq!(fixture.text(&path), changed);
+
+    let mine = "- Mine, not seen yet.";
+    fixture.write(&path, &format!("{delivered}{mine}\n"));
+    let taken = fixture.setup.take_out_team_rules(&settings).unwrap();
+    assert!(taken.blocked.is_empty(), "{taken:?}");
+    let text = fixture.text(&path);
+    assert!(!text.contains("Team rules for"), "{text}");
+    assert_eq!(text.matches(mine).count(), 1, "{text}");
+    let back = fixture.sync_generated(&generated);
+    assert!(
+        back.proposals
+            .iter()
+            .any(|card| card.diff.contains(&format!("+{mine}"))),
+        "{back:?}"
+    );
+    assert_eq!(fixture.text(&path).matches(mine).count(), 1);
+}
+
 /// A tool that keeps its own version ("Keep for this tool only") with a line
 /// the person added at its end: the team part arriving, changing and going
 /// (switched off) each applies cleanly, and the person's lines stay. The
@@ -777,7 +874,7 @@ const LOCKED_RULE: &str = "Open a pull request; never push to main.";
 
 /// [`with_team_rules`] with a team-wide page of two rule groups, the second
 /// one locked for safety by Amy (UX-RULE-SHARE-9).
-fn with_locked_team_rules(settings: &Path) -> Vec<String> {
+pub(crate) fn with_locked_team_rules(settings: &Path) -> Vec<String> {
     with_team_page(
         settings,
         &format!("## Tests\n- {TEAM_RULE}\n\n## Never push to main\n- {LOCKED_RULE}\n"),

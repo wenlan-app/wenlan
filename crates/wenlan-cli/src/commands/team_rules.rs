@@ -1605,7 +1605,10 @@ fn describe_received_skills(team: &TeamRulesReceivedTeam, tool_sync_off: bool) -
                 "off on this computer, like the team's Everywhere rules".to_string()
             }
             TeamRulesPlace::Everywhere if tool_sync_off => {
-                "not in your AI tools while tool sync is off".to_string()
+                "not updated while tool sync is off; a copy already in your AI tools' skills folders stays".to_string()
+            }
+            _ if tool_sync_off => {
+                "not in your AI tools while tool sync is off, apart from a copy you changed".to_string()
             }
             TeamRulesPlace::Everywhere => "in your AI tools' own skills folders".to_string(),
             TeamRulesPlace::Project { space, repository } => {
@@ -1733,7 +1736,7 @@ fn describe_own_skill_offers(offers: &[TeamSkillOwnOffer]) -> String {
     out
 }
 
-const TOOL_SYNC_OFF: &str = "Tool sync is off on this computer, so no team rules are in your AI tools' files. Turn it on with: wenlan rules on\n";
+const TOOL_SYNC_OFF: &str = "Tool sync is off on this computer, so Wenlan takes the team's rules out of your AI tools' files. A team section you changed by hand, or one in a file Wenlan cannot safely write, stays there until you delete it. In a copy of a repository it goes too, and Wenlan keeps a copy of your edits. Turn tool sync on with: wenlan rules on\n";
 
 const PROJECT_RULES_GO: &str = "A project's rules go into the local rule files Wenlan keeps for a copy of its repository (wenlan repo rules-checkout).\n";
 
@@ -1812,7 +1815,7 @@ fn describe_locks(
             }
         };
         let offer = offer_command(&space, team, "FILE");
-        let written = if tool_sync_off && *place == TeamRulesPlace::Everywhere {
+        let written = if tool_sync_off {
             format!("Once tool sync is on, locked rules are written last in {files} and win over your own rules{off}")
         } else {
             format!("Locked rules are written last in {files} and win over your own rules{off}")

@@ -2032,6 +2032,8 @@ pub fn spawn_scheduler(
                         Some(knowledge_path.as_path()),
                     )
                     .await;
+                } else {
+                    crate::rulesync_routes::take_out_team_rules_while_off().await;
                 }
                 last_sharing_pass = Some(Instant::now());
             }

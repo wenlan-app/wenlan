@@ -1957,6 +1957,30 @@ fn approve_project_version(space: &str, markdown: &str) {
     rulesync_team::decide_local_space_proposal(&settings, space, &proposal, true).unwrap();
 }
 
+/// UX-RULE-SHARE-9: a rule the person changes while tool sync is off reaches
+/// the tools' files, and brings no team rule back into them.
+#[tokio::test]
+async fn ux_rule_share_9_tool_sync_off_generates_no_team_rules() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(false).await;
+    let _env = isolate_page_rule_store(&scratch);
+    crate::rulesync_routes::real_setup_tests::with_locked_team_rules(
+        &wenlan_core::shared_space::settings_path(),
+    );
+    for (sync, generated) in [("1", true), ("0", false)] {
+        let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new(sync))]);
+        let lines = general_tool_rules(&scratch.shared).await.unwrap();
+        assert_eq!(
+            wenlan_core::skill_grow::team_part(&lines).is_some(),
+            generated,
+            "{sync}: {lines:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn repo_preference_goes_to_that_repos_project_rules() {
     let _lock = crate::TEST_DATA_DIR_LOCK

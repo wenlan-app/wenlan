@@ -503,6 +503,12 @@ fn revoke(
             };
             if let Some(content) = content {
                 let span = match managed_span(content) {
+                    Ok(None) => {
+                        // The person took the block out already.
+                        *claude_record = None;
+                        receipts.remove(&alias(key, "CLAUDE.local.md"));
+                        None
+                    }
                     Ok(span) => span,
                     Err(_) => {
                         result.block(Code::CheckoutNeedsReview, format!("The team rules are still in {}/CLAUDE.local.md because its markers changed; repair or remove the Wenlan block.", repo.display()));
@@ -578,7 +584,18 @@ fn revoke(
     });
     rulesync_shared_answers::save(&setup.data, &answers)?;
     if !removed.is_empty() {
-        result.block(Code::CheckoutNeedsReview, format!("Team rules were removed from {} because access ended. A copy of your edits is in {}.", repo.display(), removed.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join(" and ")));
+        result.block(
+            Code::CheckoutNeedsReview,
+            format!(
+                "Team rules were removed from {}. A copy of your edits is in {}.",
+                repo.display(),
+                removed
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(" and ")
+            ),
+        );
     }
     update_exclude(repo, claude_record.is_some(), codex_record.is_some())?;
     Ok(())
@@ -2722,6 +2739,40 @@ pub(crate) mod tests {
         assert!(exclude.contains(EXCLUDE_START));
     }
 
+    /// UX-RULE-SHARE-9: tool sync off takes the team's rules out of a copy
+    /// of a repository, though the team still sends them, and the person's
+    /// own line stays. With nothing left there is nothing more to do.
+    #[test]
+    fn ux_rule_share_9_tool_sync_off_takes_the_rules_out_of_a_checkout() {
+        let mut f = Fixture::new();
+        fs::write(f.repo.join("CLAUDE.local.md"), "My own line.\n\n").unwrap();
+        f.trust();
+        f.run();
+        assert!(f.repo.join(".codex/config.toml").exists());
+        let receipt = f.setup.data.join(format!("checkouts/{}.json", f.key));
+        fs::write(
+            &receipt,
+            serde_json::to_vec(&serde_json::json!({"format": 1, "checkout": {
+                "repo": f.repo, "files": {}, "skills": {}, "pending": null, "unresolved": [],
+                "local_claude": f.claude, "local_codex": f.codex,
+                "local_codex_dir_created": f.codex_dir_created
+            }}))
+            .unwrap(),
+        )
+        .unwrap();
+        let taken = f
+            .setup
+            .take_out_checkout_rules(&f.settings)
+            .expect("the copy holds team rules");
+        assert!(taken.blocked.is_empty(), "{taken:?}");
+        assert_eq!(
+            fs::read_to_string(f.repo.join("CLAUDE.local.md")).unwrap(),
+            "My own line.\n\n"
+        );
+        assert!(!f.repo.join(".codex/config.toml").exists());
+        assert!(f.setup.take_out_checkout_rules(&f.settings).is_none());
+    }
+
     #[test]
     fn rulesync_checkout_broken_claude_marker_does_not_block_codex_revocation() {
         let mut f = Fixture::new();
@@ -2771,7 +2822,7 @@ pub(crate) mod tests {
         assert!(report
             .blocked
             .iter()
-            .any(|line| line.contains("access ended") && line.contains("revoked-local-")));
+            .any(|line| line.contains("were removed from") && line.contains("revoked-local-")));
         assert_eq!(
             fs::read_to_string(f.repo.join("CLAUDE.local.md")).unwrap(),
             "My own line.\n\n"
@@ -2910,7 +2961,7 @@ pub(crate) mod tests {
         assert!(report
             .blocked
             .iter()
-            .any(|line| line.contains("access ended") && line.contains("revoked-local-")));
+            .any(|line| line.contains("were removed from") && line.contains("revoked-local-")));
     }
 
     #[test]

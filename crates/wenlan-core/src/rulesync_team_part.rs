@@ -280,6 +280,24 @@ pub fn place_last(live: &str, part: &str) -> Placed {
     }
 }
 
+/// `live` without `part` (the team part Wenlan last wrote into it), every
+/// other line kept, for a computer whose tool sync went off
+/// (UX-RULE-SHARE-9). `None` when the file holds nothing of the part, or not
+/// all of it as written ([`Placed::Damaged`]).
+pub fn taken_out(live: &str, part: &str) -> Option<String> {
+    if !has_trace(live, part) {
+        return None;
+    }
+    let placed = place_last(live, part);
+    let own = placed.own()?;
+    // The blank line before the part goes with it.
+    let own = own
+        .strip_suffix("\r\n")
+        .or_else(|| own.strip_suffix('\n'))
+        .unwrap_or(own);
+    Some(own.to_owned())
+}
+
 /// Whether `text` still holds a line only a team section has: one of
 /// `part`'s headings, its first words or the sentence on which rules win.
 fn has_trace(text: &str, part: &str) -> bool {
@@ -515,6 +533,32 @@ mod tests {
             Placed::Last { text, .. } => text,
             Placed::Damaged => panic!("damaged: {live}"),
         }
+    }
+
+    /// UX-RULE-SHARE-9: with tool sync off the whole part goes, the locked
+    /// section too, and every line of the person's own stays as it was.
+    #[test]
+    fn the_team_part_is_taken_out_whole_or_not_at_all() {
+        let part = format!(
+            "{}\n{}",
+            part(),
+            locked_section("Fixture team", "2026-12-11", "- Never push to main.\n")
+        );
+        for own in ["", "# Mine\n- One.\n", "- One.\n\n"] {
+            let live = format!("{own}\n{part}");
+            assert_eq!(taken_out(&live, &part).as_deref(), Some(own), "{live}");
+            let crlf = live.replace('\n', "\r\n");
+            let own = own.replace('\n', "\r\n");
+            assert_eq!(taken_out(&crlf, &part), Some(own), "{crlf}");
+        }
+        let after = format!("- One.\n\n{part}- Added after.\n");
+        assert_eq!(
+            taken_out(&after, &part).as_deref(),
+            Some("- One.\n- Added after.\n")
+        );
+        assert_eq!(taken_out("- One.\n", &part), None, "nothing to take out");
+        let changed = format!("- One.\n\n{part}").replace("Never push", "Always push");
+        assert_eq!(taken_out(&changed, &part), None, "changed by hand");
     }
 
     /// UX-RULE-SHARE-9: a team's locked rules are a section of the part
