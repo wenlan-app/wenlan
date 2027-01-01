@@ -158,9 +158,14 @@ export function shareFailure(t: TFunction, error: unknown, reason: (message: str
   if (error instanceof TypeError || (said === null && isDaemonUnreachableError(error))) return t("setup.settingUp.daemonUnreachable");
   const message = said ?? (error instanceof Error ? error.message : String(error));
   if (/^the team server at \S+ (?:cannot|did not|answered) /.test(message)) return t("team.shareUnavailable");
-  if (/^the team server no longer accepts this member key/.test(message)) return t("team.joinedLinkEnded", { team: t("rulesSetup.store.teamReceived.theTeam") });
+  if (/^the team server no longer accepts this member key/.test(message)) return t("sharing.linkEnded");
   if (/^only the (?:person|team's owner) can |^the team server does not (?:let|host) /i.test(message)) return t("team.shareNotAllowed");
+  if (/^this is not an invite link|^this invite key is not valid|^this is not a member key/.test(message)) return t("sharing.notAnInvite");
+  if (/ is not encrypted: use an https:/.test(message)) return t("sharing.addressNotSafe");
+  if (/ is not (?:a Wenlan team server|a server address|an http\(s\) address)$|^the server address must not hold /.test(message)) return t("sharing.noTeamThere");
+  if (/ cannot be used here: it shares the whole library/.test(message)) return t("sharing.folderHoldsLibrary");
   if (/ cannot be used here: it shares /.test(message)) return t("sharing.alreadyShared");
+  if (/^Wenlan may not write in its /.test(message)) return t("setup.errors.permission");
   if (i18n.language.startsWith("en") && !NOT_FOR_THE_PERSON.test(message)) return reason(message);
   // Another try may not help these, so what kind of failure it was is still said.
   const { kind } = describeSetupError(message);
