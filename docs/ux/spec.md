@@ -6249,6 +6249,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   blank lines after the front matter: an edit of only those is taken without a
   line, and any other edit that would change no other tool's copy stays a
   question. A sync names the files a send wrote.
+  A returning tool whose copy already reads the same as the saved skill counts
+  as having it, without a question.
   Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),
   2026-12-02.
   Sharing a one-tool skill to every tool follows Qi-Xuan's 2026-12-09 product

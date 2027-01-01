@@ -350,7 +350,7 @@ fn ux_skill_50_a_returned_tool_with_its_own_text_is_asked() {
     move_claude(&f, false);
     f.sync_with("");
     assert!(f.text(&original).contains("Claude's own way"));
-    assert!(!pending(&f).is_empty());
+    assert_eq!(pending(&f).len(), 1);
 }
 
 /// The same when Codex's own text sits in its second skills folder.
@@ -535,6 +535,23 @@ fn ux_skill_45_undo_of_a_hand_edit_made_while_a_tool_was_gone() {
     move_claude(&f, false);
     f.sync_with("");
     assert!(f.text(HAND_CLAUDE).contains(FIRST));
+    assert!(pending(&f).is_empty());
+}
+
+#[test]
+fn ux_skill_50_undo_of_a_save_made_while_a_tool_was_gone() {
+    let f = held();
+    move_claude(&f, true);
+    save(&f, "codex", "Hand five jobs to a helper.\n");
+    assert!(flow(&f), "{:?}", pending(&f));
+    let id = lines(&f)[0].id.clone();
+    skills::undo_sent_edit(&f.setup, &id, fixture_skill_renderer).unwrap();
+    move_claude(&f, false);
+    f.sync_with("");
+    assert!(f
+        .text(&format!(".claude/skills/{NAME}/SKILL.md"))
+        .contains(FIRST));
+    assert!(pending(&f).is_empty());
 }
 
 #[test]

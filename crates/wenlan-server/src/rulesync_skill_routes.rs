@@ -2043,13 +2043,14 @@ impl SkillState<Vec<u8>> {
 
     fn queue_new_tool_deliveries(
         &mut self,
-        home: &Path,
+        home: &SkillHome,
         enrolled: &BTreeSet<SavedSkillTool>,
         no_delivery: &BTreeSet<PathBuf>,
         blocked: &mut BTreeMap<PathBuf, (Code, String)>,
         deliveries: &mut BTreeMap<PathBuf, String>,
         unqueued: &mut BTreeSet<PathBuf>,
     ) -> Result<()> {
+        let mut already_there = Vec::new();
         for (name, variants) in &self.kept {
             if self.review_holds.contains_key(name) {
                 continue;
@@ -2063,12 +2064,39 @@ impl SkillState<Vec<u8>> {
                     .find(|target| target.tool == tool)
                     .context("unknown personal skill tool")?;
                 let folder = Path::new(target.skills.destination).join(name);
-                if std::fs::symlink_metadata(home.join(target.folder()))
+                if home
+                    .dir
+                    .symlink_metadata(target.folder())
                     .is_err_and(|error| error.kind() == ErrorKind::NotFound)
                 {
                     continue;
                 }
                 if no_delivery.contains(&folder) {
+                    continue;
+                }
+                // A tool that was away may come back with this very text: ask nothing then.
+                let saved = variants.tools.get(&tool).or(variants.shared.as_ref());
+                let mut found = false;
+                let mut matches = saved.is_some();
+                for root in target.skill_roots() {
+                    match home.package(&Path::new(root).join(name), tool) {
+                        Ok(Some(copy)) => {
+                            found = true;
+                            if !saved.is_some_and(|files| {
+                                crate::rulesync_routes::skill_files_equal_ignoring_blank_lines(
+                                    files,
+                                    &copy.files(),
+                                )
+                            }) {
+                                matches = false;
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(_) => matches = false,
+                    }
+                }
+                if found && matches {
+                    already_there.push((name.clone(), tool));
                     continue;
                 }
                 if self.waiting() >= MAX_AGENT_PROPOSALS * 2 {
@@ -2091,6 +2119,11 @@ impl SkillState<Vec<u8>> {
                     (Code::ReviewNeeded, format!("A saved skill is ready to review for this tool. Run `{PENDING_SKILLS_COMMAND}`."))
                 });
             }
+        }
+        for (name, tool) in already_there {
+            let variants = self.kept.get_mut(&name).expect("saved skill exists");
+            variants.record_recipient(tool);
+            variants.missed_tools.remove(&tool);
         }
         Ok(())
     }
@@ -4672,7 +4705,7 @@ pub(crate) fn collect_tool_proposals_beside(
     let mut deliveries = BTreeMap::new();
     let mut unqueued = BTreeSet::new();
     store.state.queue_new_tool_deliveries(
-        &home_path,
+        &home,
         enrolled,
         no_delivery,
         &mut blocked,
