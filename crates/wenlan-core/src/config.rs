@@ -1300,7 +1300,6 @@ mod tests {
             library.join("pages"),
             library.join("spaces/Work/pages"),
             library.join("memories"),
-            library.join("knowledge"),
             home.path().join(".wenlan/pages"),
         ] {
             check_isolated_page_root(&scratch, &page_root, &protected).unwrap_err();

@@ -52,10 +52,9 @@ impl Place {
 /// written there yet.
 pub const LIBRARY: &str = "Wenlan";
 
-/// What a library keeps in [`LIBRARY`], today's app folder `knowledge` too. A
-/// scratch run keeps out of these and not of the whole folder: on a Mac
+/// What a library keeps in [`LIBRARY`]. A scratch run keeps out of these and not of the whole folder: on a Mac
 /// `~/wenlan` is the same one, and a checkout of this repository may be there.
-pub const IN_LIBRARY: [&str; 11] = [
+pub const IN_LIBRARY: [&str; 10] = [
     "pages",
     "memories",
     "rules",
@@ -64,7 +63,6 @@ pub const IN_LIBRARY: [&str; 11] = [
     "agents",
     "connectors",
     "sources",
-    "knowledge",
     "USER.md",
     ".wenlan",
 ];
