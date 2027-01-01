@@ -208,6 +208,9 @@ pub struct GrantView {
     pub end_reason: Option<GrantEndReason>,
     #[serde(default)]
     pub access: GrantAccess,
+    /// Came through the directory's host, so it has the narrower tools.
+    #[serde(default)]
+    pub directory: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

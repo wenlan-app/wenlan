@@ -667,6 +667,16 @@ describe("connected apps", () => {
     expect(within(chatgpt).getByText("Search only")).toBeInTheDocument();
   });
 
+  it("UX-CLOUD-12: marks a connection made through the directory, next to the person's own", async () => {
+    mocks.listRemoteGrants.mockResolvedValue({ items: [
+      grant({ redirectHost: "agent.meta.ai" }),
+      grant({ id: "g2", clientId: "client-two", redirectHost: "muse.ai", directory: true }),
+    ], cursor: null });
+    await connectedPanel();
+    expect(await screen.findAllByText("Muse")).toHaveLength(2);
+    expect(screen.getAllByText("From the Muse directory")).toHaveLength(1);
+  });
+
   it("tags the apps in Traditional Chinese", async () => {
     await i18n.changeLanguage("zh-Hant");
     mocks.listRemoteGrants.mockResolvedValue({ items: [

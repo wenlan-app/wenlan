@@ -1257,7 +1257,7 @@ async fn grants_carry_optional_use_and_end_fields_and_tolerate_unknown_reasons()
     let new = serde_json::json!({ "id": "h".repeat(16), "clientId": "c", "space": "review",
         "createdAt": 1, "expiresAt": 2, "status": "inactive", "cleanupPending": false,
         "clientName": "Claude", "redirectHost": "claude.ai", "knownClient": true,
-        "lastUsedAt": 1_700_000_000_000u64, "endReason": "reset" });
+        "lastUsedAt": 1_700_000_000_000u64, "endReason": "reset", "directory": true });
     let future = serde_json::json!({ "id": "i".repeat(16), "clientId": "c", "space": "review",
         "createdAt": 1, "expiresAt": 2, "status": "inactive", "cleanupPending": false,
         "lastUsedAt": null, "endReason": "something-newer" });
@@ -1284,6 +1284,8 @@ async fn grants_carry_optional_use_and_end_fields_and_tolerate_unknown_reasons()
     assert_eq!(page.items[0].end_reason, None);
     assert_eq!(page.items[0].last_used_at, None);
     assert!(!page.items[0].known_client);
+    assert!(!page.items[0].directory);
+    assert!(page.items[1].directory);
     assert_eq!(page.items[1].end_reason, Some(GrantEndReason::Reset));
     assert_eq!(page.items[1].last_used_at, Some(1_700_000_000_000));
     assert_eq!(page.items[1].redirect_host.as_deref(), Some("claude.ai"));

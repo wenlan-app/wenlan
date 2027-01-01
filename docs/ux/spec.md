@@ -6936,7 +6936,9 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   and no rules ride in the connection's instructions or tell the model to follow
   them; rules read with a tool come back labelled as the person's saved content.
   The pages that hold rules are not among the pages it lists, finds, reads or
-  changes, so a rule for every Space is not read that way either.
+  changes, so a rule for every Space is not read that way either. The question
+  that allows it, and the list of connected apps, say it came from the directory,
+  and the question says it never gets the person's rules or skills.
   Nothing is saved unasked, and a connection limited to one Space cannot name or
   reach another, by name or by id. The directory has its own host, and that host
   is the whole boundary: a Muse connection a person set up themselves on the
@@ -6948,7 +6950,9 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   `ux_cloud_12_the_persons_own_muse_connection_keeps_everything`
   (the surface over HTTP against a mock daemon), and
   `ux_cloud_12_a_directory_connection_reads_no_rules_page` (the daemon with a
-  real library). The relay's half is checked separately.
+  real library). What the person sees: `PairingApprovalDialog.test.tsx` and
+  `RemoteAccessPanel.test.tsx` ("UX-CLOUD-12"). The relay's half is checked
+  separately.
   原文：「改讀寫一起送」（2026-12-30）「兩個門，我們自己跟審查要隔離」
   （2026-12-30）The fourteen-tool scope with no rule injection, and the
   separate directory host, were settled the same evening and relayed to the
