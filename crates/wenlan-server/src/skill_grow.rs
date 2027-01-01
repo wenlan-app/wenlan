@@ -4960,7 +4960,7 @@ pub async fn handle_undo_space_rules(
             state.lint_config.page_root().map(Path::to_path_buf),
         )
     };
-    let (mut rules, _) = state_and_space(&db, &id).await?;
+    let (rules, _) = state_and_space(&db, &id).await?;
     let undo = rules
         .undo
         .clone()
@@ -4973,45 +4973,66 @@ pub async fn handle_undo_space_rules(
         .get_page(page_id)
         .await?
         .ok_or_else(|| ServerError::NotFound("rules page not found".into()))?;
-    if page.version != undo.applied_version {
+    // An Undo that failed after the page went back is finished by the next one.
+    let page_is_back = page.content == undo.before_content;
+    if page.version != undo.applied_version && !page_is_back {
         return Err(ServerError::Conflict(
             "rules page changed after the nightly update; Undo left both versions in history"
                 .into(),
         ));
     }
-    // After the move the night put its lines in the shared rules too. Refuse
-    // before the page changes when those cannot follow it.
-    let before = if crate::rulesync_routes::personal_rules::page_rules_merged()? {
+    let merged = crate::rulesync_routes::personal_rules::page_rules_merged()?;
+    if merged {
+        page_rules::require_person_to_edit(&headers)?;
         crate::rulesync_routes::personal_rules::page_change_ready()?;
-        Some(page_rules::snapshot(&db, page_root.as_deref(), Some(page_id)).await?)
-    } else {
-        None
-    };
-    let result = wenlan_core::post_write::update_page_preserving_sources(
-        &db,
-        page_id,
-        UpdatePageRequest {
-            content: undo.before_content,
-            source_memory_ids: Vec::new(),
-            expected_version: Some(page.version),
-            caller_id: None,
-            operation_id: None,
-        },
-        "manual_edit",
-        page_root.as_deref(),
-    )
-    .await?;
-    if !result.wrote {
-        return Err(ServerError::Conflict("rules page Undo did not land".into()));
     }
-    rules.lines = undo.before_lines;
-    rules.deleted_fingerprints = undo.before_deleted_fingerprints;
-    rules.undo = None;
-    db.set_space_rules_state(&rules).await?;
-    if let Some(before) = before {
-        page_rules::after_page_write(&db, page_root.as_deref(), page_id, &headers, before).await?;
+    // A night only adds to the shared rules, so its Undo only takes those
+    // lines out. That comes first, as doing it twice does no harm.
+    let added = rules
+        .lines
+        .iter()
+        .filter(|line| !undo.before_lines.iter().any(|old| old.id == line.id))
+        .map(|line| line.id.clone())
+        .collect();
+    let undone = async {
+        if merged {
+            use crate::rulesync_routes::personal_rules::{
+                library_within, page_change, LIBRARY_WAIT,
+            };
+            let lines = ToolFileLines::read(&db, page_root.as_deref());
+            let generated = library_within(LIBRARY_WAIT, lines).await?;
+            page_change(&headers, generated, Default::default(), added, None).await?;
+        }
+        if !page_is_back {
+            let result = wenlan_core::post_write::update_page_preserving_sources(
+                &db,
+                page_id,
+                UpdatePageRequest {
+                    content: undo.before_content,
+                    source_memory_ids: Vec::new(),
+                    expected_version: Some(page.version),
+                    caller_id: None,
+                    operation_id: None,
+                },
+                "manual_edit",
+                page_root.as_deref(),
+            )
+            .await?;
+            if !result.wrote {
+                return Err(ServerError::Conflict("rules page Undo did not land".into()));
+            }
+        }
+        let mut before = rules.clone();
+        before.lines = undo.before_lines;
+        before.deleted_fingerprints = undo.before_deleted_fingerprints;
+        before.undo = None;
+        db.set_space_rules_state(&before).await?;
+        Ok::<(), ServerError>(())
     }
+    .await;
+    // Also after a failure: the tools must not keep a line already taken out.
     sync_rules_files_locked(&db, page_root.as_deref(), &SkillDirs::system()).await;
+    undone?;
     Ok(Json(SpaceRulesActionResponse {
         space_id: id,
         status: "undone".into(),
