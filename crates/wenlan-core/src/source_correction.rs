@@ -139,7 +139,6 @@ pub async fn correct_at_source(
     request: SourceCorrection,
     model: &dyn LlmProvider,
 ) -> Result<SourceCorrectionReport, WenlanError> {
-    let _guard = CORRECTION_LOCK.lock().await;
     let mut report = SourceCorrectionReport {
         undo_id: uuid::Uuid::new_v4().to_string(),
         ..Default::default()
@@ -262,6 +261,9 @@ pub async fn correct_at_source(
                 .push(left("memory", id, &detail.title, LeftReason::Unsure));
             continue;
         }
+        // Not held while the model answers: that can take minutes. A source that
+        // changed meanwhile is refused when it is linked.
+        let guard = CORRECTION_LOCK.lock().await;
         let new_id = format!("manual_{}", uuid::Uuid::new_v4());
         receipt.entries.push(Entry {
             old_id: id.clone(),
@@ -317,6 +319,7 @@ pub async fn correct_at_source(
                 .push(left("memory", id, &detail.title, LeftReason::Unsure));
             continue;
         }
+        drop(guard);
         report.corrected.push(CorrectedSource {
             kind: "memory".into(),
             id: new_id.clone(),

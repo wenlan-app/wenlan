@@ -46,6 +46,34 @@ fn model(reply: &'static str) -> Model {
     }
 }
 
+/// Says when it was asked and answers only once let go.
+#[derive(Default)]
+struct SlowModel {
+    asked: tokio::sync::Notify,
+    answer: tokio::sync::Notify,
+}
+
+#[async_trait]
+impl LlmProvider for SlowModel {
+    async fn generate(&self, _request: LlmRequest) -> Result<String, LlmError> {
+        self.asked.notify_one();
+        self.answer.notified().await;
+        Ok(REPLY.into())
+    }
+
+    fn is_available(&self) -> bool {
+        true
+    }
+
+    fn name(&self) -> &str {
+        "slow-source-correction-test"
+    }
+
+    fn backend(&self) -> LlmBackend {
+        LlmBackend::OnDevice
+    }
+}
+
 fn request(id: &str) -> SourceCorrection {
     SourceCorrection {
         page_id: "kite-page".into(),
@@ -156,6 +184,8 @@ async fn ux_who_18_persons_file_is_left() {
 async fn ux_who_18_undo_restores_the_memory() {
     let (db, _dir) = test_db().await;
     save(&db, "memory", "kite", BEFORE).await;
+    db.age_memories(7200).await;
+    let first = db.get_memory_detail("kite").await.unwrap().unwrap();
     let report = correct_at_source(&db, request("kite"), &model(REPLY))
         .await
         .unwrap();
@@ -165,8 +195,33 @@ async fn ux_who_18_undo_restores_the_memory() {
     let old = db.get_memory_detail("kite").await.unwrap().unwrap();
     assert_eq!(old.content, BEFORE);
     assert!(old.confirmed);
+    assert_eq!(old.last_modified, first.last_modified);
     assert_eq!(old.stability.as_deref(), Some("confirmed"));
     assert!(!db.memory_stands(new_id).await.unwrap());
+}
+
+#[tokio::test]
+async fn ux_who_18_undo_does_not_wait_for_another_correction() {
+    let (db, _dir) = test_db().await;
+    save(&db, "memory", "kite", BEFORE).await;
+    save(&db, "memory", "second-kite", "Noor keeps the blue kite.").await;
+    let report = correct_at_source(&db, request("kite"), &model(REPLY))
+        .await
+        .unwrap();
+    let slow = SlowModel::default();
+    let mut other = Box::pin(correct_at_source(&db, request("second-kite"), &slow));
+    tokio::select! {
+        _ = &mut other => panic!("answered before it was let go"),
+        _ = slow.asked.notified() => {}
+    }
+    let limit = std::time::Duration::from_secs(30);
+    let undo = tokio::time::timeout(limit, undo_source_correction(&db, &report.undo_id))
+        .await
+        .expect("Undo waited for the other correction's answer")
+        .unwrap();
+    assert_eq!(undo.put_back.len(), 1);
+    slow.answer.notify_one();
+    assert_eq!(other.await.unwrap().corrected.len(), 1);
 }
 
 #[tokio::test]
@@ -231,6 +286,21 @@ async fn ux_who_18_corrected_page_follows_without_a_new_version_or_waiting() {
     )
     .await
     .unwrap();
+    db.insert_page(
+        "other-page",
+        "More kites",
+        None,
+        BEFORE,
+        None,
+        None,
+        &["kite"],
+        &then,
+    )
+    .await
+    .unwrap();
+    db.set_page_review_status("other-page", "confirmed")
+        .await
+        .unwrap();
     db.set_page_citations_for_test("kite-page", r#"[{"occurrence":1,"marker":1,"source_kind":"memory","locator":"kite","score":1.0,"status":"verified"}]"#).await.unwrap();
     let before = db.get_page("kite-page").await.unwrap().unwrap();
     let report = correct_at_source(&db, request("kite"), &model(REPLY))
@@ -249,7 +319,8 @@ async fn ux_who_18_corrected_page_follows_without_a_new_version_or_waiting() {
         .unwrap();
     assert!(changed.points.is_empty());
     assert!(!changed.incomplete());
-    assert!(!report.pages_to_check.iter().any(|p| p.id == "kite-page"));
+    let to_check: Vec<_> = report.pages_to_check.iter().map(|p| &p.id).collect();
+    assert_eq!(to_check, ["other-page"]);
     let waits = db
         .get_app_metadata("contradiction_fix_unfinished_v1")
         .await
