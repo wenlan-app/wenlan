@@ -962,6 +962,9 @@ mkdir -p "$root/home/wenlan-real-copy/product-check"; echo $$ >"$root/home/wenla
 day_check
 check "a check started by hand is not disturbed" '[ ! -e "$log" ]'
 rm -f "$root/home/wenlan-real-copy/product-check/running"
+rm -rf "$log" "$(dev "$root")/product-check"; mkdir -p "$(dev "$root")/product-check/release.abc123"
+again 15 4 2
+check "a check run by hand is not disturbed between its two halves" '[ ! -e "$log" ]'
 rm -f "$root/state/marks.json"; day_check
 check "without an answer from GitHub nothing starts" '[ ! -e "$log" ]'
 mv "$root/state/plain-gh" "$root/fake-bin/gh"

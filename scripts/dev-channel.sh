@@ -94,7 +94,8 @@
 # others. `touch ~/.wenlan-dev/previews.off` turns previews off.
 #
 # Nightly product check: after each `update` the watcher also runs `nightly`.
-# Once a day, between 2 and 5 AM local time, it starts
+# Once a day, between 2 and 5 AM local time, and at any other hour while merges are
+# held for a release that has no result yet, it starts
 # scripts/product-check.sh from main's own copy (so a PR can't change its own
 # checks) on main's live build: once on a fresh setup and once on a copy of
 # your setup that never writes the real folders. The result goes to the Wenlan
