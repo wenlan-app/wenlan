@@ -3210,7 +3210,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   published and skipped page counts.
 - **UX-SHARE-6** `shipped` Team-sharing failures are short, localized messages
   about reachability, permission or a changed page. They never show daemon
-  routes, filesystem paths or internal IDs.
+  routes, filesystem paths or internal IDs. The same holds for starting a team,
+  joining one, and syncing the library. A reason Wenlan has only in English
+  shows only in English; another language gets its own short line.
 - **UX-SHARE-7** `shipped` Sending a page again to the same team destination
   updates the copy the team already has; it never adds a second copy. The
   review says so, and members see the new send time. When the text is the
