@@ -2719,7 +2719,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   limit; they never take Recent's places. One click opens a page. Hovering one
   shows a small x to take it off, the page's menu does too, and dragging
   changes the order. Taking one off never touches the page. With nothing
-  starred there is no Starred heading.
+  starred there is no Starred heading. Test `UX-FIND-6: a starred page dragged
+  down lands below the row it is dropped on, dragged up above it`.
   Stars stay on this computer, like a page's look (UX-LOOK-6). A team's side
   shows only starred pages of that team's Spaces; the example shows none.
   原文：「甚至在想導覽頁也能讓他們自由產生」「現在說的客製化還延伸到新的導覽，比如說要搞 skills hub or agents 等等 自由發揮」（2026-11-15 08:24–08:27）「可以」「是指 `我的` 用詞不好」（2026-11-15 13:20，草圖）「不放也行」（2026-11-15 13:21，那一段不放標題）「釘選左側改成丁選。大家也可以右鍵在左側邊欄的頁面丁選」（2026-11-15 13:53）草圖 C 獲選（2026-11-17，`Fixed.dc.html`：釘選有「釘選」小標題，下面接「最近」；取代「那一段不放標題」，右鍵改在各區的列表頁）選擇卡「Yes, update them」（2026-12-23 19:46Z，問：把規則改成新左欄的樣子）
