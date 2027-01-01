@@ -334,18 +334,31 @@ pub struct Waiting {
 
 /// How much [`check_next`] would check now.
 pub async fn waiting(db: &MemoryDB) -> Result<Waiting, WenlanError> {
+    waiting_for_reader(db, &crate::truth_contract::TruthGrant::Automatic.for_tool()).await
+}
+
+pub async fn waiting_for_reader(
+    db: &MemoryDB,
+    grant: &crate::truth_contract::TruthGrant,
+) -> Result<Waiting, WenlanError> {
     let decisions = match decision_cursor(db).await? {
         Some(cursor) => db.count_unchecked_decisions(&cursor).await?,
         None => 0,
     };
     let facts = look_at_facts(db, Some(FACTS_TIME)).await;
     let mut pages: HashSet<String> = HashSet::new();
-    for page in db.list_stale_pages("source_updated").await? {
+    for page in db
+        .list_stale_pages_for(grant, "source_updated", None, None)
+        .await?
+    {
         if only_replaced(db, &page).await? {
             pages.insert(page.id);
         }
     }
     pages.extend(unfinished_pages(db).await?);
+    let ids = pages.iter().cloned().collect::<Vec<_>>();
+    let stopped = db.stopped_pages(grant, &ids).await?;
+    pages.retain(|id| !stopped.contains(id));
     Ok(Waiting {
         decisions: decisions + facts + db.unnamed_decisions().await?.len(),
         pages: pages.len(),
@@ -1884,7 +1897,14 @@ async fn closest_pages(
         return Ok(Vec::new());
     };
     let mut pages = db
-        .search_pages_scoped(&memory.content, PAGES_IN_ALL, None, &place)
+        .search_pages_for(
+            &memory.content,
+            PAGES_IN_ALL,
+            None,
+            &place,
+            crate::db::PageReader::Internal,
+            &crate::truth_contract::TruthGrant::Automatic.for_tool(),
+        )
         .await?;
     let mut at = 0;
     pages.retain(|page| {
@@ -1937,7 +1957,9 @@ async fn fix_closest_pages(
 fn not_for_it(facts: &SpaceFacts, page: &Page) -> bool {
     facts.shared_alone(&page.id)
         || page.status != "active"
-        || crate::skill_grow::page_is_not_for_ai_tools(&page.content)
+        || !crate::truth_contract::TruthGrant::Automatic
+            .for_tool()
+            .allows_page(&page.content)
 }
 
 /// Put the pages of a decision that just took another one's place ahead of all
@@ -1956,12 +1978,23 @@ pub async fn put_first(db: &MemoryDB, decision: &str) -> Result<Vec<String>, Wen
     };
     let mut pages: Vec<Page> = Vec::new();
     for id in db.pages_from_replaced(decision).await? {
-        pages.extend(db.get_page(&id).await?);
+        pages.extend(
+            db.get_page(&id)
+                .await?
+                .filter(|page| !not_for_it(&facts, page)),
+        );
     }
     let full_search = db.embedder_ready();
     if let Some(place) = own_place(&facts, memory.space.clone()) {
         let close = db
-            .search_pages_scoped(&memory.content, PAGES_IN_ALL, None, &place)
+            .search_pages_for(
+                &memory.content,
+                PAGES_IN_ALL,
+                None,
+                &place,
+                crate::db::PageReader::Internal,
+                &crate::truth_contract::TruthGrant::Automatic.for_tool(),
+            )
             .await?;
         for page in close {
             if pages.len() < PAGES_IN_ALL && !pages.iter().any(|known| known.id == page.id) {
@@ -2039,6 +2072,12 @@ pub async fn waiting_for(
             continue;
         }
         if let Some(page) = db.get_page(&page_id).await? {
+            if !crate::truth_contract::TruthGrant::Automatic
+                .for_tool()
+                .allows_page(&page.content)
+            {
+                continue;
+            }
             waits.push(wenlan_types::steep::WaitingPage {
                 page_id,
                 title: page.title,

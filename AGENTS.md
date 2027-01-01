@@ -196,7 +196,9 @@ maintainer before work starts (a sketch first, then the maintainer's OK); withou
 that OK, do not build or enqueue them. Only these wait for the maintainer's explicit
 yes at merge: the Release PR, deleting the maintainer's data, security changes
 (saved keys, sign-in, team access), and anything posted outside the project. The `Maintainer gate` check decides
-this from `.github/maintainer-gate.txt`, not from judgment: red means wait. The
+this from `.github/maintainer-gate.txt`, not from judgment: red means wait. Our logins
+can merge around the checks and the queue as an admin: never do, unless the maintainer
+says yes to that one merge. The
 independent reviewer adds the `needs-maintainer` label when a PR changes direction or
 adds an unapproved feature; only after the maintainer's yes does the agent add
 `maintainer-ok`. Never edit the rule file to get a PR through. Keep PRs small; split one that still has findings after 2 review rounds. Finished,

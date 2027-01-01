@@ -98,14 +98,18 @@ pub async fn handle_untold(
         }
     };
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
-    let mut changed = db
-        .pages_changed_since(told.until, PAGES + 1, &scope)
+    let changed = db
+        .pages_changed_since(
+            told.until,
+            PAGES + 1 + db.stopped_page_count(&view.grant).await?,
+            &scope,
+        )
         .await?;
-    let mut more = changed.len() > PAGES;
-    changed.truncate(PAGES);
-    let changed =
+    let mut changed =
         wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, changed, |(id, _)| id)
             .await?;
+    let mut more = changed.len() > PAGES;
+    changed.truncate(PAGES);
     // Beside the pages, since the card waits for both.
     let changed_files = tokio::spawn(skills_and_rules(told.clone()));
     let started = std::time::Instant::now();

@@ -91,7 +91,10 @@ impl CandidateSet {
     }
 }
 
-pub(super) async fn load(context: &LintContext<'_, '_>) -> Result<CandidateSet, ()> {
+pub(super) async fn load(
+    context: &LintContext<'_, '_>,
+    for_ai_tool: bool,
+) -> Result<CandidateSet, ()> {
     let LoadedMemories {
         memories,
         population_digest: memory_population_digest,
@@ -99,7 +102,10 @@ pub(super) async fn load(context: &LintContext<'_, '_>) -> Result<CandidateSet, 
     let links = load_memory_entity_links(context).await?;
     let relations = load_relations(context).await?;
     let entities = load_entities(context).await?;
-    let pages = load_pages(context).await?;
+    let mut pages = load_pages(context).await?;
+    if for_ai_tool {
+        pages.retain(|page| !crate::skill_grow::page_is_not_for_ai_tools(&page.content));
+    }
     let page_evidence = load_page_evidence(context).await?;
     let mut builder = Builder::new(context, &memories, &entities, &pages);
     let mut work_units = 0_usize;

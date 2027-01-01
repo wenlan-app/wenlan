@@ -32,14 +32,31 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
 /// GET /api/trust/scan
 pub async fn handle_trust_scan(
     State(state): State<SharedState>,
+    view: crate::truth_guard::TruthView,
 ) -> Result<Json<TrustScanResponse>, ServerError> {
     let db = {
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
-    Ok(Json(TrustScanResponse {
-        report: wenlan_core::trust_scan::latest(&db).await?,
-    }))
+    let mut report = wenlan_core::trust_scan::latest(&db).await?;
+    if let Some(report) = &mut report {
+        view.keep_open(&db, &mut report.damaged_pages, |row| &row.page.page_id)
+            .await?;
+        view.keep_open(&db, &mut report.cjk_losses, |row| &row.page.page_id)
+            .await?;
+        view.keep_open(&db, &mut report.source_mismatches, |row| &row.page.page_id)
+            .await?;
+        view.keep_open(&db, &mut report.sourceless_pages, |row| &row.page_id)
+            .await?;
+        view.keep_open(&db, &mut report.dangling_sources.pages, |row| &row.page_id)
+            .await?;
+        if let Some(rows) = &mut report.outside_edit_false_positives {
+            view.keep_open(&db, rows, |row| &row.page.page_id).await?;
+        }
+        view.keep_open(&db, &mut report.backfill_give_ups, |row| &row.page.page_id)
+            .await?;
+    }
+    Ok(Json(TrustScanResponse { report }))
 }
 
 #[derive(serde::Deserialize)]

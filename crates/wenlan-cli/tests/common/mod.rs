@@ -10,12 +10,19 @@ use std::thread;
 /// then stop. A request line is `"GET /api/pages/x"`, and one
 /// that ends in `*` answers every request that starts so. Returns the base URL
 /// plus a channel of `(request line, request body)` for each request served.
+/// A health request beyond the listed ones is answered too, without taking a
+/// turn or being sent on: a command asks it to find the person's key.
 pub fn spawn_stub(routes: Vec<(&'static str, String)>) -> (String, Receiver<(String, String)>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind stub");
     let base = format!("http://{}", listener.local_addr().expect("stub address"));
     let (sent, received) = mpsc::channel();
     thread::spawn(move || {
-        for _ in 0..routes.len() {
+        let mut health_turns = routes
+            .iter()
+            .filter(|(route, _)| *route == "GET /api/health")
+            .count();
+        let mut turns = routes.len();
+        while turns > 0 {
             let (stream, _) = listener.accept().expect("accept request");
             let mut reader = BufReader::new(stream);
             let mut request_line = String::new();
@@ -43,6 +50,13 @@ pub fn spawn_stub(routes: Vec<(&'static str, String)>) -> (String, Receiver<(Str
             let route = request_line
                 .strip_suffix(" HTTP/1.1")
                 .unwrap_or(&request_line);
+            let extra = route == "GET /api/health" && health_turns == 0;
+            if !extra {
+                turns -= 1;
+                if route == "GET /api/health" {
+                    health_turns -= 1;
+                }
+            }
             let is_for = |known: &str| match known.strip_suffix('*') {
                 Some(start) => route.starts_with(start),
                 None => known == route,
@@ -93,10 +107,12 @@ pub fn spawn_stub(routes: Vec<(&'static str, String)>) -> (String, Receiver<(Str
             // exits as soon as it has read the response, and its test then reads
             // this channel without waiting; recorded after the write, a request
             // the command already got its answer for could still be missing.
-            let _ = sent.send((
-                route.to_string(),
-                String::from_utf8_lossy(&body).into_owned(),
-            ));
+            if !extra {
+                let _ = sent.send((
+                    route.to_string(),
+                    String::from_utf8_lossy(&body).into_owned(),
+                ));
+            }
             reader
                 .get_mut()
                 .write_all(response.as_bytes())

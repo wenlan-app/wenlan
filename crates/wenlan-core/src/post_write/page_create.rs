@@ -330,6 +330,7 @@ pub(super) struct CreatePageInput<'a> {
     pub(super) member_write: bool,
     pub(super) research_write: Option<crate::db::research_write::ResearchWriteFence>,
     pub(super) new_page_only: bool,
+    pub(super) grant: &'a crate::truth_contract::TruthGrant,
 }
 
 /// Whether each source may be added to this page now. Nothing would write in
@@ -378,6 +379,7 @@ pub(super) async fn create_page_impl(
         member_write,
         research_write,
         new_page_only,
+        grant,
     } = input;
 
     // Pre-write validation
@@ -464,6 +466,15 @@ pub(super) async fn create_page_impl(
         )
         .await?
         {
+            if !db
+                .stopped_pages(grant, std::slice::from_ref(&existing.page_id))
+                .await?
+                .is_empty()
+            {
+                return Err(WenlanError::AgentDisabled(
+                    crate::truth_contract::PAGE_STOPPED.into(),
+                ));
+            }
             if research_write.is_some() {
                 return Err(WenlanError::Conflict(format!(
                     "organizing topic already exists: {}; read it and write_page with its page_id",
@@ -558,6 +569,11 @@ pub(super) async fn create_page_impl(
                 )
                 .await?
             {
+                if !grant.allows_page(&matched.content) {
+                    return Err(WenlanError::AgentDisabled(
+                        crate::truth_contract::PAGE_STOPPED.into(),
+                    ));
+                }
                 if research_write.is_some() {
                     return Err(WenlanError::Conflict(format!(
                         "organizing topic matches {}; read it and write_page with its page_id",

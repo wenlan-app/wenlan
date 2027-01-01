@@ -379,6 +379,7 @@ pub(super) async fn fix_with(
         person_asked: None,
     };
     let result = handle_refresh_page_inner(
+        place.view.clone(),
         State(state.clone()),
         Path(id.to_string()),
         None,

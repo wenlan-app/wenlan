@@ -735,6 +735,7 @@ impl Library {
             actor: actor.into(),
             pin: space_id.map(str::to_owned),
             memories: self.memories,
+            stopped: None,
         };
         if let Some(pin) = &reader.pin {
             if !reader.can_read(Some(pin)) {
@@ -1181,6 +1182,7 @@ pub fn draft_page_body(body: &str) -> String {
 }
 
 pub struct Reader {
+    stopped: Option<std::collections::HashSet<String>>,
     data: Data,
     actor: String,
     pin: Option<String>,
@@ -1188,6 +1190,29 @@ pub struct Reader {
 }
 
 impl Reader {
+    pub async fn for_tool(mut self, db: Option<&crate::db::MemoryDB>) -> Result<Self> {
+        let grant = crate::truth_contract::TruthGrant::Automatic.for_tool();
+        let ids = self
+            .page_heads(None)
+            .map(|page| page.item_id.clone())
+            .collect::<Vec<_>>();
+        let mut stopped = match db {
+            Some(db) => db.stopped_pages(&grant, &ids).await?,
+            None => Default::default(),
+        };
+        for page in self.page_heads(None) {
+            if !grant.allows_page(&page.body) {
+                stopped.insert(page.item_id.clone());
+            }
+        }
+        self.stopped = Some(stopped);
+        Ok(self)
+    }
+
+    pub fn is_pinned(&self) -> bool {
+        self.pin.is_some()
+    }
+
     /// The member id this reader reads as.
     pub fn actor(&self) -> &str {
         &self.actor
@@ -1206,6 +1231,11 @@ impl Reader {
 
     fn can_read_item(&self, item: &TeamItem, space_id: Option<&str>) -> bool {
         (space_id.is_none() || space_id == item.space_id.as_deref())
+            && (item.kind != TeamItemKind::Page
+                || self
+                    .stopped
+                    .as_ref()
+                    .is_none_or(|ids| !ids.contains(&item.item_id)))
             && self.can_read(item.space_id.as_deref())
             && (item.kind != TeamItemKind::Memory || self.memories)
     }

@@ -923,7 +923,15 @@ async fn vault_links_lead_the_link_targets() {
         .iter()
         .map(|s| (s.memory_id.clone(), s.text.clone()))
         .collect();
-    let without = link_targets(&db, &ReadScope::Global, None, &sources, Some("vl_kiln")).await;
+    let without = link_targets(
+        &crate::truth_contract::TruthGrant::Automatic,
+        &db,
+        &ReadScope::Global,
+        None,
+        &sources,
+        Some("vl_kiln"),
+    )
+    .await;
     assert!(!without.contains(&"Kiln care".to_string()), "{without:?}");
     release_new(&claim.token).unwrap();
 
@@ -939,7 +947,15 @@ async fn vault_links_lead_the_link_targets() {
     .unwrap();
     temp_env::async_with_vars([("WENLAN_DATA_DIR", Some(root.path()))], async {
         for (space, offered) in [("team", 0), ("solo", 3), ("test", 3)] {
-            let targets = link_targets(&db, &ReadScope::Global, Some(space), &sources, None).await;
+            let targets = link_targets(
+                &crate::truth_contract::TruthGrant::Automatic,
+                &db,
+                &ReadScope::Global,
+                Some(space),
+                &sources,
+                None,
+            )
+            .await;
             assert_eq!(targets.len(), offered, "{space}: {targets:?}");
         }
     })
@@ -969,19 +985,28 @@ async fn getting_started_follows_a_new_library_from_adding_to_asking() {
     let (db, _dir) = test_db().await;
     let step = |s: &wenlan_types::GettingStarted| (s.pages, s.waiting, s.held, s.next);
 
-    let empty = getting_started(&db).await.unwrap().unwrap();
+    let empty = getting_started(&db, &crate::truth_contract::TruthGrant::Automatic)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(step(&empty), (0, 0, 0, Step::AddMaterial));
 
     capture(&db, "gs_a", BREAD_1).await;
     capture(&db, "gs_b", BREAD_2).await;
-    let waiting = getting_started(&db).await.unwrap().unwrap();
+    let waiting = getting_started(&db, &crate::truth_contract::TruthGrant::Automatic)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(step(&waiting), (0, 2, 0, Step::WritePages));
 
     let items = vec!["gs_a".to_string(), "gs_b".to_string()];
     let claim = claim_new(&db, &ReadScope::Global, &items, None)
         .await
         .unwrap();
-    let writing = getting_started(&db).await.unwrap().unwrap();
+    let writing = getting_started(&db, &crate::truth_contract::TruthGrant::Automatic)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(step(&writing), (0, 2, 2, Step::Writing));
 
     commit_new(
@@ -994,12 +1019,240 @@ async fn getting_started_follows_a_new_library_from_adding_to_asking() {
     )
     .await
     .unwrap();
-    let written = getting_started(&db).await.unwrap().unwrap();
+    let written = getting_started(&db, &crate::truth_contract::TruthGrant::Automatic)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(step(&written), (1, 0, 0, Step::Ask));
 
     // Asking about the pages is the last step: the next step goes away.
     db.record_milestone(crate::onboarding::MilestoneId::FirstRecall, None)
         .await
         .unwrap();
-    assert!(getting_started(&db).await.unwrap().is_none());
+    assert!(
+        getting_started(&db, &crate::truth_contract::TruthGrant::Automatic)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn tool_attach_to_stopped_page_refuses_before_writing() {
+    let (db, _dir) = test_db().await;
+    page(&db, "p_stop_attach", "Sourdough starter").await;
+    let conn = db.test_primary_session().await;
+    conn.execute("UPDATE pages SET space = 'test', workspace = 'test', content = '#not-for-ai-tools' WHERE id = 'p_stop_attach'", ()).await.unwrap();
+    drop(conn);
+    capture(&db, "stop_attach_source", BREAD_1).await;
+    is_decision(&db, "stop_attach_source").await;
+    let claim = claim_new_on(
+        &db,
+        &ReadScope::Global,
+        &["stop_attach_source".into()],
+        None,
+        Some("Sourdough starter"),
+    )
+    .await
+    .unwrap();
+    let before = db.get_page("p_stop_attach").await.unwrap().unwrap();
+    let result = attach_new_for(
+        &crate::truth_contract::TruthGrant::Automatic.for_tool(),
+        &db,
+        &claim.token,
+        "test",
+    )
+    .await;
+    assert!(result.is_err());
+    let after = db.get_page("p_stop_attach").await.unwrap().unwrap();
+    assert_eq!(before.content, after.content);
+    assert_eq!(before.version, after.version);
+    assert_eq!(before.source_memory_ids, after.source_memory_ids);
+    release_new(&claim.token).unwrap();
+}
+
+#[tokio::test]
+async fn retried_tool_save_does_not_return_a_page_stopped_since_the_write() {
+    let (db, _dir) = test_db().await;
+    capture(&db, "retry_stop_a", BREAD_1).await;
+    capture(&db, "retry_stop_b", BREAD_2).await;
+    let claim = claim_new(
+        &db,
+        &ReadScope::Global,
+        &["retry_stop_a".into(), "retry_stop_b".into()],
+        None,
+    )
+    .await
+    .unwrap();
+    let grant = crate::truth_contract::TruthGrant::Automatic.for_tool();
+    let first = commit_new_for(&grant, &db, &claim.token, "Bread", BODY, "test", None)
+        .await
+        .unwrap();
+    let id = first.page_id.unwrap();
+    page(&db, "retry_target", "Hidden target").await;
+    let cached = holds().saves.get(&claim.token).unwrap().done.clone();
+    cached
+        .lock()
+        .await
+        .as_mut()
+        .unwrap()
+        .1
+        .link_targets
+        .push("Hidden target".into());
+    db.update_page_content("retry_target", "#not-for-ai-tools\nprivate", &[], "person")
+        .await
+        .unwrap();
+    assert!(
+        commit_new_for(&grant, &db, &claim.token, "Bread", BODY, "test", None)
+            .await
+            .is_err()
+    );
+    cached.lock().await.as_mut().unwrap().1.link_targets.clear();
+    db.update_page_content(&id, "#not-for-ai-tools\nprivate", &[], "person")
+        .await
+        .unwrap();
+    let before = db.get_page(&id).await.unwrap().unwrap();
+    assert!(
+        commit_new_for(&grant, &db, &claim.token, "Bread", BODY, "test", None)
+            .await
+            .is_err()
+    );
+    let after = db.get_page(&id).await.unwrap().unwrap();
+    assert_eq!(before.version, after.version);
+    assert_eq!(before.content, after.content);
+}
+
+/// The exact line a cut source is handed out with (UX-MEM-13).
+const GOES_ON: &str = " [This source goes on. Read the rest with read_memory before you write.]";
+
+#[tokio::test]
+async fn ux_mem_13_a_long_source_says_it_goes_on_and_is_stored_whole() {
+    let (db, _dir) = test_db().await;
+    // One source, so its share is the whole claim cap, and it runs past it.
+    let whole = format!("{}tail", "a".repeat(CLAIM_CHAR_CAP));
+    capture(&db, "ux13_whole", &whole).await;
+    let claim = claim_new(&db, &ReadScope::Global, &["ux13_whole".into()], None)
+        .await
+        .unwrap();
+    assert_eq!(
+        claim.sources[0].text,
+        format!("{}{GOES_ON}", "a".repeat(CLAIM_CHAR_CAP))
+    );
+    let stored = holds().by_token.get(&claim.token).unwrap().sources.clone();
+    assert_eq!(stored, [("ux13_whole".to_string(), whole)]);
+    assert!(!stored[0].1.contains("This source goes on"));
+    release_new(&claim.token).unwrap();
+}
+
+#[tokio::test]
+async fn ux_mem_13_a_cut_never_splits_a_multi_byte_character() {
+    let (db, _dir) = test_db().await;
+    // Two sources of a 20,000-character share each, and no share left over:
+    // the second is exactly its share.
+    capture(&db, "ux13_cjk", &"界".repeat(25_000)).await;
+    capture(&db, "ux13_cjk_beside", &"b".repeat(20_000)).await;
+    let items = vec!["ux13_cjk".to_string(), "ux13_cjk_beside".to_string()];
+    let claim = claim_new(&db, &ReadScope::Global, &items, None)
+        .await
+        .unwrap();
+    let handed = &claim.sources[0].text;
+    assert_eq!(handed, &format!("{}{GOES_ON}", "界".repeat(20_000)));
+    // Every handed-out character is the whole three-byte character.
+    assert_eq!(handed.len(), 20_000 * 3 + GOES_ON.len());
+    assert_eq!(claim.sources[1].text, "b".repeat(20_000));
+    release_new(&claim.token).unwrap();
+}
+
+#[tokio::test]
+async fn ux_mem_13_a_long_source_takes_a_short_ones_unused_share() {
+    let (db, _dir) = test_db().await;
+    capture(&db, "ux13_long", &"l".repeat(50_000)).await;
+    capture(&db, "ux13_short", &"s".repeat(1_000)).await;
+    // The long one first: counted whole it would fill the claim by itself
+    // and keep the short one out.
+    let items = vec!["ux13_long".to_string(), "ux13_short".to_string()];
+    let claim = claim_new(&db, &ReadScope::Global, &items, None)
+        .await
+        .unwrap();
+    assert_eq!(claim.sources.len(), 2);
+    // Shares of 20,000: the short source leaves 19,000 unused, and the long
+    // one is handed out to 39,000.
+    assert_eq!(
+        claim.sources[0].text,
+        format!("{}{GOES_ON}", "l".repeat(39_000))
+    );
+    assert_eq!(claim.sources[1].text, "s".repeat(1_000));
+    release_new(&claim.token).unwrap();
+}
+
+#[tokio::test]
+async fn ux_mem_13_several_long_sources_each_say_they_go_on() {
+    let (db, _dir) = test_db().await;
+    let mut items = Vec::new();
+    for (id, letter) in [
+        ("ux13_many_a", "a"),
+        ("ux13_many_b", "b"),
+        ("ux13_many_c", "c"),
+    ] {
+        capture(&db, id, &letter.repeat(15_000)).await;
+        items.push(id.to_string());
+    }
+    let claim = claim_new(&db, &ReadScope::Global, &items, None)
+        .await
+        .unwrap();
+    // 40,000 over three sources, none of them short enough to leave any.
+    let share = CLAIM_CHAR_CAP / 3;
+    for (source, letter) in claim.sources.iter().zip(["a", "b", "c"]) {
+        assert_eq!(source.text, format!("{}{GOES_ON}", letter.repeat(share)));
+    }
+    release_new(&claim.token).unwrap();
+}
+
+/// With many sources every share is the floor, and the shares together pass
+/// the cap: short sources then leave only the room the cap really has.
+#[test]
+fn ux_mem_13_many_short_sources_do_not_lift_a_claim_over_its_cap() {
+    let counted = |lengths: &[usize]| -> Vec<usize> {
+        let sources: Vec<(String, String)> = lengths
+            .iter()
+            .enumerate()
+            .map(|(i, length)| (format!("s{i}"), "m".repeat(*length)))
+            .collect();
+        texts_handed_out(&sources)
+            .iter()
+            .map(|text| text.trim_end_matches(GOES_ON).chars().count())
+            .collect()
+    };
+    // One long chat beside 23 short passages of one note.
+    let mut lengths = vec![60_000];
+    lengths.extend([300; 23]);
+    let handed = counted(&lengths);
+    assert_eq!(handed[0], CLAIM_CHAR_CAP - 23 * 300);
+    assert_eq!(handed.iter().sum::<usize>(), CLAIM_CHAR_CAP);
+    // The floor alone fills the cap: nothing is passed on, and every long
+    // source still gets the floor.
+    let mut lengths = vec![40_000; 14];
+    lengths.extend([50; 10]);
+    let handed = counted(&lengths);
+    assert_eq!(handed[..14], [SOURCE_CHAR_CAP; 14]);
+    assert_eq!(handed[14..], [50; 10]);
+}
+
+#[tokio::test]
+async fn ux_mem_13_an_unchanged_long_source_is_not_refused() {
+    let (db, _dir) = test_db().await;
+    let whole = format!("{}tail", "u".repeat(CLAIM_CHAR_CAP));
+    capture(&db, "ux13_unchanged", &whole).await;
+    let claim = claim_new(&db, &ReadScope::Global, &["ux13_unchanged".into()], None)
+        .await
+        .unwrap();
+    // It really was cut and told to read on, so the line is there to cause a
+    // false refusal if it had reached the stored text.
+    assert!(claim.sources[0].text.ends_with(GOES_ON));
+    let held = holds().by_token.get(&claim.token).unwrap().clone();
+    assert_eq!(
+        sources_as_claimed(&db, &claim.token, &held).await.unwrap(),
+        ["ux13_unchanged"]
+    );
+    release_new(&claim.token).unwrap();
 }
