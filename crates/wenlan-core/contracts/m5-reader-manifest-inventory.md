@@ -1471,6 +1471,7 @@ carrying the authority of agreement.
 | `core/db/sentence_history.rs::cited_source_state_on` | `pub(super)` | no | no | — | — |
 | `core/db/sentence_history.rs::stamp_page_citations` | `pub(super)` | no | no | — | — |
 | `core/db/sessions.rs::get_session_detail` | `pub` | no | **yes** | `server/session_routes.rs::handle_get_session` | — |
+| `core/db/source_correction.rs::pages_using_page` | `pub(crate)` | no | no | — | — |
 | `core/db/source_lines.rs::note_lines_on` | `pub(super)` | no | no | — | — |
 | `core/db/steep.rs::list_source_check_pages` | `pub(crate)` | no | no | — | — |
 | `core/db/steep.rs::list_steep_code_pages` | `pub(crate)` | no | no | — | — |
@@ -1656,6 +1657,7 @@ carrying the authority of agreement.
 | `core/shared_space/review.rs::accepted` | `private` | no | no | — | `core/db/scoped_pages.rs::list_shared_page_history` |
 | `core/shared_space/review.rs::current_card_stay` | `private` | no | no | — | `core/db/scoped_pages.rs::shared_page_stay_token` |
 | `core/shared_space/review.rs::review` | `pub(super)` | yes | no | — | `core/db/scoped_pages.rs::shared_page_stay_token` |
+| `core/source_correction.rs::correct_at_source` | `pub` | no | **yes** | `server/page_routes/fix/source.rs::correct` | `core/db/source_correction.rs::pages_using_page` |
 | `core/steep.rs::basis_work` | `private` | no | no | — | `core/db/page_basis.rs::list_basis_pending` |
 | `core/steep.rs::claim_as` | `private` | yes | no | — | `core/db/steep.rs::list_steep_code_pages` |
 | `core/steep.rs::claim_bases` | `private` | no | no | — | `core/db/page_basis.rs::list_basis_context` |
@@ -1954,6 +1956,7 @@ carrying the authority of agreement.
 | `server/page_routes.rs::handle_rename_page` | `pub` | no | no | — | `core/post_write.rs::rename_page_for` |
 | `server/page_routes.rs::hosted_page_candidates` | `private` | no | no | `server/page_routes.rs::handle_search_pages`, `server/page_routes.rs::search_hosted_page_hits` | `core/db/scoped_pages.rs::shared_pages_containing_text` |
 | `server/page_routes.rs::reject_entity_page_mutation` | `private` | no | no | `server/page_routes.rs::archive_page_for`, `server/page_routes.rs::folder_page_kept`, `server/page_routes.rs::handle_delete_page`, `server/page_routes.rs::handle_set_page_review_required` | `core/db.rs::entity_shadow_page_owner` |
+| `server/page_routes/fix/source.rs::correct` | `pub(super)` | no | no | `server/page_routes/fix/source.rs::handle_fix_page_source` | `core/source_correction.rs::correct_at_source` |
 | `server/repair_routes.rs::handle_prepare` | `private` | no | no | — | `core/repair.rs::prepare_memory_reclassification_with_pages` |
 | `server/routes.rs::handle_distill` | `pub` | no | no | — | `server/routes.rs::handle_distill_inner` |
 | `server/routes.rs::handle_search_inner` | `private` | no | no | `server/routes.rs::handle_search` | `core/db.rs::search_memory` |
@@ -2134,7 +2137,10 @@ carrying the authority of agreement.
 | `core/shared_space/mod.rs::sync_missing` | `private` | yes | no | — | `core/db.rs::get_page`, `core/shared_space/member_import.rs::apply_hosted_create` |
 | `core/shared_space/mod.rs::sync_space` | `pub` | no | **yes** | `server/rulesync_routes/personal_rules/tests/library.rs::ux_sign_17_the_sidebar_order_stays_here_until_people_can_sign_in`, `server/spaces_routes.rs::host_sync`, `server/spaces_routes.rs::shared_sync` | `core/db.rs::get_page` |
 | `core/source_check.rs::claim` | `pub(crate)` | yes | no | — | `core/source_check.rs::readable_sources` |
-| `core/source_correction.rs::correct_at_source` | `pub` | no | **yes** | `server/page_routes/fix/source.rs::correct` | `core/db.rs::get_page` |
+| `core/source_correction.rs::correct_page` | `private` | no | no | — | `core/db.rs::get_page` |
+| `core/source_correction.rs::put_page_back` | `private` | no | no | — | `core/db.rs::get_page` |
+| `core/source_correction.rs::save_page` | `private` | no | no | — | `core/db.rs::get_page` |
+| `core/source_correction.rs::source` | `private` | no | no | `cli/commands/service.rs::is_shutdown_disconnect`, `mcp/client.rs::unreachable`, `server/refinery_routes.rs::bound_repair_review_ids`, `server/repair_read_routes.rs::handle_get_repair_recovery`, `server/repair_read_routes.rs::handle_list_repair_queue`, `server/repair_read_routes.rs::repair_context`, `server/repair_read_routes.rs::validate_bound_review_with_status`, `server/repair_routes.rs::validate_handoff`, `server/repair_routes.rs::validate_manifest_scope_binding` | `core/db.rs::get_page` |
 | `core/sources/page_watcher.rs::archive_deleted_pages` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/sources/page_watcher.rs::bring_back_archived_page` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/sources/page_watcher.rs::create_adopted_page` | `pub(crate)` | no | no | — | `core/db.rs::get_page` |
@@ -2199,6 +2205,7 @@ carrying the authority of agreement.
 | `server/page_routes.rs::space_locked_write_error` | `private` | no | no | `server/page_routes.rs::handle_refresh_page_inner` | `core/db.rs::get_page` |
 | `server/page_routes/fix.rs::fix_with` | `pub(super)` | no | no | `server/page_routes/fix.rs::handle_fix_page_range` | `core/db.rs::get_page`, `server/page_routes.rs::handle_refresh_page_inner` |
 | `server/page_routes/fix.rs::named_page` | `private` | no | no | `server/page_routes/fix.rs::check`, `server/page_routes/fix/source.rs::handle_undo_fix_page_source`, `server/page_routes/fix/source.rs::what_to_correct` | `core/db.rs::get_page` |
+| `server/page_routes/fix/source.rs::handle_fix_page_source` | `pub` | no | no | — | `server/page_routes/fix/source.rs::correct` |
 | `server/refinery_routes.rs::handle_accept_refinement` | `pub` | no | no | — | `core/synthesis/refinement_queue.rs::apply_refinement_with_decision` |
 | `server/repair_prepare_operation_routes.rs::handle_prepare_operation` | `private` | no | no | — | `core/repair/current.rs::prepare_current_repair_with_pages` |
 | `server/repair_read_routes.rs::handle_get_repair_page` | `pub` | no | no | — | `server/page_routes.rs::handle_get_page` |

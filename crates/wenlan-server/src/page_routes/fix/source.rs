@@ -113,18 +113,17 @@ pub(super) async fn correct(
     version: i64,
     model: Arc<dyn LlmProvider>,
 ) -> Result<FixSourceReport, ServerError> {
-    let (db, page_root) = {
-        let state = state.read().await;
-        (
-            state.db.clone().ok_or(ServerError::DbNotInitialized)?,
-            state
-                .lint_config
-                .page_root()
-                .map(std::path::Path::to_path_buf),
-        )
-    };
+    let db = state
+        .read()
+        .await
+        .db
+        .clone()
+        .ok_or(ServerError::DbNotInitialized)?;
+    let page_root = page_root(state).await;
     let page_id = correction.page_id.clone();
-    let done = source_correction::correct_at_source(&db, correction, model.as_ref()).await?;
+    let done =
+        source_correction::correct_at_source(&db, correction, model.as_ref(), page_root.as_deref())
+            .await?;
     if !done.corrected.is_empty() {
         db.set_app_metadata(&undo_key(&page_id, version), &done.undo_id)
             .await?;
@@ -134,20 +133,18 @@ pub(super) async fn correct(
         .into_iter()
         .map(|page| item("page".into(), page.id, page.title, None))
         .collect();
-    let next: Vec<String> = pages_to_check.iter().map(|page| page.id.clone()).collect();
+    let undo_id = done.undo_id;
     tokio::spawn(async move {
-        for id in next {
-            // One that fails still waits for the ordinary check.
-            if let Err(error) = wenlan_core::contradiction_fix::settle_first_page(
-                &db,
-                &id,
-                model.as_ref(),
-                page_root.as_deref(),
-            )
-            .await
-            {
-                tracing::warn!(page = %id, %error, "a page could not be checked after a fix");
-            }
+        // A page that fails still waits for the ordinary check.
+        if let Err(error) = source_correction::settle_after_correction(
+            &db,
+            &undo_id,
+            model.as_ref(),
+            page_root.as_deref(),
+        )
+        .await
+        {
+            tracing::warn!(%error, "the other pages could not be checked after a fix");
         }
     });
     Ok(FixSourceReport {
@@ -160,6 +157,15 @@ pub(super) async fn correct(
         pages_to_check,
         page_version: done.page_version,
     })
+}
+
+/// The folder the pages' files are in, so a corrected page's file follows.
+async fn page_root(state: &SharedState) -> Option<std::path::PathBuf> {
+    let state = state.read().await;
+    state
+        .lint_config
+        .page_root()
+        .map(std::path::Path::to_path_buf)
 }
 
 /// POST /api/pages/{id}/fix/source/undo
@@ -178,10 +184,12 @@ pub async fn handle_undo_fix_page_source(
     let Some(undo_id) = db.get_app_metadata(&undo_key(&id, req.version)).await? else {
         return Ok(Json(UndoFixSourceReport::default()));
     };
-    let undone =
-        tokio::spawn(async move { source_correction::undo_source_correction(&db, &undo_id).await })
-            .await
-            .map_err(|error| ServerError::Internal(error.to_string()))??;
+    let page_root = page_root(&state).await;
+    let undone = tokio::spawn(async move {
+        source_correction::undo_source_correction(&db, &undo_id, page_root.as_deref()).await
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))??;
     Ok(Json(UndoFixSourceReport {
         left: left(undone.left),
     }))
