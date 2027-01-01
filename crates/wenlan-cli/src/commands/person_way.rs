@@ -508,7 +508,7 @@ fn written(id: &str, done: &PageWriteResponse) -> String {
         };
         let state = match &edit.proposal_id {
             Some(id) => format!("waits for the person as proposal {id}"),
-            None => "dropped: a rewording is never proposed".to_string(),
+            None => wenlan_types::responses::EDIT_DROPPED.to_string(),
         };
         said.push_str(&format!(
             "\n- kept \"{}\"; you wanted {wanted}; {state}",

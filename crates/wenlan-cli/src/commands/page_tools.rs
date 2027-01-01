@@ -734,8 +734,8 @@ fn write_receipt(
                 .map_or_else(
                     || {
                         line.replace(
-                            "; dropped: a rewording is never proposed",
-                            ". Rewordings are left out.",
+                            &format!("; {}", wenlan_types::responses::EDIT_DROPPED),
+                            ". Left out: its facts did not change, or the line is on the page more than once.",
                         )
                     },
                     |(edit, _)| format!("{edit}. Waiting for your OK."),

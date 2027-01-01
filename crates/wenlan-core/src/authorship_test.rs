@@ -392,6 +392,26 @@ fn the_gate_treats_a_moved_person_sentence_as_kept() {
     assert_eq!(plan_sentence_gate(current, new, &HashSet::from([0])), None);
 }
 
+#[test]
+fn ux_who_2_a_line_written_twice_is_kept_twice() {
+    let current = "## Tea\n\n$10\n\n## Coffee\n\n$10\n";
+    let mine = HashSet::from([0, 1, 2, 3]);
+    let plan = plan_sentence_gate(current, "## Tea\n\n$10\n", &mine).expect("two lines gone");
+    assert_eq!(plan.content, current);
+    let kept: Vec<&str> = plan.proposals.iter().map(|p| p.before.as_str()).collect();
+    assert_eq!(kept, ["## Coffee", "$10"]);
+
+    // Both copies moved: nothing is lost.
+    let moved = "## Coffee\n\n$10\n\n## Tea\n\n$10\n";
+    assert_eq!(plan_sentence_gate(current, moved, &mine), None);
+    // The second copy is the AI's own: it may take it away.
+    let plan = plan_sentence_gate(current, "## Tea\n\n$10\n", &HashSet::from([0, 1]));
+    assert_eq!(plan, None);
+    // The copy that stays is the AI's own, so it does not stand for the person's.
+    let plan = plan_sentence_gate(current, "## Tea\n\n$10\n", &HashSet::from([2, 3]));
+    assert_eq!(plan.expect("two lines gone").content, current);
+}
+
 fn cite(occurrence: u32, locator: &str) -> wenlan_types::pages::PageCitation {
     serde_json::from_value(serde_json::json!({
         "occurrence": occurrence, "marker": occurrence, "source_kind": "memory",
