@@ -627,11 +627,23 @@ fn drive_copy_of(name: &str) -> Option<&str> {
 }
 
 pub fn sub_dirs(dir: &Path) -> Vec<(String, PathBuf)> {
-    listed_sub_dirs(dir).unwrap_or_default()
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter_map(|entry| Some((entry.file_name().into_string().ok()?, entry.path())))
+        .map(|(name, path)| (drive_copy_of(&name).unwrap_or(&name).to_string(), path))
+        .filter(|(name, _)| is_safe_id(name))
+        .collect();
+    out.sort();
+    out
 }
 
-/// [`sub_dirs`] for who must know that there are none: a folder that is there
-/// and can't be listed is an error.
+/// [`sub_dirs`] for who must know that there are none: a folder or an entry
+/// that is there and can't be read is an error, where [`sub_dirs`] leaves
+/// out that one and keeps the others.
 pub fn listed_sub_dirs(dir: &Path) -> std::io::Result<Vec<(String, PathBuf)>> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
