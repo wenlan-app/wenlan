@@ -5,15 +5,15 @@
 
 [graph]
 all-features = true
-# Debug builds of the desktop app only, never shipped; its repository states no licence.
-exclude = ["https://github.com/P3GLEG/tauri-plugin-mcp#0.3.1"]
 
 [bans]
 multiple-versions = "allow"
 wildcards = "allow"
 deny = [
-    # wenlan-core stays framework-agnostic (AGENTS.md, "Repository invariants"):
-    # only the HTTP daemon and the MCP server may use Axum, only the desktop app Tauri.
+    # wenlan-core stays framework-agnostic (AGENTS.md, "Repository invariants"): only
+    # the HTTP daemon and the MCP server may use Axum, only the desktop app Tauri.
+    # A wrapper is who may depend on the crate directly, so each Tauri plugin has its
+    # own line: without it any crate could bring Tauri in through the plugin.
     { crate = "axum", wrappers = ["wenlan-server", "wenlan-mcp"] },
     { crate = "tauri", wrappers = [
         "wenlan-app",
@@ -26,7 +26,18 @@ deny = [
         "tauri-plugin-shell",
         "tauri-plugin-single-instance",
         "tauri-plugin-updater",
+        "tauri-plugin-mcp",
     ] },
+    { crate = "tauri-plugin-clipboard-x", wrappers = ["wenlan-app"] },
+    { crate = "tauri-plugin-deep-link", wrappers = ["wenlan-app", "tauri-plugin-single-instance"] },
+    { crate = "tauri-plugin-dialog", wrappers = ["wenlan-app"] },
+    { crate = "tauri-plugin-fs", wrappers = ["wenlan-app", "tauri-plugin-dialog"] },
+    { crate = "tauri-plugin-global-shortcut", wrappers = ["wenlan-app"] },
+    { crate = "tauri-plugin-notification", wrappers = ["wenlan-app"] },
+    { crate = "tauri-plugin-shell", wrappers = ["wenlan-app"] },
+    { crate = "tauri-plugin-single-instance", wrappers = ["wenlan-app"] },
+    { crate = "tauri-plugin-updater", wrappers = ["wenlan-app"] },
+    { crate = "tauri-plugin-mcp", wrappers = ["wenlan-app"] },
 ]
 
 [licenses]
@@ -49,9 +60,21 @@ allow = [
     "Unlicense",
     "Zlib",
 ]
-# The desktop app is AGPL-3.0-only by choice (README, "License").
-exceptions = [{ crate = "wenlan-app", allow = ["AGPL-3.0-only"] }]
+exceptions = [
+    # The desktop app is AGPL-3.0-only by choice (README, "License").
+    { crate = "wenlan-app", allow = ["AGPL-3.0-only"] },
+    { crate = "libfuzzer-sys", allow = ["NCSA"] },
+    { crate = "tauri-plugin-mcp", allow = ["LicenseRef-none-stated"] },
+]
+
+# Its repository states no licence. Named here so that it stays visible; only
+# this crate may be without one.
+[[licenses.clarify]]
+crate = "tauri-plugin-mcp"
+expression = "LicenseRef-none-stated"
+license-files = []
 
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+allow-git = ["https://github.com/P3GLEG/tauri-plugin-mcp"]
