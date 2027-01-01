@@ -1010,6 +1010,49 @@ async fn paging_and_skipping_give_the_same_rows_as_one_unpaged_read() {
 }
 
 #[tokio::test]
+async fn ux_act_5_an_event_in_two_of_a_teams_spaces_is_on_its_side() {
+    let (db, _temp) = test_db().await;
+    db.upsert_documents(vec![
+        activity_memory("mem-plan", "plan"),
+        activity_memory("mem-design", "design"),
+        activity_memory("mem-private", "private"),
+    ])
+    .await
+    .unwrap();
+    let conn = db.conn.lock().await;
+    conn.execute(
+        "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
+         VALUES (3, 'codex', 'search', 'mem-plan,mem-design', 'both', NULL),
+                (2, 'codex', 'search', 'mem-plan,mem-private', 'one is private', NULL),
+                (1, 'codex', 'search', 'mem-plan', 'one', NULL)",
+        (),
+    )
+    .await
+    .unwrap();
+    drop(conn);
+
+    let team = [
+        ReadScope::Space("plan".into()),
+        ReadScope::Space("design".into()),
+    ];
+    let shown = db
+        .list_agent_activity_in_scopes(10, None, None, &team, None, ActivityOnly::All)
+        .await
+        .unwrap();
+    let asked: Vec<_> = shown.iter().map(|row| row.query.as_deref()).collect();
+    assert_eq!(asked, [Some("both"), Some("one")]);
+    assert_eq!(shown[0].memory_titles.len(), 2);
+    assert_eq!(shown[0].opens.len(), 2);
+
+    let plan = db
+        .list_agent_activity_in_scopes(10, None, None, &team[..1], None, ActivityOnly::All)
+        .await
+        .unwrap();
+    let asked: Vec<_> = plan.iter().map(|row| row.query.as_deref()).collect();
+    assert_eq!(asked, [Some("one")]);
+}
+
+#[tokio::test]
 async fn a_text_time_at_a_batch_edge_is_a_controlled_error() {
     let (db, _temp) = test_db().await;
     db.upsert_documents(vec![activity_memory("mem-work", "work")])

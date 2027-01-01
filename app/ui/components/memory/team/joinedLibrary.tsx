@@ -43,11 +43,12 @@ export function useListedTeamLibraries(filter: string): JoinedTeamLibraries["tea
   const scope = useScope();
   const wanted = filter.trim().toLocaleLowerCase();
   const [newSidebar] = useExperiment("new-sidebar");
-  const scopedWeb = isWebBuild() && !isTeamMemberMode() && newSidebar;
+  // With sides, a joined team's pages are on that team's own side only.
+  const hasSides = newSidebar && !isTeamMemberMode();
   return (query.data?.teams ?? []).filter(({ team }) => {
     const shown = !!scope.team && (scope.team.key === `team:${team?.id}` || scope.team.team?.id === team?.id);
     const hosted = scope.teams.some((group) => group.hosted && group.team?.id === team?.id);
-    return shown || (!scope.team && !hosted && !scopedWeb);
+    return shown || (!scope.team && !hosted && !hasSides);
   }).flatMap((joined) => {
     if (joined.library.state !== "ready") return [joined];
     const library = {

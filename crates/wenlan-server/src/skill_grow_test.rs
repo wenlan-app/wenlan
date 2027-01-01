@@ -846,6 +846,15 @@ async fn existing_skill_suggestions_are_person_only_positional_and_undo_conflict
         reason: "A newer decision changes the landing procedure.".into(),
         source_rule_id: "rule-1".into(),
         source_page: "Release process".into(),
+        applied: false,
+    };
+    let listed = |with_applied: bool| {
+        let asked = with_applied.then(|| ("with_applied".to_string(), "true".to_string()));
+        handle_suggestions(
+            axum::extract::State(scratch.shared.clone()),
+            person_headers(),
+            axum::extract::Query(asked.into_iter().collect()),
+        )
     };
     scratch
         .db
@@ -880,6 +889,24 @@ async fn existing_skill_suggestions_are_person_only_positional_and_undo_conflict
     assert!(after.contains("Explanation: Merge directly to main."));
     assert!(after.contains("- Use the merge queue because required checks run there."));
 
+    // UX-SKILL-3: after leaving the page the change is still there to undo,
+    // until the skill changes again or 14 days pass.
+    let after_apply = listed(true).await.unwrap().0;
+    assert_eq!(after_apply.len(), 1);
+    assert!(after_apply[0].applied);
+    assert!(listed(false).await.unwrap().0.is_empty());
+    std::fs::write(&file, "changed since").unwrap();
+    assert!(listed(true).await.unwrap().0.is_empty());
+    std::fs::write(&file, &after).unwrap();
+    let backup = folder.join("SKILL.md.wenlan-before-replace-line");
+    let kept = std::fs::File::options().write(true).open(&backup).unwrap();
+    let days = |n: u64| std::time::SystemTime::now() - std::time::Duration::from_secs(n * 86_400);
+    kept.set_modified(days(15)).unwrap();
+    assert!(listed(true).await.unwrap().0.is_empty());
+    kept.set_modified(days(13)).unwrap();
+    assert_eq!(listed(true).await.unwrap().0.len(), 1);
+    drop(kept);
+
     let undone = handle_undo_suggestion(
         axum::extract::State(scratch.shared.clone()),
         person_headers(),
@@ -890,6 +917,7 @@ async fn existing_skill_suggestions_are_person_only_positional_and_undo_conflict
     .0;
     assert!(!undone.applied && !undone.undo_available);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+    assert!(listed(true).await.unwrap().0.is_empty());
 
     let mut dismissed = suggestion.clone();
     dismissed.id = "dismiss-me".into();

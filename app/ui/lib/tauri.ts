@@ -1172,6 +1172,8 @@ export interface SkillSuggestion {
   reason: string;
   source_rule_id: string;
   source_page: string;
+  /** The person made this change, and can still undo it. */
+  applied?: boolean;
 }
 
 export interface SkillSuggestionActionResponse {

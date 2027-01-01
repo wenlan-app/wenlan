@@ -54,8 +54,8 @@ beforeEach(async () => {
 });
 
 describe("a joined team's pages on its Home and Docs", () => {
-  it("keeps joined pages off Private and counts and opens them on the selected web side", async () => {
-    vi.mocked(isWebBuild).mockReturnValue(true);
+  it.each([["web", true], ["desktop", false]])("UX-TEAM-MEMBER-6 keeps joined pages off Private and counts and opens them on the selected side (%s)", async (_where, web) => {
+    vi.mocked(isWebBuild).mockReturnValue(web);
     setExperiment("new-sidebar", true);
     function Count() { return <span data-testid="count">{useShownJoinedPageCount()}</span>; }
     const open = vi.fn();
@@ -96,12 +96,12 @@ describe("a joined team's pages on its Home and Docs", () => {
     expect(screen.queryByText("Release checklist")).not.toBeInTheDocument();
     expect(screen.queryByText("Production")).not.toBeInTheDocument();
     teamSide.unmount();
-    // Private, where the switch still offers the hosted team.
+    // Private shows no team's pages, hosted or joined.
     const client = new QueryClient();
     render(<QueryClientProvider client={client}><ScopeProvider value={{ ...scopeFor(null), teams: [hosted] }}><JoinedTeamLibraryGroups /></ScopeProvider></QueryClientProvider>);
     await vi.waitFor(() => expect(client.isFetching()).toBe(0));
     expect(screen.queryByText("Release checklist")).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Production" })).toBeInTheDocument();
+    expect(screen.queryByText("Production")).not.toBeInTheDocument();
   });
 
   it("UX-TEAM-MEMBER-6 shows the pages on the team's Home and opens the team's read-only copy", async () => {
