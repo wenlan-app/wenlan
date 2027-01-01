@@ -198,23 +198,6 @@ async fn bundles_in_any_space_on(
     }
     Ok(out)
 }
-/// The counter of a page's saved copies. `None` when it has copies but lost
-/// the counter, as a library recovered from a damaged write log can: how many
-/// there were is then unknown.
-async fn counter_on(conn: &libsql::Connection, page: &State) -> Result<Option<Head>, WenlanError> {
-    if let Some(head) = load(conn, &head_key(page)).await? {
-        return Ok(Some(head));
-    }
-    let mut rows = conn
-        .query(
-            "SELECT 1 FROM app_metadata WHERE key LIKE ?1 LIMIT 1",
-            [format!("{}%", prefix(page))],
-        )
-        .await
-        .map_err(sql)?;
-    let copies = rows.next().await.map_err(sql)?.is_some();
-    Ok((!copies).then(Head::default))
-}
 fn content_digest(bundle: &PageExportBundle) -> Result<String, WenlanError> {
     let mut value = serde_json::to_value(bundle)?;
     for key in ["id", "digest", "export_revision", "captured_at"] {
@@ -227,21 +210,13 @@ async fn append_on(
     page: &State,
     mut bundle: PageExportBundle,
 ) -> Result<PageExportBundle, WenlanError> {
-    let counter = counter_on(conn, page).await?;
+    let mut head: Head = load(conn, &head_key(page)).await?.unwrap_or_default();
     bundle.digest = content_digest(&bundle)?;
-    let copies = bundles_in_any_space_on(conn, page).await?;
-    let newest = copies.iter().map(|b| b.export_revision).max().unwrap_or(0);
-    for old in copies {
-        if old.space_id == page.space_id && old.digest == bundle.digest {
+    for old in bundles_on(conn, page).await? {
+        if old.digest == bundle.digest {
             return Ok(old);
         }
     }
-    // A lost counter starts one number higher, so the page keeps counting as
-    // one that may have lost a copy too.
-    let mut head = counter.unwrap_or(Head {
-        revision: newest + 1,
-        last_id: None,
-    });
     head.revision += 1;
     bundle.export_revision = head.revision;
     bundle.id = hash(&format!(
@@ -543,13 +518,14 @@ pub(super) async fn capture_on(
     let Some(mut page) = state_on(conn, id).await? else {
         return Ok(None);
     };
-    page.skip_unreadable = skip_unreadable;
     if skip_unreadable {
-        match counter_on(conn, &page).await {
-            Ok(Some(_)) => {}
-            Ok(None) | Err(WenlanError::Json(_)) => {
-                // Left as it is: starting it again could reuse a revision.
-                log::warn!("[page_export] {} cannot be read", head_key(&page));
+        let key = head_key(&page);
+        match load::<Head>(conn, &key).await {
+            // Only the counter can tell later that a copy is missing.
+            Ok(head) => page.skip_unreadable = head.is_some(),
+            Err(WenlanError::Json(_)) => {
+                // Preserve the damaged counter: resetting it could reuse a revision.
+                log::warn!("[page_export] {key} cannot be read");
                 return Ok(None);
             }
             Err(error) => return Err(error),
@@ -601,8 +577,8 @@ pub(super) async fn saved_citations_on(
     // Any bracket: `[ 1 ]` is a number too, and refusing one page too many
     // is better than a wrong source.
     if body.contains('[') {
-        let counter = counter_on(conn, &page).await?;
-        if counter.is_none_or(|head| (bundles.len() as u64) < head.revision) {
+        let head: Head = load(conn, &head_key(&page)).await?.unwrap_or_default();
+        if (bundles.len() as u64) < head.revision {
             return Err(WenlanError::Validation(
                 "restore_sources_unknown: a damaged saved copy of this page is gone, so Wenlan can't tell which sources the numbers in this version pointed to. Nothing was changed.".into(),
             ));
@@ -918,18 +894,10 @@ pub(super) async fn drop_source_titles_on(
         .map_err(sql)?;
     let mut changed = Vec::new();
     let mut unreadable = Vec::new();
-    // Per page: how many copies it has, and the newest one's number.
-    let mut copies = std::collections::BTreeMap::<String, (u64, u64)>::new();
     while let Some(row) = rows.next().await.map_err(sql)? {
         let key: String = row.get(0).map_err(sql)?;
         let value: String = row.get(1).map_err(sql)?;
-        let bundle = serde_json::from_str::<PageExportBundle>(&value);
-        if let Some(page) = page_of(&key) {
-            let (count, newest) = copies.entry(page.into()).or_default();
-            *count += 1;
-            *newest = (*newest).max(bundle.as_ref().map_or(0, |b| b.export_revision));
-        }
-        let Ok(mut bundle) = bundle else {
+        let Ok(mut bundle) = serde_json::from_str::<PageExportBundle>(&value) else {
             if may_name(&value, ids) {
                 unreadable.push(key);
             }
@@ -957,33 +925,11 @@ pub(super) async fn drop_source_titles_on(
     }
     for key in &unreadable {
         log::warn!("[page_export] {key} cannot be read; removed with a deleted memory");
-        // The last sign that the page lost a copy can go with it, so a page
-        // without a counter gets one that is too high for the copies left.
-        if let Some((page, (count, newest))) = page_of(key).and_then(|p| copies.get_key_value(p)) {
-            let head = Head {
-                revision: count.max(newest) + 1,
-                last_id: None,
-            };
-            conn.execute(
-                "INSERT OR IGNORE INTO app_metadata(key,value) VALUES(?1,?2)",
-                libsql::params![
-                    format!("export_v1:head:{page}"),
-                    serde_json::to_string(&head)?
-                ],
-            )
-            .await
-            .map_err(sql)?;
-        }
         conn.execute("DELETE FROM app_metadata WHERE key=?1", [key.as_str()])
             .await
             .map_err(sql)?;
     }
     Ok((changed.len() + unreadable.len()) as u64)
-}
-/// The page part of a saved copy's key, which its counter's key has too.
-fn page_of(key: &str) -> Option<&str> {
-    let (page, _) = key.strip_prefix("export_v1:bundle:")?.split_once(':')?;
-    Some(page)
 }
 /// Whether an export that cannot be read names a memory in `ids`. One that is
 /// not even JSON may have lost the id and kept the title.
