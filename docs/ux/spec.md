@@ -1432,6 +1432,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `leaves out Not checked once every source was read (UX-WHO-11)`.
   Public copy never says every sentence has a source. Test
   `UX-WHO-11 shows a visible question mark on an unconfirmed citation`.
+  Test `ux_who_11_the_terminal_says_not_confirmed_by_its_source`.
   原文：UX 稽核 2026-11（第 4 條，全照建議）：無法驗證的引用照存，但頁面上清楚標出；公開文案不說每句都有出處。
 
 - **UX-WHO-12** `shipped` An AI app on the web that you let write in your whole

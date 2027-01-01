@@ -428,9 +428,10 @@ pub async fn run(
 }
 
 /// Render a page's per-claim citations for terminal display: verified
-/// citations show plain, unevaluated references say "not yet checked", and
-/// unverified ones carry the exact spec-mandated badge
-/// text (never "false" — see spec §5). Empty input renders empty (no
+/// citations show plain, unevaluated and historical references say "not yet
+/// checked" (a historical one whatever its status says), and unverified
+/// ones say "not confirmed by its source", the agreed words everywhere
+/// (UX-WHO-11; never "false" — see spec §5). Empty input renders empty (no
 /// dangling "Citations:" header for uncited pages).
 fn render_citations(citations: &[wenlan_types::pages::PageCitation]) -> String {
     if citations.is_empty() {
@@ -438,16 +439,16 @@ fn render_citations(citations: &[wenlan_types::pages::PageCitation]) -> String {
     }
     let mut out = String::from("\nCitations:\n");
     for c in citations {
-        if c.status == "verified" {
-            out.push_str(&format!("  [{}] {}\n", c.marker, c.locator));
-        } else if c.status == "unevaluated" {
+        if c.historical || c.status == "unevaluated" {
             out.push_str(&format!(
                 "  [{}] {} — not yet checked\n",
                 c.marker, c.locator
             ));
+        } else if c.status == "verified" {
+            out.push_str(&format!("  [{}] {}\n", c.marker, c.locator));
         } else {
             out.push_str(&format!(
-                "  [{}] {} — ⚠ not directly traceable to a source\n",
+                "  [{}] {} — ⚠ not confirmed by its source\n",
                 c.marker, c.locator
             ));
         }
@@ -790,7 +791,7 @@ mod tests {
         })).unwrap();
         let out = render_citations(&[citation]);
         assert!(out.contains("[1] zotero::paper — not yet checked"));
-        assert!(!out.contains("not directly traceable"));
+        assert!(!out.contains("not confirmed by its source"));
         assert!(!out.contains('⚠'));
     }
 
@@ -833,8 +834,39 @@ mod tests {
         ];
         let out = render_citations(&cites);
         assert!(out.contains("[1] mem_a"));
-        assert!(out.contains("⚠ not directly traceable"));
+        assert!(out.contains("⚠ not confirmed by its source"));
         assert!(!render_citations(&[]).contains("Citations"));
+    }
+
+    #[test]
+    fn ux_who_11_the_terminal_says_not_confirmed_by_its_source() {
+        use wenlan_types::pages::PageCitation;
+        let citation = |marker, locator: &str, status: &str, historical| PageCitation {
+            occurrence: marker,
+            marker,
+            source_kind: "memory".into(),
+            locator: locator.into(),
+            score: 0.0,
+            status: status.into(),
+            scope: "sentence".into(),
+            cited_version: None,
+            cited_digest: None,
+            disproven: false,
+            checked_by: None,
+            words: None,
+            historical,
+            pdf_target: None,
+        };
+        let out = render_citations(&[
+            citation(1, "mem_a", "unverified", false),
+            citation(2, "mem_b", "unverified", true),
+            citation(3, "mem_c", "verified", false),
+        ]);
+        assert!(out.contains("  [1] mem_a — ⚠ not confirmed by its source\n"));
+        assert!(out.contains("  [2] mem_b — not yet checked\n"));
+        assert!(out.contains("  [3] mem_c\n"));
+        assert_eq!(out.matches('⚠').count(), 1);
+        assert_eq!(out.matches("not confirmed by its source").count(), 1);
     }
 
     #[test]
