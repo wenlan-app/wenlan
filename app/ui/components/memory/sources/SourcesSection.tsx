@@ -247,7 +247,7 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
                             onClick={() => handleReveal(source.path)}
                             className="w-full px-3 py-1.5 text-left text-xs text-[var(--mem-text)] hover:bg-[var(--mem-hover)]"
                           >
-                            Reveal in Finder
+                            {t("settings.sources.openInFinder")}
                           </button>}
                           <button
                             role="menuitem"
@@ -257,7 +257,7 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
                             }}
                             className="w-full px-3 py-1.5 text-left text-xs text-[var(--mem-status-danger-text)] hover:bg-[var(--mem-hover)]"
                           >
-                            Remove source
+                            {t("settings.sources.removeSource")}
                           </button>
                         </div>
                       )}
@@ -314,12 +314,13 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
           <div className="w-96 rounded-[var(--mem-radius-lg)] border border-[var(--mem-border)] bg-[var(--mem-surface)] p-6 shadow-[var(--mem-shadow-overlay)]">
             <h3 className="text-sm font-medium text-[var(--mem-text)] mb-2">
-              Remove &ldquo;{folderName(confirmRemove.path)}&rdquo;?
+              {t("settings.sources.removeTitle", { name: folderName(confirmRemove.path) })}
             </h3>
             <p className="text-xs text-[var(--mem-text-secondary)] mb-4">
-              {confirmRemove.file_count.toLocaleString()} files ·{" "}
-              {confirmRemove.memory_count.toLocaleString()} ingested memories will
-              remain in your Wenlan library but stop updating.
+              {t("settings.sources.removeDescription", {
+                files: t("settings.sources.removeFiles", { count: confirmRemove.file_count, n: confirmRemove.file_count.toLocaleString() }),
+                memories: t("settings.sources.removeMemories", { count: confirmRemove.memory_count, n: confirmRemove.memory_count.toLocaleString() }),
+              })}
             </p>
             <div className="flex justify-end gap-2">
               <Button
@@ -327,7 +328,7 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
                 size="sm"
                 onClick={() => setConfirmRemove(null)}
               >
-                Cancel
+                {t("common.cancel")}
               </Button>
               <Button
                 variant="danger"
@@ -335,7 +336,7 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
                 disabled={removeMutation.isPending}
                 onClick={() => removeMutation.mutate(confirmRemove.id)}
               >
-                {removeMutation.isPending ? "Removing…" : "Remove source"}
+                {removeMutation.isPending ? t("settings.sources.removing") : t("settings.sources.removeSource")}
               </Button>
             </div>
           </div>
@@ -369,13 +370,8 @@ function SourceErrorCallout({
 }: SourceErrorCalloutProps) {
   const { t } = useTranslation();
   const isGoogleDrive = source.last_sync_error_detail === "google_drive_offline";
-  const headline =
-    errorCount === 1
-      ? "1 file couldn't be read"
-      : `${errorCount.toLocaleString()} files couldn't be read`;
-  const detail = isGoogleDrive
-    ? "These files are stored online in Google Drive. Right-click the folder in Finder and choose “Available offline” so Wenlan can index them."
-    : "Wenlan couldn't open these files. Check that the folder is accessible and not locked by another application, then retry.";
+  const headline = t("settings.sources.filesNotRead", { count: errorCount, n: errorCount.toLocaleString() });
+  const detail = t(isGoogleDrive ? "settings.sources.googleDriveOffline" : "settings.sources.filesNotReadDetail");
 
   return (
     <div
@@ -425,7 +421,7 @@ function SourceErrorCallout({
             disabled={isSyncing}
             onClick={onRetry}
           >
-            {isSyncing ? t("sourceContainer.rowSyncing") : "Retry sync"}
+            {isSyncing ? t("sourceContainer.rowSyncing") : t("settings.sources.retrySync")}
           </Button>
           {canReveal && <Button variant="ghost" size="sm" onClick={onReveal}>
             {t("settings.sources.openInFinder")}

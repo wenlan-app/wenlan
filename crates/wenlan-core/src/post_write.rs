@@ -275,7 +275,7 @@ pub struct WriteResult {
     pub sentence_proposals: Vec<String>,
     /// Every change the write wanted to make to a sentence it may not change
     /// (the person's, or any sentence on a locked page), whether it now waits
-    /// as one of `sentence_proposals` or was dropped as a rewording. The
+    /// as one of `sentence_proposals` or was dropped. The
     /// caller reports these: the write did not do all it was asked.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edits_not_applied: Vec<wenlan_types::responses::EditNotApplied>,

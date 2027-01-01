@@ -179,6 +179,40 @@ async fn a_rewording_of_the_persons_sentence_is_dropped_not_proposed() {
 }
 
 #[tokio::test]
+async fn a_change_to_a_line_written_twice_is_dropped_not_proposed() {
+    // Accepting a proposal finds its sentence by hash: with two copies it
+    // could change the wrong one.
+    let (db, _dir) = test_db().await;
+    let page = page_with_my_unsupported_line(&db, "p").await;
+    let twice = format!("{}\n\nI prefer the current-thread runtime.", page.content);
+    assert!(write(&db, "p", &twice, "manual_edit", None).await.wrote);
+    let before = db.get_page("p").await.unwrap().unwrap();
+    assert!(db
+        .set_page_citations_at_page_version(
+            "p",
+            &citation("mem-tokio", "unverified"),
+            before.version,
+            &[],
+            None
+        )
+        .await
+        .unwrap());
+    let rewrite = "Tokio runs async tasks on a pool. Workers steal queued tasks. \
+                   The multi-thread runtime is better for everyone.";
+    let result = write(&db, "p", rewrite, "agent_refresh", Some(before.version)).await;
+    assert!(result.wrote, "the AI's own sentence change lands");
+    assert!(result.sentence_proposals.is_empty());
+    let after = db.get_page("p").await.unwrap().unwrap();
+    assert_eq!(
+        after
+            .content
+            .matches("I prefer the current-thread runtime.")
+            .count(),
+        2
+    );
+}
+
+#[tokio::test]
 async fn a_version_checked_agent_write_lands_only_on_the_ais_sentences() {
     let (db, _dir) = test_db().await;
     let before = page_with_my_unsupported_line(&db, "p").await;

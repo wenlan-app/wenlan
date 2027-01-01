@@ -9745,7 +9745,7 @@ fn append_edits_not_applied(text: &mut String, edits: &[wenlan_types::responses:
         };
         let status = match &edit.proposal_id {
             Some(id) => format!("waits for the person as proposal {id}"),
-            None => "dropped: a rewording is never proposed".to_string(),
+            None => wenlan_types::responses::EDIT_DROPPED.to_string(),
         };
         text.push_str(&format!(
             "\n- kept {}; you wanted {wanted}; {status}",
