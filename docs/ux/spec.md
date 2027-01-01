@@ -7330,7 +7330,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   the whole version, and the same way for every such change: added by the agents). When two computers each changed
   one of these, the newer counts and the other is kept the same way, but deleted for good counts against everything. Only the AI tools a rule is for are put together as
   UX-SIGN-12 says, when everything else is the same on both, its words and when it applies included.
-  Two edits put together hold no line that neither of them had, and none of their lines stands under another heading than before. They give no AI tool a page to read that one of them kept from it. A correction replaces the memory as it was
+  Two edits put together hold no line that neither of them had, and none of their lines stands under another heading than before. Where one edit took away or renamed the heading the other wrote under, they are not put together, and the one that doesn't count is kept as above. They give no AI tool a page to read that one of them kept from it. A correction replaces the memory as it was
   then, never words written there without knowing of it, and a recap is read only by an AI tool that might read what it quotes, as it was then, and may read it today.
   A picture changed in another program changes on the page it was changed from, never by itself on others.
   Text and what decides who may read it arrive together or not at all, also when the power goes in between. An AI tool reads
@@ -7382,7 +7382,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   sent. It says how many pages, archived pages,
   memories, rules and skills on each side, and the place they go to. A yes counts for the library that
   was shown, known by its own id, and not for another
-  one that takes its place. The question also comes when one side has no pages but something else of its own that travels (UX-ANYWHERE-24), such as memories, archived pages, rules, skills or About you, and it names that. Empty means none of these. And a cloud folder that is
+  one that takes its place. The question comes when both sides hold something of their own that travels (UX-ANYWHERE-24), pages or anything else, such as memories, archived pages, rules, skills or About you, and it names that. Empty means no such thing on that side. And a cloud folder that is
   not downloaded yet counts as not known, so Wenlan waits, and a library that syncs again by itself after
   signing in is checked the same way. When two begin in the same empty folder at the same moment, neither takes in
   anything of the other, both stop, and the question comes then.
@@ -7444,8 +7444,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   there as soon as it sees it, and what locks the computer out is ending its GitHub or Google sign-in, so
   Wenlan shows that link in the same step. The removal is a file of its own in the shared copy, so two
   computers changing the list at once lose none, and it also counts when Wenlan's own service cannot be reached: a
-  computer looks there before it takes in or sends anything. Until the lost computer has looked, and with a version of Wenlan from before
-  this, it still gets changes. What was already on it stays there, and whoever has the
+  computer looks there before it takes in or sends anything. A version of Wenlan from before this does not look, and still gets changes. What was already on it stays there, and whoever has the
   computer can still use its GitHub sign-in until that is ended in GitHub's settings:
   Wenlan says both and links there, or to Google's for a library in Drive. With the
   only computer gone, signing in on a new one brings back everything that had been sent.
@@ -7459,8 +7458,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   原文：「Promises good.」（2027-01-01 06:05Z, on the four promises of the page "How your library travels"）
 - **UX-ANYWHERE-21** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: the
   folders for reading take nothing in. These are the ones in GitHub, Drive or a cloud folder, and the memories to read on a
-  computer (UX-ANYWHERE-27). The other folders of the library on a computer are the real files (UX-ANYWHERE-25). Each
-  text file says at the top that Wenlan writes it and where to edit, and on a disk it is write-protected, so
+  computer (UX-ANYWHERE-27). The pages, rules, skills and About you in the library on a computer are the real files (UX-ANYWHERE-25). Each
+  Markdown file in the folders for reading that is not part of a skill says at the top that Wenlan writes it and where to edit, and on a disk it is write-protected, so
   nobody types there by mistake. What is changed there anyway does not come into Wenlan, and the next
   time Wenlan writes that file it is replaced, or taken away with its page. GitHub and Drive keep the
   version before in their own history. Whichever computer is on can write these files, because the list of their names travels with the
@@ -7505,8 +7504,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     settings of a Space, its "How I work" pages and its skills.
   - **Will be added** (decided by Qi-Xuan, 2027-01-01 07:52Z, 「Yes」): agents and connectors, in the
     folders `agents` and `connectors` of UX-ANYWHERE-25. Today they are only shared between the AI
-    tools of one computer (UX-SKILL-26). What that leaves in its tool stays there: a server for one project, one of the same
-    name that is different, and one the other tools cannot run. A connector (an MCP server) travels without its keys. Suggested by
+    tools of one computer (UX-SKILL-26). What UX-SKILL-26 leaves in a tool stays there, for the
+    reasons it gives. A connector (an MCP server) travels without its keys. Suggested by
     the agents: the file names the setting a key is in, the person gives each computer the key themselves, and a
     connector with a key written inside it stays on its computer, and Wenlan says so.
   - **No place of their own, with the reason** (decided with the same yes): a hook comes later,
@@ -7530,7 +7529,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     person keeps them, and the page keeps the link. The search index, which each computer makes again.
     Programs, logs and the daily backups.
   A kind of thing added to Wenlan later gets a line here in the same change. Proposed by the agents, not yet confirmed by Qi-Xuan: whether something may
-  leave the computer is decided in one place for every kind, the saved versions and the folders to read alike. The daily backup
+  go into the shared copy is decided in one place for every kind, the saved versions and the folders to read alike. Export and sending to a team have their own requirements. The daily backup
   stays on the computer and has its own list (UX-CLI-22).
   Tests to write:
   `ux_anywhere_24_every_kind_wenlan_keeps_travels_or_has_a_reason_to_stay`,
@@ -7574,17 +7573,17 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     cannot be connected.
   - **The folder a file lies in says which Space it is in.** Proposed by the agents, not yet confirmed by Qi-Xuan: a note in `spaces/Work/pages/Rules` gives
     rules to Work only, whether or not anything else records a Space for it. Two Spaces whose names differ
-    only in capitals get two folders, and a Space keeps the folder it was given. When a Space is renamed,
-    its folder gets the new name and everything in it goes along. A name that a folder cannot have on Mac, Windows or Linux
+    only in capitals get two folders. A Space keeps its folder until it is renamed. Then
+    its folder gets the new name, one no other Space has, and everything in it goes along. A name that a folder cannot have on Mac, Windows or Linux
     is written in a way that all three take.
-  - **An edit made by hand.** Proposed by the agents, not yet confirmed by Qi-Xuan: it counts once the file has not changed for a few seconds. A file that is gone for only
-    a few seconds deletes nothing. Where Wenlan puts a file together itself, such as a saved skill with the
+  - **An edit made by hand.** Proposed by the agents, not yet confirmed by Qi-Xuan: it counts once the file has not changed for five seconds. A file that is gone for less than
+    that deletes nothing. Where Wenlan puts a file together itself, such as a saved skill with the
     person's additions, an edit in it is kept before the file is written again. Another file changed or
     added by hand in a skill's folder stops that skill's update, and Wenlan names the file.
   - **The rules as files.** Proposed by the agents, not yet confirmed by Qi-Xuan: in `rules` at the top, `Every AI tool.md` holds the
     rules every AI tool gets, and `Only Codex.md` those of one tool, a file for each tool that has some. An edit there reaches the tools, stands in the
     rules' history and can be undone. A rule file that is gone or empty removes no rule, Wenlan writes it again. When the
-    same lines were changed in Wenlan too, or the edit holds a key, the file stays as it is and Wenlan says so.
+    same lines were changed in Wenlan too, or the edit holds a key, the file stays as it is and Wenlan says so. Where the rules of a Space and those read only when they fit get their files is open.
   - **A key in a connector's file.** Proposed by the agents, not yet confirmed by Qi-Xuan: the file stays where it is, goes to no AI tool and into no backup,
     and Wenlan says so.
   - **An agent or a connector that comes from another computer.** Proposed by the agents, not yet confirmed by Qi-Xuan: it is off there until the person turns it
@@ -7617,7 +7616,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     part cannot be moved, all of it stays where it was. An edit made during the move counts. The old files
     stay until the new ones have been compared. A move that was cut off is finished or taken back before
     Wenlan opens the library, and it never opens two. A library that was moved can be moved back in one step, with what was written since. The daily backup
-    (UX-CLI-22) holds every part of the new folder one time, apart from a connector's file with a key in it, and an older backup can still be used. What an older
+    (UX-CLI-22) holds every part of the new folder one time, apart from a file Wenlan holds back because of a key in it, and an older backup can still be used. What an older
     program still saves in the old place after the move is never joined by itself. It is kept apart, a page in the archive and anything else as its own file, no
     AI tool reads it, and Wenlan tells the person. A pages folder the person chose themselves stays where it is. Without a yes nothing moves, and nothing
     stops working. If a `Wenlan` folder that is not a library is there already, Wenlan
@@ -7631,7 +7630,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   - **What has no place yet,** suggested by the agents, no answer yet:
     - The Brief of a Space becomes `BRIEF.md` in the folder of the Space, written by Wenlan and only for reading,
       as `sessions/_status/<Space>.md` is today. A handoff is not a file. It updates the Brief and
-      leaves memories. The Brief's earlier states go where the Brief goes.
+      leaves memories. Where the Brief's earlier states go is open.
     - Session logs of older versions, in `~/.wenlan/sessions`, stay where they are. Wenlan writes them no
       more, and people let their AI tools keep their own handoffs there.
     - Files added as a source go to `sources` at the top, and the pages' links to them follow.
@@ -7669,10 +7668,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     The names of a team's Spaces and folders do go along in the order of the sidebar.
     Tried on a made-up library on 2027-01-01 with one person: a page that was not sent was nowhere
     in the team's folder. Not tried: a second person who joins.
-  - **Missing:** on the computer that keeps a team's pages, the daily backup (UX-CLI-22) leaves out the
-    copies teammates read, with the team's rules and skills.
-    To be repaired, and going back to an older backup must not show teammates a page
-    that was taken back since. Who is in the team stays out of every backup.
+    On the computer that keeps a team's pages, the daily backup also holds the copies teammates
+    read, with the team's rules and skills. They never go back by themselves, so going back to an
+    older backup shows teammates no page that was taken back since (UX-CLI-22). Who is in the
+    team stays out of every backup.
   - **Later, a direction the agents proposed (shown to Qi-Xuan 2027-01-01 07:01Z, no answer to this part):** the team gets a private place of its own, such as
     `acme/wenlan` in the company's GitHub, never inside a person's. It has the same shape as a
     person's library (UX-ANYWHERE-25): folders for what the whole team sees, and one folder per
@@ -7682,8 +7681,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     since GitHub lets people into a whole repository and not into one folder.
   Tests to write: `ux_anywhere_26_a_page_not_sent_is_nowhere_in_the_teams_place`,
   `ux_anywhere_26_the_persons_shared_copy_holds_no_page_of_a_team`,
-  `ux_anywhere_26_a_teams_page_stays_out_after_leaving`,
-  `ux_cli_22_the_backup_holds_the_teams_pages`.
+  `ux_anywhere_26_a_teams_page_stays_out_after_leaving`.
   原文：「and the team dir structure, what about a person and a team at the same time」（2027-01-01 06:23Z）
 
 - **UX-ANYWHERE-27** `planned` A person can read their memories as files on their own
@@ -7707,12 +7705,12 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   the computer where it was written (UX-YOU-5).
   - It goes through the person's own GitHub or Drive, in the private shared copy, and nowhere else. A team, a shared
     page, search and export never hold it. Proposed by the agents, not yet confirmed by Qi-Xuan: on GitHub Wenlan looks who else can
-    open the repository before it sends this page, each time. When there is someone, About you stays on its computer and Wenlan says why. In a cloud
+    open the repository before it sends this page, each time. When there is someone, no new version of About you is sent and Wenlan says why. What was sent before stays in that repository and its history, and Wenlan says that too. In a cloud
     folder Wenlan cannot look, so there it goes along only after the person said yes to it, once, where they pick the folder.
   - `docs/PRIVACY.md` says so before a version that does it is released.
   - Proposed by the agents, not yet confirmed by Qi-Xuan: when two computers each have one of their own, the lines
     of both stay and the same line is there once. After that, a line taken off on one computer goes on the
-    others and does not come back. A plan ends on the same day everywhere. What the person once said word for word, and the steps to take a change back, stay on
+    others and does not come back from a copy that never saw it taken off. The person can write it again. A plan ends on the same day everywhere. What the person once said word for word, and the steps to take a change back, stay on
     the computer where they are. The one question of UX-ANYWHERE-14 names the page when both sides have one.
   Tests to write:
   `ux_anywhere_28_about_you_reaches_the_persons_other_computer`,
@@ -7735,7 +7733,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **UX-ANYWHERE-30** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: a person can find out
   what they could get back. Where the library is kept, one line says when it was last complete in the other
   place. Behind it stand what is only on this computer, what is only in GitHub or Drive, what was too large to go along, and
-  which computers are behind. Wenlan does not say that syncing has stopped for good or moved while a
+  which computers are behind. Wenlan does not say that every computer has the library, or that the old place can be deleted, while a
   computer lacks something, unless the person removed that computer. A Space can be exported as a whole, with its pictures. What to delete when
   someone leaves Wenlan names every folder, the new one too.
   Tests to write:
@@ -7746,7 +7744,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 
 A requirement marked `planned` here becomes `shipped` only when its row has passed on the
 build that ships. Who checks did not build it ([how we check](../how-we-check.md)). A row
-that could not be run is `unchecked`, never a pass. 7 is built already. "First" is what 0.25 needs, "Later" has its own OK. Which of the two a row gets is proposed by the agents.
+that could not be run is `unchecked`, never a pass. 7 is built already. "First" is what 0.25 needs, "Later" has its own OK. Which part of a row is "First" and which "Later" is proposed by the agents.
 
 |Requirement|When|Runs by itself on every change|Tried by hand before it counts|
 |---|---|---|---|

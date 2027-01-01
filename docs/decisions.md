@@ -19,7 +19,7 @@ are in the hidden `~/.wenlan`, beside the program, and the other rules in the da
   `rules` and `skills`, the same four folders at the top for what is in no Space or counts
   everywhere, `agents` and `connectors` (never a key in them) once there are any, `USER.md` for About you, and a hidden `.wenlan/` inside it for Wenlan's own
   files. A new shared copy in GitHub or Drive gets the same folders, without what stays on one
-  computer. One that exists keeps its names. The program moves to `~/.local/bin` on Mac and Linux. A new install never gets the old `~/.wenlan`, one that is there stays while
+  computer. When one that exists gets the new names is open. The program moves to `~/.local/bin` on Mac and Linux. A new install never gets the old `~/.wenlan`, one that is there stays while
   older tools look in it (「Sounds good」, 2027-01-01 08:20Z). One person has one library with Spaces.
 - **How:** first a version that understands both layouts and moves nothing, then one
   question and one move of everything.
