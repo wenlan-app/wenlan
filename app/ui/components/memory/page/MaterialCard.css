@@ -48,6 +48,9 @@
 .material-card[data-state="missing"] .material-card__cover:not(.material-card__cover--file),
 .material-card[data-dropped="here"] .material-card__cover { filter: grayscale(1) opacity(0.45); }
 
+/* Without a picture to fade, the whole card fades. */
+.material-card[data-dropped="here"]:not(:has(.material-card__cover :is(img, video, audio))) { opacity: 0.65; }
+
 .material-card__body {
   display: grid;
   gap: 3px;

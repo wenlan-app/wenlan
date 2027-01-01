@@ -175,12 +175,16 @@ fn ux_sign_14_the_terminal_says_what_stays_and_what_is_to_come() {
         one(NotSyncedKind::Picture, "trip.mp4", NotSyncedWhy::TooLarge),
         one(NotSyncedKind::Rules, "shared", NotSyncedWhy::LooksLikeKey),
         one(NotSyncedKind::Rules, "", NotSyncedWhy::NeedsAnswer),
+        one(NotSyncedKind::Rules, "", NotSyncedWhy::AllGone),
+        one(NotSyncedKind::Rules, "when-travel", NotSyncedWhy::Differs),
     ]);
     assert_eq!(
         said,
         "  Only on this computer: trip.mp4 (over 20 MB), your shared rules (may hold a \
-         password or key).\n  Not here yet: rules from your other computer (an edit in an AI \
-         tool's rules waits for you: `wenlan rules review`).\n"
+         password or key), the rule travel (your other computer has another version).\n  \
+         Not here yet: rules in your library (an edit in an AI tool's rules waits for you: \
+         `wenlan rules review`), rules in your library (your rules here are gone, so the \
+         library keeps its own).\n"
     );
     assert_eq!(left(&[]), "");
 }

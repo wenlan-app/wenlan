@@ -348,9 +348,23 @@ pub fn trim_page_read(read: &mut serde_json::Value) {
     }
     let page = &mut read["page"];
     for citation in page["citations"].as_array_mut().into_iter().flatten() {
+        // "verified" also covers a source that only shares the words. The name
+        // of the model goes, but that no model has read the source stays said.
+        let read_by_model = citation["checked_by"]
+            .as_str()
+            .is_some_and(|by| !by.starts_with("unread/"));
+        if citation["status"] == "verified" && !read_by_model {
+            citation["checked"] = serde_json::json!(false);
+        }
         drop_keys(
             citation,
-            &["cited_version", "cited_digest", "score", "words"],
+            &[
+                "cited_version",
+                "cited_digest",
+                "score",
+                "words",
+                "checked_by",
+            ],
         );
         // Only the weaker case says so: backed by the paragraph, not the sentence.
         if citation["scope"] == "sentence" {
@@ -479,6 +493,9 @@ fn is_zero(value: &u32) -> bool {
 pub struct QueryRelatedContext {
     pub query: String,
     pub results: Vec<QueryHit>,
+    /// Set when the search could only match words. Left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -615,6 +632,9 @@ pub fn project_brief(
                 .iter()
                 .map(|hit| QueryHit::of(hit, &related.query))
                 .collect(),
+            note: related
+                .words_only
+                .then(|| wenlan_types::responses::WORDS_ONLY_NOTE.to_string()),
         });
 
     Ok(QueryBriefOutput {
@@ -1024,7 +1044,7 @@ mod page_read_tests {
                 "citations": [{
                     "occurrence": 1, "marker": 1, "locator": "mem_1", "status": "verified",
                     "score": 1.0, "scope": "sentence", "cited_version": 1, "cited_digest": "ab",
-                    "words": true
+                    "words": true, "checked_by": "on-device/source-quotes-v2"
                 }]
             },
             "sources": [
@@ -1060,6 +1080,27 @@ mod page_read_tests {
                     { "source": { "memory_source_id": "mem_gone" }, "memory": null }
                 ]
             })
+        );
+    }
+
+    #[test]
+    fn ux_find_14_a_page_read_says_which_sources_no_model_has_read() {
+        let citation = |status: &str, checked_by: serde_json::Value| serde_json::json!({ "marker": 1, "status": status, "checked_by": checked_by });
+        let mut read = serde_json::json!({ "page": { "citations": [
+            citation("verified", serde_json::json!("on-device/source-quotes-v2")),
+            citation("verified", serde_json::Value::Null),
+            citation("verified", serde_json::json!("unread/source-quotes-v2")),
+            citation("unverified", serde_json::Value::Null),
+        ] }, "sources": [] });
+        super::trim_page_read(&mut read);
+        assert_eq!(
+            read["page"]["citations"],
+            serde_json::json!([
+                { "marker": 1, "status": "verified" },
+                { "marker": 1, "status": "verified", "checked": false },
+                { "marker": 1, "status": "verified", "checked": false },
+                { "marker": 1, "status": "unverified" },
+            ])
         );
     }
 }
