@@ -1402,10 +1402,9 @@ impl KnowledgeWriter {
     /// missing or unreadable state is an error, for a caller that leaves
     /// pages out.
     pub fn recorded_files(&self) -> Result<Vec<(String, String)>, WenlanError> {
-        // `read_state_strict` takes a missing file for a folder with no pages.
-        std::fs::metadata(self.path.join(".wenlan/state.json"))?;
         let root = folders::read_root(&self.path)?;
-        let state = folders::read_state_strict(&root.open_dir_nofollow(".wenlan")?)?;
+        let state = folders::read_recorded_state(&root.open_dir_nofollow(".wenlan")?)?
+            .ok_or_else(|| WenlanError::Conflict("page_projection_state_missing".into()))?;
         Ok(state
             .pages
             .into_iter()

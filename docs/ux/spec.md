@@ -6937,7 +6937,9 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   them; rules read with a tool come back labelled as the person's saved content.
   The pages that hold rules are not among the pages it lists, finds, reads or
   changes, nor one that held rules before or that the person archived, so a rule
-  for every Space is not read that way either. What stays
+  for every Space is not read that way either. A page in a folder named Rules
+  counts while the person keeps it there; moved out, it is a page like any other.
+  What stays
   readable is the library itself: a saved memory is a memory, a saved preference
   too, also when Wenlan makes a rule of it, and a count, a title already taken or
   the name of the page a Space's own rule is on can show that such a page exists.

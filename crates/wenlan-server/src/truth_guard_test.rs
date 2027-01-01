@@ -900,6 +900,8 @@ async fn ux_cloud_12_a_directory_connection_reads_no_rules_page() {
                 r#"{"title":"Changed","expected_version":1}"#,
             ),
             ("POST", "/archive", "{}"),
+            ("PUT", "", r#"{"content":"Changed","expected_version":1}"#),
+            ("DELETE", "", ""),
         ] {
             let uri = format!("/api/pages/{id}{path}");
             let (status, text) = call(true, method, uri.clone(), body).await;

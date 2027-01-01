@@ -1288,7 +1288,7 @@ pub(crate) fn from_directory(headers: &HeaderMap) -> bool {
 
 /// Every page a directory connection gets nothing of: the pages that hold
 /// rules or ever held them, every archived page, and the pages in a folder
-/// named Rules. A folder record that is gone or unreadable refuses the call.
+/// named Rules, for as long as the person keeps them there. A folder record that is gone or unreadable refuses the call.
 pub(crate) async fn rules_pages(state: &SharedState) -> Result<HashSet<String>, ServerError> {
     let (db, root) = db_and_page_root(state).await?;
     let (mut ids, has_files) = db.pages_kept_from_a_directory().await?;

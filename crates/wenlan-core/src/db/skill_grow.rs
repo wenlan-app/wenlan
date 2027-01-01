@@ -256,8 +256,11 @@ impl MemoryDB {
     pub async fn pages_kept_from_a_directory(
         &self,
     ) -> Result<(HashSet<String>, bool), WenlanError> {
-        let mut ids: HashSet<String> = self.held_rules_pages().await?.into_iter().collect();
-        ids.extend(self.personal_rule_page_ids().await?);
+        // In this order: a writer puts the page it replaces on the held list
+        // before the ledger names the new one, so a page gone from the first
+        // read is on the second.
+        let mut ids: HashSet<String> = self.personal_rule_page_ids().await?.into_iter().collect();
+        ids.extend(self.held_rules_pages().await?);
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query("SELECT id FROM pages WHERE status = 'archived'", ())
