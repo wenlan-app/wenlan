@@ -298,7 +298,7 @@ async fn space_scoped_restore_card_keeps_the_original_writer() {
     let _vault = ScratchVault::new();
     let (router, tmp, db) = common::test_app_no_gate().await;
     db.create_space("work", None, false).await.unwrap();
-    let id = ai_page(&db, "Restore in work").await;
+    let id = page_with_my_line(&router, &db).await;
     let before = db.get_page(&id).await.unwrap().unwrap();
     db.update_page_content(&id, "The runtime has changed.", &SOURCES, "agent_refresh")
         .await
@@ -344,11 +344,9 @@ async fn space_scoped_restore_card_keeps_the_original_writer() {
     let rows = wenlan_core::sentences::page_authorship(&db, &restored)
         .await
         .unwrap();
-    assert!(
-        rows.iter()
-            .all(|row| row.author == wenlan_types::authorship::SentenceAuthor::Ai),
-        "{rows:?}"
-    );
+    use wenlan_types::authorship::SentenceAuthor::{Ai, Person};
+    let writers: Vec<_> = rows.iter().map(|row| row.author).collect();
+    assert_eq!(writers, [Ai, Ai, Person], "{rows:?}");
 }
 
 /// The AI changed its own sentence and the person had an AI tool undo it, on
