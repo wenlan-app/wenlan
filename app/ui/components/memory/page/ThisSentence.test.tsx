@@ -2,12 +2,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { flagPageSentence, recheckPageSentence, type PageSentence } from "../../../lib/tauri";
+import { recheckPageSentence, type PageSentence } from "../../../lib/tauri";
 import { ThisSentence, sentenceDisplayText } from "./ThisSentence";
 
 vi.mock("../../../lib/tauri", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../lib/tauri")>()),
-  flagPageSentence: vi.fn(),
   recheckPageSentence: vi.fn(),
 }));
 
@@ -24,19 +23,17 @@ function sentence(overrides: Partial<PageSentence> = {}): PageSentence {
   };
 }
 
-function renderIt(value: PageSentence | null, onFixMyself = vi.fn()) {
+function renderIt(value: PageSentence | null) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  render(
+  return render(
     <QueryClientProvider client={client}>
-      <ThisSentence pageId="page-1" sentence={value} onFixMyself={onFixMyself} disabled={false} />
+      <ThisSentence pageId="page-1" sentence={value} disabled={false} />
     </QueryClientProvider>,
   );
-  return { onFixMyself };
 }
 
 describe("ThisSentence", () => {
   beforeEach(() => {
-    vi.mocked(flagPageSentence).mockReset().mockResolvedValue({ page_id: "page-1", version: 2, sentence_hash: "h3", seq: 1 });
     vi.mocked(recheckPageSentence).mockReset().mockResolvedValue({ page_id: "page-1", version: 2, sentence: sentence({ weak: [] }) });
   });
 
@@ -92,30 +89,18 @@ describe("ThisSentence", () => {
     vi.mocked(recheckPageSentence).mockRejectedValue(new Error("source_requires_review: cited source missing"));
     renderIt(sentence());
     fireEvent.click(screen.getByRole("button", { name: "Ask AI to recheck" }));
-    expect((await screen.findByRole("alert")).textContent).toBe("Can't recheck: this page can no longer use its source. Press Not right to fix the sentence.");
+    expect((await screen.findByRole("alert")).textContent).toBe("Can't recheck: this page can no longer use its source. To fix the sentence, select it and press Fix now.");
   });
 
-  it("UX-WHO-3: 「不對」 lets the person fix it themselves", () => {
-    const { onFixMyself } = renderIt(sentence());
-    fireEvent.click(screen.getByRole("button", { name: "Not right" }));
-    fireEvent.click(screen.getByRole("button", { name: "I’ll fix it" }));
-    expect(onFixMyself).toHaveBeenCalledWith("Tram 28 runs all night.");
-    expect(flagPageSentence).not.toHaveBeenCalled();
-  });
-
-  it("UX-WHO-3: 「不對」 asks the AI, whose fix is still a proposal", async () => {
-    vi.mocked(flagPageSentence).mockResolvedValue({ page_id: "page-1", version: 2, sentence_hash: "h3", seq: 1, ai_fix_queued: true });
+  it("UX-WHO-3: offers no second way to fix a sentence, also for one flagged earlier", () => {
+    for (const flagged of [undefined, true]) {
+      const { unmount } = renderIt(sentence({ evidence: "verified", weak: [], flagged }));
+      expect(screen.getByTestId("this-sentence")).toBeTruthy();
+      expect(screen.queryAllByRole("button")).toEqual([]);
+      unmount();
+    }
+    // One whose source no longer backs it can still be rechecked, and nothing else.
     renderIt(sentence());
-    fireEvent.click(screen.getByRole("button", { name: "Not right" }));
-    fireEvent.click(screen.getByRole("button", { name: "Let AI fix it" }));
-    await waitFor(() => expect(flagPageSentence).toHaveBeenCalledWith("page-1", "h3", true));
-    expect(await screen.findByText(/Nothing changes until you accept/)).toBeTruthy();
-  });
-
-  it("UX-WHO-3: says so when no AI model can fix it", async () => {
-    renderIt(sentence());
-    fireEvent.click(screen.getByRole("button", { name: "Not right" }));
-    fireEvent.click(screen.getByRole("button", { name: "Let AI fix it" }));
-    expect(await screen.findByText("No AI model is set up to fix it. You can fix it yourself.")).toBeTruthy();
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Ask AI to recheck"]);
   });
 });
