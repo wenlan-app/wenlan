@@ -7387,8 +7387,8 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   Saving and removing a rule is one of the same things: `wenlan rules add`
   is `add_rule` and `wenlan rules remove` is `remove_rule` (UX-SKILL-14).
   原文：「建議指令要完整，然後明確跟 MCP 的分工，有時候我還是會不太清楚區別」（2026-11-15 21:03Z）；「要的，以及你其他建議也同意。」（2026-11-15 21:36Z）。
-- **UX-CLI-2** `shipped` `wenlan --help` fits one screen: what a person needs
-  in the first week, in named groups. Everything else is under
+- **UX-CLI-2** `shipped` `wenlan --help` fits one screen of 80 by 24: what a
+  person needs in the first week, in named groups. Everything else is under
   `wenlan help all`. A command that leaves the short help, or gets a new name,
   keeps working under its old name.
   原文：「精簡這些，總感覺亂亂的」（2026-11-15 21:06Z）；選擇卡「四項都做」（2026-11-16 07:07Z）；選擇卡「wenlan repo」（2026-11-16 08:15Z）；第一頁只留 Start、Daily、Team 三組的草稿回「可」（2026-11-18 00:58Z）。

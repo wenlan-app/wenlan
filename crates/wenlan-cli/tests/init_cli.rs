@@ -377,6 +377,8 @@ fn ux_cli_2_init_is_on_the_first_help_page_and_spaces_and_repo_on_the_second() {
     let listed = |page: &str, name: &str| page.contains(&format!("\n  {name} "));
 
     let first = help(&["--help"]);
+    assert!(first.lines().count() < 24, "{first}");
+    assert!(first.lines().all(|line| line.len() <= 80), "{first}");
     assert!(listed(&first, "init"), "{first}");
     assert!(!listed(&first, "spaces"), "{first}");
     assert!(!listed(&first, "repo"), "{first}");

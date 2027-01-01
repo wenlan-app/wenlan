@@ -14,7 +14,7 @@ use wenlan_types::lint::LintProfile;
 #[command(
     name = "wenlan",
     version,
-    about = "Tell one agent, and the others know it. Wenlan remembers your decisions, keeps docs current with sources, and syncs rules and skills to your agents."
+    about = "Tell one agent, and the others know it."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -301,7 +301,9 @@ enum Commands {
         #[command(subcommand)]
         cmd: commands::space::SpaceCmd,
     },
-    /// Connect an AI tool on this computer to a team with a short code you allow in a browser.
+    /// Connect an AI tool here to a team with a short code
+    ///
+    /// The tool runs on this computer. You allow the code in a browser.
     Login(commands::login::LoginArgs),
     /// Work with a team: start one here, invite people, or join with an invite link.
     #[command(

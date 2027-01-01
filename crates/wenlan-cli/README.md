@@ -1646,7 +1646,9 @@ Options:
 
 ### `wenlan login`
 
-Connect an AI tool on this computer to a team with a short code you allow in a browser.
+Connect an AI tool here to a team with a short code
+
+The tool runs on this computer. You allow the code in a browser.
 
 ```text
 wenlan login [OPTIONS] --tool <TOOL> <SERVER>
