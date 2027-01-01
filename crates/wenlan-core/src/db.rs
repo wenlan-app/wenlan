@@ -58926,6 +58926,16 @@ impl MemoryDB {
                 return Err(error);
             }
         };
+        // UX-FIND-13, decided once from the page as it was before this
+        // write: a line Wenlan took from the old body follows the new one,
+        // and a generated rewrite (a steep write carries its sources)
+        // fills a page that had no line. A summary somebody wrote stays,
+        // and a hand edit gives a page without one no line it did not ask
+        // for. A summary sent with the body still lands over this below.
+        let refresh_summary = summary_follows == Some(true)
+            || (summary_follows.is_none()
+                && (basis.steep_sources.is_some()
+                    || matches!(link_reason, "distill" | "re_distill" | "page_growth")));
         let affected = if let Some(cl) = changelog {
             // Changelog-aware variant: write changelog atomically with content.
             let mut sql = if user_forced {
@@ -59318,7 +59328,7 @@ impl MemoryDB {
                 "update_page_content embedding: {error}"
             )));
         }
-        if summary_follows {
+        if refresh_summary {
             if let Err(error) =
                 page_summary_backfill::set_summary_from_body(&conn, id, content).await
             {
@@ -65236,31 +65246,6 @@ impl MemoryDB {
                 other
             }
         }
-    }
-
-    /// [`Self::update_page_summary`] for the row generation a fenced refresh
-    /// just wrote: a page deleted and recreated under the same id after that
-    /// write keeps its own summary. Returns whether the summary was written.
-    pub(crate) async fn update_page_summary_at_incarnation(
-        &self,
-        page_id: &str,
-        summary: Option<&str>,
-        expected_incarnation: &str,
-    ) -> Result<bool, WenlanError> {
-        let conn = self.conn.lock().await;
-        Self::reject_page_draft_on_conn(&conn, page_id).await?;
-        let now = chrono::Utc::now().to_rfc3339();
-        let affected = conn
-            .execute(
-                "UPDATE pages SET summary = ?1, last_modified = ?2
-                 WHERE id = ?3 AND incarnation = ?4",
-                libsql::params![summary, now, page_id, expected_incarnation],
-            )
-            .await
-            .map_err(|e| {
-                WenlanError::VectorDb(format!("update_page_summary_at_incarnation: {e}"))
-            })?;
-        Ok(affected == 1)
     }
 
     /// Read the current `stale_reason` for a page without loading the rest
