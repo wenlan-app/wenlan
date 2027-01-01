@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createContext, useContext, useId, useMemo, useState, type ReactNode } from "react";
+import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -82,11 +83,12 @@ function UnchangedRun({ blocks }: { blocks: string[] }) {
 
 /** What the marks mean. A change over time reads as removed and added; two versions that stand
  * beside each other say instead which one has the words. */
+type LabelKeys = Record<"removed" | "added" | "changed" | "removedWords" | "addedWords", ParseKeys>;
 const CHANGE = { removed: "pageHistory.removed", added: "pageHistory.added", changed: "pageHistory.changed",
-  removedWords: "pageHistory.removedWords", addedWords: "pageHistory.addedWords" };
-const BESIDE: typeof CHANGE = { removed: "pageHistory.onlyOnPage", added: "pageHistory.onlyHere", changed: "pageHistory.differs",
-  removedWords: "pageHistory.onlyOnPage", addedWords: "pageHistory.onlyHere" };
-const Labels = createContext(CHANGE);
+  removedWords: "pageHistory.removedWords", addedWords: "pageHistory.addedWords" } as const satisfies LabelKeys;
+const BESIDE = { removed: "pageHistory.onlyOnPage", added: "pageHistory.onlyHere", changed: "pageHistory.differs",
+  removedWords: "pageHistory.onlyOnPage", addedWords: "pageHistory.onlyHere" } as const satisfies LabelKeys;
+const Labels = createContext<typeof CHANGE | typeof BESIDE>(CHANGE);
 
 function ChangedPart({ kind, children }: { kind: "removed" | "added" | "changed"; children: ReactNode }) {
   const { t } = useTranslation();
