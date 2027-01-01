@@ -1068,6 +1068,22 @@ fn place_on_disk_at(
     managed.iter().map(|target| (*target).to_owned()).collect()
 }
 
+fn kept_tool_names(
+    home: &Path,
+    manifest: &super::Manifest,
+    tools: &[wenlan_types::rulesync_skill::SavedSkillTool],
+) -> Vec<&'static str> {
+    tools
+        .iter()
+        .filter(|tool| {
+            !PERSONAL_TARGETS.iter().any(|target| {
+                target.tool == **tool && super::absent_kept_own_tool(home, manifest, target)
+            })
+        })
+        .map(|tool| tool.display_name())
+        .collect()
+}
+
 /// The reason each tile states, after where its skill is on disk is known:
 /// the person's Keep only, then nothing for a skill in every tool, then a
 /// copy the person removed by hand from some tools or left out of them (with
@@ -1102,14 +1118,16 @@ pub(super) fn stated_reasons(
         // Set when the reason already names every tool the skill is left
         // out of: the skip line below would say it twice.
         let mut named_left_out = false;
+        let kept_names = kept_for
+            .get(&summary.name)
+            .map_or_else(Vec::new, |tools| kept_tool_names(home, manifest, tools));
         if manifest.skill_keep_only.contains(&summary.name) {
             summary.reason = summary
                 .only_tool
                 .as_ref()
                 .map(|tool| format!("You chose to keep this skill only in {tool}."));
-        } else if let Some(tools) = kept_for.get(&summary.name).filter(|_| !summary.shared) {
-            let names: Vec<&str> = tools.iter().map(|tool| tool.display_name()).collect();
-            let tools = match names.as_slice() {
+        } else if !summary.shared && !kept_names.is_empty() {
+            let tools = match kept_names.as_slice() {
                 [] => continue,
                 [one] => (*one).to_owned(),
                 [rest @ .., last] => format!("{} and {last}", rest.join(", ")),

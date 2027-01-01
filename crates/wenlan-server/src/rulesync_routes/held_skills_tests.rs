@@ -2500,11 +2500,7 @@ fn regression_held_and_removed_saved_tool_ids_match_personal_targets() {
 fn regression_held_and_removed_absent_keep_own_tool_is_not_expected_in_skills() {
     let f = crate::rulesync_routes::tests::Fixture::new();
     let body = skill_md("eli5", "Example");
-    for folder in [
-        ".claude/skills/eli5",
-        ".codex/skills/eli5",
-        ".config/muse/skills/eli5",
-    ] {
+    for folder in [".claude/skills/eli5", ".codex/skills/eli5"] {
         f.write(&format!("{folder}/SKILL.md"), &body);
     }
     f.adopt_from_plan();
@@ -2513,6 +2509,17 @@ fn regression_held_and_removed_absent_keep_own_tool_is_not_expected_in_skills() 
         .master
         .kept_own_rule_files
         .insert("musecode".into());
+    let skill = manifest
+        .master
+        .skills
+        .iter_mut()
+        .find(|s| s.name == "eli5")
+        .unwrap();
+    skill.targets.insert("musecode".into());
+    skill.locations.insert(
+        "musecode".into(),
+        BTreeSet::from([PathBuf::from(".config/muse/skills/eli5")]),
+    );
     manifest.skill_share_undo.insert(
         "eli5".into(),
         super::super::SkillShareUndo {
@@ -2524,7 +2531,6 @@ fn regression_held_and_removed_absent_keep_own_tool_is_not_expected_in_skills() 
         },
     );
     f.setup.save(&manifest).unwrap();
-    std::fs::remove_dir_all(f.setup.home.join(".config/muse")).unwrap();
     let receipts = auto_share_receipts(&f.setup, &manifest);
     assert_eq!(receipts.len(), 1);
     assert!(receipts[0].complete, "{receipts:?}");
@@ -2562,10 +2568,6 @@ fn regression_held_and_removed_absent_keep_own_tool_is_not_expected_in_skills() 
 fn regression_held_and_removed_absent_keep_own_tool_is_not_a_skill_holder() {
     let f = crate::rulesync_routes::tests::Fixture::new();
     f.write(".claude/skills/eli5/SKILL.md", &skill_md("eli5", "Example"));
-    f.write(
-        ".config/muse/skills/eli5/SKILL.md",
-        &skill_md("eli5", "Example"),
-    );
     f.adopt_from_plan();
     let mut manifest = f.setup.load().unwrap().unwrap();
     manifest
@@ -2583,10 +2585,31 @@ fn regression_held_and_removed_absent_keep_own_tool_is_not_a_skill_holder() {
             "musecode".into(),
             BTreeSet::from([PathBuf::from(".claude/skills/eli5")]),
         );
-    std::fs::remove_dir_all(f.setup.home.join(".config/muse")).unwrap();
     let holders = super::super::skill_holders_in(&f.setup.home, &manifest, &["eli5".into()]);
     assert!(
         !holders["eli5"].iter().any(|tool| tool == "Muse Code"),
         "{holders:?}"
+    );
+}
+
+#[test]
+fn regression_held_and_removed_kept_tool_names_exclude_only_absent_tool() {
+    use wenlan_types::rulesync_skill::SavedSkillTool::{ClaudeCode, MuseCode};
+    let f = crate::rulesync_routes::tests::Fixture::new();
+    f.adopt_from_plan();
+    let mut manifest = f.setup.load().unwrap().unwrap();
+    manifest
+        .master
+        .kept_own_rule_files
+        .insert("musecode".into());
+    assert_eq!(
+        kept_tool_names(&f.setup.home, &manifest, &[ClaudeCode, MuseCode]),
+        ["Claude Code"]
+    );
+    assert!(kept_tool_names(&f.setup.home, &manifest, &[MuseCode]).is_empty());
+    manifest.master.kept_own_rule_files.remove("musecode");
+    assert_eq!(
+        kept_tool_names(&f.setup.home, &manifest, &[MuseCode]),
+        ["Muse Code"]
     );
 }
