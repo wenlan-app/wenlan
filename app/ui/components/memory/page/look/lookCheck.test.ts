@@ -34,6 +34,22 @@ describe("UX-LOOK-7 ticking a checklist item from a look", () => {
     expect(setTaskDone(PAGE, "Book the train", 0, false)!.split("\n")[3]).toBe("- [ ] Book [[Train tickets|the train]]");
   });
 
+  it("UX-LOOK-7 ticks an item that stands in a callout box or a quote", () => {
+    const boxed = [
+      "> [!todo] Before we go",
+      "> - [ ] Book the train",
+      ">   to Porto",
+      "> - [ ] Pack",
+      "",
+      "- [ ] Pack",
+      "> > 1. [ ] Call home",
+    ].join("\n");
+    expect(setTaskDone(boxed, "Book the train to Porto", 0, true)!.split("\n")[1]).toBe("> - [x] Book the train");
+    expect(setTaskDone(boxed, "Pack", 0, true)!.split("\n")[3]).toBe("> - [x] Pack");
+    expect(setTaskDone(boxed, "Pack", 1, true)!.split("\n")[5]).toBe("- [x] Pack");
+    expect(setTaskDone(boxed, "Call home", 0, true)!.split("\n")[6]).toBe("> > 1. [x] Call home");
+  });
+
   it("matches an item whose text carries on to the next line", () => {
     expect(setTaskDone(PAGE, "Two lines carry on", 0, true)!.split("\n")[5]).toBe("* [x] Two lines");
   });

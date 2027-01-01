@@ -3413,9 +3413,16 @@ export default function PageDetail({
     ? <LookPencil
         editing={!pageLook.shown}
         onChange={(next) => {
-          // Back to the design: save what was just typed so the design shows it.
-          if (next === "look") void flushEditor();
-          pageLook.choose(next);
+          if (next !== "look" || !editDirtyRef.current) {
+            pageLook.choose(next);
+            return;
+          }
+          // Back to the design: save what was just typed so the design shows
+          // it. A refused save stays on the text, where its message shows.
+          const savedPageId = page.id;
+          void flushEditor().then((saved) => {
+            if (saved && activePageIdRef.current === savedPageId) pageLook.choose(next);
+          });
         }}
       />
     : null;
