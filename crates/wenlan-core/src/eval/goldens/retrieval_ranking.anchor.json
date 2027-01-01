@@ -2083,8 +2083,8 @@
       "key": "when did the user's financial situation last change␟␟rt6_edu,rt6_finance_consulting,rt6_finance_indie,rt6_finance_salary,rt6_finance_sub,rt6_fitness,rt6_food_diet,rt6_goal_launch,rt6_health_allergy,rt6_health_sleep,rt6_identity_role,rt6_identity_values,rt6_pref_coffee,rt6_pref_comms,rt6_pref_editor,rt6_pref_music,rt6_pref_os,rt6_pref_reading,rt6_proj_db,rt6_proj_embed,rt6_proj_react,rt6_proj_rust,rt6_proj_tauri,rt6_proj_testing,rt6_recap_week,rt6_travel_home",
       "query": "when did the user's financial situation last change",
       "ranked_ids": [
-        "rt6_finance_sub",
         "rt6_finance_indie",
+        "rt6_finance_sub",
         "rt6_proj_react",
         "rt6_edu",
         "rt6_recap_week",
@@ -2095,13 +2095,13 @@
         "rt6_identity_role"
       ],
       "scores": [
-        0.046334207,
-        0.04251989,
-        0.037917018,
+        0.05245587,
+        0.046334215,
+        0.03791702,
         0.03286442,
         0.029962704,
-        0.027587773,
-        0.025706008,
+        0.027587779,
+        0.025706014,
         0.02389217,
         0.022137668,
         0.020874124
