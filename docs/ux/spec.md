@@ -7511,11 +7511,13 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     and never renames a folder that is there, because an older Wenlan would start a
     second library in that cloud folder. When an existing one gets the new names, and where a phone AI then leaves its
     files (`收件匣` today), is open.
-  - **The old `~/.wenlan`** shrinks to a few links, because installed plugins and terminals
-    look there for the program. On Windows, where such a link may need special rights, it keeps a
-    copy of the program. Wenlan never promises that it will disappear. Suggested by the agents, no answer
-    yet: a fresh install never makes that folder. Its programs go where the system keeps a person's
-    programs (`~/.local/bin`), one release after the plugins learned to look there.
+  - **The program** is in `~/.local/bin`, where a Mac or Linux keeps a person's own programs. On Windows,
+    proposed by the agents, `%LOCALAPPDATA%\Programs\Wenlan\bin`, beside the app. One release before,
+    the plugins learn to look there.
+  - **The old `~/.wenlan`**: a new install never gets it. One that is there stays while plugins, terminals or
+    AI tools' settings still look there for the program, with a few links, or a copy of the program on
+    Windows, where such a link may need special rights. Wenlan never promises that it will disappear.
+    原文：「Sounds good」（2027-01-01 08:20Z，對「New users never get it, yours stays while old tools use it」和程式放在 `~/.local/bin`）
   - **How people get there:** first a version that understands both layouts and moves nothing.
     Then Wenlan asks once, and moves pages, Spaces, rules, skills, agents, connectors and About you together.
     Proposed by the agents, not yet confirmed by Qi-Xuan, the rest: if one
