@@ -349,13 +349,22 @@ fn daily_agent(on_path: impl Fn(&str) -> bool) -> Option<RepoWikiAgent> {
 }
 
 /// After the first publish from a repository: ask once whether to open a pull
-/// request every day, and turn it on with a yes.
+/// request every day, and turn it on with a yes. With nobody to ask, name the
+/// command that does, beside the reply so that JSON stays JSON.
 pub(super) async fn offer_daily(
     client: &WenlanClient,
     binding: &RepoWikiBinding,
     interactive: bool,
 ) -> Result<()> {
-    if binding.last_publish.is_some() || binding.daily.is_some() || !interactive {
+    if binding.last_publish.is_some() || binding.daily.is_some() {
+        return Ok(());
+    }
+    if !interactive {
+        if binding.remote_url.is_some() {
+            eprintln!(
+                "No daily pull request. `wenlan repo bind --daily {DAILY_HOUR}` turns it on."
+            );
+        }
         return Ok(());
     }
     let target = repo_wiki::publish_target(
@@ -756,7 +765,7 @@ pub async fn print_folder(client: &WenlanClient) {
     println!();
     println!("This folder");
     let Some(space) = hint.registered(|name| registered.contains(name)) else {
-        println!("  No Space here. The first save in a repository of yours makes one, unless you removed it; `wenlan init` makes one now.");
+        println!("  No Space here. The first save in a repository of yours makes one, unless you removed it.");
         return;
     };
     println!("  Space: {space}");

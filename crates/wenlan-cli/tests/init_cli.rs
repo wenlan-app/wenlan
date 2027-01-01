@@ -337,7 +337,7 @@ fn ux_cli_5_status_shows_the_space_and_repository_of_this_folder() {
 }
 
 #[test]
-fn status_in_a_repository_with_no_space_says_how_it_gets_one() {
+fn ux_cli_7_status_in_a_repository_with_no_space_names_no_setup() {
     let (_dir, repo, home) = repository("acme-api");
     let (host, _requests) = spawn_stub(vec![
         health_call(),
@@ -355,9 +355,10 @@ fn status_in_a_repository_with_no_space_says_how_it_gets_one() {
     let (_ok, stdout, _stderr) = run(&host, &repo, &home, &["status"]);
 
     assert!(
-        stdout.contains("  No Space here. The first save in a repository of yours makes one, unless you removed it; `wenlan init` makes one now."),
+        stdout.contains("  No Space here. The first save in a repository of yours makes one, unless you removed it.\n"),
         "{stdout}"
     );
+    assert!(!stdout.contains("wenlan init"), "{stdout}");
 }
 
 /// UX-CLI-2 with the new command: `init` is on the first help page, and
@@ -450,4 +451,47 @@ fn ux_cli_5_a_capture_in_someone_else_s_repository_makes_no_space() {
     assert!(requests
         .try_iter()
         .all(|(route, _)| route != "POST /api/spaces"));
+}
+
+/// With nobody to ask, a first publish leaves the daily run off and names the
+/// command beside the reply. A later publish and a quiet one say nothing.
+#[test]
+fn ux_cli_5_a_first_publish_with_nobody_to_ask_names_the_daily_command() {
+    let result = json!({"status": "pr_opened", "pages": 2, "left_out": 0, "at": 0,
+        "pr_url": "https://github.com/acme/api/pull/1"});
+    for (published_before, extra, named) in [
+        (false, vec![], true),
+        (false, vec!["--format", "json"], true),
+        (false, vec!["--quiet"], false),
+        (true, vec![], false),
+    ] {
+        let (_dir, repo, home) = repository("acme-api");
+        let mut tied: serde_json::Value =
+            serde_json::from_str(&binding("acme-api", &top(&repo))).unwrap();
+        tied["remote_url"] = json!("https://github.com/acme/api.git");
+        if published_before {
+            tied["last_publish"] = result.clone();
+        }
+        let tie = ("GET /api/spaces/acme-api/wiki/repo", tied.to_string());
+        let (host, requests) = spawn_stub(vec![
+            ("GET /api/spaces", json!([space("acme-api")]).to_string()),
+            tie.clone(),
+            tie,
+            ("POST /api/spaces/acme-api/wiki/publish", result.to_string()),
+        ]);
+        let args = [vec!["repo", "publish"], extra.clone()].concat();
+
+        let (ok, stdout, stderr) = run(&host, &repo, &home, &args);
+
+        assert!(ok, "{extra:?} stdout: {stdout}\nstderr: {stderr}");
+        let line = "No daily pull request. `wenlan repo bind --daily 9` turns it on.\n";
+        assert_eq!(stderr.contains(line), named, "{extra:?} {stderr}");
+        assert!(!stdout.contains("--daily"), "{extra:?} {stdout}");
+        assert!(
+            requests
+                .try_iter()
+                .all(|(route, _)| !route.starts_with("PUT ")),
+            "{extra:?}: the daily run stays off"
+        );
+    }
 }
