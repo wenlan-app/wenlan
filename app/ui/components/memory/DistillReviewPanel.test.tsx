@@ -340,6 +340,28 @@ describe("DistillReviewPanel", () => {
     expect(clipboardWrite).toHaveBeenCalledWith("/wenlan write my pages");
   });
 
+  it("says one source updated, and does not promise the AI tool updates the page on its next use", async () => {
+    vi.mocked(distillReview).mockResolvedValue({
+      ...reviewPayload,
+      stale_pages: [{ ...reviewPayload.stale_pages[0], sources_updated_count: 1 }],
+      stale_truncated: false,
+    });
+    vi.mocked(redistillPage).mockResolvedValue({ status: "skipped", updated: false, hint: "needs an LLM" });
+    const { user } = renderPanel();
+
+    await showStalePages(user);
+    expect(screen.getByText("1 source updated")).toBeInTheDocument();
+    await user.click(
+      await screen.findByRole("button", { name: /Review Retrieval Pipeline/ }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Refresh page" }));
+
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Copy command" })).toBeInTheDocument());
+    expect(within(dialog).getByText(/It stays as it is until you or your AI tool updates it/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/next time it uses this page/)).toBeNull();
+  });
+
   it("copies the Codex wording of the update command for a Codex user", async () => {
     vi.mocked(listAgents).mockResolvedValue([
       { name: "codex", agent_type: "codex", created_at: 1, last_seen_at: 2 } as Awaited<ReturnType<typeof listAgents>>[number],
