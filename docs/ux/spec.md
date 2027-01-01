@@ -7826,11 +7826,11 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     other computers and in their own GitHub or Drive, with the rest of the joining work, because two chats can change
     the same Brief at once.
   - A team Space gets neither for now, so private work never lands where a team looks.
-    A Space that is given to a team or to someone else goes without them.
   - Proposed by the agents, not yet confirmed by Qi-Xuan, the rest:
     - The files show what the Brief already holds, so there is no second copy to keep current. Each says at the
       top that Wenlan writes it and that a change made there is not taken in, as for memories (UX-ANYWHERE-27).
       They are never taken for pages, so what shares or exports pages never meets them.
+    - A Space that is given to a team or to someone else goes without them.
     - Every open job has a page. One without details says so there.
     - A finished job's line leaves `BRIEF.md` too. A search in Wenlan for words of its line finds it,
       with the day it was finished, and for words of its details on a computer that has them.
