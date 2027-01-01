@@ -438,7 +438,8 @@ async fn unit_reasons(
         .collect())
 }
 
-/// The proposals of a page, oldest first, with their state.
+/// The proposals of a page, oldest first, with their state. One an Undo took
+/// away is left out: nobody said no to it, so it may be made again.
 fn proposals_from(entries: &[HistoryEntry], page_id: &str) -> Vec<SentenceProposal> {
     let mut decided: HashMap<&str, SentenceProposalStatus> = HashMap::new();
     for entry in entries {
@@ -451,11 +452,16 @@ fn proposals_from(entries: &[HistoryEntry], page_id: &str) -> Vec<SentencePropos
             decided.insert(id, status);
         }
     }
+    let withdrawn: HashSet<&str> = entries
+        .iter()
+        .filter(|entry| entry.data["withdrawn"] == true)
+        .filter_map(|entry| str_field(entry, "proposal_id"))
+        .collect();
     entries
         .iter()
         .filter(|entry| entry.op == OP_SENTENCE_PROPOSE)
         .filter_map(|entry| {
-            let id = str_field(entry, "proposal_id")?;
+            let id = str_field(entry, "proposal_id").filter(|id| !withdrawn.contains(id))?;
             Some(SentenceProposal {
                 id: id.to_string(),
                 page_id: page_id.to_string(),
@@ -1178,6 +1184,30 @@ async fn pending_proposal(
     Ok(proposal)
 }
 
+/// A suggestion made because of a memory that was taken back since (an Undo,
+/// or forgetting it) would bring the undone words in.
+/// An Undo withdraws them; this stops one filed or accepted at that moment.
+async fn refuse_if_taken_back(
+    db: &MemoryDB,
+    page_id: &str,
+    proposal_id: &str,
+) -> Result<(), WenlanError> {
+    for entry in db.list_sentence_history("page", page_id).await? {
+        if str_field(&entry, "proposal_id") != Some(proposal_id) {
+            continue;
+        }
+        let Some(memory_id) = str_field(&entry, "contradicted_by") else {
+            continue;
+        };
+        if db.memory_taken_back(memory_id).await? {
+            return Err(WenlanError::Conflict(format!(
+                "sentence proposal {proposal_id} follows a memory that was taken back"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// The body with the unit replaced by `after`, or removed with the space
 /// after it when `after` is empty.
 fn body_with(content: &str, unit: &SentenceUnit, after: &str) -> String {
@@ -1215,6 +1245,7 @@ pub async fn accept_sentence_proposal(
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<SentenceAcceptResponse, WenlanError> {
     let proposal = pending_proposal(db, page_id, proposal_id).await?;
+    refuse_if_taken_back(db, page_id, proposal_id).await?;
     let page = load_page(db, page_id).await?;
     let units = authorship::sentence_units(&page.content);
     let unit = unit_by_hash(&units, &proposal.sentence_hash)?;

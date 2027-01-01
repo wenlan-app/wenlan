@@ -222,6 +222,24 @@ pub(super) async fn finish_replacement(
 }
 
 impl MemoryDB {
+    /// Whether this memory was forgotten, also by an Undo. One folded into a
+    /// duplicate was not.
+    pub(crate) async fn memory_taken_back(&self, memory_id: &str) -> Result<bool, WenlanError> {
+        let err = |e: libsql::Error| WenlanError::VectorDb(format!("memory taken back: {e}"));
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT 1 FROM memories WHERE source_id = ?1 AND source = 'memory'
+                    AND supersede_mode = 'evicted'
+                    AND json_extract(CASE WHEN json_valid(changelog) THEN changelog ELSE '[]' END,
+                                     '$[#-1].retirement') = 'forget' LIMIT 1",
+                libsql::params![memory_id],
+            )
+            .await
+            .map_err(err)?;
+        Ok(rows.next().await.map_err(err)?.is_some())
+    }
+
     /// The standing decisions closest in meaning to a decision just saved,
     /// closest first: the ones it may take the place of. With `flagged`, also
     /// that like memory when it is a fact, and for a plain fact only that one.

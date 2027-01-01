@@ -699,16 +699,28 @@ const PAGE_ANSWER: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "now"
 #[derive(Default)]
 struct PageModel {
     waits: bool,
+    /// Also corrects the ribbon, from a decision of its own.
+    ribbon: bool,
     asked: tokio::sync::Notify,
     answer: tokio::sync::Notify,
 }
 
 #[async_trait]
 impl LlmProvider for PageModel {
-    async fn generate(&self, _request: LlmRequest) -> Result<String, LlmError> {
+    async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
         self.asked.notify_one();
         if self.waits {
             self.answer.notified().await;
+        }
+        if self.ribbon {
+            let kite = usize::from(!request.user_prompt.contains("P0: Mira keeps the green"));
+            return Ok(serde_json::json!({ "contradicted": [
+                {"sentence": 0, "point": kite, "now": "green kite",
+                 "changes": [{"was": "blue kite", "becomes": "green kite"}]},
+                {"sentence": 1, "point": 1 - kite, "now": "silver",
+                 "changes": [{"was": "still yellow", "becomes": "now silver"}]},
+            ]})
+            .to_string());
         }
         Ok(PAGE_ANSWER.into())
     }
@@ -803,6 +815,83 @@ async fn ux_who_19_a_checked_page_edited_since_stays_and_is_named() {
     assert_eq!(undo.left[0].why, LeftReason::ChangedSince);
     assert_eq!(text_of(&db, "first-page").await, LATER);
     assert_eq!(text_of(&db, "second-page").await, BEFORE);
+}
+
+#[tokio::test]
+async fn ux_who_19_a_page_one_check_changed_for_two_reasons_stays_and_is_named() {
+    let (db, _dir) = test_db().await;
+    let report = corrected_with_two_pages(&db).await;
+    let silver = RawDocument {
+        source: "memory".into(),
+        source_id: "ribbon".into(),
+        title: "ribbon".into(),
+        content: "The ribbon is now silver.".into(),
+        last_modified: chrono::Utc::now().timestamp(),
+        memory_type: Some("decision".into()),
+        stability: Some("confirmed".into()),
+        space: Some("kites".into()),
+        ..Default::default()
+    };
+    db.upsert_documents(vec![silver]).await.unwrap();
+    let both = PageModel {
+        ribbon: true,
+        ..Default::default()
+    };
+    let points = [
+        (report.corrected[0].id.as_str(), AFTER),
+        ("ribbon", "The ribbon is now silver."),
+    ]
+    .map(|(id, text)| crate::contradiction_fix::SettledPoint {
+        memory_id: id.into(),
+        text: text.into(),
+        replaced: None,
+    });
+    crate::contradiction_fix::settle_page(&db, "first-page", &points, &both, None)
+        .await
+        .unwrap();
+    assert_eq!(text_of(&db, "first-page").await, LATER);
+    let undo = undo_source_correction(&db, &report.undo_id, None)
+        .await
+        .unwrap();
+    assert_eq!(undo.left.len(), 1, "{:?}", undo.left);
+    assert_eq!(undo.left[0].id, "first-page");
+    assert_eq!(undo.left[0].why, LeftReason::ChangedSince);
+    assert_eq!(text_of(&db, "first-page").await, LATER);
+}
+
+#[tokio::test]
+async fn ux_who_19_undo_takes_away_the_suggestions_the_correction_made() {
+    let (db, _dir) = test_db().await;
+    let report = corrected_with_two_pages(&db).await;
+    let page = db.get_page("first-page").await.unwrap().unwrap();
+    // The person's own sentence: the check asks instead of changing it.
+    let mine = BEFORE.replace("Mira keeps", "My Mira keeps");
+    super::save_page(&db, &page, mine.clone(), None, None)
+        .await
+        .unwrap();
+    settle_after_correction(&db, &report.undo_id, &PageModel::default(), None)
+        .await
+        .unwrap();
+    let asked = crate::sentences::page_sentences(&db, "first-page").await;
+    let asked = asked.unwrap().proposals;
+    assert_eq!(asked.len(), 1);
+    undo_source_correction(&db, &report.undo_id, None)
+        .await
+        .unwrap();
+    let view = crate::sentences::page_sentences(&db, "first-page").await;
+    assert!(view.unwrap().proposals.is_empty());
+    let turned_down = crate::sentences::turned_down(&db, "first-page").await;
+    assert!(
+        turned_down.unwrap().is_empty(),
+        "the person did not say no to it"
+    );
+    // One that a check files while the Undo runs is refused.
+    db.execute_batch_for_test("DELETE FROM sentence_history WHERE op = 'sentence.reject'")
+        .await;
+    let late =
+        crate::sentences::accept_sentence_proposal(&db, "first-page", &asked[0].id, None, None);
+    assert!(matches!(late.await, Err(crate::WenlanError::Conflict(_))));
+    assert_eq!(text_of(&db, "first-page").await, mine);
 }
 
 #[tokio::test]
