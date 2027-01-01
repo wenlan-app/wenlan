@@ -7882,7 +7882,9 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   file and the tool ("Keep the change in .claude/CLAUDE.md for Claude Code
   only?"). A plan that waits for the person's yes, such as taking out the
   older heading, is answered with just its ID: the person types yes or no in
-  their own terminal, never from an AI session or piped input. `wenlan rules
+  their own terminal, never from an AI session or piped input. No turns any
+  waiting rule change down, as No on the Rules page does, and Enter leaves it
+  waiting. `wenlan rules
   status` lists a tool that gets the rules when it asks as "on request".
   The list (`wenlan rules review` with no id) cuts an item's first line to
   two rows of the terminal and its change to one screen, and names
@@ -7896,7 +7898,9 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   answer." The JSON list gives each waiting rule change's `diff`, not the
   whole rules before and after it, and `wenlan rules shared propose --format
   json` prints the plan as JSON.
-  Tests `ux_cli_11_review_takes_the_start_of_an_id`,
+  Tests `ux_cli_11_no_turns_a_waiting_rule_change_down`,
+  `ux_cli_11_no_in_the_terminal_sends_the_refusal`,
+  `ux_cli_11_review_takes_the_start_of_an_id`,
   `ux_cli_11_the_json_list_shows_what_changes_not_the_whole_rules`,
   `ux_cli_11_an_applied_id_says_it_was_applied`,
   `ux_cli_11_review_confirm_names_the_file_and_the_tool`,
@@ -7919,7 +7923,8 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   `wenlan rules status`; a quiet connect, as from setup or init, says that in
   one line on stderr. Only this tool's own state is reported, never another
   tool's. A tool that gets no rule file (Claude Desktop, VS Code) is told
-  nothing about rules. From an AI session nothing is sent: the line says that
+  nothing about rules. From an AI session, or a shell an AI tool opened,
+  nothing is sent: the line says that
   if your rules are not in the tool yet, run `wenlan rules sync` from your own
   terminal, and setup run by an AI tool prints it for a tool it newly connects. When nothing has been brought in
   yet, connect keeps its note on how to bring it in.
@@ -7932,6 +7937,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   `ux_cli_12_quiet_connect_syncs_without_output`,
   `ux_cli_12_quiet_connect_says_one_line_on_stderr_when_the_rules_did_not_arrive`,
   `ux_cli_12_connect_from_an_ai_session_does_not_sync_and_says_who_can`,
+  `ux_cli_12_connect_from_an_ai_tools_shell_does_not_sync`,
   `ux_cli_12_ai_run_setup_names_rules_sync_for_a_newly_connected_tool` and
   `ux_cli_12_connect_keeps_the_adopt_note_when_nothing_was_brought_in`.
 - **UX-CLI-13** `shipped` `wenlan lint` says in plain words what each check
@@ -8049,6 +8055,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   general Activity limit, which is between 1 and 1000. For a
   Wenlan on another address of this computer, the printed command is followed by
   that address in words. Tests
+  `ux_cli_19_a_page_writes_undo_names_another_address`,
   `ux_cli_19_receipt_shows_undo_only_when_available`,
   `ux_cli_19_only_the_newest_page_change_is_undone`,
   `ux_cli_19_a_rename_a_move_and_an_accepted_change_offer_no_undo`,

@@ -459,10 +459,11 @@ async fn answer_personal_plan(
             client.decline_merge_page_rules(&request).await?;
             println!(
                 "{}",
-                if choice == PlanChoice::DropHeading {
-                    "Kept the \u{201c}How I work\u{201d} heading. Your rules under it are unchanged."
-                } else {
-                    "Kept the current page rules delivery."
+                match choice {
+                    PlanChoice::Confirm => "Turned down. Your rules are unchanged.",
+                    PlanChoice::MovePages => "Kept the current page rules delivery.",
+                    PlanChoice::DropHeading =>
+                        "Kept the \u{201c}How I work\u{201d} heading. Your rules under it are unchanged.",
                 }
             );
             return Ok(true);
@@ -537,30 +538,20 @@ fn require_shared_edit_confirmation(
     Ok(())
 }
 
-#[cfg(test)]
-fn person_types_yes(
-    input: &mut dyn io::BufRead,
-    output: &mut dyn io::Write,
-    plan_id: &str,
-) -> Result<bool> {
-    let answer = person_rule_answer(input, output, plan_id, PlanChoice::Confirm, false)?;
-    Ok(answer == Some(PlanAnswer::Yes))
-}
-
 /// What a person typed for a personal rule plan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PlanAnswer {
     Yes,
     /// Apply without the steps under "Also does".
     Without,
-    /// Keep the current page rules delivery or heading.
+    /// Turn the change down, as No does on the Rules page (UX-CLI-11).
     No,
 }
 
 /// What a person can answer for a personal rule plan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PlanChoice {
-    /// Only yes goes on.
+    /// Yes applies the change; no turns it down.
     Confirm,
     /// Yes moves the page rules; no keeps the current delivery.
     MovePages,
@@ -588,11 +579,11 @@ fn person_rule_answer(
     const WITHOUT: &str = "without the steps under \"Also does\"";
     match (choice, also) {
         (PlanChoice::Confirm, false) => {
-            write!(output, "Apply plan {plan_id}? Type yes to go on: ")?
+            write!(output, "Apply plan {plan_id}? Type yes to apply it, no to turn it down, or press Enter to decide later: ")?
         }
         (PlanChoice::Confirm, true) => write!(
             output,
-            "Apply plan {plan_id}? Type yes to apply with the steps under \"Also does\", or without to apply without them: "
+            "Apply plan {plan_id}? Type yes to apply with the steps under \"Also does\", without to apply without them, no to turn it down, or press Enter to decide later: "
         )?,
         (PlanChoice::MovePages, false) => write!(
             output,
@@ -617,7 +608,7 @@ fn person_rule_answer(
     Ok(match answer.trim().to_ascii_lowercase().as_str() {
         "yes" => Some(PlanAnswer::Yes),
         "without" if also => Some(PlanAnswer::Without),
-        "no" if choice != PlanChoice::Confirm => Some(PlanAnswer::No),
+        "no" => Some(PlanAnswer::No),
         _ => None,
     })
 }
@@ -5525,13 +5516,35 @@ mod tests {
         assert!(require_personal_rule_confirmation(false, false, true).is_err());
         assert!(require_personal_rule_confirmation(false, true, false).is_err());
         assert!(require_personal_rule_confirmation(false, true, true).is_ok());
+    }
 
-        let mut output = Vec::new();
-        assert!(!person_types_yes(&mut &b"y\n"[..], &mut output, "plan123").unwrap());
-        assert!(person_types_yes(&mut &b"yes\n"[..], &mut output, "plan123").unwrap());
-        assert!(String::from_utf8(output)
-            .unwrap()
-            .contains("Type yes to go on"));
+    /// UX-CLI-11: yes and no both answer a waiting rule change, and anything
+    /// else leaves it waiting.
+    #[test]
+    fn ux_cli_11_no_turns_a_waiting_rule_change_down() {
+        for (typed, expected) in [
+            ("yes\n", Some(PlanAnswer::Yes)),
+            ("no\n", Some(PlanAnswer::No)),
+            ("y\n", None),
+            ("without\n", None),
+            ("\n", None),
+            ("", None),
+        ] {
+            let mut output = Vec::new();
+            let answer = person_rule_answer(
+                &mut typed.as_bytes(),
+                &mut output,
+                "plan123",
+                PlanChoice::Confirm,
+                false,
+            )
+            .unwrap();
+            assert_eq!(answer, expected, "{typed:?}");
+            assert_eq!(
+                String::from_utf8(output).unwrap(),
+                "Apply plan plan123? Type yes to apply it, no to turn it down, or press Enter to decide later: "
+            );
+        }
     }
 
     #[test]
@@ -5866,7 +5879,7 @@ mod tests {
         for (typed, expected) in [
             ("yes\n", Some(PlanAnswer::Yes)),
             ("without\n", Some(PlanAnswer::Without)),
-            ("no\n", None),
+            ("no\n", Some(PlanAnswer::No)),
             ("", None),
         ] {
             let mut output = Vec::new();
@@ -5881,7 +5894,7 @@ mod tests {
             assert_eq!(answer, expected, "{typed:?}");
             assert_eq!(
                 String::from_utf8(output).unwrap(),
-                "Apply plan p1? Type yes to apply with the steps under \"Also does\", or without to apply without them: "
+                "Apply plan p1? Type yes to apply with the steps under \"Also does\", without to apply without them, no to turn it down, or press Enter to decide later: "
             );
         }
         // "Apply without these" lists those tools as today's plan would.
