@@ -1811,6 +1811,10 @@ pub async fn reindex(state: tauri::State<'_, State>) -> Result<(), String> {
 }
 
 #[tauri::command]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the only source, local folders, answers from memory and never waits"
+)]
 pub async fn connect_source(
     state: tauri::State<'_, State>,
     source_name: String,
@@ -1827,6 +1831,10 @@ pub async fn connect_source(
 }
 
 #[tauri::command]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the only source, local folders, answers from memory and never waits"
+)]
 pub async fn disconnect_source(
     state: tauri::State<'_, State>,
     source_name: String,
@@ -1857,6 +1865,10 @@ pub async fn sync_source(
 }
 
 #[tauri::command]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the only source, local folders, answers from memory and never waits"
+)]
 pub async fn list_sources(state: tauri::State<'_, State>) -> Result<Vec<SourceStatus>, String> {
     let state = state.read().await;
     Ok(state.list_sources().await)

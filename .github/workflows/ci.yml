@@ -385,6 +385,7 @@ jobs:
             # every other folder is named here: a frontend-only PR must not
             # compile the app. A new Rust folder under app/ needs a line.
             app-rust:
+              - 'clippy.toml'
               - 'app/*'
               - 'app/capabilities/**'
               - 'app/eval/**'

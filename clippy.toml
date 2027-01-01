@@ -6,4 +6,6 @@ await-holding-invalid-types = [
     { path = "tokio::sync::RwLockWriteGuard", reason = "snapshot the state and drop the guard before .await" },
     { path = "tokio::sync::OwnedRwLockReadGuard", reason = "snapshot the state and drop the guard before .await" },
     { path = "tokio::sync::OwnedRwLockWriteGuard", reason = "snapshot the state and drop the guard before .await" },
+    { path = "tokio::sync::RwLockMappedWriteGuard", reason = "snapshot the state and drop the guard before .await" },
+    { path = "tokio::sync::OwnedRwLockMappedWriteGuard", reason = "snapshot the state and drop the guard before .await" },
 ]
