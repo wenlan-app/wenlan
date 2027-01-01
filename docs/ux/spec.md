@@ -7365,7 +7365,11 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_anywhere_24_about_you_arrives_on_the_second_computer`.
   原文：「Are u sure that capture everything we have currently?」（2027-01-01 06:22Z）；「I don't want to let the discussion fade away.」（2027-01-01 06:46Z）
 - **UX-ANYWHERE-25** `planned` The folders a person can open have the same names on a computer
-  and in the shared copy. Suggested by the agents, no answer yet, all in small letters:
+  and in the shared copy. **Proposed, waiting for Qi-Xuan's answer (asked 2027-01-01 07:00Z), and
+  nothing is built before it:** a folder `Wenlan` a person can see, with `pages`, `memories`, `rules`
+  and `skills`, and a `.wenlan` for Wenlan's own files, inside `Wenlan` in the shared copy and beside
+  it on a computer, where AI tools already start Wenlan from `~/.wenlan/bin`. A yes replaces the
+  layout below, which was suggested before, all in small letters:
 
   ```text
   Your computer                     GitHub or Drive
@@ -7414,8 +7418,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   a file already, but in the data folder, one per memory and named by a code.
   The folder is for reading. Each file says at the top that Wenlan writes it and that a change made
   there is not taken in. What is forgotten leaves it within minutes. It is one more thing written
-  from the library and never read back, so the file copy in the data folder stays what Wenlan
-  rebuilds from (proposed by the agents: moving that copy here would put what a restore depends
+  from the library and never read back (the folder it goes in waits for UX-ANYWHERE-25), so the
+  file copy in the data folder stays what Wenlan rebuilds from (proposed by the agents: moving that copy here would put what a restore depends
   on where anyone can edit it).
   Tests to write: `ux_anywhere_27_memories_are_readable_files_on_this_computer`,
   `ux_anywhere_27_a_forgotten_memory_leaves_the_file`,
