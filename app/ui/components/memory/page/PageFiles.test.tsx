@@ -192,12 +192,14 @@ describe("material cards", () => {
   });
 
   it("UX-MATERIAL-3 says so when a changed file's card has no earlier picture", async () => {
-    api.listPageFiles.mockResolvedValue([file("Hall", "/f/hall.png", "changed")]);
-    const { unmount } = show(() => {});
-    fireEvent.click(await screen.findByRole("button", { name: "Show it" }));
-    expect(screen.getByText("There is no earlier picture to compare with.")).toBeInTheDocument();
-    unmount();
-    client.clear();
+    for (const path of ["/f/hall.png", "/f/hall.pdf"]) {
+      api.listPageFiles.mockResolvedValue([file("Hall", path, "changed")]);
+      const { unmount } = show(() => {});
+      fireEvent.click(await screen.findByRole("button", { name: "Show it" }));
+      expect(screen.getByText("There is no earlier picture to compare with.")).toBeInTheDocument();
+      unmount();
+      client.clear();
+    }
     api.listPageFiles.mockResolvedValue([file("Gorge paintings", "/f/gorge/", "changed", { kind: "folder", changed_files: ["b.png"] })]);
     show(() => {});
     fireEvent.click(await screen.findByRole("button", { name: "Show it" }));
