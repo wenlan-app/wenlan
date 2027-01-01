@@ -18,7 +18,7 @@ export interface AuthoredSentence {
 
 export interface SentenceAuthorshipSettings {
   readonly sentences: readonly AuthoredSentence[];
-  /** The sentence the cursor is in, for Info's "this sentence" (UX-WHO-3). */
+  /** The sentence the cursor is in, for Info's "this sentence" (UX-WHO-1). */
   readonly onCursorSentence?: (hash: string | null) => void;
 }
 
