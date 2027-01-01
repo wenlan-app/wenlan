@@ -5119,9 +5119,31 @@ pub async fn handle_undo_space_rules(
     }))
 }
 
+/// How long a change a person made to their skill stays on the page with Undo.
+const APPLIED_SHOWN_FOR: std::time::Duration = std::time::Duration::from_secs(14 * 86_400);
+
+/// Whether Undo would still work, on a change made in the last 14 days. The
+/// backup is written when the change is made, so its time is the change's.
+fn can_still_undo(stored: &StoredSkillSuggestion) -> bool {
+    let recent = || {
+        let made = std::fs::symlink_metadata(stored.backup_file.as_deref()?)
+            .and_then(|backup| backup.modified())
+            .ok()?;
+        Some(made.elapsed().map_or(true, |age| age < APPLIED_SHOWN_FOR))
+    };
+    let unchanged = || {
+        let now = read_regular_nofollow(&validated_skill_path(stored).ok()?).ok()?;
+        Some(stored.applied_hash.as_deref() == Some(content_hash(&now).as_str()))
+    };
+    recent() == Some(true) && unchanged() == Some(true)
+}
+
+/// The suggestions that wait for the person. `?with_applied=true` adds the
+/// ones they said yes to and can still take back, marked `applied`.
 pub async fn handle_suggestions(
     State(state): State<SharedState>,
     headers: HeaderMap,
+    Query(asked): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Json<Vec<SkillSuggestion>>, ServerError> {
     crate::memory_routes::require_person_to_accept(&headers)?;
     let db = state
@@ -5133,25 +5155,26 @@ pub async fn handle_suggestions(
     if !feature_enabled() {
         return Ok(Json(Vec::new()));
     }
+    let with_applied = asked.get("with_applied").is_some_and(|v| v == "true");
     let mut suggestions = Vec::new();
-    let pending: Vec<_> = db
+    let shown: Vec<_> = db
         .skill_suggestions()
         .await?
         .into_iter()
-        .filter(|item| {
-            matches!(
-                item.status,
-                SuggestionStatus::Pending | SuggestionStatus::Applying
-            )
+        .filter(|item| match item.status {
+            SuggestionStatus::Pending | SuggestionStatus::Applying => true,
+            SuggestionStatus::Applied => with_applied && can_still_undo(item),
+            _ => false,
         })
         .collect();
-    if pending.is_empty() {
+    if shown.is_empty() {
         return Ok(Json(suggestions));
     }
     // Read once for all of them.
     let approved = approved_rule_ids(&db).await?;
-    for item in pending {
+    for mut item in shown {
         if approved.contains(&item.suggestion.source_rule_id) {
+            item.suggestion.applied = item.status == SuggestionStatus::Applied;
             suggestions.push(item.suggestion);
         }
     }

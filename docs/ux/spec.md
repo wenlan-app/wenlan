@@ -676,7 +676,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 
 ## Team member view
 
-- **UX-TEAM-MEMBER-1** `shipped` A joined team's published pages appear live on that team's own side (UX-TEAM-MEMBER-6), where the list of Spaces has whole-team pages first and the remaining pages grouped by Space; the rows are read-only and have no page or Space management actions.
+- **UX-TEAM-MEMBER-1** `shipped` A joined team's published pages appear live on that team's own side (UX-TEAM-MEMBER-6), where the list of Spaces has whole-team pages first and the remaining pages grouped by Space, and never beneath Private; the rows are read-only and have no page or Space management actions.
 - **UX-TEAM-MEMBER-2** `shipped` Opening a joined team page shows its title, body, publisher line and read-only label; a citation the publisher did not share reads as 「私人來源」/「私人来源」/"private source" without exposing its text.
 - **UX-TEAM-MEMBER-3** `shipped` When a team server cannot be reached, the member view says only the localized plain-language unreachable message and offers Retry; it does not expose a URL, id, path or error code. When the server answers but the page was withdrawn or the person lost access to it, the page says "This page is no longer shared with you." and offers no Retry.
 - **UX-TEAM-MEMBER-4** `shipped` After joining, the app invalidates the live joined-library read so newly visible team pages do not wait for a sync loop.
@@ -2823,7 +2823,9 @@ Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問
   and open only when you open them or a link leads there.
 - **UX-ACT-5** `shipped` On a team's side, Activity shows only what
   happened in that team, grouped by person: changes and reads in its
-  Spaces, and each page published to it, opening the team's copy. A team whose
+  Spaces, and each page published to it, opening the team's copy. One event in
+  several of its Spaces shows too, but never one that also touched another Space
+  (test `ux_act_5_an_event_in_two_of_a_teams_spaces_is_on_its_side`). A team whose
   server can't be reached says so, never that nothing happened. A
   teammate's AI tool reads "a teammate's AI tool", never its stored name.
 - **UX-ACT-6** `shipped` The first time you open a team in a window, it opens
@@ -3336,7 +3338,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
 - **UX-SKILL-3** `shipped` Under those lines, a suggestion for a skill the
   person owns shows the old line struck through, the proposed grounded line,
   and the newer source page and date. Nothing changes until the person presses
-  Change; Don't change dismisses it, and an applied change can be undone.
+  Change; Don't change dismisses it, and an applied change can be undone. It
+  stays on the page with Undo for 14 days, also after they left the page, as
+  long as the skill has not changed since and the rule behind it is still approved.
   原文：「可以」（2026-11-15 17:33Z，回覆[草圖](https://claude.ai/artifact/EqEaFuewDn2qBRyBrG7eHn)）。
 - **UX-SKILL-4** `shipped` Home shows at most one quiet line, with no numbers,
   when an AI tool reported changing its approach to follow an earlier decision
@@ -7918,7 +7922,9 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   file and the tool ("Keep the change in .claude/CLAUDE.md for Claude Code
   only?"). A plan that waits for the person's yes, such as taking out the
   older heading, is answered with just its ID: the person types yes or no in
-  their own terminal, never from an AI session or piped input. `wenlan rules
+  their own terminal, never from an AI session or piped input. No turns any
+  waiting rule change down, as No on the Rules page does, and Enter leaves it
+  waiting. `wenlan rules
   status` lists a tool that gets the rules when it asks as "on request".
   The list (`wenlan rules review` with no id) cuts an item's first line to
   two rows of the terminal and its change to one screen, and names
@@ -7932,7 +7938,9 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   answer." The JSON list gives each waiting rule change's `diff`, not the
   whole rules before and after it, and `wenlan rules shared propose --format
   json` prints the plan as JSON.
-  Tests `ux_cli_11_review_takes_the_start_of_an_id`,
+  Tests `ux_cli_11_no_turns_a_waiting_rule_change_down`,
+  `ux_cli_11_no_in_the_terminal_sends_the_refusal`,
+  `ux_cli_11_review_takes_the_start_of_an_id`,
   `ux_cli_11_the_json_list_shows_what_changes_not_the_whole_rules`,
   `ux_cli_11_an_applied_id_says_it_was_applied`,
   `ux_cli_11_review_confirm_names_the_file_and_the_tool`,
@@ -7955,7 +7963,8 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   `wenlan rules status`; a quiet connect, as from setup or init, says that in
   one line on stderr. Only this tool's own state is reported, never another
   tool's. A tool that gets no rule file (Claude Desktop, VS Code) is told
-  nothing about rules. From an AI session nothing is sent: the line says that
+  nothing about rules. From an AI session, or a shell an AI tool opened,
+  nothing is sent: the line says that
   if your rules are not in the tool yet, run `wenlan rules sync` from your own
   terminal, and setup run by an AI tool prints it for a tool it newly connects. When nothing has been brought in
   yet, connect keeps its note on how to bring it in.
@@ -7968,6 +7977,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   `ux_cli_12_quiet_connect_syncs_without_output`,
   `ux_cli_12_quiet_connect_says_one_line_on_stderr_when_the_rules_did_not_arrive`,
   `ux_cli_12_connect_from_an_ai_session_does_not_sync_and_says_who_can`,
+  `ux_cli_12_connect_from_an_ai_tools_shell_does_not_sync`,
   `ux_cli_12_ai_run_setup_names_rules_sync_for_a_newly_connected_tool` and
   `ux_cli_12_connect_keeps_the_adopt_note_when_nothing_was_brought_in`.
 - **UX-CLI-13** `shipped` `wenlan lint` says in plain words what each check
@@ -8085,6 +8095,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   general Activity limit, which is between 1 and 1000. For a
   Wenlan on another address of this computer, the printed command is followed by
   that address in words. Tests
+  `ux_cli_19_a_page_writes_undo_names_another_address`,
   `ux_cli_19_receipt_shows_undo_only_when_available`,
   `ux_cli_19_only_the_newest_page_change_is_undone`,
   `ux_cli_19_a_rename_a_move_and_an_accepted_change_offer_no_undo`,
