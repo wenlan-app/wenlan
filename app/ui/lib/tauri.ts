@@ -5517,7 +5517,10 @@ export interface PageLook {
 
 export interface PageLookVersion {
   id: number;
+  /** Unix seconds. */
   kept_at: number;
+  /** When it last stopped being shown, unix milliseconds; absent while it is showing, and for a version kept before that was recorded. */
+  shown_until?: number;
   session?: string;
   active: boolean;
   bytes: number;
@@ -5586,7 +5589,7 @@ export async function removePageLook(pageId: string): Promise<number | null> {
   return response?.removed_id ?? null;
 }
 
-/** Puts a version back; without `version`, the newest one that is not active. */
+/** Puts a version back; without `version`, the one shown most recently that is not active. */
 export async function restorePageLook(pageId: string, version?: number | null): Promise<void> {
   await invoke("restore_page_look", { pageId, version: version ?? null });
 }
