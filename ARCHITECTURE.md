@@ -149,11 +149,10 @@ on the web. The library is kept in the person's own GitHub or Google Drive.
              the full Wenlan
 ```
 
-The host, the storage and the other parts can each be swapped. Connecting
-a web AI tool gives the service lasting access to that person's library, to read and
-save, until they switch it off (decided 2026-12-31). Rules and state:
-[UX spec](docs/ux/spec.md#your-library-from-anywhere). Why:
-[decisions](docs/decisions.md).
+The host, the storage and the other parts can each be swapped. For a person who is
+signed in, connecting a web AI tool gives the service lasting access to their library,
+to read and save, until they switch it off (decided 2026-12-31). Rules and state: [UX
+spec](docs/ux/spec.md#your-library-from-anywhere). Why: [decisions](docs/decisions.md).
 
 ## What must not break
 
