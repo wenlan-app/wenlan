@@ -7167,7 +7167,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   made to it on GitHub does not come into Wenlan. With end-to-end encryption on
   (UX-ANYWHERE-6, not built) these files could not be read on GitHub.
   Two pages with the same title, and a title another system cannot use as a file name,
-  each get a file of their own. Today only one computer, the first of the library, writes
+  each get a file of their own. The folders get the names and the shape of UX-ANYWHERE-25. Today only one computer, the first of the library, writes
   `Pages`, so it is as old as that computer's last sync (UX-ANYWHERE-19).
   What happens to such an edit is UX-ANYWHERE-21.
   Later, not now, proposed by the agents: an edit the person makes to a page's file on
@@ -7365,15 +7365,15 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_anywhere_22_a_library_syncs_through_google_drive_without_googles_app`,
   `ux_anywhere_22_a_folder_from_googles_app_is_copied_once_after_a_yes`.
   原文：「it's not an ideal experiences where people experiences to use the Drive app. What if the users, they don't have the Google Drive app, but they still have the Google Drive services, right? And would OpenDAL help us to have a better experience to just not having it」（2027-01-01 03:27Z, voice-typed）
-- **UX-ANYWHERE-23** `planned` Memories, rules and skills get a folder to read too, beside
-  `Pages` (UX-ANYWHERE-7), wherever the library is kept. The layout is proposed by the
-  agents, not yet confirmed by Qi-Xuan (folder names: UX-ANYWHERE-25). `Memories` has a folder per Space and in it one
-  file per month, newest first, each memory with its day and who saved it, so a save
-  writes one small file again. `Rules` has one file for the rules every AI tool gets, one
-  per tool with rules of its own, and a folder `Read when needed` with one file per rule.
-  `Skills` has a folder per skill with its `SKILL.md` and other text files, as an AI tool
-  reads them. The folders hold the newest text only, and only what the library itself
-  syncs, so nothing of a team's or another person's. They are for reading, as `Pages` is.
+- **UX-ANYWHERE-23** `planned` Memories, rules and skills can be read in the shared copy
+  too, wherever the library is kept, in the folders of UX-ANYWHERE-25. Today only pages
+  can (UX-ANYWHERE-7). Memories are one file per month in the folder of their Space,
+  newest first, each with its day and who saved it, so a save writes one small file
+  again. Rules are one file for the rules every AI tool gets, one per tool with rules of
+  its own, and one file per rule that is read only when needed. A skill is a folder with
+  its `SKILL.md` and other text files, as an AI tool reads them. They hold the newest text
+  only, and only what the library itself syncs, so nothing of a team's or another
+  person's. An edit made to them on GitHub does not come into Wenlan, as with pages (UX-ANYWHERE-21).
   What is forgotten or removed in Wenlan leaves them with the next sync, and GitHub's own
   history keeps it. Two computers write the same files from the same library.
   Tests to write:
@@ -7387,7 +7387,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     rules for AI tools, the person's own skills, and the order of the sidebar. Rules, skills and
     the order travel once the person is signed in or keeps the library on GitHub.
   - **Should be added** (suggested by the agents, no answer yet): About you, a page's looks, maps, the
-    settings of a Space, and its "How I work" pages.
+    settings of a Space, and its "How I work" pages. The place of About you is settled (UX-ANYWHERE-25).
   - **Later:** the Brief and handoffs (settled 2027-01-01 02:19Z, 「Handoffs and briefs put them
     in the todo later」). Suggested by the agents: people and topics the person named or joined, and
     suggestions that wait for the person, so they can be answered on any computer.
@@ -7400,37 +7400,62 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_anywhere_24_every_kind_wenlan_keeps_travels_or_has_a_reason_to_stay`,
   `ux_anywhere_24_about_you_arrives_on_the_second_computer`.
   原文：「Are u sure that capture everything we have currently?」（2027-01-01 06:22Z）；「I don't want to let the discussion fade away.」（2027-01-01 06:46Z）
-- **UX-ANYWHERE-25** `planned` The folders a person can open have the same names on a computer
-  and in the shared copy. **Proposed, waiting for Qi-Xuan's answer (asked 2027-01-01 07:00Z), and
-  nothing is built before it:** a folder `Wenlan` a person can see, with `pages`, `memories`, `rules`
-  and `skills`, and a `.wenlan` for Wenlan's own files, inside `Wenlan` in the shared copy and beside
-  it on a computer, where AI tools already start Wenlan from `~/.wenlan/bin`. A yes replaces the
-  layout below, which was suggested before, all in small letters:
+
+- **UX-ANYWHERE-25** `planned` One folder a person can see, `Wenlan`, holds their whole
+  library, and each Space is one folder in it. Decided by Qi-Xuan, 2027-01-01 07:33Z.
+  Nothing has moved yet.
 
   ```text
-  Your computer                     GitHub or Drive
-  .wenlan/                          wenlan/
-    pages/Trips/dinner.md             pages/Trips/dinner.md
-    memories/Trips/2027-01.md         memories/Trips/2027-01.md
-    rules/                            rules/
-    skills/dinner-plan/               skills/dinner-plan/
-    USER.md        About you          (About you, to be added)
-    bin/           the program        (name open)/   for the computers
+  ~/Wenlan/
+    spaces/
+      Trips/     pages/  memories/  rules/  skills/
+      Work/      pages/  memories/  rules/  skills/
+    pages/       pages in no Space
+    memories/    memories in no Space
+    rules/       rules that count everywhere
+    skills/      skills that count everywhere
+    USER.md      About you
+    .wenlan/     Wenlan's own files
   ```
 
-  On a computer the index, the log and file copy it is built from, settings and sign-ins are in
-  Wenlan's data folder, not in `.wenlan`. `memories` is new there (UX-ANYWHERE-27). In the shared copy the last folder holds every saved version of everything. The
-  computers need it to sync, a person leaves it alone. **Its name is open.** The design called it
-  `Sync data` (「can it be more better named?」, 06:22Z). Turned down by Qi-Xuan: `System (do not
-  edit)` (「I don't like the system name.」, 06:45Z) and `versions` (「I don't like to code a
-  version as well.」, 06:46Z, read as a no to that name). Where a name starts with a dot, a Mac hides the
-  folder and Windows shows it, so a dot alone does not tell a person to leave it. What Google
-  Drive shows is not checked.
-  Today the shared copy has a folder to read only for pages (UX-ANYWHERE-7, 23), and in a Google Drive or
-  iCloud folder both main folders have Chinese names for everyone. An existing folder is never
-  renamed in place: an older Wenlan would start a second, empty library there.
-  Test to write: `ux_anywhere_25_the_readable_folders_have_the_same_names_in_both_places`.
-  原文：「What about the sync data folder? can it be more better named? What about .wenlan directory?」（2027-01-01 06:22Z）
+  - **Today:** pages, rules, skills and `USER.md` are in a hidden folder, `~/.wenlan`,
+    beside the program. The pages of a Space have a folder only when the person chose that,
+    and its skills are in `~/.wenlan/spaces/<Space>/skills/`. Memories have no folder to
+    read (UX-ANYWHERE-27). Another requirement that names `~/.wenlan` or Wenlan's folder means
+    this place, until the move.
+  - **What counts there:** pages, rules, skills and About you in this folder are the real
+    files, and an edit made in any editor stands. Memories are for reading. About you, rules,
+    skills and memories are never taken for pages, so what shares or exports pages
+    never meets them (UX-YOU-1).
+  - **`.wenlan` inside it** holds what the library needs and a person leaves alone. The search
+    index, sign-ins and settings of this one computer stay in Wenlan's data folder.
+  - **In GitHub or Drive** the folders have the same names. There `.wenlan` holds every saved
+    version, which the computers need to sync. It replaces `Sync data` and, in a Google Drive
+    or iCloud folder, the two Chinese names everyone gets today. An older Wenlan would not find a
+    renamed folder and would start a second library there, so a newer one knows both names and
+    nothing is renamed in place.
+  - **The old `~/.wenlan`** shrinks to a few links, because installed plugins and terminals
+    look there for the program. On Windows, where such a link may need special rights, it keeps a
+    copy of the program. Wenlan never promises that it will disappear.
+  - **How people get there:** first a version that understands both layouts and moves nothing.
+    Then Wenlan asks once, and moves pages, Spaces, rules, skills and About you together.
+    Proposed by the agents, not yet confirmed by Qi-Xuan, the rest: if one
+    part cannot be moved, all of it stays where it was. Without a yes nothing moves, and nothing
+    stops working. If a `Wenlan` folder that is not a library is there already, Wenlan
+    leaves it alone and says so.
+  - **One library with Spaces**, not several libraries or vaults for one person. A Space is
+    one folder, so it can be opened, copied or given to someone as a whole.
+  - **Turned down:** `System (do not edit)` (「I don't like the system name.」, 06:45Z) and
+    `versions` (「I don't like to code a version as well.」, 06:46Z) for the folder of saved
+    versions, `Sync data` (「can it be more better named?」, 06:22Z), and keeping `.wenlan` beside
+    `Wenlan` (「I mean why .wenlan not sit under wenlan」, 07:27Z).
+  - **Open:** where added source files go.
+  Tests to write: `ux_anywhere_25_a_version_that_knows_both_layouts_moves_nothing`,
+  `ux_anywhere_25_memories_rules_and_skills_are_never_taken_for_pages`,
+  `ux_anywhere_25_one_yes_moves_everything_or_nothing`,
+  `ux_anywhere_25_the_readable_folders_have_the_same_names_in_both_places`.
+  原文：「I don't see the space separation in anywhere.」（2027-01-01 07:25Z）；「Space, why not a dedicated folder?」（07:27Z）；「What about this, what's the best future status」（07:28Z）；to the picture above：「Yes, please update related spec docs」（07:33Z）
+
 - **UX-ANYWHERE-26** `planned` A person can have their own library and be in a team at the same
   time, and the two never mix.
   - **Today:** one computer that stays on keeps the team's pages, and teammates read them from
@@ -7441,20 +7466,26 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   - **Missing:** the daily backup (UX-CLI-22) leaves out the team's pages on the computer that
     keeps them. To be repaired, and going back to an older backup must not show teammates a page
     that was taken back since.
-  - **Later, an idea of the agents, not decided:** the team gets a private place of its own, such
-    as `acme/wenlan` in the company's GitHub, never inside a person's.
+  - **Later, the planned direction:** the team gets a private place of its own, such as
+    `acme/wenlan` in the company's GitHub, never inside a person's. It has the same shape as a
+    person's library (UX-ANYWHERE-25): folders for what the whole team sees, and one folder per
+    team Space. There is no folder per member, because what a member has not sent stays in
+    that member's own library. Teams come after the personal library.
+  - **Open:** whether a team Space that only some members may see gets a repository of its own,
+    since GitHub lets people into a whole repository and not into one folder.
   Tests to write: `ux_anywhere_26_a_page_not_sent_is_nowhere_in_the_teams_place`,
   `ux_anywhere_26_the_persons_shared_copy_holds_nothing_of_a_team`,
   `ux_cli_22_the_backup_holds_the_teams_pages`.
   原文：「and the team dir structure, what about a person and a team at the same time」（2027-01-01 06:23Z）
 
 - **UX-ANYWHERE-27** `planned` A person can read their memories as files on their own
-  computer, signed in or not: `.wenlan/memories/<Space>/<year>-<month>.md`, laid out as in the
+  computer, signed in or not: `Wenlan/spaces/<Space>/memories/<year>-<month>.md`, and
+  `Wenlan/memories/` for those in no Space (UX-ANYWHERE-25), as in the
   shared copy (UX-ANYWHERE-23), newest first, each with its day and who saved it. Today each memory is
   a file already, but in the data folder, one per memory and named by a code.
   The folder is for reading. Each file says at the top that Wenlan writes it and that a change made
   there is not taken in. What is forgotten leaves it within minutes. It is one more thing written
-  from the library and never read back (the folder it goes in waits for UX-ANYWHERE-25), so the
+  from the library and never read back, so the
   file copy in the data folder stays what Wenlan rebuilds from (proposed by the agents: moving that copy here would put what a restore depends
   on where anyone can edit it).
   Tests to write: `ux_anywhere_27_memories_are_readable_files_on_this_computer`,
@@ -7477,7 +7508,8 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
 |4 quickly|First|a copy that is behind says so|twenty timed edits between two computers on home internet, 18 within 60 seconds|
 |7 readable on GitHub|First|the file names and texts|the repository opened in a browser|
 |23 memories, rules and skills readable too|First|the tests named there|the repository opened in a browser, on a made-up library|
-|24, 25 what travels, the same folder names|First, once the names are settled|the tests named there|two computers and the shared copy opened side by side, on a made-up library with every kind|
+|24 what travels|First|the tests named there|two computers and the shared copy opened side by side, on a made-up library with every kind|
+|25 one folder, a folder per Space|First the version that moves nothing, then the question and the move|the tests named there|a copy of a real library moved and moved back on a Mac and on Windows, the folder open in Obsidian, and an installed plugin of 0.24.10 still finding Wenlan|
 |27 memories readable on the computer|First|the tests named there|the folder opened in a file manager on a made-up library with two Spaces|
 |26 a person and a team|First for the backup|the tests named there|two people on two computers, one page sent and one not|
 |21 an edit made on GitHub|Later|the test named there|a file changed in the browser|
