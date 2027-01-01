@@ -203,7 +203,7 @@ can merge around the checks and the queue as an admin: never do, unless the main
 says yes to that one merge. The
 independent reviewer adds the `needs-maintainer` label when a PR changes direction or
 adds an unapproved feature; only after the maintainer's yes does the agent add
-`maintainer-ok`. Never edit the rule file to get a PR through. Keep PRs small; split one that still has findings after 2 review rounds. Finished,
+`maintainer-ok`. Never edit the rule file to get a PR through. Keep PRs small; split one that still has findings after 2 review rounds; 3 at most (`docs/how-we-check.md`). Finished,
 reviewed UI lands switched on; only half-done work hides behind an off switch.
 Revert or fix a merged change the maintainer calls wrong the same day.
 
