@@ -372,11 +372,13 @@ async fn handle_search_inner(
                 .unwrap_or_else(|| "unknown".to_string())
         };
         let raw = db
-            .search_pages_scoped(
+            .search_pages_for(
                 &req.query,
                 wenlan_core::pages::PAGE_CANDIDATE_POOL,
                 None,
                 &scope,
+                wenlan_core::db::PageReader::Internal,
+                &view.grant,
             )
             .await
             .unwrap_or_default();
@@ -906,6 +908,10 @@ async fn handle_distill_inner(
         _ => None,
     };
 
+    if let Some(DistillTarget::Page(id)) = &target {
+        view.require_pages(&db, std::slice::from_ref(id)).await?;
+    }
+
     // Force path: rebuild the page even if the user edited it. Edit protection
     // is released only by the write that lands the new body, so a skipped,
     // failed, cancelled, or discarded rebuild leaves user prose locked.
@@ -1086,7 +1092,8 @@ async fn handle_distill_inner(
     // is the user-edited escalation and needs a human-in-the-loop UX, not an
     // auto-refresh. Scoped by entity/domain when the target was scoped.
     let stale_pages_list = db
-        .list_stale_pages_scoped(
+        .list_stale_pages_for(
+            &view.grant,
             "source_updated",
             stale_entity_filter.as_deref(),
             stale_space_filter.as_deref(),
@@ -1094,20 +1101,26 @@ async fn handle_distill_inner(
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
 
-    // The list is capped (STALE_PAGES_LIST_CAP) inside list_stale_pages_scoped; the true total
-    // comes from a COUNT under the same scope. `stale_truncated` is set only
-    // when more exist than were listed (a full list is not truncated). Read
-    // PRE-filter on purpose: the adapter below must not move either number.
+    // Count the matching pages before the list cap, excluding stopped pages.
     let stale_total = db
-        .count_stale_pages_scoped(
+        .count_stale_pages_for(
+            &view.grant,
             "source_updated",
             stale_entity_filter.as_deref(),
             stale_space_filter.as_deref(),
         )
-        .await
-        .map_err(|e| ServerError::Internal(e.to_string()))?
+        .await?
         .max(stale_pages_list.len());
-    let stale_truncated = stale_list_truncated(stale_total, stale_pages_list.len());
+    let stale_truncated = stale_list_truncated(
+        stale_total,
+        stale_pages_list
+            .len()
+            .min(wenlan_core::db::STALE_PAGES_LIST_CAP),
+    );
+    let stale_pages_list = stale_pages_list
+        .into_iter()
+        .take(wenlan_core::db::STALE_PAGES_LIST_CAP)
+        .collect::<Vec<_>>();
 
     // The payload quotes page prose -- title, summary, and `stale_reason`, which
     // names why the page changed -- and hands out `source_memory_ids` on top, so
@@ -1455,13 +1468,15 @@ pub async fn handle_recent_page_changes(
     };
     let db = db.ok_or(ServerError::DbNotInitialized)?;
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
+    let fetch = limit.saturating_add(db.stopped_page_count(&view.grant).await? as i64);
     if !crate::team_actor::can_read_private_memories(&headers) {
-        let changes = db.list_recent_shared_page_changes(limit, &scope).await?;
+        let changes = db.list_recent_shared_page_changes(fetch, &scope).await?;
         let changes =
             wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, changes, |change| {
                 change.page_id.as_str()
             })
             .await?;
+        let changes = changes.into_iter().take(limit as usize).collect();
         return Ok(crate::page_routes::PageResponse::Member(changes));
     }
     if q.per_version {
@@ -1489,7 +1504,7 @@ pub async fn handle_recent_page_changes(
         ));
     }
     let changes = db
-        .list_recent_changes_scoped(limit, &scope)
+        .list_recent_changes_scoped(fetch, &scope)
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
     // A change row hangs off a page (id + title + what happened to it) rather
@@ -1502,7 +1517,7 @@ pub async fn handle_recent_page_changes(
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
     Ok(crate::page_routes::PageResponse::Local(
-        RecentChangesResponse::Pages(changes),
+        RecentChangesResponse::Pages(changes.into_iter().take(limit as usize).collect()),
     ))
 }
 
@@ -1528,12 +1543,13 @@ pub async fn handle_recent_pages(
     let db = db.ok_or(ServerError::DbNotInitialized)?;
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
     let limit = q.limit.unwrap_or(10);
+    let fetch = limit.saturating_add(db.stopped_page_count(&view.grant).await? as i64);
     let private = crate::team_actor::can_read_private_memories(&headers);
     let mut items = if private {
-        db.list_recent_pages_with_badges_scoped(limit, q.since_ms, &scope)
+        db.list_recent_pages_with_badges_scoped(fetch, q.since_ms, &scope)
             .await
     } else {
-        db.list_recent_shared_pages(limit, q.since_ms, &scope).await
+        db.list_recent_shared_pages(fetch, q.since_ms, &scope).await
     }
     .map_err(|e| ServerError::Internal(e.to_string()))?;
     // The feed interleaves pages and memories under one `id` field, so only the
@@ -1555,6 +1571,7 @@ pub async fn handle_recent_pages(
     items.retain(|item| {
         item.kind != wenlan_types::memory::ActivityKind::Page || visible.contains(&item.id)
     });
+    items.truncate(limit as usize);
     if private {
         Ok(crate::page_routes::PageResponse::Local(items))
     } else {

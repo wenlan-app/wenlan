@@ -666,12 +666,16 @@ fn flag_lines_added_between<'a>(
 /// rows were checked. Needs no model; one read per distinct file.
 pub async fn recheck_code_basis(db: &MemoryDB, space: Option<&str>) -> Result<usize, WenlanError> {
     let rows = db.list_code_basis_rows(space).await?;
+    recheck_rows(db, &rows).await
+}
+
+async fn recheck_rows(db: &MemoryDB, rows: &[CodeBasisRow]) -> Result<usize, WenlanError> {
     let checked = rows.len();
     // The verdicts are applied together, so a row can move into a place
     // another row of the note is leaving.
-    let mut verdicts = classify_code_basis_rows(&rows).await;
+    let mut verdicts = classify_code_basis_rows(rows).await;
     // A file that is gone may only have been renamed, or deleted on purpose.
-    crate::code_basis_follow::follow_missing_files(db, &rows, &mut verdicts).await;
+    crate::code_basis_follow::follow_missing_files(db, rows, &mut verdicts).await;
     db.apply_code_basis_verdicts(&verdicts, chrono::Utc::now().timestamp())
         .await?;
     Ok(checked)
@@ -692,13 +696,39 @@ pub async fn recheck_code_basis_in_scope(
     db: &MemoryDB,
     scope: &ReadScope,
 ) -> Result<Vec<CodeBasisRecheckEntry>, WenlanError> {
+    Ok(
+        recheck_code_basis_for_reader(db, scope, &crate::truth_contract::TruthGrant::Automatic)
+            .await?
+            .unwrap_or_default(),
+    )
+}
+
+/// Check only the notes this reader may see. An empty Space has no count.
+pub async fn recheck_code_basis_for_reader(
+    db: &MemoryDB,
+    scope: &ReadScope,
+    grant: &crate::truth_contract::TruthGrant,
+) -> Result<Option<Vec<CodeBasisRecheckEntry>>, WenlanError> {
     let space = space_of(scope);
-    recheck_code_basis(db, space.as_deref()).await?;
+    let mut rows = db.list_code_basis_rows(space.as_deref()).await?;
+    let ids = rows
+        .iter()
+        .map(|row| row.page_id.clone())
+        .collect::<Vec<_>>();
+    let stopped = db.stopped_pages(grant, &ids).await?;
+    rows.retain(|row| !stopped.contains(&row.page_id));
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    recheck_rows(db, &rows).await?;
     let mut entries: Vec<CodeBasisRecheckEntry> = Vec::new();
     for (page_id, title, reference) in db
         .list_code_basis_needing_attention(space.as_deref())
         .await?
     {
+        if stopped.contains(&page_id) {
+            continue;
+        }
         match entries.last_mut() {
             Some(entry) if entry.page_id == page_id => entry.pending.push(reference),
             _ => entries.push(CodeBasisRecheckEntry {
@@ -709,7 +739,7 @@ pub async fn recheck_code_basis_in_scope(
         }
     }
     entries.sort_by_key(|entry| (entry.title.to_lowercase(), entry.page_id.clone()));
-    Ok(entries)
+    Ok(Some(entries))
 }
 
 /// For the Brief: recheck the Space and count the notes that rely on code that

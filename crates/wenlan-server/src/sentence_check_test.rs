@@ -104,8 +104,15 @@ async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
         headers.insert("x-agent-name", tool.parse().unwrap());
         headers
     };
-    let waits =
-        |tool: &'static str| handle_waiting(axum::extract::State(state.clone()), headers(tool));
+    let waits = |tool: &'static str| {
+        handle_waiting(
+            axum::extract::State(state.clone()),
+            headers(tool),
+            crate::truth_guard::TruthView {
+                grant: wenlan_core::truth_contract::TruthGrant::Automatic.for_tool(),
+            },
+        )
+    };
     let call = |tool: &'static str, answer: Option<AiMemoryAnswer>| {
         handle_next(
             axum::extract::State(state.clone()),

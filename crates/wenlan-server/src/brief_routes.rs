@@ -165,7 +165,7 @@ pub async fn handle_read_brief(
     let getting_started = if header_space.is_some() {
         None
     } else {
-        wenlan_core::steep_new::getting_started(&db)
+        wenlan_core::steep_new::getting_started(&db, &view.grant)
             .await
             .unwrap_or_else(|error| {
                 tracing::warn!("[brief] getting started: {error}");
@@ -186,7 +186,7 @@ pub async fn handle_read_brief(
     };
     let Some(mut brief) = db.get_brief_by_space_name(&space).await? else {
         let (code_basis_pending, code_basis_pending_explained) =
-            code_basis_pending_for(&db, &space).await;
+            code_basis_pending_for(&db, &space, &view.grant).await;
         return Ok(PageResponse::Local(BriefReadResponse {
             state: BriefReadState::BriefNotCreated,
             space: Some(space),
@@ -213,6 +213,7 @@ pub async fn handle_read_brief(
         .legacy_context_limit
         .unwrap_or(RELATED_CONTEXT_LIMIT);
     let recall_db = Arc::clone(&db);
+    let recall_grant = view.grant.clone();
     let recall_space = space.clone();
     let related_context = related_context_if_requested(request.topic.as_deref(), move |query| {
         let scope = ReadScope::Space(recall_space);
@@ -249,7 +250,7 @@ pub async fn handle_read_brief(
             let visible: std::collections::HashSet<String> =
                 wenlan_core::truth_adapter::filter_page_refs(
                     &recall_db,
-                    &view.grant,
+                    &recall_grant,
                     page_ids,
                     |id| id.as_str(),
                 )
@@ -291,7 +292,7 @@ pub async fn handle_read_brief(
     };
 
     let (code_basis_pending, code_basis_pending_explained) =
-        code_basis_pending_for(&db, &space).await;
+        code_basis_pending_for(&db, &space, &view.grant).await;
 
     // A Brief that was actually read is listed on the session card when the
     // caller names its session. This is bookkeeping beside the read: it never
@@ -332,7 +333,25 @@ pub async fn handle_read_brief(
 /// not the Space has a Brief yet. A failed check leaves the Brief readable
 /// without the count. The flag says the everyday model has already looked at
 /// every one of those code bases.
-async fn code_basis_pending_for(db: &MemoryDB, space: &str) -> (Option<u32>, bool) {
+async fn code_basis_pending_for(
+    db: &MemoryDB,
+    space: &str,
+    grant: &wenlan_core::truth_contract::TruthGrant,
+) -> (Option<u32>, bool) {
+    if grant.is_tool() {
+        let scope = ReadScope::Space(space.to_owned());
+        let Ok(Some(entries)) =
+            wenlan_core::code_basis::recheck_code_basis_for_reader(db, &scope, grant).await
+        else {
+            return (None, false);
+        };
+        let explained = !entries.is_empty()
+            && entries
+                .iter()
+                .flat_map(|entry| &entry.pending)
+                .all(|row| row.ai_verdict.is_some());
+        return (Some(entries.len() as u32), explained);
+    }
     let count = match wenlan_core::code_basis::brief_code_basis_pending(db, space).await {
         Ok(count) => count,
         Err(error) => {

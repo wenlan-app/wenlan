@@ -1837,13 +1837,15 @@ async fn handle_search_memory_inner(
                     "[search] rerank=true requested but no deep reranker wired (set WENLAN_RERANKER_MODE=full, or legacy WENLAN_RERANKER_ENABLED=1); falling back to plain hybrid search"
                 );
             }
-            db.search_memory_cross_rerank(
+            db.search_memory_for(
                 &req.query,
                 req.limit,
                 req.memory_type.as_deref(),
                 &scope,
                 req.source_agent.as_deref(),
+                None,
                 reranker,
+                &view.grant,
             )
             .await
             .map_err(|e| ServerError::SearchFailed(e.to_string()))?
@@ -1941,11 +1943,13 @@ async fn handle_search_memory_inner(
             Some(db) => {
                 let trust_level = caller_trust_level(&db, &headers).await;
                 let raw = db
-                    .search_pages_scoped(
+                    .search_pages_for(
                         &req.query,
                         wenlan_core::pages::PAGE_CANDIDATE_POOL,
                         None,
                         &scope,
+                        wenlan_core::db::PageReader::Internal,
+                        &view.grant,
                     )
                     .await
                     .unwrap_or_default();
@@ -1961,7 +1965,8 @@ async fn handle_search_memory_inner(
                 if visible.len() < 3 {
                     let shown: std::collections::HashSet<String> =
                         visible.iter().map(|page| page.id.clone()).collect();
-                    let citing = pages_citing_top_memories(&db, &results, &scope, &shown).await;
+                    let citing =
+                        pages_citing_top_memories(&db, &results, &scope, &shown, &view.grant).await;
                     let more = db
                         .select_visible_pages_scoped(
                             citing,
@@ -2045,7 +2050,8 @@ async fn handle_search_memory_inner(
                     &hits,
                     &scope,
                     &trust_level,
-                    wenlan_core::pages::LINKED_PAGE_CAP,
+                    wenlan_core::pages::LINKED_PAGE_CAP
+                        + db.stopped_page_count(&view.grant).await?,
                 )
                 .await;
             let kept =
@@ -2054,6 +2060,10 @@ async fn handle_search_memory_inner(
                 })
                 .await
                 .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
+            let kept = kept
+                .into_iter()
+                .take(wenlan_core::pages::LINKED_PAGE_CAP)
+                .collect::<Vec<_>>();
             (!kept.is_empty()).then_some(kept)
         }
         _ => None,
@@ -2121,6 +2131,7 @@ async fn pages_citing_top_memories(
     results: &[wenlan_types::SearchResult],
     scope: &wenlan_core::read_scope::ReadScope,
     shown: &std::collections::HashSet<String>,
+    grant: &wenlan_core::truth_contract::TruthGrant,
 ) -> Vec<wenlan_types::Page> {
     let memory_ids: Vec<String> = results
         .iter()
@@ -2128,15 +2139,22 @@ async fn pages_citing_top_memories(
         .take(CITING_PAGE_MEMORY_HITS)
         .map(|row| row.source_id.clone())
         .collect();
+    let Ok(extra) = db.stopped_page_count(grant).await else {
+        return Vec::new();
+    };
     let Ok(citing) = db
-        .pages_citing_memories(&memory_ids, scope, wenlan_core::pages::PAGE_CANDIDATE_POOL)
+        .pages_citing_memories(
+            &memory_ids,
+            scope,
+            wenlan_core::pages::PAGE_CANDIDATE_POOL + extra,
+        )
         .await
     else {
         return Vec::new();
     };
     citing
         .into_iter()
-        .filter(|page| !shown.contains(&page.id))
+        .filter(|page| !shown.contains(&page.id) && grant.allows_page(&page.content))
         .map(|mut page| {
             page.relevance_score = wenlan_core::pages::PAGE_RELEVANCE_FLOOR;
             page
@@ -3208,6 +3226,7 @@ pub struct NurtureCardsResponse {
 pub async fn handle_get_nurture_cards(
     State(state): State<Arc<RwLock<ServerState>>>,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    view: crate::truth_guard::TruthView,
     axum::extract::Query(query): axum::extract::Query<NurtureCardsQuery>,
 ) -> Result<Json<NurtureCardsResponse>, ServerError> {
     let db = {
@@ -3220,10 +3239,12 @@ pub async fn handle_get_nurture_cards(
         header_space.as_deref(),
     )
     .await?;
-    let cards = db
+    let mut cards = db
         .get_nurture_cards_scoped(query.limit, &scope)
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
+    view.keep_open(&db, &mut cards, |card| &card.source_id)
+        .await?;
     Ok(Json(NurtureCardsResponse { cards }))
 }
 
@@ -3789,6 +3810,7 @@ pub struct RecentActivityQuery {
 pub async fn handle_recent_memories(
     State(state): State<Arc<RwLock<ServerState>>>,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    view: crate::truth_guard::TruthView,
     axum::extract::Query(q): axum::extract::Query<RecentActivityQuery>,
 ) -> Result<Json<Vec<wenlan_types::RecentActivityItem>>, ServerError> {
     let db = {
@@ -3797,10 +3819,11 @@ pub async fn handle_recent_memories(
     };
     let db = db.ok_or(ServerError::DbNotInitialized)?;
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
-    let items = db
+    let mut items = db
         .list_recent_memories_scoped(q.limit.unwrap_or(10), q.since_ms, &scope)
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
+    view.keep_open(&db, &mut items, |item| &item.id).await?;
     Ok(Json(items))
 }
 
@@ -3812,6 +3835,7 @@ pub async fn handle_recent_memories(
 pub async fn handle_list_unconfirmed_memories(
     State(state): State<Arc<RwLock<ServerState>>>,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    view: crate::truth_guard::TruthView,
     axum::extract::Query(q): axum::extract::Query<RecentActivityQuery>,
 ) -> Result<Json<Vec<wenlan_types::RecentActivityItem>>, ServerError> {
     let db = {
@@ -3820,10 +3844,11 @@ pub async fn handle_list_unconfirmed_memories(
     };
     let db = db.ok_or(ServerError::DbNotInitialized)?;
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
-    let items = db
+    let mut items = db
         .list_unconfirmed_memories_scoped(q.limit.unwrap_or(6), &scope)
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
+    view.keep_open(&db, &mut items, |item| &item.id).await?;
     Ok(Json(items))
 }
 
