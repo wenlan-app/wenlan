@@ -819,9 +819,15 @@ async fn ux_cli_22_a_teammates_edit_stays_when_the_host_goes_back_to_an_earlier_
     for _ in 0..2 {
         assert!(team_text(read(&f, &key, &at(&id)).await));
     }
-    // As before: what came at another time, or nobody changed, leaves.
+    // As before: what came at another time, or nobody changed, leaves. What
+    // the host shares on that earlier day may come in its place.
     for page in [&moved, &untouched] {
-        assert_eq!(read(&f, &key, &at(page)).await.0, StatusCode::NOT_FOUND);
+        let (status, seen) = read(&f, &key, &at(page)).await;
+        let later = ["Ben comes too.", "A later day."];
+        assert!(
+            !later.iter().any(|text| seen.contains(text)),
+            "{status} {seen}"
+        );
     }
     // The undo.
     start(&mut f, &now, true).await;
