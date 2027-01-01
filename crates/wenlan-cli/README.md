@@ -1729,7 +1729,7 @@ Arguments:
 Options:
 
 - `--dry-run`: Print the command or file edit without changing anything.
-- `--all-tools`: List every Wenlan tool in the client, not only the everyday ones. Health checks, review queues, entities, folders and version history then load into each conversation too.
+- `--all-tools`: List every Wenlan tool in the client, not only the everyday ones. Health checks, review queues, entities and folders then load into each conversation too.
 
 ### `wenlan doctor`
 

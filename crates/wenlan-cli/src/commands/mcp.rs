@@ -34,7 +34,7 @@ pub struct ConnectArgs {
     #[arg(long)]
     pub dry_run: bool,
     /// List every Wenlan tool in the client, not only the everyday ones.
-    /// Health checks, review queues, entities, folders and version history
+    /// Health checks, review queues, entities and folders
     /// then load into each conversation too.
     #[arg(long)]
     pub all_tools: bool,
