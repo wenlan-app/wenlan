@@ -7461,8 +7461,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   computer can still use its GitHub sign-in until that is ended in GitHub's settings:
   Wenlan says both and links there, or to Google's for a library in Drive. With the
   only computer gone, signing in on a new one brings back everything that had been sent.
-  With the GitHub account gone, the library is whole on each computer and can be kept in
-  a new place. Wenlan never starts a second, empty library without saying so.
+  With the GitHub account gone, each computer keeps
+  everything it had received, and the library can be kept in a new place. What was saved on the web and reached no
+  computer before that is gone with the account, and Wenlan says so. Wenlan never starts a second, empty library without saying so.
   Tests to write:
   `ux_anywhere_20_a_removed_computer_stops_when_it_sees_it`,
   `ux_anywhere_20_two_changes_to_the_list_lose_no_removal`,
@@ -7508,9 +7509,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   原文：to "Should memories, rules and skills get a readable folder too?"：「Yes...」（2027-01-01 05:43Z）
 
 - **UX-ANYWHERE-24** `planned` What of a library travels, and what stays. Nothing stays
-  behind without a reason written here. What is not in the first line does not travel today.
+  behind without a reason written here. What is not in the first line stays until this list says it travels.
   - **Travels today:** pages, the pictures in them (each up to 20 MB, 200 MB in all), memories,
-    rules for AI tools, the skills the person gave every AI tool, and the order of the sidebar with
+    rules for AI tools, the skills the person gave every AI tool, changes an AI tool proposes to a locked page, and the order of the sidebar with
     the names in it. Rules, skills and the order travel once the person is signed in or keeps the
     library on GitHub.
   - **Should be added** (suggested by the agents, no answer yet): a page's looks, maps, the
@@ -7536,7 +7537,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     daily backup holds them (UX-CLI-22). They get a folder `sources` and stay on their computer. A theme the person made, and their picture, stay on their computer.
   - **Later:** the Brief and handoffs (settled 2027-01-01 02:19Z, 「Handoffs and briefs put them
     in the todo later」). Suggested by the agents: people and topics the person named or joined, and
-    suggestions that wait for the person, so they can be answered on any computer.
+    the other suggestions that wait for the person, so they can be answered on any computer.
   - **Stays out** (suggested by the agents): sign-ins and keys, always. Settings of one computer.
     Conversations kept whole, which are large and the most private. Files and folders that are only connected stay where the
     person keeps them, and the page keeps the link. The search index, which each computer makes again.
@@ -7677,8 +7678,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   team's after the person leaves it, also when it is renamed or brought back from the archive, until they make a copy of their own.
   - **Today:** one computer that stays on keeps the team's pages, and teammates read them from
     there. A page reaches the team only when the person sends it (UX-SHARE-2), as a second copy,
-    and the person's own stays where it was. The person's shared copy never holds the team's pages.
-    The names of a team's Spaces and folders do go along in the order of the sidebar.
+    and the person's own stays where it was. The person's shared copy must never hold the
+    team's pages. The names of a team's Spaces and folders do go along in the order of the sidebar.
     Tried on a made-up library on 2027-01-01 with one person: a page that was not sent was nowhere
     in the team's folder. Not tried: a second person who joins.
     On the computer that keeps a team's pages, the daily backup also holds the copies teammates
