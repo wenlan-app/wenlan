@@ -146,6 +146,13 @@ describe("dark theme brand tokens", () => {
 });
 
 describe("light theme brand tokens", () => {
+  // The map draws its lines behind the boxes: a see-through box strikes its own name through.
+  it("UX-VIEW-9: a page link's box on the mind map hides the line behind it", () => {
+    const fills = [...css.matchAll(/--mem-linked-band: (.*);/g)].map((match) => match[1]);
+    expect(fills).toHaveLength(2);
+    for (const fill of fills) expect(fill).toMatch(/^color-mix\(in srgb, rgb\([\d, ]+\) \d+%, var\(--mem-surface\)\)$/);
+  });
+
   it("keeps the light workspace slightly warm with a lighter sidebar", () => {
     expect(lightToken("--bg-primary")).toBe("#FCFCFB");
     expect(lightToken("--bg-secondary")).toBe("#FFFFFF");

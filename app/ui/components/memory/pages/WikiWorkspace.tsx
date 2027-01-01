@@ -192,7 +192,7 @@ export function WikiWorkspace({
             </NoteGroupFrame>
           </div>
           <div className="wiki-secondary-note-group" ref={onSecondaryHost} hidden={!secondaryOpen} />
-          <div aria-label={t("pageInspector.label")} className="wiki-shared-tools-rail" data-tauri-drag-region={undefined}>
+          <div aria-label={t("pageInspector.label")} className="wiki-shared-tools-rail" data-tauri-drag-region="">
             <div className="note-group-document-tools wiki-shared-document-tools" ref={setSharedToolsHost} />
           </div>
         </div>
