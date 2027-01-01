@@ -619,6 +619,10 @@ struct RHeld {
     /// it was sent, as in a power cut, these say what the person has changed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     before: Vec<String>,
+    /// It went with every other rule here at once. That says nothing about
+    /// the library's, so it is never sent as removed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    gone: bool,
 }
 
 type AllHeld = BTreeMap<String, RHeld>;
@@ -745,7 +749,7 @@ fn apart(mine: &str, leaves: &[&RuleVersion], held: Option<&RHeld>) -> Step {
 /// them is lost: then the library's are taken, and nothing counts as removed.
 /// When the last rule here is gone, no removal goes out until there is a rule
 /// here again: one taken out looks the same as one lost. The library's rules
-/// come back once another computer changes them. The parts in `kept` are left
+/// come back then, or once anything changes on another computer. The parts in `kept` are left
 /// as they are on both sides.
 pub async fn exchange(
     db: &MemoryDB,
@@ -814,35 +818,48 @@ fn pass(
         .chain(read.parts.keys())
         .filter(|part| !read.unread.contains(part) && !kept.contains(part))
         .collect();
-    let tip = |part: &Part| {
-        let versions = read.parts.get(part)?;
-        tip_of(part, versions).1
+    let tip = |part: &Part| match read.parts.get(part) {
+        Some(versions) => tip_of(part, versions).1,
+        None => Some(String::new()),
     };
-    let mut gone = emptied(mine, held);
-    if gone {
+    // All gone at once: the library's come back once anything changes on
+    // another computer or a rule is written here.
+    let mut come_back = true;
+    if emptied(mine, held) {
         log::warn!("[shared_space] every rule here is gone at once; none is removed elsewhere");
-        let changed_elsewhere = parts.iter().any(|part| {
+        come_back = parts.iter().any(|part| {
             let known = held.get(&part.id()).map_or("", |held| &held.text);
-            **part != Part::Undone && tip(part).is_some_and(|tip| !tip.is_empty() && tip != known)
+            **part != Part::Undone && tip(part).is_some_and(|tip| tip != known)
         });
-        if changed_elsewhere {
-            // All of them come back, or the next pass would see the ones
-            // still missing as taken out one by one.
-            held.retain(|id, _| *id == Part::Undone.id());
-            gone = false;
+        for (id, held) in held.iter_mut() {
+            held.gone = *id != Part::Undone.id() && !held.text.trim().is_empty();
         }
     }
     let mut take = Texts::new();
     for part in parts {
-        // Gone elsewhere too: only then are the two sides in step.
-        let held_back = gone && *part != Part::Undone;
-        if held_back && tip(part).is_none_or(|tip| !tip.is_empty()) {
-            continue;
-        }
         let versions = read.parts.get(part).map(Vec::as_slice).unwrap_or_default();
         let text = mine.get(part).map(String::as_str).unwrap_or_default();
         let id = part.id();
-        let next = step(part, text, versions, held.get(&id));
+        let found;
+        let mut last = held.get(&id);
+        if last.is_some_and(|last| last.gone) {
+            if text.is_empty() && !come_back && tip(part).is_none_or(|tip| !tip.is_empty()) {
+                continue;
+            }
+            // What is here now came back from a version, or is new.
+            found = versions
+                .iter()
+                .filter(|version| !text.is_empty() && version.file.text == text)
+                .max_by(|a, b| a.file.at.cmp(&b.file.at))
+                .map(|version| RHeld {
+                    sha: version.sha.clone(),
+                    text: text.to_owned(),
+                    before: Vec::new(),
+                    gone: false,
+                });
+            last = found.as_ref();
+        }
+        let next = step(part, text, versions, last);
         let result = next
             .write
             .as_ref()
@@ -900,6 +917,7 @@ fn pass(
                     sha,
                     text: text.to_owned(),
                     before,
+                    gone: false,
                 },
             );
         }

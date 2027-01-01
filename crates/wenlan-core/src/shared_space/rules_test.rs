@@ -511,6 +511,85 @@ fn ux_sign_12_an_emptied_computer_still_gets_what_changes_elsewhere() {
     assert_eq!(pc.rules[&when("release")], release);
 }
 
+const SIX: &str = "- A\n- B\n- C\n- D\n- E\n- F\n";
+const RELEASE: &str = "When: Before a release\n\nAsk first.\n";
+
+/// Two computers with six rules and one read when needed, then the Mac's are
+/// all gone and it looked once.
+fn emptied_mac(dir: &Path) -> (Computer, Computer) {
+    let mut mac = Computer::new(dir, "mac").with(SIX);
+    mac.set(when("release"), RELEASE);
+    let mut pc = Computer::new(dir, "pc");
+    settle(&mut mac, &mut pc);
+    mac.set(SHARED, "");
+    mac.set(when("release"), "");
+    assert!(mac.look().is_empty());
+    (mac, pc)
+}
+
+#[test]
+fn ux_sign_12_a_rule_written_on_an_emptied_computer_removes_none_elsewhere() {
+    for (part, new) in [
+        (when("new"), "When: Before a demo\n\nCheck the sound.\n"),
+        (SHARED, "- New\n"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut mac, mut pc) = emptied_mac(dir.path());
+        mac.set(part.clone(), new);
+        settle(&mut mac, &mut pc);
+        assert!(pc.shared().starts_with(SIX), "{}", pc.shared());
+        assert_eq!(pc.rules[&when("release")], RELEASE);
+        assert!(pc.rules[&part].contains(new), "{:?}", pc.rules);
+    }
+}
+
+#[test]
+fn ux_sign_12_a_removal_elsewhere_brings_the_others_back_to_an_emptied_computer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut mac, mut pc) = emptied_mac(dir.path());
+    pc.set(when("release"), "");
+    pc.sync();
+    settle(&mut mac, &mut pc);
+    assert_eq!(mac.shared(), SIX);
+    assert_eq!(pc.rules[&when("release")], "");
+}
+
+#[test]
+fn ux_sign_12_what_is_removed_elsewhere_while_rules_come_back_stays_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut mac, mut pc) = emptied_mac(dir.path());
+    pc.set(SHARED, &format!("{SIX}- G\n"));
+    pc.sync();
+    mac.sync();
+    pc.set(when("release"), "");
+    pc.set(SHARED, SIX);
+    settle(&mut mac, &mut pc);
+    assert_eq!(mac.shared(), SIX);
+    assert_eq!(mac.rules[&when("release")], "");
+}
+
+#[test]
+fn ux_sign_12_a_rule_removed_before_all_were_gone_stays_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mac = Computer::new(dir.path(), "mac").with(SIX);
+    mac.set(when("release"), RELEASE);
+    let mut pc = Computer::new(dir.path(), "pc");
+    settle(&mut mac, &mut pc);
+    let before = all_files(dir.path());
+    mac.set(when("release"), "");
+    mac.sync();
+    // The removal is lost before it is sent, as in a power cut.
+    for file in all_files(dir.path()) {
+        if !before.contains(&file) {
+            std::fs::remove_file(dir.path().join(file)).unwrap();
+        }
+    }
+    mac.set(SHARED, "");
+    settle(&mut mac, &mut pc);
+    assert_eq!(pc.shared(), SIX);
+    assert_eq!(pc.rules[&when("release")], "");
+}
+
 #[test]
 fn ux_sign_12_the_last_rules_taken_out_on_two_computers_leave_neither_stuck() {
     let dir = tempfile::tempdir().unwrap();
