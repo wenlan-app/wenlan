@@ -624,9 +624,49 @@ pub fn plain_summary(text: &str) -> String {
     clean_sentences(text, 2)
 }
 
+static HEADING: LazyLock<Regex> = LazyLock::new(|| re(r"^#{1,6}\s+"));
+static LIST_MARK: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:[-*•]|[0-9]+[.)])\s+"));
+
+/// AI tools often write a summary as lines or bullets. It is shown as running
+/// text, so a line becomes its own sentence; a heading only names what
+/// follows and goes. A line that starts in lowercase carries on the one
+/// before it (a wrapped line). Keep in step with `joinLines` in briefText.ts.
+fn join_lines(text: &str) -> String {
+    let mut lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    if lines.len() < 2 {
+        return text.to_string();
+    }
+    if lines.iter().any(|line| !HEADING.is_match(line)) {
+        lines.retain(|line| !HEADING.is_match(line));
+    }
+    let mut out = String::new();
+    for line in lines {
+        let listed = LIST_MARK.is_match(line);
+        let line = LIST_MARK.replace(line, "");
+        let line = HEADING.replace(&line, "");
+        let before = out.trim_end_matches(['"', '\'', ')', '”', '’']);
+        if let Some(last) = before.chars().last() {
+            let carries_on = !listed && line.starts_with(|c: char| c.is_ascii_lowercase());
+            out.push_str(match last {
+                '。' | '！' | '？' | '：' | '；' | '，' | '、' => "",
+                '.' | '!' | '?' | ':' | ';' | ',' => " ",
+                _ if carries_on => " ",
+                last if is_cjk(last) => "。",
+                _ => ". ",
+            });
+        }
+        out.push_str(&line);
+    }
+    out
+}
+
 /// The first `count` sentences of `text`, cleaned.
 fn clean_sentences(text: &str, count: usize) -> String {
-    let text = UUID.replace_all(text, "").into_owned();
+    let text = UUID.replace_all(&join_lines(text), "").into_owned();
     let mut out = String::new();
     let mut kept = 0;
     for (body, term, after) in sentences(&text) {
@@ -724,6 +764,15 @@ mod tests {
                 "修正都合併了。Windows 簽章還沒好！",
             ),
             ("One sentence only.", "One sentence only."),
+            // Written as lines or bullets: each line is a sentence of its own.
+            (
+                "Starter is lively\nRye loaves still come out dense\nNext is a longer proof",
+                "Starter is lively. Rye loaves still come out dense.",
+            ),
+            (
+                "## Where it stands\n\n- Starter is lively and doubles in five hours\n- Rye is dense",
+                "Starter is lively and doubles in five hours. Rye is dense",
+            ),
             ("", ""),
         ] {
             assert_eq!(plain_summary(summary), shown);

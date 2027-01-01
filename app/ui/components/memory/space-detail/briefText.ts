@@ -368,9 +368,37 @@ export function readableBriefSummary(text: string): string {
   return cleanSentences(text, 2);
 }
 
+const HEADING = /^#{1,6}\s+/;
+const LIST_MARK = /^(?:[-*•]|[0-9]+[.)])\s+/;
+
+/**
+ * AI tools often write a summary as lines or bullets. It is shown as running
+ * text, so a line becomes its own sentence; a heading only names what follows
+ * and goes. A line that starts in lowercase carries on the one before it (a
+ * wrapped line). Keep in step with `join_lines` in brief_text.rs.
+ */
+function joinLines(text: string): string {
+  let lines = text.split("\n").map((line) => line.trim()).filter((line) => line !== "");
+  if (lines.length < 2) return text;
+  if (lines.some((line) => !HEADING.test(line))) lines = lines.filter((line) => !HEADING.test(line));
+  let out = "";
+  for (const raw of lines) {
+    const line = raw.replace(LIST_MARK, "").replace(HEADING, "");
+    const last = Array.from(out.replace(/["')”’]+$/, "")).pop();
+    if (last !== undefined) {
+      if ("。！？：；，、".includes(last)) out += "";
+      else if (".!?:;,".includes(last)) out += " ";
+      else if (!LIST_MARK.test(raw) && /^[a-z]/.test(line)) out += " ";
+      else out += CJK.test(last) ? "。" : ". ";
+    }
+    out += line;
+  }
+  return out;
+}
+
 /** The first `count` sentences of `text`, cleaned. */
 function cleanSentences(text: string, count = Infinity): string {
-  const input = text.replace(/[ \t]?\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "");
+  const input = joinLines(text).replace(/[ \t]?\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "");
   let out = "";
   let kept = 0;
   for (const [body, term, after] of sentences(input)) {

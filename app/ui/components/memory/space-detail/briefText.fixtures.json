@@ -168,5 +168,13 @@
   ["Shipped PR #12 —.", "Shipped."],
   ["Shipped (PR #12) -", "Shipped"],
   ["localhost is down.", "localhost is down."],
-  ["Edited AGENTS.md and dev-channel.sh today.", "Edited AGENTS.md and dev-channel.sh today."]
+  ["Edited AGENTS.md and dev-channel.sh today.", "Edited AGENTS.md and dev-channel.sh today."],
+  ["Starter is lively\nRye loaves still come out dense", "Starter is lively. Rye loaves still come out dense"],
+  ["## Where it stands\n\n- Starter is lively\n- Rye is dense", "Starter is lively. Rye is dense"],
+  ["The drip line still leaks\nnear the tap.\n\nNext is the bed.", "The drip line still leaks near the tap. Next is the bed."],
+  ["Left to do:\n1. Water\n2. Weed", "Left to do: Water. Weed"],
+  ["修好了登入\n接下來寫文件", "修好了登入。接下來寫文件"],
+  ["修好了。\n接下來寫文件。", "修好了。接下來寫文件。"],
+  ["He said \"stop.\"\nThen we stopped.", "He said \"stop.\" Then we stopped."],
+  ["# Only a heading\n# And another", "Only a heading. And another"]
 ]
