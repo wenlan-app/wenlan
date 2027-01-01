@@ -152,14 +152,23 @@ fn is_broken(folder: &Path, end: &End) -> bool {
         // the names, so only what they hold is read.
         End::Failed(said) if said.contains(".lock': File exists") => {
             let look = ["rev-list", "--quiet", "--verify-objects", "--all"];
-            // Of a file that is cut off it only complains.
-            plain_git_output(folder, &look)
-                .is_ok_and(|output| output.status.code().is_some() && !output.stderr.is_empty())
+            plain_git_output(folder, &look).is_ok_and(|output| {
+                let failed = output.status.code().is_some_and(|code| code != 0);
+                failed || output.status.success() && complains(&output.stderr)
+            })
         }
         // Git reads all it has here, which takes a moment.
         End::Failed(_) => finds_damage(folder, &["fsck", "--no-dangling", "--no-progress"]),
         End::Later(_) | End::Busy(_) => false,
     }
+}
+
+/// Git only complains of an object that is cut off, and ends well. Anything else
+/// it prints, as with `GIT_TRACE` set, is no damage.
+fn complains(printed: &[u8]) -> bool {
+    String::from_utf8_lossy(printed)
+        .lines()
+        .any(|line| line.starts_with("error:") || line.starts_with("fatal:"))
 }
 
 /// Whether Git ends this look with an error. A full disk is no damage, nor is

@@ -522,6 +522,31 @@ async fn ux_sign_9_a_lock_in_the_way_is_no_damage() {
     assert!(!broken());
 }
 
+/// Wenlan may run with `GIT_TRACE` set, which its Git then follows.
+#[tokio::test]
+async fn ux_sign_9_what_git_says_beside_an_error_is_no_damage() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    laptop.write("Japan", "Day 0.").await;
+    laptop.sync().await;
+    let look = || {
+        let output = plain_git(&laptop.folder())
+            .args(["rev-list", "--quiet", "--verify-objects", "--all"])
+            .env("GIT_TRACE", "1")
+            .output()
+            .unwrap();
+        assert!(!output.stderr.is_empty());
+        output
+    };
+    let healthy = look();
+    assert!(healthy.status.success() && !complains(&healthy.stderr));
+
+    let sha = git(&laptop.folder(), &["rev-parse", "HEAD:README.md"]);
+    let object = format!(".git/objects/{}/{}", &sha[..2], &sha[2..]);
+    cut(&laptop.folder().join(object));
+    assert!(complains(&look().stderr));
+}
+
 /// The path of a version that is not the newest, and what Git keeps it in.
 fn older_version(folder: &Path) -> (String, PathBuf) {
     let names = git(folder, &["ls-tree", "-r", "--name-only", "HEAD~1"]);
