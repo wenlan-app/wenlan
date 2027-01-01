@@ -163,7 +163,9 @@ pub fn folder_name(name: &str) -> String {
         || RESERVED.iter().any(|r| out.eq_ignore_ascii_case(r))
         || crate::export::knowledge::validate_knowledge_folder_path(&out).is_err()
     {
-        out = format!("{out} (Space)").trim().to_string();
+        // Windows keeps such a name for itself whatever follows its first dot.
+        let (name, rest) = out.split_at(out.find('.').unwrap_or(out.len()));
+        out = format!("{name} (Space){rest}").trim().to_string();
     }
     out
 }

@@ -49,6 +49,7 @@ fn folder_names_are_safe_on_every_system() {
     assert_eq!(folder_name("trailing. "), "trailing");
     assert_eq!(folder_name("archive"), "archive (Space)");
     assert_eq!(folder_name("CON"), "CON (Space)");
+    assert_eq!(folder_name("con.txt"), "con (Space).txt");
     assert_eq!(folder_name("COM¹"), "COM¹ (Space)");
     assert_eq!(folder_name("   "), "(Space)");
 }
