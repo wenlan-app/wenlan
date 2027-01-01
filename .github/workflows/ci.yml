@@ -88,6 +88,7 @@ jobs:
       # tree. Only release-proof may produce a main promotion receipt below.
       verified-release-merge: ${{ steps.release-proof.outputs.verified-release-merge == 'true' || steps.queue-proof.outputs.verified-release-merge == 'true' }}
       release-gate-state: ${{ steps.release-proof.outputs.release-gate-state }}
+      turn: ${{ steps.turn.outputs.turn }}
       test-plan: ${{ steps.test-plan.outputs.test-plan }}
       workspace-lib-required: ${{ steps.test-plan.outputs.workspace-lib-required }}
       cli-server-integration-required: ${{ steps.test-plan.outputs.cli-server-integration-required }}
@@ -126,6 +127,9 @@ jobs:
       queue-tested: ${{ steps.queue-tested.outputs.queue-tested }}
       queue-passed-jobs: ${{ steps.queue-tested.outputs.queue-passed-jobs }}
     steps:
+      # The two slowest test jobs have two turns; each run takes the next one.
+      - id: turn
+        run: echo "turn=$((GITHUB_RUN_NUMBER % 2))" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       # This is a semantic proof, not a branch-name shortcut. The shared
       # release validator requires exact same-repository identity, current
@@ -2563,7 +2567,7 @@ jobs:
     if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.canonical-smokes-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"canonical-acceptance"')
     runs-on: ubuntu-24.04
     concurrency:
-      group: ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') || github.event_name == 'push' && github.ref == 'refs/heads/main') && 'turn-canonical' || format('canonical-acceptance-{0}', github.run_id) }}
+      group: ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') || github.event_name == 'push' && github.ref == 'refs/heads/main') && format('turn-canonical-{0}', needs.detect-changes.outputs.turn) || format('canonical-acceptance-{0}', github.run_id) }}
       queue: max
     timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 60 }}
     env:
@@ -2806,7 +2810,7 @@ jobs:
     if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.linux-integration-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"linux-integration"')
     runs-on: ubuntu-24.04
     concurrency:
-      group: ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') || github.event_name == 'push' && github.ref == 'refs/heads/main') && 'turn-integration' || format('linux-integration-{0}', github.run_id) }}
+      group: ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') || github.event_name == 'push' && github.ref == 'refs/heads/main') && format('turn-integration-{0}', needs.detect-changes.outputs.turn) || format('linux-integration-{0}', github.run_id) }}
       queue: max
     timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 60 }}
     env:
