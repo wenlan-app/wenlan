@@ -1495,7 +1495,13 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   archived with its history and a memory is forgotten; both can be restored,
   and only the person can delete for good. Wenlan's own background work never
   brings a forgotten one back. Every removal is listed in Activity
-  with who did it. A diagram or file an AI tool kept by itself in a session is
+  with who did it. Proposed by the agents, not yet confirmed by Qi-Xuan: a
+  forgotten memory is left out of everything Wenlan reads back to you or an
+  AI tool (search, the briefing, a page's sources and history, the graph),
+  except where it is offered for restoring. Tests:
+  `forgotten_memory_leaves_content_readers`,
+  `forgotten_memory_leaves_entity_readers` and
+  `m5_reader_inventory_matches_current_tree`. A diagram or file an AI tool kept by itself in a session is
   the AI's own work, so an AI may archive it unless you edited it; what you
   imported stays yours.
   原文：「都同意，請根據這去解決根本問題」（2026-11-08，回覆信任檢查清單第 12、13 條：「刪除改成封存，你寫的頁 AI 不能刪，留下紀錄」「沒名字的請求當成 AI；刪除先進可還原的垃圾桶」）；「修掉」（2026-11-10，回覆：AI 自己存的圖，AI 可以收起來（之後還能救回來）；你匯入的東西照舊只有你能動）
