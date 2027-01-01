@@ -120,7 +120,7 @@ The goal is a PR merged within 30 minutes of its last push. Do not add a native
 (desktop app, Windows, macOS) check to every PR, and do not raise a limit to get a PR
 through: `.github/ci-time-budget.txt` waits for the maintainer's yes. One finished push,
 not several: test and review locally first, and put small changes on one subject in one
-PR. We get 20 machines; 45 PRs in seven hours (2027-01-01) blocked every merge. The rest
+PR. We get 20 machines; 45 PRs in seven hours (2027-01-01) slowed every merge. The rest
 is in `docs/test-layers.md`.
 
 ## Writing changes
