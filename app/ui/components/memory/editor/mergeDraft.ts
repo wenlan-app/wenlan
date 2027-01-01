@@ -44,16 +44,30 @@ function hunks(before: readonly string[], after: readonly string[]): Hunk[] | nu
   return found;
 }
 
+/** The same change read from the end, which places repeated lines the other way. */
+function hunksFromEnd(before: readonly string[], after: readonly string[]): Hunk[] | null {
+  const found = hunks([...before].reverse(), [...after].reverse());
+  return found && found.reverse().map(({ from, to, lines }) =>
+    ({ from: before.length - to, to: before.length - from, lines: [...lines].reverse() }));
+}
+
 /**
  * Whether a paragraph, list item or heading ends before each line, so a change
  * to one side of it leaves the other side's sentence whole. A code block is one
- * piece, blank lines and all.
+ * piece, blank lines and all, whether fenced or indented.
  */
 function boundaries(lines: readonly string[]): boolean[] {
   const blank = (line: string | undefined) => line === undefined || line.trim() === "";
+  const item = /^\s*([-*+]|\d+[.)])\s/;
+  const indented = (line: string | undefined) => line !== undefined && /^( {4}|\t)/.test(line) && !blank(line);
   const between = [true];
   let fence: string | null = null;
+  let inList = false;
+  let inCode = false;
   lines.forEach((line, index) => {
+    if (item.test(line) && !inCode) inList = true;
+    else if (!blank(line) && !/^\s/.test(line)) inList = false;
+    if (!blank(line)) inCode = indented(line) && !inList && (inCode || blank(lines[index - 1]));
     const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1] ?? null;
     if (fence !== null) {
       if (mark?.startsWith(fence) && line.trim() === mark) fence = null;
@@ -63,6 +77,7 @@ function boundaries(lines: readonly string[]): boolean[] {
       between.push(false);
       return;
     }
+    if (inCode && indented(lines.slice(index + 1).find((later) => !blank(later)))) { between.push(false); return; }
     const next = lines[index + 1];
     between.push(blank(line) || blank(next) || /^\s*([-*+]|\d+[.)]|#{1,6})\s/.test(next) || /^#{1,6}\s/.test(line));
   });
@@ -73,14 +88,24 @@ function boundaries(lines: readonly string[]): boolean[] {
 /**
  * The edits that carry the change from `base` to `theirs` into `mine`, or null
  * when both changed the same or neighbouring pieces, so that no paragraph is
- * ever put together from two people's words.
+ * ever put together from two people's words. Null too when a line that appears
+ * twice leaves open where a change belongs and the places give different text.
  */
 export function mergeEdits(base: string, theirs: string, mine: string): TextEdit[] | null {
   if (mine === theirs) return [];
   const baseLines = linesOf(base);
   const mineLines = linesOf(mine);
-  const their = hunks(baseLines, linesOf(theirs));
-  const own = hunks(baseLines, mineLines);
+  const theirLines = linesOf(theirs);
+  const owns = [hunks, hunksFromEnd].map((read) => read(baseLines, mineLines));
+  const readings = [hunks, hunksFromEnd].map((read) => read(baseLines, theirLines))
+    .flatMap((their) => owns.map((own) => join(baseLines, mineLines, their, own)));
+  const [first] = readings;
+  return first && readings.every((one) => one?.text === first.text) ? first.edits : null;
+}
+
+function join(
+  baseLines: readonly string[], mineLines: readonly string[], their: Hunk[] | null, own: Hunk[] | null,
+): { edits: TextEdit[]; text: string } | null {
   if (!their || !own) return null;
   const between = boundaries(baseLines);
   const whole = ({ from, to }: Hunk) => {
@@ -104,17 +129,18 @@ export function mergeEdits(base: string, theirs: string, mine: string): TextEdit
   const joined: string[] = [];
   const gaps: [number, number][] = [];
   let at = 0;
-  for (const [index, hunk] of changes.entries()) {
-    if (index > 0 && changes[index - 1].mine !== hunk.mine &&
-        changes[index - 1].lines.some(line => line.trim()) && hunk.lines.some(line => line.trim())) {
-      gaps.push([joined.length, joined.length + hunk.from - at]);
-    }
+  // The last change that left words, past any that only took some away.
+  let last: { mine: boolean; end: number } | null = null;
+  for (const hunk of changes) {
     while (at < hunk.from) joined.push(baseLines[at++]);
+    const wrote = hunk.lines.some(line => line.trim());
+    if (wrote && last && last.mine !== hunk.mine) gaps.push([last.end, joined.length]);
     joined.push(...hunk.lines);
+    if (wrote) last = { mine: hunk.mine, end: joined.length };
     at = hunk.to;
   }
   while (at < baseLines.length) joined.push(baseLines[at++]);
   const after = boundaries(joined);
   if (gaps.some(([from, to]) => !after.slice(from, to + 1).includes(true))) return null;
-  return edits;
+  return { edits, text: joined.join("") };
 }
