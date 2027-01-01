@@ -7560,9 +7560,16 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     never meets them (UX-YOU-5). Pages are read and written only in `pages` folders. A connected
     Obsidian vault keeps its copy inside `pages/`, whatever its name is, and a folder that lies in the library
     cannot be connected.
+  - **The folder a file lies in says which Space it is in.** A note in `spaces/Work/pages/Rules` gives
+    rules to Work only, whether or not anything else records a Space for it. Two Spaces whose names differ
+    only in capitals get two folders, and a Space keeps the folder it was given. When a Space is renamed,
+    its pages, rules and skills go along.
   - **An edit made by hand** counts once the editor has finished it. A file that is gone for a moment
     deletes nothing. Where Wenlan puts a file together itself, such as a saved skill with the
-    person's additions, an edit in it is kept before the file is written again.
+    person's additions, an edit in it is kept before the file is written again. Another file changed or
+    added by hand in a skill's folder stops that skill's update, and Wenlan names the file.
+  - **A key in a connector's file:** the file stays where it is, goes to no AI tool and into no backup,
+    and Wenlan says so.
   - **An agent or a connector that comes from another computer** is off there until the person turns it
     on, because it can start a program.
   - **`.wenlan` inside it** holds what the library needs and a person leaves alone. The search
@@ -7593,7 +7600,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     part cannot be moved, all of it stays where it was. An edit made during the move counts. The old files
     stay until the new ones have been compared. A move that was cut off is finished or taken back before
     Wenlan opens the library, and it never opens two. A library that was moved can be moved back in one step, with what was written since. The daily backup
-    (UX-CLI-22) holds every part of the new folder once, and an older backup can still be used. A pages folder the person chose themselves stays where it is. Without a yes nothing moves, and nothing
+    (UX-CLI-22) holds every part of the new folder once, and an older backup can still be used. What an older
+    program still saves in the old place after the move is never joined by itself. It is kept as an archived page that no
+    AI tool reads, and Wenlan tells the person. A pages folder the person chose themselves stays where it is. Without a yes nothing moves, and nothing
     stops working. If a `Wenlan` folder that is not a library is there already, Wenlan
     leaves it alone and says so.
   - **One library with Spaces**, not several libraries or vaults for one person. A Space is
@@ -7628,6 +7637,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_anywhere_25_the_saved_versions_alone_bring_the_library_back`,
   `ux_anywhere_25_what_has_no_place_stays_and_is_listed`,
   `ux_anywhere_25_a_connector_file_never_holds_a_key`,
+  `ux_anywhere_25_a_late_save_in_the_old_place_is_kept_and_read_by_no_ai`,
   `ux_anywhere_25_the_readable_folders_have_the_same_names_in_both_places`.
   原文：「I don't see the space separation in anywhere.」（2027-01-01 07:25Z）；「Space, why not a dedicated folder?」（07:27Z）；「What about this, what's the best future status」（07:28Z）；to the picture above：「Yes, please update related spec docs」（07:33Z）；to adding `agents` and `connectors`：「Yes, what about SOUL.md?」（07:52Z）；「What sth in locally ow haven't find their way home here? There's the migration coming」（07:53Z）
 
