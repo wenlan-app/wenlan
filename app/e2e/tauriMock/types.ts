@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { AppLocale } from "../../ui/i18n/locales";
-import type { AgentConnection, HeldSkill, HeldSkillList, MemoryItem, PageChange, PageReviewAvailability, PageReviewOutcome } from "../../ui/lib/tauri";
+import type { AgentConnection, FixSourceItem, FixSourceReport, HeldSkill, HeldSkillList, MemoryItem, PageChange, PageReviewAvailability, PageReviewOutcome } from "../../ui/lib/tauri";
 import type { SpacesNavigationFixture } from "../fixtures/spacesNavigation";
 import type { TauriMockBasisScenario } from "./pageBasis";
 import type { TauriMockCodeBasisScenario } from "./pageCodeBasis";
@@ -27,6 +27,10 @@ export type TauriMockPageScenario = {
   readonly saveDaemonVersion?: string;
   /** What Fix now's Claude Code answers for the selected text. */
   readonly fixNowReply?: string;
+  /** What correcting the source of a fixed sentence answers; nothing found when not set. */
+  readonly fixSource?: FixSourceReport;
+  /** What Undo could not put back at the source. */
+  readonly undoFixSourceLeft?: readonly FixSourceItem[];
   /** The tool Fix now would ask (`get_fix_tool`); Claude Code when not set. */
   readonly fixTool?: "claude-code" | "codex" | "none" | "held-back" | null;
   /** Answers `get_fix_tool` gives in turn, the last one from then on; wins over `fixTool`. */

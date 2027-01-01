@@ -22,6 +22,7 @@ static CORRECTION_LOCK: Mutex<()> = Mutex::const_new(());
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SourceCorrection {
+    pub undo_id: String,
     pub page_id: String,
     pub was: String,
     pub now: String,
@@ -592,7 +593,7 @@ pub async fn correct_at_source(
     knowledge_path: Option<&Path>,
 ) -> Result<SourceCorrectionReport, WenlanError> {
     let mut report = SourceCorrectionReport {
-        undo_id: uuid::Uuid::new_v4().to_string(),
+        undo_id: request.undo_id.clone(),
         ..Default::default()
     };
     let mut receipt = Receipt {

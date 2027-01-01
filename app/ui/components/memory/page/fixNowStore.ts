@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useSyncExternalStore } from "react";
 import type { FixNowSettings } from "../editor/fixNow";
+import type { FixSourceRun } from "./fixSource";
+
+/** What is said once the page is shown: a known line, or the reason Wenlan gave. */
+export type FixNowNotice = "changed" | "lost" | "undoChanged" | { readonly reason: string };
 
 /**
  * Fix now, per page, outside the page view: leaving for another section
@@ -14,7 +18,7 @@ export interface FixNowEntry {
   readonly error: string | null;
   readonly draft: string;
   /** A notice still to show: it waits while the page is not shown. */
-  readonly notice?: "changed" | "lost" | "undoChanged" | null;
+  readonly notice?: FixNowNotice | null;
   readonly done: {
     readonly from: number;
     readonly to: number;
@@ -25,6 +29,8 @@ export interface FixNowEntry {
     readonly fromVersion: number;
     readonly version: number;
   } | null;
+  /** Correcting where the fixed sentence came from; absent on a page with no sources. */
+  readonly source?: FixSourceRun;
 }
 
 const entries = new Map<string, FixNowEntry>();

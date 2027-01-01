@@ -893,6 +893,13 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       a.request,
       AS_PERSON,
     ),
+  fix_page_source: (a) =>
+    post(
+      `/api/pages/${enc(String(a.id))}/fix/source${a.tool === "claude-code" || a.tool === "codex" ? `?tool=${a.tool}` : ""}`,
+      a.request,
+      AS_PERSON,
+    ),
+  undo_fix_page_source: (a) => post(`/api/pages/${enc(String(a.id))}/fix/source/undo`, a.request, AS_PERSON),
   // As the app's command: `held-back` for none because Codex failed its self-test.
   get_fix_tool: () => get("/api/status")
     .then((r) => r?.fix_tool === "none" && r?.fix_codex_held_back ? "held-back" : r?.fix_tool ?? null),

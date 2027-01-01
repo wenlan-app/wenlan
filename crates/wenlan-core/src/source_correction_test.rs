@@ -94,6 +94,7 @@ impl LlmProvider for SlowModel {
 
 fn request(id: &str) -> SourceCorrection {
     SourceCorrection {
+        undo_id: uuid::Uuid::new_v4().to_string(),
         page_id: "kite-page".into(),
         was: "blue kite".into(),
         now: "green kite".into(),

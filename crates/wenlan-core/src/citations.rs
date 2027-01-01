@@ -2655,6 +2655,45 @@ pub fn citations_line_up(body: &str, citations: &[PageCitation]) -> bool {
         })
 }
 
+/// The sources `body[from..to]` came from: those its own numbers cite, else
+/// those its paragraph cites (a small model cites at the paragraph's end),
+/// else every source of the page.
+pub fn sources_behind(
+    body: &str,
+    citations: &[PageCitation],
+    page_source_ids: &[String],
+    from: usize,
+    to: usize,
+) -> Vec<String> {
+    if citations_line_up(body, citations) {
+        let paragraph = (
+            body[..from].rfind("\n\n").unwrap_or(0),
+            body[to..].find("\n\n").map_or(body.len(), |at| to + at),
+        );
+        let spans = marker_spans(body);
+        for (from, to) in [(from, to), paragraph] {
+            let mut cited: Vec<String> = Vec::new();
+            for (index, _) in spans
+                .iter()
+                .enumerate()
+                .filter(|(_, span)| span.0 >= from && span.1 <= to)
+            {
+                let source = citations
+                    .iter()
+                    .find(|c| usize::try_from(c.occurrence).is_ok_and(|o| o == index + 1))
+                    .map(|c| &c.locator);
+                if let Some(id) = source.filter(|id| !cited.contains(id)) {
+                    cited.push(id.clone());
+                }
+            }
+            if !cited.is_empty() {
+                return cited;
+            }
+        }
+    }
+    page_source_ids.to_vec()
+}
+
 fn marker_numbers(body: &str) -> Vec<u32> {
     RE_MARKER
         .captures_iter(body)
