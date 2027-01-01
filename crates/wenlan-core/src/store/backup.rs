@@ -35,8 +35,10 @@ pub const UNFINISHED_FILE: &str = "restore-unfinished.json";
 const PARTIAL: &str = ".partial-";
 /// Suffix of a part staged next to the one it replaces.
 const STAGED: &str = ".wenlan-restoring";
-/// Why the last try made no backup. Gone after one that worked.
-const FAILURE_FILE: &str = "last-failure.txt";
+/// Why the last try made no backup, in the data folder: a backup folder
+/// that can't be written must still be able to say so. Gone after one that
+/// worked.
+const FAILURE_FILE: &str = "last-backup-failure.txt";
 const FORMAT: u32 = 1;
 
 /// Daily copies kept. A week covers damage noticed after a few days away,
@@ -653,19 +655,25 @@ fn holds_files(path: &Path) -> bool {
         })
 }
 
-/// Records why the last try made no backup, for `wenlan backup`, or clears it.
-pub fn note_failure(backups: &Path, reason: Option<String>) {
-    let file = backups.join(FAILURE_FILE);
-    let _ = match reason {
-        Some(reason) => {
-            std::fs::create_dir_all(backups).and_then(|()| std::fs::write(file, reason))
-        }
-        None => remove(&file),
+/// Records why the last try made no backup, for `wenlan backup`, or clears
+/// it. `data` is the data folder, not the backup folder: the reason has to
+/// survive a backup folder that can't be written.
+pub fn note_failure(data: &Path, reason: Option<String>) {
+    let file = data.join(FAILURE_FILE);
+    let (action, result) = match reason {
+        Some(reason) => (
+            "write",
+            std::fs::create_dir_all(data).and_then(|()| std::fs::write(&file, reason)),
+        ),
+        None => ("remove", remove(&file)),
     };
+    if let Err(error) = result {
+        log::warn!("[backup] could not {action} {}: {error}", file.display());
+    }
 }
 
-pub fn last_failure(backups: &Path) -> Option<String> {
-    std::fs::read_to_string(backups.join(FAILURE_FILE)).ok()
+pub fn last_failure(data: &Path) -> Option<String> {
+    std::fs::read_to_string(data.join(FAILURE_FILE)).ok()
 }
 
 /// Removes daily copies past the newest [`KEEP`]. One that holds more than

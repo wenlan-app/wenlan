@@ -7,6 +7,7 @@ use std::io::{BufRead, IsTerminal, Write};
 
 use anyhow::{bail, ensure, Result};
 use chrono::TimeZone as _;
+use wenlan_core::config;
 use wenlan_core::data_lock::DaemonDataLock;
 use wenlan_core::error::WenlanError;
 use wenlan_core::store::backup::{self, Backup, Places};
@@ -40,7 +41,7 @@ pub async fn run(
             }
             print!(
                 "{}",
-                listed(&backups, backup::last_failure(&places.backups).as_deref())
+                listed(&backups, backup::last_failure(&places.data).as_deref())
             );
             if !backups.is_empty() {
                 println!("They are in {}", places.backups.display());
@@ -57,7 +58,7 @@ pub fn print_status_line() {
     let newest = backup::list(&backups)
         .into_iter()
         .find(|backup| !backup.before_restore);
-    let failure = backup::last_failure(&backups);
+    let failure = backup::last_failure(&config::data_root());
     let line = match (&newest, &failure) {
         (None, None) => return,
         (Some(newest), None) => format!("last one {}", day(newest.taken_at)),

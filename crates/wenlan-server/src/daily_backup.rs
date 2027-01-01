@@ -137,7 +137,7 @@ async fn tick(shared: &SharedState) -> anyhow::Result<()> {
         }
         let result =
             room_for(&places).and_then(|()| Ok(handle.block_on(backup::take(&db, &places, now))?));
-        backup::note_failure(&places.backups, result.as_ref().err().map(plain));
+        backup::note_failure(&places.data, result.as_ref().err().map(plain));
         let taken = result?;
         tracing::info!(
             "[daily_backup] {} pages, {} memories, {} bytes in {}",
