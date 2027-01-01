@@ -79,6 +79,9 @@ pub struct SourceCorrectionReport {
 pub struct SourceCorrectionUndo {
     pub put_back: Vec<CorrectedSource>,
     pub left: Vec<LeftSource>,
+    /// The correction was stopped halfway: nothing was put back, and `left` may
+    /// not be all, even when it is empty. Whatever shows this Undo says so.
+    pub left_may_be_incomplete: bool,
 }
 
 /// Digests, never the text or title: a memory deleted for good leaves no copy here.
@@ -919,6 +922,7 @@ pub async fn undo_source_correction(
         if !receipt.finished {
             return Ok(SourceCorrectionUndo {
                 left: stopped_halfway(db, &receipt).await?,
+                left_may_be_incomplete: true,
                 ..Default::default()
             });
         }

@@ -1394,7 +1394,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   page says that they still say the old thing. If the source could not be
   corrected, the fix on the page stands and the page says so. If Wenlan was
   stopped halfway, Undo changes nothing, names what to look at and says that
-  this may not be all, so pages that use these should be looked at too
+  this may not be all, so pages that use these should be looked at too. Whatever
+  shows an Undo must say that once it is connected, also when there is nothing to
+  name; today only the part underneath exists and marks it in its answer
   (proposed by the agents, not yet confirmed by Qi-Xuan).
   Qi-Xuan, 2026-12-31: "The source like memories, file, page, and many more can
   be fixed quickly", then "yes" to this behaviour (that the fix stands when
