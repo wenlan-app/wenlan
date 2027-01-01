@@ -158,7 +158,7 @@ pub(super) async fn finish_replacement(
     saved: &str,
     replaced: &str,
     now: i64,
-    excluded_page: Option<&str>,
+    excluded_pages: &[String],
 ) -> Result<(), WenlanError> {
     let err = |e: libsql::Error| WenlanError::VectorDb(format!("replace with saved: {e}"));
     conn.execute(
@@ -179,7 +179,7 @@ pub(super) async fn finish_replacement(
         None => None,
     };
     drop(rows);
-    let count = if excluded_page.is_some() && space.is_none() {
+    let count = if !excluded_pages.is_empty() && space.is_none() {
         conn.execute(
             "UPDATE memories SET confirmed = 0, held_reason = NULL, held_at = NULL WHERE source_id = ?1 AND source = 'memory' AND space IS NULL",
             libsql::params![replaced],
@@ -191,7 +191,7 @@ pub(super) async fn finish_replacement(
             .map_err(err)?
     };
     if count > 0 {
-        MemoryDB::replace_memory_page_dependency_except(conn, replaced, saved, excluded_page)
+        MemoryDB::replace_memory_page_dependency_except(conn, replaced, saved, excluded_pages)
             .await?;
     }
     forget_unnamed(conn, saved).await.map_err(err)?;
@@ -567,7 +567,7 @@ impl MemoryDB {
             if linked == 0 {
                 return Ok(false);
             }
-            finish_replacement(&conn, saved, replaced, now, None).await?;
+            finish_replacement(&conn, saved, replaced, now, &[]).await?;
             if behind.is_some() {
                 let why = "Said what a replaced decision said";
                 Self::forget_in_transaction(&conn, replaced, "wenlan", why, false).await?;

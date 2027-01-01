@@ -1949,13 +1949,13 @@ fn not_for_it(facts: &SpaceFacts, page: &Page) -> bool {
 /// nothing or no longer stands. From here on the pages carry the decision, so
 /// a conversation that goes away loses none of them.
 pub async fn put_first(db: &MemoryDB, decision: &str) -> Result<Vec<String>, WenlanError> {
-    put_first_except(db, decision, None).await
+    put_first_except(db, decision, &[]).await
 }
 
 pub(crate) async fn put_first_except(
     db: &MemoryDB,
     decision: &str,
-    excluded_page: Option<&str>,
+    excluded_pages: &[String],
 ) -> Result<Vec<String>, WenlanError> {
     let Some(settled) = db.decision_that_replaced(decision).await? else {
         return Ok(Vec::new());
@@ -1982,7 +1982,7 @@ pub(crate) async fn put_first_except(
     }
     let mut first = Vec::new();
     for page in pages {
-        if excluded_page == Some(page.id.as_str()) {
+        if excluded_pages.contains(&page.id) {
             continue;
         }
         // One that cites it and is up to date followed it already.
@@ -2742,7 +2742,7 @@ fn may_be_theirs(sentence: &PageSentence) -> bool {
 }
 
 /// Whether nobody else reads the page, alone or with its Space (UX-ASK-1).
-async fn only_theirs(page: &Page) -> Result<bool, WenlanError> {
+pub(crate) async fn only_theirs(page: &Page) -> Result<bool, WenlanError> {
     let facts = space_facts().await?;
     let filed = crate::space_context::normalize_unfiled_space(page.space.clone());
     Ok(!facts.shared_alone(&page.id)
@@ -2753,7 +2753,7 @@ async fn only_theirs(page: &Page) -> Result<bool, WenlanError> {
 tokio::task_local! {
     static ROOTS: wenlan_types::session_context::TranscriptRoots;
     /// Whether others read every Space now.
-    static SHARED: std::sync::Arc<std::sync::atomic::AtomicBool>;
+    pub(crate) static SHARED: std::sync::Arc<std::sync::atomic::AtomicBool>;
 }
 
 fn transcript_roots() -> wenlan_types::session_context::TranscriptRoots {
