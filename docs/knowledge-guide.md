@@ -25,7 +25,7 @@ Wenlan gives ongoing work a place outside the chat window. Keep selected documen
 - **Memories preserve what work teaches you.** Agents capture atomic decisions, lessons, corrections, and supersession with provenance.
 - **Pages compile current knowledge.** Wenlan turns relevant Sources and Memories into source-cited Markdown you can reuse, refresh, and review.
 
-**How updates work:** Sources and captured Memories can both support the same Page. Memory history records changes to individual Memories; Page history records the supporting evidence and revisions. During automatic refresh, sentences the AI wrote can change in place, on a Page you edited too. Your own sentences stay as written, and Wenlan proposes a change to one only when the facts behind it changed. On a locked Page, every AI change waits for your review. Review lets you decide whether to apply an update; it is not a guarantee that the AI's conclusion is correct.
+**How updates work:** Sources and captured Memories can both support the same Page. Memory history records changes to individual Memories; Page history records the supporting evidence and revisions. During automatic refresh, sentences the AI wrote can change in place, on a Page you edited too. Your own sentences stay as written, and Wenlan proposes a change to one only if its source does not support it, the source text changed, or newer information shows it is wrong. On a locked Page, every AI change waits for your review. Review lets you decide whether to apply an update; it is not a guarantee that the AI's conclusion is correct.
 
 For technical readers: Wenlan follows the **LLM wiki** pattern. See the [implementation guide](https://wenlan.app/learn/distilled-wiki-pages-ai-memory) and [technical foundations](technical-foundations.md) for the data model, retrieval, and maintenance rules.
 
@@ -78,7 +78,7 @@ Capture and explicit supersession are core. Model-backed stages run only when th
 | **Classify** | With a configured language model, Wenlan assigns `identity`, `preference`, `decision`, `lesson`, `gotcha`, or `fact`; a precise type supplied by the caller remains authoritative. |
 | **Enrich** | With a configured language model, adds structured fields, retrieval cues, event dates, quality, importance, and tags when available. |
 | **Link** | Retains provenance and, when enrichment is enabled, connects Memories to entities and relations in the knowledge graph. |
-| **Reconcile** | Explicit replacements preserve a `supersedes` chain. A replacement from an agent whose trust level is below full queues for human review automatically, no flag required. With a model and automatic Steep on, Wenlan also compares files from connected folders with captured Memories and, where they directly contradict, queues a proposed correction to the Memory for your review instead of overwriting history. |
+| **Reconcile** | Explicit replacements preserve a `supersedes` chain. A replacement from an agent whose trust level is below full queues for human review automatically, no flag required. With a model and automatic Steep on, Wenlan also compares files from connected folders with confirmed Memories and, where they directly contradict, queues a proposed correction to the Memory for your review instead of overwriting history. |
 
 Advanced configuration: set `WENLAN_ENABLE_DOC_RECONCILE=0` to turn that check off.
 
@@ -91,8 +91,8 @@ Advanced configuration: set `WENLAN_ENABLE_DOC_RECONCILE=0` to turn that check o
 | **Distill** | Compiles related Sources and Memories into one Markdown Page. |
 | **Cite** | Retains citation records and verification status; automatic refresh discards a draft when its citation-support check fails. |
 | **Track** | Records which evidence supports the Page, why it became stale, and a bounded changelog. |
-| **Refresh** | After a new decision, a corrected fact or an edited file, adds what is new to a stale Page and corrects what is now wrong, without writing the Page anew. A locked Page, or one written only from files, is still rebuilt, and a locked one only as a proposal. With an on-device or OpenAI-compatible model, the rest wait for your AI tool. |
-| **Review** | During automatic refresh, leaves your own sentences as written and proposes a change to one only when the facts behind it changed. On a locked Page, every AI change waits for you. |
+| **Refresh** | After a new decision or corrected fact, adds new Memories and corrects what is wrong without writing the Page anew. An edited file can leave a Page outdated even after corrections. A Page written only from files is rebuilt. A locked Page may get a sentence proposal or a proposed rebuild. With an on-device or OpenAI-compatible model, the rest wait for your AI tool. |
+| **Review** | During automatic refresh, leaves your own sentences as written and proposes a change to one only if its source does not support it, the source text changed, or newer information shows it is wrong. On a locked Page, every AI change waits for you. |
 
 For example, import a design document and capture a debugging decision in Codex. Wenlan can compile one Page that cites both. When a later decision contradicts that Page, automatic refresh corrects the affected sentences instead of rebuilding it. Sentences you wrote stay, and a change to one of them waits for your review.
 

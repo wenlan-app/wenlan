@@ -25,7 +25,7 @@ Con Wenlan, el trabajo en curso no se queda dentro de la ventana del chat. Puede
 - **Las Memorias preservan lo que el trabajo te enseña.** Los agentes capturan decisiones atómicas, lecciones, correcciones y sustituciones con procedencia.
 - **Las Páginas compilan el conocimiento actual.** Wenlan convierte Fuentes y Memorias relevantes en Markdown con citas de fuente que puedes reutilizar, actualizar y revisar.
 
-**Cómo se actualizan las páginas:** Tanto las Fuentes como las Memorias capturadas pueden sustentar una misma Página. El historial de Memoria registra los cambios en cada Memoria; el historial de la Página registra las fuentes que la sustentan y sus revisiones. Durante la actualización automática, las frases escritas por la IA pueden cambiar en el propio texto, también en una Página que hayas editado. Tus frases se quedan como están, y Wenlan solo propone cambiar una cuando han cambiado los hechos que la respaldan. En una Página bloqueada, cada cambio de la IA espera tu revisión. La revisión te permite decidir si aplicarla; no garantiza que la conclusión de la IA sea correcta.
+**Cómo se actualizan las páginas:** Tanto las Fuentes como las Memorias capturadas pueden sustentar una misma Página. El historial de Memoria registra los cambios en cada Memoria; el historial de la Página registra las fuentes que la sustentan y sus revisiones. Durante la actualización automática, las frases escritas por la IA pueden cambiar en el propio texto, también en una Página que hayas editado. Tus frases se quedan como están, y Wenlan solo propone cambiar una si su fuente no la respalda, el texto de la fuente ha cambiado o algo más reciente demuestra que es incorrecta. En una Página bloqueada, cada cambio de la IA espera tu revisión. La revisión te permite decidir si aplicarla; no garantiza que la conclusión de la IA sea correcta.
 
 Para lectores técnicos: Wenlan sigue el patrón de las **wikis para LLM**. Consulta la [guía de implementación de LLM wiki](https://wenlan.app/learn/distilled-wiki-pages-ai-memory) y los [fundamentos técnicos](technical-foundations.md) para conocer el modelo de datos, la recuperación y las reglas de mantenimiento.
 
@@ -78,7 +78,7 @@ La captura y la sustitución explícita son fundamentales. Las etapas basadas en
 | **Clasifica** | Con un modelo de lenguaje configurado, Wenlan asigna `identity` (identidad), `preference` (preferencia), `decision` (decisión), `lesson` (lección), `gotcha` (advertencia) o `fact` (hecho); un tipo preciso proporcionado por el cliente tiene prioridad. |
 | **Enriquece** | Con un modelo de lenguaje configurado, añade campos estructurados, pistas de recuperación, fechas de eventos, calidad, importancia y etiquetas cuando estén disponibles. |
 | **Vincula** | Mantiene la procedencia y, cuando el enriquecimiento está habilitado, conecta Memorias con entidades y relaciones en el grafo de conocimiento. |
-| **Reconcilia** | Los reemplazos explícitos preservan una cadena de `supersedes` (sustituye). Un reemplazo de un agente cuyo nivel de confianza sea inferior a "full" se pone en cola para revisión humana automáticamente, sin necesidad de ninguna opción. Con un modelo y Steep automático activado, Wenlan también compara los archivos de las carpetas conectadas con las Memorias capturadas y, si se contradicen directamente, pone en cola para tu revisión una corrección propuesta de la Memoria en lugar de sobrescribir el historial. |
+| **Reconcilia** | Los reemplazos explícitos preservan una cadena de `supersedes` (sustituye). Un reemplazo de un agente cuyo nivel de confianza sea inferior a "full" se pone en cola para revisión humana automáticamente, sin necesidad de ninguna opción. Con un modelo y Steep automático activado, Wenlan también compara los archivos de las carpetas conectadas con las Memorias confirmadas y, si se contradicen directamente, pone en cola para tu revisión una corrección propuesta de la Memoria en lugar de sobrescribir el historial. |
 
 Configuración avanzada: establece `WENLAN_ENABLE_DOC_RECONCILE=0` para desactivar esa comprobación.
 
@@ -91,8 +91,8 @@ Configuración avanzada: establece `WENLAN_ENABLE_DOC_RECONCILE=0` para desactiv
 | **Destila** | Compila Fuentes y Memorias relacionadas en una Página Markdown. |
 | **Cita** | Mantiene los registros de citas y el estado de verificación; la actualización automática descarta un borrador cuando falla la verificación del respaldo de las citas. |
 | **Rastrea** | Registra qué evidencia sustenta la Página, por qué quedó obsoleta y un registro de cambios limitado. |
-| **Actualiza** | Tras una decisión nueva, un hecho corregido o un archivo editado, añade lo nuevo a una Página obsoleta y corrige lo que ya no es cierto, sin volver a escribirla entera. Una Página bloqueada, o una escrita solo a partir de archivos, sí se reconstruye, y la bloqueada solo como propuesta. Con un modelo en el dispositivo o compatible con OpenAI, las demás esperan a tu herramienta de IA. |
-| **Revisa** | Durante la actualización automática, deja tus frases como están y propone cambiar una solo cuando han cambiado los hechos que la respaldan. En una Página bloqueada, cada cambio de la IA espera tu decisión. |
+| **Actualiza** | Tras una decisión nueva o un hecho corregido, añade Memorias nuevas y corrige lo que ya no es cierto sin reescribir toda la Página. Un archivo editado puede dejarla obsoleta incluso tras las correcciones. Una Página escrita solo con archivos se reconstruye. Una Página bloqueada puede recibir una propuesta para una frase o para reconstruirla. Con un modelo en el dispositivo o compatible con OpenAI, las demás esperan a tu herramienta de IA. |
+| **Revisa** | Durante la actualización automática, deja tus frases como están y solo propone cambiar una si su fuente no la respalda, el texto de la fuente ha cambiado o algo más reciente demuestra que es incorrecta. En una Página bloqueada, cada cambio de la IA espera tu decisión. |
 
 Por ejemplo, importa un documento de diseño y guarda en Codex una decisión de depuración. Wenlan puede reunir ambos en una Página con citas a las dos fuentes. Cuando una decisión posterior contradiga esa Página, la actualización automática corregirá las frases afectadas en lugar de reconstruirla. Las frases que hayas escrito se quedan, y un cambio en una de ellas espera tu revisión.
 
@@ -106,7 +106,7 @@ Tu síntesis duradera permanece en archivos ordinarios en lugar de un formato de
 
 - **Archivos planos:** Las Páginas y notas de sesión permanecen como Markdown en `~/.wenlan/`.
 - **Historial inspeccionable:** cada Página conserva sus revisiones (visibles en la aplicación o con `get_page_revisions` por MCP). Las Páginas son archivos planos, así que puedes poner `~/.wenlan/pages` bajo tu propio control de versiones. Las Memorias y el historial de las Páginas no están en esa carpeta.
-- **Coexistencia con Obsidian:** Wenlan lee un vault existente como una fuente. Crea un enlace simbólico de `~/.wenlan/pages/` hacia el vault y Wenlan recoge las ediciones que hagas ahí. Cuentan como tuyas, y la actualización automática solo propone cambios en ellas. Una Página exportada desde la aplicación de escritorio es una copia puntual.
+- **Coexistencia con Obsidian:** Wenlan lee un vault existente como una fuente. Crea en el vault un enlace simbólico que apunte a `~/.wenlan/pages/` y Wenlan recoge las ediciones que hagas ahí. Cuentan como tuyas, y la actualización automática solo propone cambios en ellas. Una Página exportada desde la aplicación de escritorio es una copia puntual.
 
 Las Páginas se leen sin la aplicación:
 
