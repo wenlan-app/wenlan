@@ -55068,6 +55068,38 @@ impl MemoryDB {
         Ok(items)
     }
 
+    /// When each of these memories was first saved, in Unix seconds. An edit,
+    /// a move or a renamed Space moves `last_modified`, never this.
+    pub async fn memories_saved_at(
+        &self,
+        source_ids: &[String],
+    ) -> Result<std::collections::HashMap<String, i64>, WenlanError> {
+        let ids = serde_json::to_string(source_ids)
+            .map_err(|e| WenlanError::VectorDb(format!("memories_saved_at ids: {e}")))?;
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT source_id, created_at FROM memories
+                  WHERE source = 'memory' AND chunk_index = 0 AND created_at IS NOT NULL
+                    AND source_id IN (SELECT value FROM json_each(?1))",
+                [ids],
+            )
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("memories_saved_at: {e}")))?;
+        let mut saved = std::collections::HashMap::new();
+        while let Some(row) = rows
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("memories_saved_at row: {e}")))?
+        {
+            saved.insert(
+                row.get(0).unwrap_or_default(),
+                row.get::<i64>(1).unwrap_or(0),
+            );
+        }
+        Ok(saved)
+    }
+
     /// Return up to `limit` most-recently-modified *unconfirmed* memories,
     /// ordered newest first.
     ///
