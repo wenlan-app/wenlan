@@ -3822,6 +3822,8 @@ async fn ux_ask_10_a_plain_fact_reaches_the_page_that_says_otherwise() {
     assert_eq!(waiting_once_looked(&db).await, nothing);
     let fix = "The queue is on Postgres, not Redis.";
     save(&db, "fix", fix, "fact", None).await;
+    // Looked at in time or not, a chat hears that something waits.
+    assert_ne!(super::waiting(&db).await.unwrap(), nothing);
     let waits = waiting_once_looked(&db).await;
     assert_eq!((waits.decisions, waits.pages), (0, 2));
     let model = in_turn(&[

@@ -3719,12 +3719,31 @@ jobs:
             title="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq .title)"
             case "${title,,}" in fix:* | fix!* | fix\(*) fix=(--fix) ;; esac
           fi
+          built=()
+          if [ "$PR" -ge 2445 ]; then built=(--built); fi
           # PRs opened before this check (#2007) keep their descriptions.
           older=""
           if [ "$PR" -ge 2007 ]; then
             older="$(python3 scripts/pr_open_overlaps.py --pr "$PR" --numbers)"
           fi
-          python3 scripts/pr_body_check.py "$RUNNER_TEMP/pr-body.md" --must-name "$older" "${fix[@]}"
+          python3 scripts/pr_body_check.py "$RUNNER_TEMP/pr-body.md" --must-name "$older" "${fix[@]}" "${built[@]}"
+      # The CI half of the address check in .githooks/pre-push, for a push that
+      # skipped it. Says which commits, never the address. Forks keep theirs.
+      - name: Commits carry a no-reply address
+        if: github.event_name == 'pull_request' && github.event.pull_request.number >= 2445 && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'dependabot/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          private="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}/commits?per_page=100" --paginate --jq '.[]
+            | select([.commit.author.email, .commit.committer.email]
+              | all(test("@users\\.noreply\\.github\\.com$") or . == "noreply@github.com" or . == "noreply@anthropic.com") | not)
+            | .sha[0:9]')"
+          if [ -n "$private" ]; then
+            echo "::error::These commits carry an address that is not a no-reply one:" $private
+            echo "Set a no-reply address (git config user.email), recommit them on a new branch, and never skip the push check."
+            exit 1
+          fi
       # Cloud project threads do not run .claude/settings.json hooks, so the
       # local release-please guard never fires for them; this is its CI half.
       - name: PR leaves release-please files alone

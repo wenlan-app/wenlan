@@ -27,7 +27,7 @@ class PrBodyCheck(unittest.TestCase):
         self.assertIn("asks-rarely", IDS)
 
     def test_untouched_template_fails_both(self):
-        self.assertEqual(len(check.problems(TEMPLATE, IDS)), 3)
+        self.assertEqual(len(check.problems(TEMPLATE, IDS, built=True)), 3)
 
     def test_filled_template_passes(self):
         self.assertEqual(check.problems(filled("asks-rarely, spreads", "Ran product-check.sh --fresh: asks true."), IDS), [])
@@ -44,18 +44,20 @@ class PrBodyCheck(unittest.TestCase):
         self.assertIn("How verified", out[0])
 
     def test_heading_with_trailing_text_counts(self):
-        body = "Built by: Muse\n## Intent served (ids)\nspreads\n## How verified\nran it\n"
+        body = "## Intent served (ids)\nspreads\n## How verified\nran it\n"
         self.assertEqual(check.problems(body, IDS), [])
 
     def test_missing_sections_fail(self):
-        self.assertEqual(len(check.problems("## What this PR does\nstuff\n", IDS)), 3)
+        self.assertEqual(len(check.problems("## What this PR does\nstuff\n", IDS, built=True)), 3)
 
     def test_the_builder_is_named(self):
         for line, ok in (("Built by: Muse", True), ("- Built by Terra, from a brief", True), ("**Built by:** Claude, it could not wait", True),
-                         ("Built by: ", False), ("Built by: me", False), ("<!-- Built by: Muse -->", False)):
+                         ("Built by: ", False), ("Built by: me", False), ("Built by: Terra or Muse", False), ("<!-- Built by: Muse -->", False)):
             with self.subTest(line=line):
                 body = filled("none", "ran it").replace("Built by: Terra", line)
-                self.assertEqual(check.problems(body, IDS) == [], ok)
+                self.assertEqual(check.problems(body, IDS, built=True) == [], ok)
+        elsewhere = filled("none", "ran it\nBuilt by: Muse").replace("Built by: Terra", "")
+        self.assertEqual(len(check.problems(elsewhere, IDS, built=True)), 1)
 
     def test_must_name(self):
         body = filled("none", "ran it")

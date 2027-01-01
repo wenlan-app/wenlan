@@ -25,7 +25,7 @@ SAME_CAUSE = re.compile(r"^(?![^\n]*(?:<what>|<each place, or none>|<fixed here,
 
 
 # Which AI did most of the building, so who builds what is counted, not guessed.
-BUILT_BY = re.compile(r"^[ \t>*+-]*Built by:?\**:?[ \t]+\**(Terra|Muse|Claude|Luna|Sonnet|a person|automation)\b", re.M | re.I)
+BUILT_BY = re.compile(r"^[ \t>*+-]*Built by:?\**:?[ \t]+\**(Terra|Muse|Claude|Luna|Sonnet|a person|automation)\b(?! or )", re.M | re.I)
 
 
 def intent_ids():
@@ -40,7 +40,7 @@ def section(body, heading):
     return None if m is None else m.group(1).strip()
 
 
-def problems(body, ids, must_name=(), fix=False):
+def problems(body, ids, must_name=(), fix=False, built=False):
     out = []
     intent = section(body, "Intent served")
     if not intent:
@@ -48,8 +48,8 @@ def problems(body, ids, must_name=(), fix=False):
                    "(" + ", ".join(sorted(ids)) + ") or the spec requirement id, or write none for internal work.")
     if not section(body, "How verified"):
         out.append("How verified is missing or empty: say what you ran and what it showed, or none and why.")
-    if not BUILT_BY.search(re.sub(r"<!--.*?-->", "", body, flags=re.S)):
-        out.append('No line says who built this: add "Built by: Terra", "Built by: Muse" or "Built by: Claude, <why neither of them>".')
+    if built and not BUILT_BY.search(section(body, "What this PR does") or ""):
+        out.append('"What this PR does" has no line that says who built this: add "Built by: Terra", "Built by: Muse" or "Built by: Claude, <why neither of them>".')
     overlap = section(body, "Overlaps checked") or ""
     for number in must_name:
         if not re.search(r"(?<![\w/])#" + re.escape(str(number)) + r"(?!\w)", overlap):
@@ -88,16 +88,17 @@ def main(argv):
     parser.add_argument("body_file", nargs="?")
     parser.add_argument("--must-name", default="")
     parser.add_argument("--fix", action="store_true", help="a fix also says where else its cause was looked for")
+    parser.add_argument("--built", action="store_true", help="the change says who built it")
     parser.add_argument("--reviewed", metavar="HEAD_SHA")
     args = parser.parse_args(argv[1:])
     body = Path(args.body_file).read_text() if args.body_file else sys.stdin.read()
-    if args.reviewed and (args.must_name or args.fix):
-        parser.error("--reviewed checks only the review; run --must-name and --fix without it")
+    if args.reviewed and (args.must_name or args.fix or args.built):
+        parser.error("--reviewed checks only the review; run --must-name, --fix and --built without it")
     if args.reviewed:
         problem = review_problem(body, args.reviewed)
         print(problem or "An independent review of this commit found nothing open.")
         return 1 if problem else 0
-    found = problems(body, intent_ids(), filter(None, args.must_name.split(",")), args.fix)
+    found = problems(body, intent_ids(), filter(None, args.must_name.split(",")), args.fix, args.built)
     for p in found:
         print(p)
     if found:

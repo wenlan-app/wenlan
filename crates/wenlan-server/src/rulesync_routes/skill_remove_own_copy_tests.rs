@@ -260,14 +260,16 @@ fn ux_skill_42_undoing_a_kept_copy_after_the_skill_is_held_again_leaves_nothing_
         found.unwrap().unwrap()
     };
     let held = folders(None);
-    assert_eq!(held.len(), 1);
+    // As paths: on Windows the two spell the same folder with other slashes.
+    let paths = |found: &[String]| found.iter().map(PathBuf::from).collect::<Vec<_>>();
+    assert_eq!(paths(&held), [copy(&f, ".claude")]);
     let first = f
         .setup
         .remove_adopted_skill(NAME, true, Some(&held))
         .unwrap()
         .unwrap();
     let own = folders(Some("cursor"));
-    assert_eq!(own.len(), 1);
+    assert_eq!(paths(&own), [copy(&f, ".cursor")]);
     let second = f
         .setup
         .remove_local_skill(&registry, NAME, Some("cursor"), false, Some(&own))
