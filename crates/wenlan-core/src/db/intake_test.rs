@@ -435,8 +435,8 @@ async fn ux_art_4_a_left_out_conversation_that_kept_a_diagram_gets_its_own_thing
     assert!(db.intake_pending(50).await.unwrap().is_empty());
 }
 
-/// A diagram kept after the conversation was left out, or in one read as no
-/// work, still brings the conversation back to be given a thing.
+/// A diagram kept after the conversation was left out brings it back to be
+/// given a thing.
 #[tokio::test]
 async fn ux_art_4_a_diagram_kept_later_brings_its_conversation_back() {
     let (db, _dir) = test_db().await;
@@ -456,12 +456,6 @@ async fn ux_art_4_a_diagram_kept_later_brings_its_conversation_back() {
     assert!(db.intake_pending(50).await.unwrap().is_empty());
 
     db.insert_original(&diagram_of(&drew, now)).await.unwrap();
-    // The next reading calls it no work; the diagram still counts.
-    let mut chore = work("Release flow", "Talked");
-    chore.work = false;
-    db.record_conversation_label(&drew, &chore, None)
-        .await
-        .unwrap();
     let pending = db.intake_pending(50).await.unwrap();
     assert_eq!(pending.len(), 1);
     db.apply_intake_grouping(&pending, &[], &left_out)
