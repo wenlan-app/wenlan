@@ -1796,3 +1796,24 @@ async fn ux_graph_8_other_space_matches_missing_for_both_routes() {
         Some(beta.as_str())
     );
 }
+
+#[tokio::test]
+async fn ux_graph_8_a_forgotten_memory_reads_like_a_missing_one() {
+    let (router, _tmp, db, _, _, id) = graph_8_fixture().await;
+    db.forget_memory("graph-8-memory", "human", "")
+        .await
+        .unwrap();
+    for (method, path) in [
+        (
+            Method::GET,
+            "/api/memory/graph-8-memory/topic-changes".to_string(),
+        ),
+        (Method::POST, format!("/api/memory/topic-changes/{id}/undo")),
+    ] {
+        let (status, _): (StatusCode, serde_json::Value) =
+            request_typed_with_space(&router, method, &path, "work", Body::empty()).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
+    let changes = db.memory_topic_changes("graph-8-memory").await.unwrap();
+    assert!(changes.iter().all(|change| change.undone_by.is_none()));
+}

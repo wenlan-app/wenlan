@@ -411,6 +411,10 @@ fn topic_changes_text(response: &wenlan_types::responses::TopicChangesResponse) 
     text
 }
 
-fn topic_label<'a>(name: &'a Option<String>, id: &'a Option<String>) -> &'a str {
-    name.as_deref().or(id.as_deref()).unwrap_or("Unfiled")
+fn topic_label<'a>(name: &'a Option<String>, id: &Option<String>) -> &'a str {
+    match (name, id) {
+        (Some(name), _) => name,
+        (None, Some(_)) => "a topic that is gone",
+        (None, None) => "Unfiled",
+    }
 }

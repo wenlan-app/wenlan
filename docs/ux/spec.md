@@ -2524,6 +2524,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_graph_8_undo_twice_is_refused`,
   `ux_graph_8_filed_elsewhere_refuses_undo_without_changes`,
   `ux_graph_8_other_space_matches_missing_for_both_routes`,
+  `ux_graph_8_a_forgotten_memory_reads_like_a_missing_one`,
   `ux_graph_8_terminal_prints_topic_names`.
   原文：「都同意，請根據這去解決根本問題」（2026-11-08，回覆信任檢查清單：記憶的主題看內容決定，歸錯可以查、可以退回）
 - **UX-GRAPH-9** `shipped` The AI does not make a topic out of something that

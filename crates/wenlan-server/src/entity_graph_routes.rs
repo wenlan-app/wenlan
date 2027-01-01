@@ -834,6 +834,9 @@ pub async fn handle_undo_topic_change(
         .await?
         .ok_or_else(|| ServerError::NotFound("memory not found".into()))?;
     crate::memory_routes::refuse_memory_outside_space(&state, &headers, &memory_id).await?;
+    if !db.topic_history_memory_exists(&memory_id).await? {
+        return Err(ServerError::NotFound("memory not found".into()));
+    }
     let undo_id = db.undo_memory_topic_change(id).await.map_err(|e| match e {
         wenlan_core::WenlanError::NotFound(_) => ServerError::NotFound("memory not found".into()),
         other => other.into(),

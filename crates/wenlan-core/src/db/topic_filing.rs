@@ -719,10 +719,12 @@ impl MemoryDB {
         Ok(changes)
     }
 
-    /// Whether the memory named by the history still exists.
+    /// Whether the memory named by the history still exists. A forgotten one
+    /// reads like one that never was.
     pub async fn topic_history_memory_exists(&self, memory_id: &str) -> Result<bool, WenlanError> {
         let conn = self.conn.lock().await;
-        Ok(Self::primary_topic_on(&conn, memory_id).await?.is_some())
+        Ok(Self::primary_topic_on(&conn, memory_id).await?.is_some()
+            && !Self::import_source_is_forgotten_on(&conn, memory_id).await?)
     }
 
     /// Find the memory addressed by a topic change.
@@ -794,7 +796,7 @@ impl MemoryDB {
             drop(rows);
             if change.undone_by.is_some() {
                 return Err(WenlanError::Conflict(format!(
-                    "topic change {change_id} was already undone"
+                    "topic move {change_id} was already undone"
                 )));
             }
             let Some(current) = Self::primary_topic_on(&conn, &change.memory_id).await? else {
@@ -805,15 +807,14 @@ impl MemoryDB {
             };
             if current != change.new_entity_id {
                 return Err(WenlanError::Conflict(format!(
-                    "memory '{}' was filed elsewhere after topic change {change_id}",
-                    change.memory_id
+                    "the memory was moved again after topic move {change_id}, so nothing changed"
                 )));
             }
             if let Some(old) = change.old_entity_id.as_deref() {
                 if !Self::entity_is_active_on(&conn, old).await? {
-                    return Err(WenlanError::Conflict(format!(
-                        "topic {old} is archived; restore it to put its memories back"
-                    )));
+                    return Err(WenlanError::Conflict(
+                        "the earlier topic is archived; restore it to put its memories back".into(),
+                    ));
                 }
                 conn.execute(
                     "INSERT INTO memory_entities (memory_id, entity_id, writer, created_at)
