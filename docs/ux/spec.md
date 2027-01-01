@@ -548,6 +548,11 @@ says otherwise, build to these.
   "Settled" means the person said it, or the source the sentence was written from says
   it. A source settles facts only, never a rule, a skill, a permission or the person's
   decision. A sentence an AI wrote on a page never becomes a rule (UX-SKILL-51).
+  Proposed by the agents, not yet confirmed by Qi-Xuan. Wenlan learns from Codex itself
+  which conversation a decision was typed in. When the line is not found, their own
+  sentence stays and a suggestion waits on the page, also on a page in no Space. Tests
+  `ux_ask_7_codex_names_its_conversation_in_each_call` and
+  `ux_ask_7_their_sentence_stays_when_they_did_not_type_the_decision`.
 - **UX-ASK-8** `planned` An update changes only the sentences the news is about; every
   other sentence stays letter for letter, and Wenlan never deletes a sentence by itself
   (UX-HAND-7). A page update by Wenlan's own background work goes on under UX-ASK-6 only
@@ -613,7 +618,9 @@ UX-SKILL-36, UX-SKILL-43 (a new version's text now counts too), UX-SKILL-45 and
 UX-SKILL-50. The PR that builds a part changes that requirement.
 
 Built so far for UX-ASK-5: the person's own sentences on a page, in a Claude Code or Codex
-conversation (UX-WHO-2).
+conversation (UX-WHO-2). The old and the new sentence come first in what the AI tool
+is told, and the call that takes them back is one it has listed, named with all it
+needs (`ux_hand_9_a_check_names_each_page_it_changed_and_the_way_back`).
 
 Built so far for UX-ASK-8: when a memory or a decision changed, Wenlan's
 background corrects one sentence at a time or adds a passage (UX-HAND-7,
@@ -1302,6 +1309,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   A page you set to follow another page is the same standing ask: when that
   page changes, the AI tool brings yours in line, your sentences included,
   and restoring an earlier version undoes it; a locked page waits as a card.
+  An undo leaves every sentence with the one who wrote it, also when an AI
+  tool did it because you asked: what the AI wrote does not become yours. Tests
+  `ux_who_2_an_undo_leaves_every_sentence_with_its_writer` and
+  `ux_who_2_what_an_undo_brings_back_has_the_writer_it_had_there`.
   No rewrite of a page is refused because the page also cites sources its
   Space can no longer read, whether you asked for the change or the AI tool
   read the page and updates it: sentences the change leaves as they were keep their

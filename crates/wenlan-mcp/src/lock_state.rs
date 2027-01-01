@@ -29,6 +29,27 @@ tokio::task_local! {
     /// process, each pinned to the Space it was opened for. It wins over the
     /// process-wide `WENLAN_SPACE` and turns off `WENLAN_DEFAULT_SPACE`.
     static SESSION_PIN: String;
+    /// The Codex conversation the call came from (see [`codex_thread`]).
+    static CODEX_THREAD: Option<String>;
+}
+
+/// The conversation Codex names in the `_meta` of each tool call. It does not
+/// put `CODEX_THREAD_ID` in the environment of a server it starts.
+pub fn codex_thread(meta: &rmcp::model::Meta) -> Option<String> {
+    let turn = meta.0.get("x-codex-turn-metadata")?;
+    Some(turn.get("thread_id")?.as_str()?.to_string())
+}
+
+/// Runs `work` as a call from the Codex conversation `thread`, if it is one.
+pub async fn with_codex_thread<F: std::future::Future>(
+    thread: Option<String>,
+    work: F,
+) -> F::Output {
+    CODEX_THREAD.scope(thread, work).await
+}
+
+pub fn calling_codex_thread() -> Option<String> {
+    CODEX_THREAD.try_with(Clone::clone).ok().flatten()
 }
 
 /// Runs `work` with `pin` as the strict Space pin (see [`SESSION_PIN`]);
