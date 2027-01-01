@@ -26,6 +26,9 @@ export function newestPages(pages: readonly Page[], limit = NEW_PAGES_LISTED): P
     .slice(0, limit);
 }
 
+/** What opens a list item: a bullet or a number, and a task's checkbox. */
+const LIST_MARK = /^\s*(?:[-+*]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?/;
+
 /**
  * The page's opening words for its card on Home: its first paragraph (a
  * page's short form), without Markdown marks or a heading that repeats the
@@ -38,11 +41,14 @@ export function pagePreview(page: Pick<Page, "title" | "content" | "summary" | "
     const text = block
       .split("\n")
       .filter((line) => !/^\s*#{1,6}\s/.test(line) && !/^\s*(```|~~~|!\[)/.test(line))
+      // List marks go; an item without its own full stop gets a dot before the next.
+      .map((line, index, lines) => LIST_MARK.test(line)
+        ? line.replace(LIST_MARK, "") + (index + 1 < lines.length && LIST_MARK.test(lines[index + 1]) && !/[.!?;:,。！？；：，…]\s*$/.test(line) ? " ·" : "")
+        : line)
       .join(" ")
       .replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target, label) => label ?? target)
       .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
       .replace(/[*_`>~]+/g, "")
-      .replace(/^\s*[-+]\s+/, "")
       .replace(/\s+/g, " ")
       .trim();
     if (text && text !== page.title.trim()) return text;

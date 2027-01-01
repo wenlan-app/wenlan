@@ -27,6 +27,12 @@ describe("translation resources", () => {
     }
   });
 
+  it.each(supportedAppLocales)("%s tells people to stop Wenlan with the Quit the tray really shows", (locale) => {
+    const copy = resources[locale].translation;
+    expect(copy.settings.general.runAtLoginDescription).toContain(copy.trayPanel.quit);
+    expect(copy.settings.general.runAtLoginDescription).not.toContain("background service");
+  });
+
   it("puts a space only after a Latin Space name, never after Chinese words, on the Spaces card", () => {
     expect(latinGap("zh-Hans", "writing、Wenlan")).toBe("writing、Wenlan ");
     expect(latinGap("zh-Hant", "writing、Wenlan 和另外 18 個")).toBe("writing、Wenlan 和另外 18 個");
