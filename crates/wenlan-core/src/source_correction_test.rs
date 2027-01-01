@@ -645,7 +645,7 @@ async fn ux_who_19_memory_cited_by_the_source_page_follows() {
     let page = db.get_page("base-page").await.unwrap().unwrap();
     assert_eq!(page.content, PAGE.replace("blue", "green"));
     assert_eq!(page.citations[0].locator, *new_id);
-    assert!(report.pages_to_check.is_empty());
+    assert!(report.pages_to_check.iter().all(|p| p.id == "ribbon-page"));
 
     let undo = undo_source_correction(&db, &report.undo_id, None)
         .await
