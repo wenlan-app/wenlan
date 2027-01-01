@@ -305,6 +305,7 @@ async fn ux_anywhere_25_a_day_of_work_in_a_whole_library() {
     let stats = arrange(&db, root, &settings, &[]).await.unwrap();
     assert_eq!(stats.renamed, 1);
     assert_eq!(page_space(&db, "p-b").await.as_deref(), Some("House"));
+    arrange(&db, root, &settings, &[]).await.unwrap();
 
     // Taken out of its Space in Wenlan: back among the pages in no Space.
     let version = db.get_page("p-b").await.unwrap().unwrap().version;
