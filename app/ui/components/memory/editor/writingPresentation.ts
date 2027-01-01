@@ -34,7 +34,7 @@ import {
   attachmentName,
   attachmentUrl,
   MEDIA_EMBED,
-  lookAgainForMissingEmbeds,
+  lookAgainForEmbeds,
   mediaEmbedIsMissing,
   mediaEmbedUrl,
   parseMediaEmbed,
@@ -461,7 +461,7 @@ class WritingPresentationValue {
   private readonly stopAttachmentWatch: () => void;
 
   constructor(view: EditorView) {
-    lookAgainForMissingEmbeds(view.state.facet(writingPageId));
+    lookAgainForEmbeds(view.state.facet(writingPageId));
     ({ decorations: this.decorations, atomic: this.atomic } = buildWritingRanges(view));
     // Page images from `_attachments/` show once the folder is known.
     this.stopAttachmentWatch = subscribeAttachmentsDir(() => {

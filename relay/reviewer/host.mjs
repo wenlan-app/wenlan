@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: Apache-2.0
 // Runs one made-up Wenlan library, always on, for directory reviewers.
-// Container use only: it downloads the pinned public release, keeps its state
+// Container use only: it downloads the newest public release, keeps its state
 // under --root, connects to the relay as its own new device, and never opens a
 // port to the network. Run it nowhere near a real library or real AI tools.
 import { spawn } from 'node:child_process';
@@ -12,8 +12,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { prepareNewDeviceSampleAccount } from '../src/sample-account.ts';
 
-const RELEASE = 'https://github.com/wenlan-app/wenlan/releases/download/v0.24.7/wenlan-linux-x64.tar.gz';
-const RELEASE_SHA256 = '41600fd4578fc660812810bca262b3149c5931c645c6fb02aa9de1670e6acc47';
+const LATEST = 'https://api.github.com/repos/wenlan-app/wenlan/releases/latest';
+const ASSET = 'wenlan-linux-x64.tar.gz';
 const RELAY = 'https://relay.wenlan.app';
 const PORT = 17931;
 const DAEMON = `http://127.0.0.1:${PORT}`;
@@ -48,21 +48,38 @@ export function seal(publicKeyPem, text) {
   return [wrapped, iv, cipher.getAuthTag(), body].map(part => part.toString('base64')).join('.');
 }
 
-async function installRelease(root) {
+/** The newest release, checked on every start, so reviewers never meet an old
+ * Wenlan. One that can't be read or checked leaves the installed one running.
+ */
+export async function installRelease(root, fetcher = fetch) {
   const bin = join(root, 'bin');
-  if (await exists(join(bin, 'wenlan-server'))) return bin;
-  const response = await fetch(RELEASE);
-  if (!response.ok) throw new Error(`release download failed: ${response.status}`);
-  const archive = Buffer.from(await response.arrayBuffer());
-  if (createHash('sha256').update(archive).digest('hex') !== RELEASE_SHA256) throw new Error('release checksum mismatch');
-  const partial = `${bin}.partial`;
-  await rm(partial, { recursive: true, force: true });
-  await mkdir(partial, { recursive: true });
-  const file = join(root, 'release.tar.gz');
-  await writeFile(file, archive);
-  await run('tar', ['-xzf', file, '-C', partial]);
-  await rm(file);
-  await rename(partial, bin);
+  try {
+    const get = async url => {
+      const response = await fetcher(url);
+      if (!response.ok) throw new Error(`release download failed: ${response.status}`);
+      return response;
+    };
+    const release = await (await get(LATEST)).json();
+    const asset = release.assets.find(({ name }) => name === ASSET);
+    if (!asset?.digest?.startsWith('sha256:')) throw new Error(`${release.tag_name} has no ${ASSET} with a checksum`);
+    const marker = join(bin, 'release');
+    if (await exists(marker) && await readFile(marker, 'utf8') === release.tag_name) return bin;
+    const archive = Buffer.from(await (await get(asset.browser_download_url)).arrayBuffer());
+    if (`sha256:${createHash('sha256').update(archive).digest('hex')}` !== asset.digest) throw new Error('release checksum mismatch');
+    const partial = `${bin}.partial`;
+    await rm(partial, { recursive: true, force: true });
+    await mkdir(partial, { recursive: true });
+    const file = join(root, 'release.tar.gz');
+    await writeFile(file, archive);
+    await run('tar', ['-xzf', file, '-C', partial]);
+    await rm(file);
+    await writeFile(join(partial, 'release'), release.tag_name);
+    await rm(bin, { recursive: true, force: true });
+    await rename(partial, bin);
+  } catch (error) {
+    if (!await exists(join(bin, 'wenlan-server'))) throw error;
+    console.log(`kept the installed release: ${error.message}`);
+  }
   return bin;
 }
 

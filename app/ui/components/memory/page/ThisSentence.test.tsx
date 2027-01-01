@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { recheckPageSentence, type PageSentence } from "../../../lib/tauri";
-import { ThisSentence, sentenceDisplayText } from "./ThisSentence";
+import { ThisSentence, isYours, sentenceDisplayText } from "./ThisSentence";
 
 vi.mock("../../../lib/tauri", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../lib/tauri")>()),
@@ -45,6 +45,14 @@ describe("ThisSentence", () => {
   it("UX-WHO-1: says who wrote it, counting an accepted sentence as yours", () => {
     renderIt(sentence({ author: "ai", protected: true, accepted: true, weak: [] }));
     expect(screen.getByText("Yours, you accepted it")).toBeTruthy();
+  });
+
+  it("UX-WHO-1: a kept sentence nobody knows the writer of is not called yours", () => {
+    const unknown = sentence({ author: "unknown", protected: true, weak: [] });
+    renderIt(unknown);
+    expect(screen.getByText("Not sure who wrote it")).toBeTruthy();
+    expect([unknown, sentence({ protected: true }), sentence({ author: "person", protected: true })].map(isYours))
+      .toEqual([false, false, true]);
   });
 
   it("UX-WHO-9: names the AI tool that wrote it, and says only AI without a kept name", () => {

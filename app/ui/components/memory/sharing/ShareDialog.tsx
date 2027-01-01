@@ -21,7 +21,7 @@ import type { SettingsSection } from "../settings/SettingsSidebar";
 import { TEAM_KEY, useTeamStatus } from "./team";
 import { TeamSpaceAccess } from "./TeamMembers";
 import { relativeMs } from "../page/format";
-import { SHARES_KEY, cloudName, others, pageShare, revealFolderLabel, shortFolder, spaceShare, teamLabel, teamPausedText, useShares } from "./sharing";
+import { SHARES_KEY, cloudName, others, pageShare, revealFolderLabel, shareFailure, shortFolder, spaceShare, teamLabel, teamPausedText, useShares } from "./sharing";
 import { TeamReviewWindow, TeamSpaceShareFlow } from "./TeamReviewWindow";
 import { isWebBuild } from "../../../web/runtime";
 import "./sharing.css";
@@ -39,8 +39,8 @@ type ShareDialogProps = ShareTarget & {
   readonly onOpenSettings?: (section?: SettingsSection) => void;
 };
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+function failureText(t: TFunction, error: unknown): string {
+  return shareFailure(t, error, (message) => t("sharing.failed", { message }));
 }
 
 export function ShareDialog({ kind, target, title, onClose, onOpenSettings }: ShareDialogProps) {
@@ -113,7 +113,7 @@ function ShareBox({ kind, target, title, onClose, onTeam }: ShareTarget & { read
       else await sharePage(target, folder);
       await queryClient.invalidateQueries({ queryKey: SHARES_KEY });
     } catch (caught) {
-      setError(errorText(caught));
+      setError(failureText(t, caught));
     } finally {
       setPending(null);
     }
@@ -144,7 +144,7 @@ function ShareBox({ kind, target, title, onClose, onTeam }: ShareTarget & { read
               </button>
             </li>}
           </ul>
-          {error && <p className="share-warning" role="alert">{t("sharing.failed", { message: error })}</p>}
+          {error && <p className="share-warning" role="alert">{error}</p>}
           <div className="share-actions">
             <button type="button" className="share-secondary" onClick={onClose} disabled={pending !== null}>{t("sharing.cancel")}</button>
           </div>
@@ -164,7 +164,7 @@ function ShareBox({ kind, target, title, onClose, onTeam }: ShareTarget & { read
             <p className="share-hint">{t(kind === "space" ? "sharing.folderHintSpace" : "sharing.folderHintPage")}</p>
             {taken && <p className="share-warning" role="alert">{t("sharing.alreadyShared")}</p>}
             {!taken && outsideCloud && <p className="share-warning">{t("sharing.notCloud")}</p>}
-            {error && <p className="share-warning" role="alert">{t("sharing.failed", { message: error })}</p>}
+            {error && <p className="share-warning" role="alert">{error}</p>}
           </div>
           <div className="share-actions">
             <button type="button" className="share-secondary" onClick={onClose} disabled={pending !== null}>{t("sharing.cancel")}</button>
@@ -216,22 +216,22 @@ function TeamSpaceBox({ share, shares, onClose }: {
       ]);
       onClose();
     } catch (caught) {
-      setError(errorText(caught));
+      setError(failureText(t, caught));
     }
   };
   return (
     <div className="share-members">
       <h2 id="share-dialog-title">{t("team.access.title", { space: share.target, team })}</h2>
       {owns ? (
-        <TeamSpaceAccess space={share.target} team={team} onError={setError} />
+        <TeamSpaceAccess space={share.target} team={team} onError={(caught) => setError(caught === null ? null : failureText(t, caught))} />
       ) : (
         <ul className="share-member-list">
           <li><span>{t(share.read_only ? "team.youReadOnly" : "team.access.youCanEdit", { name: me.name })}</span></li>
           {rest.map((member) => <li key={member.id}><span>{member.name}</span></li>)}
         </ul>
       )}
-      {broken && <p className="share-warning" role="status">{share.last?.paused ? teamPausedText(t, share) : share.last?.error}</p>}
-      {error && <p className="share-warning" role="alert">{t("sharing.failed", { message: error })}</p>}
+      {broken && <p className="share-warning" role="status">{share.last?.paused ? teamPausedText(t, share) : shareFailure(t, share.last?.error)}</p>}
+      {error && <p className="share-warning" role="alert">{error}</p>}
       <div className={share.hosted ? "share-actions share-actions-split" : "share-actions"}>
         {share.hosted && <button type="button" className="share-link" onClick={() => setConfirmingStop(true)}>{t("team.access.takeOff")}</button>}
         <button type="button" className="share-primary" onClick={onClose}>{t("sharing.done")}</button>
@@ -273,7 +273,7 @@ function MembersBox({ share, onClose, onOpenSettings }: {
       else await sharePage(share.target, chosen);
       await queryClient.invalidateQueries({ queryKey: SHARES_KEY });
     } catch (caught) {
-      setError(errorText(caught));
+      setError(failureText(t, caught));
     } finally {
       setChanging(false);
     }
@@ -287,7 +287,7 @@ function MembersBox({ share, onClose, onOpenSettings }: {
       await queryClient.invalidateQueries({ queryKey: SHARES_KEY });
       onClose();
     } catch (caught) {
-      setError(errorText(caught));
+      setError(failureText(t, caught));
     }
   };
   return (
@@ -324,7 +324,7 @@ function MembersBox({ share, onClose, onOpenSettings }: {
           <dd className={share.last?.paused ? "share-warning-text" : undefined}>{changing ? t("sharing.syncing") : syncLine(share, t, locale)}</dd>
         </div>
       </dl>
-      {error && <p className="share-warning" role="alert">{t("sharing.failed", { message: error })}</p>}
+      {error && <p className="share-warning" role="alert">{error}</p>}
       <div className="share-actions share-actions-split">
         <button type="button" className="share-danger" onClick={() => setConfirmingStop(true)}>{t("sharing.stop")}</button>
         <button type="button" className="share-primary" onClick={onClose}>{t("sharing.done")}</button>
