@@ -118,8 +118,10 @@ These apply in every session, cloud included.
 
 The goal is a PR merged within 30 minutes of its last push. Do not add a native
 (desktop app, Windows, macOS) check to every PR, and do not raise a limit to get a PR
-through: `.github/ci-time-budget.txt` waits for the maintainer's yes. The rest is in
-`docs/test-layers.md`.
+through: `.github/ci-time-budget.txt` waits for the maintainer's yes. One finished push,
+not several: test and review locally first, and put small changes on one subject in one
+PR. We get 20 machines; 45 PRs in seven hours (2027-01-01) blocked every merge. The rest
+is in `docs/test-layers.md`.
 
 ## Writing changes
 
@@ -151,7 +153,7 @@ through: `.github/ci-time-budget.txt` waits for the maintainer's yes. The rest i
 
 ## Repository invariants
 
-- `wenlan-core` stays framework-agnostic: no Tauri or Axum dependencies.
+- `wenlan-core` stays framework-agnostic: no Tauri or Axum (`deny.toml`; CI refuses them).
 - `wenlan-types` stays lightweight: its production dependencies are only `anyhow`,
   `serde`, and `serde_json`. Shared wire shapes live there; do not add `chrono`,
   `tokio`, or other heavy dependencies.
@@ -159,8 +161,8 @@ through: `.github/ci-time-budget.txt` waits for the maintainer's yes. The rest i
   belongs in `wenlan-core`; the app and CLI use daemon APIs.
 - MCP wrappers typed-deserialize daemon responses; do not pass arbitrary
   `serde_json::Value` envelopes through the boundary.
-- Never hold a `tokio::sync::RwLock` guard across `.await`; snapshot state and drop the
-  guard first.
+- Clippy refuses a `tokio::sync::RwLock` guard held across `.await` (`clippy.toml`);
+  snapshot state and drop the guard first.
 - Canonical write-time enrichment routing: see `crates/wenlan-core/AGENTS.md` ("Core
   invariants").
 - Preserve cross-platform behavior on macOS arm64, Linux x86_64/aarch64, and Windows

@@ -58,12 +58,13 @@ case "$sid" in
   *) session="$tool:$sid" ;;
 esac
 import_note=""
-if [ -n "$space" ] && [ -n "$cwd" ] && command -v wenlan >/dev/null 2>&1; then
-  import_note=$(WENLAN_IMPORT_CWD="$cwd" WENLAN_IMPORT_SPACE="$space" python3 -I -c '
+wenlan_bin="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan || true)"
+if [ -n "$space" ] && [ -n "$cwd" ] && [ -n "$wenlan_bin" ]; then
+  import_note=$(WENLAN_IMPORT_BIN="$wenlan_bin" WENLAN_IMPORT_CWD="$cwd" WENLAN_IMPORT_SPACE="$space" python3 -I -c '
 import os, subprocess
 try:
     result = subprocess.run(
-        ["wenlan", "--space", os.environ["WENLAN_IMPORT_SPACE"], "handoff", "import-pending"],
+        [os.environ["WENLAN_IMPORT_BIN"], "--space", os.environ["WENLAN_IMPORT_SPACE"], "handoff", "import-pending"],
         cwd=os.environ["WENLAN_IMPORT_CWD"], capture_output=True, text=True, timeout=2, check=False)
     notes = [line.strip() for line in (result.stdout + "\n" + result.stderr).splitlines() if line.strip()]
     print("; ".join(notes)[:1000])

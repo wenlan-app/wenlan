@@ -9,6 +9,8 @@ mod pages;
 #[cfg(test)]
 pub(super) mod tests;
 pub(crate) mod untold;
+#[cfg(test)]
+pub(crate) use pages::removed_tool_file_for_test;
 pub(crate) use pages::{
     merged_page_rules, page_change_ready, page_rules_merged, page_rules_unanswered, PageRule,
     PageRuleSnapshot, PageRulesState,

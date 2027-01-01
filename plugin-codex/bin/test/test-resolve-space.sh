@@ -164,5 +164,24 @@ err="$(WENLAN_BIN="$fake_bin/wenlan" WENLAN_SPACE='' WENLAN_DEFAULT_SPACE='' \
     "$RESOLVER" --cwd "$tmpbase/nested" --arg explicit 2>&1 >/dev/null)"
 assert_eq 'stderr is empty without --args' '' "$err"
 
+# A program off PATH is found too: the new folder, the Windows one, the old one.
+bare_path=""
+old_ifs="$IFS"; IFS=:
+for dir in $PATH; do
+    [ -x "$dir/wenlan" ] || bare_path="$bare_path${bare_path:+:}$dir"
+done
+IFS="$old_ifs"
+home_repo="$tmpbase/found/registered-repo"
+mkdir -p "$home_repo"
+git -C "$home_repo" init -q
+for bin_dir in .local/bin AppData/Local/Programs/Wenlan/bin .wenlan/bin; do
+    found_home="$tmpbase/homes/$bin_dir"
+    mkdir -p "$found_home/$bin_dir"
+    cp "$fake_bin/wenlan" "$found_home/$bin_dir/wenlan"
+    out="$(env -u WENLAN_BIN -u WENLAN_SPACE -u WENLAN_DEFAULT_SPACE HOME="$found_home" \
+        PATH="$bare_path" "$RESOLVER" --cwd "$home_repo" 2>/dev/null)"
+    assert_eq "a program only in ~/$bin_dir names the repo's Space" 'registered-repo	cwd-repo' "$out"
+done
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -1962,7 +1962,8 @@ impl MemoryDB {
         // drop coverage during the transition. Leave as is.
         let mut rows = conn
             .query(
-                "WITH linked(source_id) AS (
+                &format!(
+                    "WITH linked(source_id) AS (
                      SELECT locator
                        FROM page_evidence
                       WHERE page_id = ?1 AND source_kind = 'memory'
@@ -1982,12 +1983,15 @@ impl MemoryDB {
                    JOIN memories m ON m.source_id = l.source_id OR m.id = l.source_id
                    JOIN pages p ON p.id = ?1 AND p.version = ?2
                   WHERE m.pending_revision = 0
+                    AND {}
                     AND COALESCE(m.space, ?3) = COALESCE(p.space, ?3)
                     AND NOT EXISTS (
                         SELECT 1 FROM memories newer
                          WHERE newer.supersedes = m.id AND newer.pending_revision = 0
                     )
                   ORDER BY m.source_id, m.chunk_index, m.id",
+                    super::not_forgotten("m")
+                ),
                 libsql::params![
                     job.page_id.as_str(),
                     job.page_version,

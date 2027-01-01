@@ -10,6 +10,7 @@ use anyhow::{bail, Result};
 use std::collections::HashSet;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
+use wenlan_core::folder_check;
 use wenlan_core::repo_wiki::{self, PublishTarget};
 use wenlan_core::rulesync_settings::parse_jsonc_value;
 use wenlan_types::folder_space::{self, FolderSpaceHint};
@@ -350,14 +351,52 @@ fn daily_agent(on_path: impl Fn(&str) -> bool) -> Option<RepoWikiAgent> {
         .find(|agent| agent.programs().iter().any(|program| on_path(program)))
 }
 
+/// The command that turns the daily run on for this Space and repository from
+/// any folder. None with no `origin` to open a pull request on, and for a name
+/// that not every shell reads the same way.
+fn daily_command(binding: &RepoWikiBinding, agent: RepoWikiAgent) -> Option<String> {
+    binding.remote_url.as_ref()?;
+    let word = |value: &str| {
+        let plain = |c: char| c.is_alphanumeric() || "-_./:".contains(c);
+        if value.chars().all(plain) {
+            return Some(value.to_owned());
+        }
+        value
+            .chars()
+            .all(|c| plain(c) || " ()&'+,@=~#".contains(c))
+            .then(|| format!("\"{value}\""))
+    };
+    // Bash eats a backslash; every Windows shell takes a slash in a path. Only
+    // a Windows path starts with anything but a slash.
+    let root = if binding.repo_root.starts_with('/') {
+        binding.repo_root.clone()
+    } else {
+        folder_check::plain_path(binding.repo_root.clone()).replace('\\', "/")
+    };
+    Some(format!(
+        "wenlan repo bind --space {} --repo {} --daily {DAILY_HOUR} --agent {}",
+        word(&binding.space)?,
+        word(&root)?,
+        agent.slug()
+    ))
+}
+
 /// After the first publish from a repository: ask once whether to open a pull
-/// request every day, and turn it on with a yes.
+/// request every day, and turn it on with a yes. With nobody to ask, name the
+/// command that does, beside the reply so that JSON stays JSON.
 pub(super) async fn offer_daily(
     client: &WenlanClient,
     binding: &RepoWikiBinding,
     interactive: bool,
 ) -> Result<()> {
-    if binding.last_publish.is_some() || binding.daily.is_some() || !interactive {
+    if binding.last_publish.is_some() || binding.daily.is_some() {
+        return Ok(());
+    }
+    if !interactive {
+        let agent = daily_agent(|program| which::which(program).is_ok());
+        if let Some(command) = agent.and_then(|agent| daily_command(binding, agent)) {
+            eprintln!("No daily pull request. To turn it on, run: {command}");
+        }
         return Ok(());
     }
     let target = repo_wiki::publish_target(
@@ -758,7 +797,7 @@ pub async fn print_folder(client: &WenlanClient) {
     println!();
     println!("This folder");
     let Some(space) = hint.registered(|name| registered.contains(name)) else {
-        println!("  No Space here. The first save in a repository of yours makes one, unless you removed it; `wenlan init` makes one now.");
+        println!("  No Space here. The first save in a repository of yours makes one, unless you removed it.");
         return;
     };
     println!("  Space: {space}");
@@ -785,6 +824,34 @@ pub async fn print_folder(client: &WenlanClient) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ux_cli_5_the_daily_command_names_the_space_the_repository_and_the_tool() {
+        let binding = |space: &str, root: &str, remote: bool| -> RepoWikiBinding {
+            let remote = remote.then_some("https://github.com/acme/api.git");
+            serde_json::from_value(serde_json::json!({
+                "space": space, "repo_root": root, "folder": "wiki", "remote_url": remote,
+            }))
+            .unwrap()
+        };
+        let command = |binding| daily_command(&binding, RepoWikiAgent::Codex);
+        assert_eq!(
+            command(binding("acme-api", "/src/acme-api", true)).as_deref(),
+            Some("wenlan repo bind --space acme-api --repo /src/acme-api --daily 9 --agent codex")
+        );
+        assert_eq!(
+            command(binding("Acme API", "/My code/api", true)).as_deref(),
+            Some("wenlan repo bind --space \"Acme API\" --repo \"/My code/api\" --daily 9 --agent codex")
+        );
+        assert_eq!(command(binding("a$b", "/src/api", true)), None);
+        assert_eq!(command(binding("acme-api", "/src/a\\b", true)), None);
+        // As Windows spells a folder, and as Wenlan reads it there.
+        for root in [r"C:\src\api", r"\\?\C:\src\api"] {
+            let command = command(binding("acme-api", root, true)).unwrap();
+            assert!(command.contains(" --repo C:/src/api "), "{command}");
+        }
+        assert_eq!(command(binding("acme-api", "/src/api", false)), None);
+    }
 
     #[test]
     fn ux_cli_5_no_space_in_a_temporary_folder_is_said_as_that() {

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { open as openFolder } from "@tauri-apps/plugin-dialog";
 import { i18n } from "../../../i18n";
 
 const toast = vi.hoisted(() => vi.fn());
@@ -18,6 +19,7 @@ import {
   listPages,
   listShares,
   listSpaces,
+  sharePage,
   teamAddMember,
   teamLibraryCreateSpace,
   teamJoin,
@@ -54,7 +56,8 @@ vi.mock("../../../lib/tauri", async () => {
     teamSetEveryone: vi.fn(),
     joinTeamSpace: vi.fn(),
     createSpace: vi.fn(),
-    lookInSharedFolder: vi.fn(),
+    lookInSharedFolder: vi.fn().mockResolvedValue(null),
+    sharePage: vi.fn(),
   };
 });
 
@@ -292,6 +295,15 @@ describe("ShareDialog team Space", () => {
     expect(teamAddMember).not.toHaveBeenCalled();
   });
 
+  it("UX-SHARE-6 says a failed access change in plain words, with no route or member id", async () => {
+    vi.mocked(listShares).mockResolvedValue([hostedShare]);
+    vi.mocked(teamStatus).mockResolvedValue(hostedStatus);
+    vi.mocked(teamUpdateMember).mockRejectedValue('HTTP PUT /api/team/members/a returned 422 Unprocessable Entity: {"error":"the team server at https://team.example.com cannot be reached"}');
+    wrap(<ShareDialog kind="space" target="Product" title="Product" onClose={() => undefined} />);
+    await userEvent.selectOptions(await screen.findByLabelText("Amy's access"), "read");
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't reach the team server.");
+  });
+
   it("opens the Space to everyone on the team", async () => {
     vi.mocked(listShares).mockResolvedValue([hostedShare]);
     vi.mocked(teamStatus).mockResolvedValue(hostedStatus);
@@ -333,6 +345,19 @@ describe("ShareDialog share mode", () => {
 });
 
 describe("ShareDialog share mode, cloud folder row", () => {
+  it("UX-SHARE-1 keeps the page's id and address out of a failed folder share, and Wenlan's own reason in", async () => {
+    vi.mocked(openFolder).mockResolvedValue("/Users/me/Google Drive/Plans");
+    vi.mocked(sharePage)
+      .mockRejectedValueOnce('HTTP POST /api/pages/page_7/shared/sync returned 404 Not Found: {"error":"page page_7"}')
+      .mockRejectedValueOnce('HTTP POST /api/pages/page_7/shared/sync returned 422 Unprocessable Entity: {"error":"the page is in Wedding, which is shared already"}');
+    wrap(<ShareDialog kind="page" target="page_7" title="Plans" onClose={() => undefined} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Choose…" }));
+    await userEvent.click(screen.getByRole("button", { name: "Share" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("That didn't work. Try again.");
+    await userEvent.click(screen.getByRole("button", { name: "Share" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Couldn't share: the page is in Wedding, which is shared already"));
+  });
+
   it("goes to the folder flow and back to the two rows", async () => {
     vi.mocked(teamStatus).mockResolvedValue(hostedStatus);
     wrap(<ShareDialog kind="space" target="Product" title="Product" onClose={() => undefined} />);
@@ -392,6 +417,24 @@ describe("teamGroups, the owner", () => {
 });
 
 describe("StartTeamDialog", () => {
+  it("UX-SHARE-6 says a failed start and a failed join in plain words", async () => {
+    const failed = (error: string) => `HTTP POST /api/team/start returned 422 Unprocessable Entity: {"error":"${error}"}`;
+    vi.mocked(getProfile).mockResolvedValue({ id: "p", name: "lucian", display_name: "Lucian" } as Awaited<ReturnType<typeof getProfile>>);
+    vi.mocked(teamStart).mockRejectedValueOnce(failed("the team server at https://team.example.com cannot be reached"));
+    const { unmount } = wrap(<StartTeamDialog status={{ members: [], spaces: [], suggested_urls: ["http://100.70.1.2:7879"] }} onClose={() => undefined} onStarted={() => undefined} />);
+    await screen.findByDisplayValue("Lucian");
+    await userEvent.type(screen.getByLabelText("Team name"), "Acme");
+    await userEvent.click(screen.getByRole("button", { name: "Start" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't reach the team server.");
+    unmount();
+
+    vi.mocked(teamJoin).mockRejectedValueOnce(failed("the team server no longer accepts this member key (removed from the team, or a new key was made)"));
+    wrap(<JoinSharedDialog onClose={() => undefined} />);
+    await userEvent.click(screen.getByLabelText("Invite link"));
+    await userEvent.paste("https://team.example.com/join#wlt_old");
+    expect((await screen.findByRole("alert")).textContent).toBe("Your link to the team stopped working. Ask the team's owner for a new one.");
+  });
+
   it("starts a team here with its name, the owner's name and a found address", async () => {
     vi.mocked(getProfile).mockResolvedValue({ id: "p", name: "lucian", display_name: "Lucian" } as Awaited<ReturnType<typeof getProfile>>);
     vi.mocked(teamStart).mockResolvedValue({ members: [], spaces: [], listening: "0.0.0.0:7879" });

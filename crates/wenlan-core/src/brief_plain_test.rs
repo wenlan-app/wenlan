@@ -28,10 +28,18 @@ fn brief(items: &[(&str, &str)]) -> Brief {
     }
 }
 
+/// Written after the items of [`brief`] were added.
+fn note(text: &str) -> Evidence {
+    Evidence {
+        written_at: 1_790_000_001,
+        text: text.into(),
+    }
+}
+
 #[test]
 fn ux_space_2_prompt_asks_for_plain_lines_in_the_language() {
     let b = brief(&[("a", "Merge PR #1210 (share a Space, head 967c4c6)")]);
-    let prompt = plain_prompt(&b, &["#1210 merged on 11-08".into()], "Traditional Chinese");
+    let prompt = plain_prompt(&b, &[note("#1210 merged on 11-08")], "Traditional Chinese");
     assert!(prompt.contains("I0: Merge PR #1210"));
     assert!(prompt.contains("in Traditional Chinese"));
     assert!(prompt.contains("- #1210 merged on 11-08"));
@@ -64,8 +72,8 @@ fn ux_space_2_closes_only_with_a_quote_found_in_the_evidence() {
         ("c", "Ship film"),
     ]);
     let evidence = vec![
-        "Sharing a Space through a folder   was merged and released.".to_string(),
-        "Film still waiting".to_string(),
+        note("Sharing a Space through a folder   was merged and released."),
+        note("Film still waiting"),
     ];
     let answer = r#"{"summary": "", "items": [{"item": "I0", "line": "Share PR"}, {"item": "I1", "line": "Sign Windows builds"}],
         "done": [{"item": "I0", "quote": "through a folder was merged"},
@@ -85,6 +93,20 @@ fn ux_space_2_closes_only_with_a_quote_found_in_the_evidence() {
     );
     assert_eq!(parsed.lines["b"], "Sign Windows builds");
     assert_eq!(parsed.summary, None);
+}
+
+#[test]
+fn ux_space_2_a_note_older_than_the_item_never_closes_it() {
+    let mut b = brief(&[("old", "Fix the import"), ("again", "Fix the import again")]);
+    b.active[1].added_at = 1_790_000_500;
+    let evidence = [note("The import fix was merged.")];
+    let answer = r#"{"summary": "", "items": [{"item": "I1", "line": "Fix the import again"}],
+        "done": [{"item": "I0", "quote": "import fix was merged"},
+                 {"item": "I1", "quote": "import fix was merged"}]}"#;
+    let parsed = parse_plain(answer, &b, &evidence).unwrap();
+    let done: Vec<_> = parsed.done.iter().map(|d| d.item_id.as_str()).collect();
+    assert_eq!(done, ["old"]);
+    assert!(parsed.lines.contains_key("again"));
 }
 
 #[test]

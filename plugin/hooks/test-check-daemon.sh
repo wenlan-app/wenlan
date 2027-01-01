@@ -57,6 +57,29 @@ rc=$?
 check 'no outbox line when CLI missing' 'waiting to sync' missing "$out"
 [ "$rc" -eq 0 ] || { echo "FAIL exit 0 with missing CLI (got $rc)" >&2; fail=$((fail + 1)); }
 
+# A program off PATH is found in each folder, by the hook and by the command
+# that setup gives for a stopped Wenlan.
+bare_path=""
+old_ifs="$IFS"; IFS=:
+for dir in $PATH; do
+    [ -x "$dir/wenlan" ] || bare_path="$bare_path${bare_path:+:}$dir"
+done
+IFS="$old_ifs"
+SETUP="$SCRIPT_DIR/../skills/setup/SKILL.md"
+turn_on="$(awk '/^If present but/ {on=1} on && /^```$/ {exit} on && !/^```|^If present|^$/' "$SETUP")"
+for bin_dir in .local/bin AppData/Local/Programs/Wenlan/bin .wenlan/bin; do
+    home="$tmpbase/homes/$bin_dir"
+    mkdir -p "$home/$bin_dir"
+    cp "$stub" "$home/$bin_dir/wenlan"
+    printf 'echo "asked: $*"\n' >> "$home/$bin_dir/wenlan"
+    sed -i.bak 's/^exit 1$//' "$home/$bin_dir/wenlan"
+    out=$(env -u WENLAN_CLI HOME="$home" PATH="$bare_path" OUTBOX_JSON='{"queued":2,"failed":0}' \
+        WENLAN_HEALTH_URL="$HEALTH" bash "$HOOK" 2>&1)
+    check "a program only in ~/$bin_dir reports its outbox" '2 handoff note(s)' contains "$out"
+    out=$(HOME="$home" PATH="$bare_path" bash -c "$turn_on" 2>&1)
+    check "setup turns on a program only in ~/$bin_dir" 'asked: background on' contains "$out"
+done
+
 # Version drift: the stub answers with a chosen daemon version.
 www="$tmpbase/www"
 mkdir -p "$www/api"

@@ -70,6 +70,10 @@ pub enum BriefReadState {
 pub struct BriefRelatedContext {
     pub query: String,
     pub results: Vec<SearchResult>,
+    /// The search model is not loaded, so only words were matched, not
+    /// meaning (UX-FIND-12).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub words_only: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
