@@ -86,6 +86,21 @@ pub struct RulesPageUndo {
     pub before_deleted_fingerprints: Vec<String>,
     pub applied_version: i64,
     pub applied_at: i64,
+    /// The id of every line put on the page since `before_lines`, also one a
+    /// later refresh gave another id or took off: the shared rules keep a line
+    /// under the id it came with.
+    #[serde(default)]
+    pub added: std::collections::BTreeSet<String>,
+}
+
+impl RulesPageUndo {
+    /// Adds to [`Self::added`] what `lines`, now on the page, has new.
+    pub fn note_added(&mut self, lines: &[SkillLine]) {
+        let new = lines
+            .iter()
+            .filter(|line| !self.before_lines.iter().any(|old| old.id == line.id));
+        self.added.extend(new.map(|line| line.id.clone()));
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

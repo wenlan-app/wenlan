@@ -5435,6 +5435,46 @@ async fn ux_skill_6_undo_of_a_night_takes_its_line_out_of_the_shared_rules() {
     assert!(!read.to_string().contains(NIGHT), "{read}");
 }
 
+/// A second refresh on the same day gives a line whose source changed another
+/// id, or takes the line off the page again. The shared rules keep the line
+/// under the id it came with, and the Undo still finds it there.
+#[tokio::test]
+async fn ux_skill_6_undo_of_a_night_finds_a_line_a_second_refresh_changed() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    for stays_on_the_page in [true, false] {
+        let scratch = Scratch::new(true).await;
+        let _env = isolate_page_rule_store(&scratch);
+        let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
+        let space = space_with_one_shared_line(&scratch).await;
+        night_adds_a_line(&scratch, &space, true).await;
+
+        let mut rules = rules_of(&scratch, &space).await;
+        let mut lines = rules.lines.clone();
+        let night = lines.iter().position(|line| line.text == NIGHT).unwrap();
+        if stays_on_the_page {
+            lines[night].id = "same-line-new-source".into();
+        } else {
+            lines.remove(night);
+        }
+        write_maintained_rules_page(&scratch.db, Some(&scratch.pages), &mut rules, &lines)
+            .await
+            .unwrap();
+        assert!(!rules.lines.iter().any(|line| line.id == "nightly-addition"));
+        scratch.db.set_space_rules_state(&rules).await.unwrap();
+        apply_space_lines_by_wenlan(&scratch.db, Some(&scratch.pages), &rules).await;
+        assert!(shared_rules(&scratch).await.contains(NIGHT));
+
+        let (status, undone) = undo_night(&scratch, &space).await;
+        assert_eq!(status, axum::http::StatusCode::OK, "{undone}");
+        let left = shared_rules(&scratch).await;
+        assert!(!left.contains(NIGHT), "{stays_on_the_page}: {left}");
+        assert!(left.contains(GENERAL_QUOTE), "{left}");
+    }
+}
+
 /// The Undo only takes out of the shared rules what the night put there. A
 /// line the person took out before the night, which the night replaced on the
 /// page, comes back on the page alone.

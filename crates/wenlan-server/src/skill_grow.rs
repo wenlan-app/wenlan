@@ -547,6 +547,7 @@ async fn write_maintained_rules_page(
             before_deleted_fingerprints: state.deleted_fingerprints.clone(),
             applied_version: page.version,
             applied_at: now,
+            added: Default::default(),
         }
     };
     state.undo = Some(RulesPageUndo {
@@ -587,11 +588,13 @@ async fn write_maintained_rules_page(
     }
     state.lines = reconciled.lines;
     state.deleted_fingerprints = reconciled.deleted_fingerprints;
-    state.undo = Some(RulesPageUndo {
+    let mut undo = RulesPageUndo {
         applied_version: written.version,
         applied_at: now,
         ..undo
-    });
+    };
+    undo.note_added(&state.lines);
+    state.undo = Some(undo);
     Ok(true)
 }
 
@@ -4983,7 +4986,7 @@ pub async fn handle_undo_space_rules(
         )
     };
     let (rules, _) = state_and_space(&db, &id).await?;
-    let undo = rules
+    let mut undo = rules
         .undo
         .clone()
         .ok_or_else(|| ServerError::Conflict("no nightly rules update can be undone".into()))?;
@@ -5014,12 +5017,8 @@ pub async fn handle_undo_space_rules(
     }
     // A night only adds to the shared rules, so its Undo only takes those
     // lines out. That comes first, as doing it twice does no harm.
-    let added = rules
-        .lines
-        .iter()
-        .filter(|line| !undo.before_lines.iter().any(|old| old.id == line.id))
-        .map(|line| line.id.clone())
-        .collect();
+    undo.note_added(&rules.lines);
+    let added = std::mem::take(&mut undo.added);
     let undone = async {
         if merged {
             use crate::rulesync_routes::personal_rules::{
