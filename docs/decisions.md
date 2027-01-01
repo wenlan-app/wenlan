@@ -18,8 +18,8 @@ are in the hidden `~/.wenlan`, beside the program, and the other rules in the da
 - **Chosen:** `~/Wenlan/` with `spaces/<Space>/` holding that Space's `pages`, `memories`,
   `rules` and `skills`, the same four folders at the top for what is in no Space or counts
   everywhere, `agents` and `connectors` (never a key in them) once there are any, `USER.md` for About you, and a hidden `.wenlan/` inside it for Wenlan's own
-  files. GitHub or Drive gets the same folders. The program moves to
-  `~/.local/bin`. A new install never gets the old `~/.wenlan`, one that is there stays while
+  files. A new shared copy in GitHub or Drive gets the same folders, without what stays on one
+  computer. One that exists keeps its names. The program moves to `~/.local/bin` on Mac and Linux. A new install never gets the old `~/.wenlan`, one that is there stays while
   older tools look in it (「Sounds good」, 2027-01-01 08:20Z). One person has one library with Spaces.
 - **How:** first a version that understands both layouts and moves nothing, then one
   question and one move of everything.
@@ -123,8 +123,8 @@ carry a synced folder, and the line merge is our own.
   GitHub. This would replace "Git for GitHub", agreed the same day, and for GitHub also
   the service's way through OpenDAL above, so that Git only joins texts. Why: GitHub's web interface takes many files in one save, refuses a
   save that is not on top of the newest, and needs no Git program or Git folder.
-  Reading through it was tried, saving was not. It is an experiment: Git stays the way until it was tested
-  against today's Git way and the maintainer chose. Turned down for the online service: libgit2
+  Reading through it was tried, saving was not. It is an experiment: Git stays the way until the other is tested
+  against it and the maintainer chooses. Turned down for the online service: libgit2
   (not shown to run on Cloudflare, which keeps no lasting disk, and not needed, since the
   service only reads and adds).
 - **Later:** session handoffs and the Brief also sync (the maintainer, 2027-01-01).
