@@ -1392,10 +1392,12 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   next. The page says what else was fixed, and one Undo puts all of it back.
   Your own files, imported texts and old chats are left as they are, and the
   page says that they still say the old thing. If the source could not be
-  corrected, the fix on the page stands and the page says so.
+  corrected, the fix on the page stands and the page says so. If Wenlan was
+  stopped halfway, Undo changes nothing and names what to look at (proposed by
+  the agents, not yet confirmed by Qi-Xuan).
   Qi-Xuan, 2026-12-31: "The source like memories, file, page, and many more can
-  be fixed quickly", then "yes" to this behaviour (the last sentence is the
-  agents' own addition).
+  be fixed quickly", then "yes" to this behaviour (that the fix stands when
+  its source could not be corrected is the agents' own addition).
   Tests: `ux_who_19_the_memory_behind_the_sentence_is_corrected_and_one_undo_brings_it_back`,
   `ux_who_19_source_page_is_corrected_and_undone_exactly`,
   `ux_who_19_one_undo_puts_back_the_other_pages` and

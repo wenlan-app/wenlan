@@ -242,6 +242,7 @@ fn reason(why: source_correction::LeftReason) -> &'static str {
         Why::NeverSaidIt => "never_said_it",
         Why::Unsure => "unsure",
         Why::ChangedSince => "changed_since",
+        Why::Stopped => "stopped",
     }
 }
 

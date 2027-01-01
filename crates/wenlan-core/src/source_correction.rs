@@ -48,6 +48,8 @@ pub enum LeftReason {
     NeverSaidIt,
     Unsure,
     ChangedSince,
+    /// The correction itself was stopped halfway, so Undo changes nothing.
+    Stopped,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -101,6 +103,10 @@ pub(crate) struct Receipt {
     pub entries: Vec<Entry>,
     #[serde(default)]
     pub pages: Vec<PageEntry>,
+    /// Every source was gone through. Without it Undo cannot know what stands
+    /// where, and only names what to look at.
+    #[serde(default)]
+    pub finished: bool,
 }
 
 /// A page this correction changed. Its old text stands in the page's history.
@@ -438,10 +444,11 @@ async fn source(db: &MemoryDB, id: &str) -> Result<Source, LeftSource> {
 /// Names a correction's own page saves among all others.
 const SAVES: &str = "source-correction";
 
-/// The name of the save that corrects `page_id` in this correction. Known
-/// before the save, so that Undo can ask for it after a crash.
-fn save_name(undo_id: &str, page_id: &str) -> String {
-    format!("{undo_id}:{page_id}")
+/// The name of the save that corrects `page_id` in this correction. Made from
+/// what tells the page from one that was made again under the same id.
+async fn save_name(db: &MemoryDB, undo_id: &str, page_id: &str) -> Option<String> {
+    let page = db.try_get_page_fence(page_id).await.ok().flatten()?;
+    Some(format!("{undo_id}:{}", page.incarnation))
 }
 
 /// The version that the save named `save` wrote, `None` when it wrote nothing.
@@ -538,6 +545,9 @@ async fn correct_page(
     if !matches!(kept, Ok(Some(kept)) if kept.content == page.content) {
         return Err(LeftReason::Unsure);
     }
+    let Some(save) = save_name(db, &receipt.undo_id, &page.id).await else {
+        return Err(LeftReason::Unsure);
+    };
     let mut rests_on = cited_there(&page, &change.was);
     let bases = db.list_page_basis(&page.id).await.unwrap_or_default();
     rests_on.extend(bases.into_iter().map(|basis| basis.basis_page_id));
@@ -553,7 +563,6 @@ async fn correct_page(
         receipt.pages.pop();
         return Err(LeftReason::Unsure);
     }
-    let save = save_name(&receipt.undo_id, &page.id);
     let corrected = change.corrected.clone();
     let saved = save_page(db, &page, corrected, None, knowledge_path, &save).await;
     // Without a clear answer the page may still have been written.
@@ -679,6 +688,7 @@ pub async fn correct_at_source(
             state: "started".into(),
         });
         if db.save_correction_receipt(&receipt).await.is_err() {
+            receipt.entries.pop();
             report
                 .left
                 .push(leave(db, "memory", id, LeftReason::Unsure).await);
@@ -747,6 +757,14 @@ pub async fn correct_at_source(
         }
     }
     own_bases_are_fine(db, &receipt).await;
+    if !receipt.entries.is_empty() || !receipt.pages.is_empty() {
+        let _guard = CORRECTION_LOCK.lock().await;
+        receipt.finished = true;
+        // Lost, Undo names what was corrected and leaves it.
+        if let Err(error) = db.save_correction_receipt(&receipt).await {
+            log::warn!("[source-correction] not recorded as finished: {error}");
+        }
+    }
     // The database failed: the person is still told about every source.
     for (id, _, _) in rest {
         report
@@ -819,15 +837,6 @@ async fn put_page_back(
     entry: &PageEntry,
     knowledge_path: Option<&Path>,
 ) -> Result<Option<(CorrectedSource, i64)>, LeftSource> {
-    if let Some(path) = knowledge_path.filter(|_| entry.state == "started") {
-        // A save that stopped after the page's file and before the database:
-        // the file would bring its words back later, so they count now.
-        let taken = crate::sources::page_watcher::take_in_waiting_edit(db, path, &entry.id);
-        if let Err(error) = Box::pin(taken).await {
-            log::warn!("[source-correction] a page's file was not read before Undo: {error}");
-        }
-    }
-    let save = undo_id.map(|undo_id| save_name(undo_id, &entry.id));
     let Ok(Some(page)) = db.get_page(&entry.id).await else {
         return Err(LeftSource {
             kind: "page".into(),
@@ -844,8 +853,9 @@ async fn put_page_back(
     if text != entry.new_digest || page.status != "active" {
         return Err(changed(&page));
     }
-    if let Some(save) = &save {
-        if !still_ours(db, &page, save).await {
+    if let Some(undo_id) = undo_id {
+        let save = save_name(db, undo_id, &page.id).await.unwrap_or_default();
+        if !still_ours(db, &page, &save).await {
             return Err(changed(&page));
         }
     }
@@ -876,12 +886,42 @@ async fn put_page_back(
     Ok(Some((put_back, page.version)))
 }
 
+/// What a correction that was stopped halfway had begun to change, and the
+/// pages that were to be checked because of it.
+async fn stopped_halfway(db: &MemoryDB, receipt: &Receipt) -> Result<Vec<LeftSource>, WenlanError> {
+    let mut left = Vec::new();
+    let mut pages: Vec<String> = receipt.changed_pages().split_off(1);
+    for entry in receipt.entries.iter().filter(|e| e.state != "undone") {
+        left.push(leave(db, "memory", &entry.old_id, LeftReason::Stopped).await);
+        let waits = crate::contradiction_fix::waiting_for(db, &entry.new_id).await?;
+        pages.extend(waits.into_iter().map(|page| page.page_id));
+        pages.extend(db.pages_changed_for(&entry.new_id).await?);
+    }
+    let mut named = HashSet::from([receipt.page_id.clone()]);
+    pages.retain(|page| named.insert(page.clone()));
+    for id in pages {
+        // Deleted since: nothing is left to look at.
+        if let Some(page) = db.get_page(&id).await? {
+            left.push(leave_page(&page, LeftReason::Stopped));
+        }
+    }
+    Ok(left)
+}
+
 pub async fn undo_source_correction(
     db: &MemoryDB,
     undo_id: &str,
     knowledge_path: Option<&Path>,
 ) -> Result<SourceCorrectionUndo, WenlanError> {
     let _guard = CORRECTION_LOCK.lock().await;
+    if let Some(receipt) = db.correction_receipt(undo_id).await? {
+        if !receipt.finished {
+            return Ok(SourceCorrectionUndo {
+                left: stopped_halfway(db, &receipt).await?,
+                ..Default::default()
+            });
+        }
+    }
     // The memories first: a page put back cites the old ones again.
     let mut undo = db.undo_correction(undo_id).await?;
     let Some(mut receipt) = db.correction_receipt(undo_id).await? else {
