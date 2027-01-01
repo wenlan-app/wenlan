@@ -13,7 +13,8 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use wenlan_core::contradiction_fix::{
-    check_next_in_chat, put_first, settle_first_page, telling, waiting, waiting_for, PAGES_IN_CHAT,
+    check_next_in_chat, put_first, settle_first_page, telling, waiting_for, waiting_for_reader,
+    PAGES_IN_CHAT,
 };
 use wenlan_core::db::MemoryDB;
 use wenlan_core::llm_provider::LlmProvider;
@@ -113,6 +114,20 @@ fn checked() -> MutexGuard<'static, Checked> {
     CHECKED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+// A page can be marked between a check and the conversation hearing of it.
+async fn checked_for_tool(
+    db: &MemoryDB,
+    pages: Vec<CheckedPage>,
+) -> Result<Vec<CheckedPage>, ServerError> {
+    Ok(wenlan_core::truth_adapter::filter_page_refs(
+        db,
+        &wenlan_core::truth_contract::TruthGrant::Automatic.for_tool(),
+        pages,
+        |page| &page.page_id,
+    )
+    .await?)
+}
+
 /// Why no conversation checks now: it is off, or Wenlan does it by itself with
 /// the model chosen for pages. Beside a background that does not correct sentences
 /// it is off until the person turns that on (UX-HAND-10).
@@ -142,8 +157,12 @@ fn nothing(state: AiMemorySessionState) -> SentenceCheck {
 }
 
 /// `state` with what is still to check, or done when nothing is.
-async fn left(db: &MemoryDB, state: AiMemorySessionState) -> Result<SentenceCheck, ServerError> {
-    let waiting = waiting(db).await?;
+async fn left(
+    db: &MemoryDB,
+    state: AiMemorySessionState,
+    grant: &wenlan_core::truth_contract::TruthGrant,
+) -> Result<SentenceCheck, ServerError> {
+    let waiting = waiting_for_reader(db, grant).await?;
     Ok(SentenceCheck {
         decisions: waiting.decisions,
         pages: waiting.pages,
@@ -190,6 +209,7 @@ async fn open_db(state: &SharedState) -> Result<(Arc<MemoryDB>, Option<PathBuf>)
 pub async fn handle_waiting(
     axum::extract::State(state): axum::extract::State<SharedState>,
     headers: axum::http::HeaderMap,
+    view: crate::truth_guard::TruthView,
 ) -> Result<axum::Json<SentenceCheck>, ServerError> {
     if crate::agent_presence::calling_tool(&headers, None).is_some() {
         refuse_other_tools(&state, &headers, SENTENCE_CHECK_OTHER_READER).await?;
@@ -199,11 +219,27 @@ pub async fn handle_waiting(
     }
     let (db, _) = open_db(&state).await?;
     if SENTENCES.running.load(Ordering::SeqCst) {
-        return Ok(axum::Json(left(&db, AiMemorySessionState::Question).await?));
+        return Ok(axum::Json(
+            left(&db, AiMemorySessionState::Question, &view.grant).await?,
+        ));
     }
-    let mut now = left(&db, AiMemorySessionState::Waiting).await?;
+    let mut now = left(&db, AiMemorySessionState::Waiting, &view.grant).await?;
     // A page changed after its conversation left waits for one that says so.
-    let untold = checked().untold_count();
+    let (untold, ids) = {
+        let checked = checked();
+        let ids = if checked.told || !view.grant.is_tool() {
+            Vec::new()
+        } else {
+            checked
+                .pages
+                .iter()
+                .map(|page| page.page_id.clone())
+                .collect()
+        };
+        (checked.untold_count(), ids)
+    };
+    let stopped = db.stopped_pages(&view.grant, &ids).await?;
+    let untold = untold - ids.iter().filter(|id| stopped.contains(*id)).count();
     if untold > 0 {
         now.pages += untold;
         now.state = AiMemorySessionState::Waiting;
@@ -227,12 +263,20 @@ pub async fn handle_next(
     }
     if let Some(why) = not_now() {
         SENTENCES.end();
+        let untold = checked().untold();
+        let checked = if untold.is_empty() {
+            untold
+        } else {
+            let (db, _) = open_db(&state).await?;
+            checked_for_tool(&db, untold).await?
+        };
         return Ok(axum::Json(SentenceCheck {
-            checked: checked().untold(),
+            checked,
             ..nothing(why)
         }));
     }
     let (db, page_root) = open_db(&state).await?;
+    let grant = wenlan_core::truth_contract::TruthGrant::Automatic.for_tool();
     let answered = request.answer.is_some();
     if let Some(answer) = request.answer {
         SENTENCES.give(answer)?;
@@ -242,8 +286,9 @@ pub async fn handle_next(
     if !answered && !SENTENCES.running.load(Ordering::SeqCst) {
         // A pass that ended after its conversation's last call: what it
         // changed is told before anything new is asked.
-        let now = left(&db, AiMemorySessionState::Unfinished).await?;
+        let now = left(&db, AiMemorySessionState::Unfinished, &grant).await?;
         let untold = checked().untold();
+        let untold = checked_for_tool(&db, untold).await?;
         let still_said = still_said(&db).await;
         let news = !untold.is_empty() || !still_said.is_empty();
         if now.state == AiMemorySessionState::Done || news {
@@ -287,9 +332,10 @@ pub async fn handle_next(
         // What this conversation was asked for: its own decisions.
         Next::Over if mine => own_over(&db).await?,
         // Say what it left rather than call it done.
-        Next::Over => left(&db, AiMemorySessionState::Unfinished).await?,
+        Next::Over => left(&db, AiMemorySessionState::Unfinished, &grant).await?,
     };
-    reply.checked = checked().tell();
+    let pages = checked().tell();
+    reply.checked = checked_for_tool(&db, pages).await?;
     // Once it is off nothing more is asked of the conversation.
     if reply.state != AiMemorySessionState::Off {
         reply.still_said = still_said(&db).await;
@@ -367,7 +413,8 @@ async fn own_pages(
         Next::NotReady => still_asking(&db, None).await?,
         Next::Over => own_over(&db).await?,
     };
-    reply.checked = checked().tell();
+    let pages = checked().tell();
+    reply.checked = checked_for_tool(&db, pages).await?;
     Ok(axum::Json(reply))
 }
 

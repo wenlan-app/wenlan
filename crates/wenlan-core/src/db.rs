@@ -190,7 +190,7 @@ pub use page_basis::{
     BASIS_STATE_PENDING, BASIS_STATE_UNAVAILABLE,
 };
 pub use presence_review::ReviewOutcome;
-pub use scoped_pages::{MemberPageTarget, PageSourceSet, ScopedPageVersion};
+pub use scoped_pages::{MemberPageTarget, PageReader, PageSourceSet, ScopedPageVersion};
 pub use truth_exposure::{
     CutoverFence, CutoverLease, CutoverPhase, TruthMarkerAudit, TRUTH_CUTOVER_FENCE_KEY,
     TRUTH_CUTOVER_GENERATION_KEY,
@@ -1948,6 +1948,7 @@ pub const EMBEDDING_DIM: usize = 768;
 /// `memory_topic_changes` (db/topic_filing.rs).
 /// Migration 161 adds `entity_alias_sources` (db/entity_alias_sources.rs).
 /// Migration 178 adds `page_files` (db/page_files.rs).
+/// Migration 179 adds `page_looks.shown_until` (db/page_looks.rs).
 ///
 /// This constant is also the **downgrade barrier**. `run_migrations` refuses
 /// to open a database whose `user_version` exceeds it, so a build that
@@ -1955,7 +1956,7 @@ pub const EMBEDDING_DIM: usize = 768;
 /// `entities` table, skip every `version < N` branch, and quietly operate
 /// against a schema it cannot see. Refusing to open is recoverable; writing is
 /// not.
-pub const SCHEMA_VERSION: u32 = 178;
+pub const SCHEMA_VERSION: u32 = 179;
 
 /// Largest `memories` table a whole-library search compares row by row.
 const EXACT_VECTOR_SCAN_ROWS: i64 = 30_000;
@@ -11670,6 +11671,15 @@ impl MemoryDB {
             }
             if version < 178 {
                 self.migrate_178_page_files(version).await?;
+            }
+
+            // Migration 179: when a page look last stopped being shown. See
+            // db/page_looks.rs.
+            if ceiling < 179 {
+                return Ok(());
+            }
+            if version < 179 {
+                self.migrate_179_page_look_shown_until(version).await?;
             }
         }
 
@@ -31774,6 +31784,31 @@ impl MemoryDB {
         temporal_cue: Option<crate::temporal_query::DateRange>,
         reranker: Option<Arc<dyn crate::reranker::Reranker>>,
     ) -> Result<Vec<SearchResult>, WenlanError> {
+        self.search_memory_for(
+            query,
+            limit,
+            memory_type,
+            scope,
+            source_agent,
+            temporal_cue,
+            reranker,
+            &crate::truth_contract::TruthGrant::Automatic,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn search_memory_for(
+        &self,
+        query: &str,
+        limit: usize,
+        memory_type: Option<&str>,
+        scope: &ReadScope,
+        source_agent: Option<&str>,
+        temporal_cue: Option<crate::temporal_query::DateRange>,
+        reranker: Option<Arc<dyn crate::reranker::Reranker>>,
+        grant: &crate::truth_contract::TruthGrant,
+    ) -> Result<Vec<SearchResult>, WenlanError> {
         // Skip-preference gate (opt-in, `WENLAN_RERANK_SKIP_PREFERENCE`):
         // preference-intent queries keep the base RRF ranking — no pool
         // widening, no page-channel merge, no CE pass — so the bypassed path
@@ -31831,7 +31866,14 @@ impl MemoryDB {
             // Log-and-degrade on page-channel failure (mirrors augment_with_graph's
             // silent fallback pattern at db.rs:7605-7608).
             match self
-                .search_pages_scoped(query, Self::page_channel_limit(), None, scope)
+                .search_pages_for(
+                    query,
+                    Self::page_channel_limit(),
+                    None,
+                    scope,
+                    PageReader::Internal,
+                    grant,
+                )
                 .await
             {
                 Ok(pages) => pages,
@@ -51024,7 +51066,7 @@ impl MemoryDB {
              FROM memories
              WHERE source = 'memory' AND chunk_index = 0 AND last_modified > ?1
                AND {}
-               AND is_recap = 0
+               AND is_recap = 0 AND pending_revision = 0
              ORDER BY last_modified DESC
              LIMIT ?2", not_forgotten("memories")),
                 libsql::params![cutoff, limit as i64],
@@ -51068,6 +51110,7 @@ impl MemoryDB {
             "last_modified > ?".to_string(),
             "is_recap = 0".to_string(),
             not_forgotten("memories"),
+            "pending_revision = 0".to_string(),
         ];
         let mut values = vec![libsql::Value::Integer(cutoff)];
         push_read_scope_filter_folded(scope, "space", &mut conditions, &mut values);
@@ -62157,8 +62200,15 @@ impl MemoryDB {
         limit: usize,
         page_type: Option<&str>,
     ) -> Result<Vec<Page>, WenlanError> {
-        self.search_pages_inner(query, limit, page_type, true, false)
-            .await
+        self.search_pages_inner(
+            query,
+            limit,
+            page_type,
+            true,
+            false,
+            &crate::truth_contract::TruthGrant::Automatic,
+        )
+        .await
     }
 
     /// Strict-scan twin of `search_pages` for eval baselines. Production
@@ -62172,8 +62222,15 @@ impl MemoryDB {
         limit: usize,
         page_type: Option<&str>,
     ) -> Result<Vec<Page>, WenlanError> {
-        self.search_pages_inner(query, limit, page_type, true, true)
-            .await
+        self.search_pages_inner(
+            query,
+            limit,
+            page_type,
+            true,
+            true,
+            &crate::truth_contract::TruthGrant::Automatic,
+        )
+        .await
     }
 
     /// Browse-facing twin of `search_pages`: the Global-scope delegate for
@@ -62186,8 +62243,15 @@ impl MemoryDB {
         limit: usize,
         page_type: Option<&str>,
     ) -> Result<Vec<Page>, WenlanError> {
-        self.search_pages_inner(query, limit, page_type, false, false)
-            .await
+        self.search_pages_inner(
+            query,
+            limit,
+            page_type,
+            false,
+            false,
+            &crate::truth_contract::TruthGrant::Automatic,
+        )
+        .await
     }
 
     async fn search_pages_inner(
@@ -62197,10 +62261,12 @@ impl MemoryDB {
         page_type: Option<&str>,
         fence_entity: bool,
         strict_scan: bool,
+        grant: &crate::truth_contract::TruthGrant,
     ) -> Result<Vec<Page>, WenlanError> {
         // Embed query before acquiring conn lock (same pattern as search_memory)
         let query_vector = self.search_vector_sql(query)?;
         let fetch_limit = (limit * 3) as i64;
+        let fetch = fetch_limit.saturating_add(self.stopped_page_count(grant).await? as i64);
 
         let conn = self.conn.lock().await;
 
@@ -62257,12 +62323,11 @@ impl MemoryDB {
             let vec_result = if let Some(pt) = page_type {
                 conn.query(
                     &vec_sql,
-                    libsql::params![vec_str.clone(), fetch_limit, pt.to_string()],
+                    libsql::params![vec_str.clone(), fetch, pt.to_string()],
                 )
                 .await
             } else {
-                conn.query(&vec_sql, libsql::params![vec_str, fetch_limit])
-                    .await
+                conn.query(&vec_sql, libsql::params![vec_str, fetch]).await
             };
             match vec_result {
                 Ok(mut rows) => loop {
@@ -62290,6 +62355,9 @@ impl MemoryDB {
                                 }
                                 Err(_) => 1.0,
                             };
+                            if !grant.allows_page(&page.content) {
+                                continue;
+                            }
                             let id = page.id.clone();
                             vector_results.push((id, distance, page));
                         }
@@ -62309,6 +62377,7 @@ impl MemoryDB {
             }
         }
 
+        vector_results.truncate(fetch_limit as usize);
         // A page is also found by its closest section (db/page_chunks.rs).
         if let Some(vec_str) = query_vector
             .clone()
@@ -62318,10 +62387,8 @@ impl MemoryDB {
                 &concept_select,
                 &format!("c.status = 'active'{type_clause}{entity_clause}"),
             );
-            let mut chunk_params = vec![
-                libsql::Value::Text(vec_str),
-                libsql::Value::Integer(fetch_limit),
-            ];
+            let mut chunk_params =
+                vec![libsql::Value::Text(vec_str), libsql::Value::Integer(fetch)];
             if let Some(pt) = page_type {
                 chunk_params.push(libsql::Value::Text(pt.to_string()));
             }
@@ -62329,7 +62396,10 @@ impl MemoryDB {
                 page_chunks::page_chunk_vector_hits(&conn, &chunk_sql, chunk_params).await;
             page_chunks::merge_page_chunk_hits(
                 &mut vector_results,
-                chunk_hits,
+                chunk_hits
+                    .into_iter()
+                    .filter(|(_, _, page)| grant.allows_page(&page.content))
+                    .collect(),
                 fetch_limit as usize,
             );
         }
@@ -62359,11 +62429,11 @@ impl MemoryDB {
             let fts_result = if let Some(pt) = page_type {
                 conn.query(
                     &fts_sql,
-                    libsql::params![fts_q.clone(), fetch_limit, pt.to_string()],
+                    libsql::params![fts_q.clone(), fetch, pt.to_string()],
                 )
                 .await
             } else {
-                conn.query(&fts_sql, libsql::params![fts_q.clone(), fetch_limit])
+                conn.query(&fts_sql, libsql::params![fts_q.clone(), fetch])
                     .await
             };
             match fts_result {
@@ -62383,6 +62453,9 @@ impl MemoryDB {
                     };
                     match Self::row_to_page(&row) {
                         Ok(page) => {
+                            if !grant.allows_page(&page.content) {
+                                continue;
+                            }
                             let id = page.id.clone();
                             fts_results.push((id, page));
                         }
@@ -62400,6 +62473,7 @@ impl MemoryDB {
                     log::debug!("[search_pages] FTS query failed ({}): {e}", fts_q);
                 }
             }
+            fts_results.truncate(fetch_limit as usize);
             if !fts_results.is_empty() {
                 fts_matched_all_terms = fts_index == 0;
                 break; // AND matched, skip OR fallback
@@ -64886,6 +64960,23 @@ impl MemoryDB {
         entity_id_filter: Option<&str>,
         domain_filter: Option<&str>,
     ) -> Result<Vec<crate::pages::Page>, WenlanError> {
+        self.list_stale_pages_for(
+            &crate::truth_contract::TruthGrant::Automatic,
+            reason,
+            entity_id_filter,
+            domain_filter,
+        )
+        .await
+    }
+
+    pub async fn list_stale_pages_for(
+        &self,
+        grant: &crate::truth_contract::TruthGrant,
+        reason: &str,
+        entity_id_filter: Option<&str>,
+        domain_filter: Option<&str>,
+    ) -> Result<Vec<crate::pages::Page>, WenlanError> {
+        let cap = STALE_PAGES_LIST_CAP + self.stopped_page_count(grant).await?;
         let conn = self.conn.lock().await;
         let mut sql = String::from(
             "SELECT id, title, summary, content, entity_id, space, source_memory_ids, version, status, created_at, last_compiled, last_modified, COALESCE(sources_updated_count, 0), stale_reason, COALESCE(user_edited, 0), COALESCE(changelog, '[]'), COALESCE(creation_kind, 'distilled'), COALESCE(review_status, 'confirmed'), workspace, citations, COALESCE(kind, 'concept'), refresh_blocked_reason, COALESCE(review_required, 0) \
@@ -64900,9 +64991,7 @@ impl MemoryDB {
             sql.push_str(" AND space = ?");
             bind.push(libsql::Value::Text(d.to_string()));
         }
-        sql.push_str(&format!(
-            " ORDER BY last_modified DESC LIMIT {STALE_PAGES_LIST_CAP}"
-        ));
+        sql.push_str(&format!(" ORDER BY last_modified DESC LIMIT {cap}"));
 
         let mut rows = conn
             .query(&sql, bind)
@@ -64914,7 +65003,10 @@ impl MemoryDB {
             .await
             .map_err(|e| WenlanError::VectorDb(e.to_string()))?
         {
-            result.push(Self::row_to_page(&row)?);
+            let page = Self::row_to_page(&row)?;
+            if grant.allows_page(&page.content) {
+                result.push(page);
+            }
         }
         Ok(result)
     }
@@ -64923,6 +65015,22 @@ impl MemoryDB {
     /// `list_stale_pages_scoped`, without its row cap.
     pub async fn count_stale_pages_scoped(
         &self,
+        reason: &str,
+        entity_id_filter: Option<&str>,
+        domain_filter: Option<&str>,
+    ) -> Result<usize, WenlanError> {
+        self.count_stale_pages_for(
+            &crate::truth_contract::TruthGrant::Automatic,
+            reason,
+            entity_id_filter,
+            domain_filter,
+        )
+        .await
+    }
+
+    pub async fn count_stale_pages_for(
+        &self,
+        grant: &crate::truth_contract::TruthGrant,
         reason: &str,
         entity_id_filter: Option<&str>,
         domain_filter: Option<&str>,
@@ -64939,6 +65047,18 @@ impl MemoryDB {
         if let Some(d) = domain_filter {
             sql.push_str(" AND space = ?");
             bind.push(libsql::Value::Text(d.to_string()));
+        }
+        if grant.is_tool() {
+            let sql = sql.replace("COUNT(*)", "content");
+            let error = |e: libsql::Error| WenlanError::VectorDb(e.to_string());
+            let mut rows = conn.query(&sql, bind).await.map_err(error)?;
+            let mut count = 0;
+            while let Some(row) = rows.next().await.map_err(error)? {
+                if grant.allows_page(&row.get::<String>(0).map_err(error)?) {
+                    count += 1;
+                }
+            }
+            return Ok(count);
         }
         let mut rows = conn
             .query(&sql, bind)

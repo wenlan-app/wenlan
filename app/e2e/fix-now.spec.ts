@@ -84,7 +84,7 @@ for (const width of [390, 1280]) {
   });
 }
 
-test("a refused fix says why and changes nothing", async ({ page }) => {
+test("UX-WHO-18: a refused fix says why and changes nothing", async ({ page }) => {
   const defaults = createSpacesNavigationFixture();
   const mock = await installTauriMock(page, {
     locale: "en", rawActions: [], fixture: { ...defaults, pages: [fixture()] },
@@ -271,7 +271,7 @@ test("a table cell waits too while Claude Code answers", async ({ page }) => {
   expect(strip!.y + strip!.height).toBeLessThanOrEqual(fixed!.y + 1);
 });
 
-test("keyboard only: select, open the box, fix", async ({ page }) => {
+test("UX-WHO-18: keyboard only: select, open the box, fix", async ({ page }) => {
   await openFixturePage(page, [fixture()], {}, { fix_page_range: 1200 });
   const lines = await page.locator(".cm-line").count();
   await selectLine(page);
@@ -318,7 +318,7 @@ test("keyboard only: select, open the box, fix", async ({ page }) => {
   await expect(page.locator(".cm-fix-now-new")).toHaveText(REPLY);
 });
 
-test("after a short fix, Fix now waits for a new selection, which sends exactly its words", async ({ page }) => {
+test("UX-WHO-18: after a short fix, Fix now waits for a new selection, which sends exactly its words", async ({ page }) => {
   const mock = await openFixturePage(page, [fixture()], { fixNowReply: "Offsite: Tuesday." });
   await openBox(page);
   await page.getByTestId("fix-now-note").fill("Tuesday");

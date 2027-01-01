@@ -40,6 +40,7 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
 /// which conversation made it and when. Keeping the same content again in
 /// the same session returns the page it already has.
 pub async fn handle_keep_original(
+    view: crate::truth_guard::TruthView,
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
@@ -66,6 +67,8 @@ pub async fn handle_keep_original(
     )
     .await?
     {
+        view.require_pages(&db, std::slice::from_ref(&kept.page_id))
+            .await?;
         let title = db
             .get_page(&kept.page_id)
             .await?

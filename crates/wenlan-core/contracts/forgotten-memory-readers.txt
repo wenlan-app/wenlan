@@ -184,6 +184,7 @@ core/db/thing_dream.rs::standing_working  already filters forgotten rows
 core/db/thing_dream.rs::thing_last_night  tidy replay history
 core/db/thing_dream.rs::thing_tidies  tidy undo history
 core/db/trust_scan.rs::trust_scan_legacy_page_sources  only counts
+core/db/truth_exposure.rs::stopped_pages  only ids of pages the person stopped, no memory text
 core/derived_artifact_state.rs::summary_eligible_predicate  SQL predicate returns no memory text
 core/eval/seed_contract.rs::check_seed_contract  only counts
 core/eval/seed_contract.rs::count  only counts

@@ -2388,6 +2388,16 @@ pub async fn commit(
     .await
 }
 
+pub async fn commit_page_id(db: &MemoryDB, token: &str) -> Result<Option<String>, WenlanError> {
+    if let Some(stored) = db
+        .get_operation_receipt(STEEP_RECEIPT_CALLER, token)
+        .await?
+    {
+        return Ok(Some(replayed(&stored.response)?.page_id));
+    }
+    Ok(db.steep_leases().find(token).map(|lease| lease.page_id))
+}
+
 /// Settle a claimed note: write the rewrite, stage it as a revision card,
 /// record that the note still holds, land judgements about its changed code,
 /// or give it back. `agent` is the tool committing, named on the page's

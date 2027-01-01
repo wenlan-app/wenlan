@@ -80,6 +80,18 @@ impl MemoryDB {
             .map(|renamed| renamed.response)
     }
 
+    pub async fn rename_link_source_ids(
+        &self,
+        target_id: &str,
+    ) -> Result<Vec<String>, WenlanError> {
+        Ok(self
+            .rename_link_sources(target_id)
+            .await?
+            .into_iter()
+            .map(|source| source.page_id)
+            .collect())
+    }
+
     /// Every active page with a live `links` edge to `target_id`, other than
     /// the page itself, with the labels those edges carry. Ordered by page id.
     pub(crate) async fn rename_link_sources(

@@ -17,7 +17,7 @@ export async function invoke(
 
 /** The page cannot open files by path: Wenlan serves the ones a page shows. */
 export function convertFileSrc(path: string): string {
-  return path.startsWith("/api/") ? path : pageFileUrl(path);
+  return path.startsWith("/api/") || path.startsWith("blob:") ? path : pageFileUrl(path);
 }
 
 export const isTauri = () => false;

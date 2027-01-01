@@ -4612,18 +4612,6 @@ export async function acceptSentenceProposal(
 }
 
 /** The person undoes one AI write's sentence changes (UX-WHO-2). */
-/** Say 「不對」 about one sentence; with `askAi` the AI proposes a fix, which
- *  still lands only when you accept it (UX-WHO-3). */
-export async function flagPageSentence(pageId: string, sentenceHash: string, askAi: boolean, why?: string) {
-  // `ai_fix_queued` is true only when a model took the request; absent otherwise.
-  return invoke<{ page_id: string; version: number; sentence_hash: string; seq: number; ai_fix_queued?: boolean }>("flag_page_sentence", {
-    pageId,
-    sentenceHash,
-    askAi,
-    why: why ?? null,
-  });
-}
-
 /** Recheck only this sentence against its sources' current versions (UX-WHO-4). */
 export async function recheckPageSentence(pageId: string, sentenceHash: string) {
   return invoke<{ page_id: string; version: number; sentence: PageSentence }>("recheck_page_sentence", {
@@ -5529,7 +5517,10 @@ export interface PageLook {
 
 export interface PageLookVersion {
   id: number;
+  /** Unix seconds. */
   kept_at: number;
+  /** When it last stopped being shown, unix milliseconds; absent while it is showing, and for a version kept before that was recorded. */
+  shown_until?: number;
   session?: string;
   active: boolean;
   bytes: number;
@@ -5598,7 +5589,7 @@ export async function removePageLook(pageId: string): Promise<number | null> {
   return response?.removed_id ?? null;
 }
 
-/** Puts a version back; without `version`, the newest one that is not active. */
+/** Puts a version back; without `version`, the one shown most recently that is not active. */
 export async function restorePageLook(pageId: string, version?: number | null): Promise<void> {
   await invoke("restore_page_look", { pageId, version: version ?? null });
 }

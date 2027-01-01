@@ -20,9 +20,7 @@
 //! | [`page_write_permit`] | one page id -> [`PagePermit`] | projection writes, exports, re-distillation |
 //! | [`redact_page_activity_detail`] | rows naming a page with no id -> blanked | `/api/activities` |
 //!
-//! **Still inert.** At generation 0 `page_visibility` answers `Full` for every
-//! page, so all four are the identity and this PR changes no behavior — the same
-//! property PR-B had, now held by considerably more code. The generation is
+//! Which pages AI tools read is checked even at generation 0. The generation is
 //! advanced by the ceremony, which comes after this, deliberately.
 //!
 //! Binding spec: `docs/plans/2026-07-28-m5-prc-adapters.md`.
@@ -108,7 +106,7 @@ async fn verdicts(
     // exactly these page IDs". A page that survives on its own support while
     // riding along in the same batch was never named and gets nothing, the same
     // boundary that stops the grant from opening it.
-    if let TruthGrant::NamedPages(named) = grant {
+    if let TruthGrant::NamedPages(named) = grant.base() {
         let named_and_open: Vec<String> = ids
             .iter()
             .filter(|id| named.contains(id))
@@ -196,6 +194,7 @@ pub async fn filter_pages(
     let (visibility, axes) = verdicts(db, grant, &ids).await?;
     Ok(pages
         .into_iter()
+        .filter(|page| grant.allows_page(&page.content))
         .filter_map(|page| match visibility.get(&page.id) {
             // Present in `axes` means this call owes the page its state --
             // which for a `Full` page is exactly "the call named it, after the
@@ -346,13 +345,13 @@ pub async fn page_write_permit(
 /// Blank page activity detail after cutover and remove page opens that the
 /// request's grant cannot see in full. Historical detail is still ambiguous,
 /// even when a matching page can be found, so it remains conservatively blanked.
-/// Inert at generation 0, like the other operations.
 pub async fn redact_page_activity_detail(
     db: &MemoryDB,
     grant: &TruthGrant,
     mut rows: Vec<wenlan_types::memory::AgentActivityRow>,
 ) -> Result<Vec<wenlan_types::memory::AgentActivityRow>, WenlanError> {
-    if db.truth_cutover_generation().await? < 1 {
+    let cutover = db.truth_cutover_generation().await? >= 1;
+    if !cutover && !grant.is_tool() {
         return Ok(rows);
     }
     let mut ids: Vec<String> = rows
@@ -403,7 +402,33 @@ pub async fn redact_page_activity_detail(
         .filter(|id| visibility.get(*id) != Some(&Visibility::Full))
         .cloned()
         .collect();
+    if grant.is_tool() {
+        rows.retain(|row| {
+            !matches!(
+                row.action.as_str(),
+                "page_read"
+                    | "page_create"
+                    | "page_update"
+                    | "page_grow"
+                    | "skill_read"
+                    | "skill_reported"
+            ) || !row
+                .memory_ids
+                .as_deref()
+                .unwrap_or_default()
+                .split(',')
+                .any(|id| hidden.contains(id.trim()))
+        });
+    }
+    let titles = db.stopped_activity_titles(grant).await?;
     for row in &mut rows {
+        if row
+            .detail
+            .as_ref()
+            .is_some_and(|detail| titles.iter().any(|title| detail.contains(title)))
+        {
+            row.detail = None;
+        }
         if !hidden.is_empty() {
             let has_hidden_id = row
                 .memory_ids
@@ -423,7 +448,7 @@ pub async fn redact_page_activity_detail(
                 row.detail = None;
             }
         }
-        if row.action.starts_with("page_") {
+        if cutover && row.action.starts_with("page_") {
             row.detail = None;
         }
         row.opens.retain(|item| {
