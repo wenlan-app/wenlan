@@ -58,5 +58,8 @@ export function fixSourceLines(report: FixSourceReport | null | undefined, t: TF
 
 /** Said after Undo when a source could not be put back; null when all was. */
 export function fixSourceUndoProblem(left: readonly FixSourceItem[], t: TFunction, language: string): string | null {
-  return left.length ? t("pageDetail.fixNow.source.undoFailed", { titles: named(left, t, language) }) : null;
+  if (!left.length) return null;
+  const failed = t("pageDetail.fixNow.source.undoFailed", { titles: named(left, t, language) });
+  // Stopped halfway, the fix may have reached more than what is named.
+  return left.some(({ why }) => why === "stopped") ? `${failed} ${t("pageDetail.fixNow.source.undoStopped")}` : failed;
 }

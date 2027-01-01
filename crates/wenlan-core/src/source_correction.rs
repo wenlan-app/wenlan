@@ -48,7 +48,8 @@ pub enum LeftReason {
     NeverSaidIt,
     Unsure,
     ChangedSince,
-    /// The correction itself was stopped halfway, so Undo changes nothing.
+    /// The correction itself was stopped halfway, so Undo changes nothing. It
+    /// names what it knows of: pages that use these are to be looked at too.
     Stopped,
 }
 
@@ -887,7 +888,8 @@ async fn put_page_back(
 }
 
 /// What a correction that was stopped halfway had begun to change, and the
-/// pages that were to be checked because of it.
+/// pages already known to be checked because of it. Others can use these too,
+/// which [`LeftReason::Stopped`] stands for.
 async fn stopped_halfway(db: &MemoryDB, receipt: &Receipt) -> Result<Vec<LeftSource>, WenlanError> {
     let mut left = Vec::new();
     let mut pages: Vec<String> = receipt.changed_pages().split_off(1);

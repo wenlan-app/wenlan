@@ -363,15 +363,19 @@ impl MemoryDB {
             save(&conn, receipt).await?;
             Ok(true)
         }.await;
-        match result {
-            Ok(true) => {
-                super::commit_or_rollback(&conn)
-                    .await
-                    .map_err(|_| error())?;
-            }
-            _ => {
+        let result = match result {
+            Ok(true) => super::commit_or_rollback(&conn)
+                .await
+                .map(|_| true)
+                .map_err(|_| error()),
+            other => {
                 let _ = conn.execute("ROLLBACK", ()).await;
+                other
             }
+        };
+        if !matches!(result, Ok(true)) {
+            // Taken back in the database, so here too.
+            *receipt.entries.last_mut().ok_or_else(error)? = entry;
         }
         result
     }
@@ -396,12 +400,19 @@ impl MemoryDB {
             receipt.entries.last_mut().ok_or_else(error)?.state = "undone".into();
             save(&conn, receipt).await
         }.await;
-        if result.is_ok() {
-            super::commit_or_rollback(&conn)
+        let result = match result {
+            Ok(()) => super::commit_or_rollback(&conn)
                 .await
-                .map_err(|_| error())?;
-        } else {
-            let _ = conn.execute("ROLLBACK", ()).await;
+                .map(|_| ())
+                .map_err(|_| error()),
+            failed => {
+                let _ = conn.execute("ROLLBACK", ()).await;
+                failed
+            }
+        };
+        if result.is_err() {
+            // Undo still has to take the new memory away.
+            *receipt.entries.last_mut().ok_or_else(error)? = entry;
         }
         result
     }

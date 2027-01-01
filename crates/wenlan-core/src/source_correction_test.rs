@@ -569,6 +569,44 @@ async fn ux_who_19_sources_after_a_database_failure_are_listed() {
     );
 }
 
+#[tokio::test]
+async fn ux_who_19_undo_takes_away_a_memory_whose_cancelling_failed() {
+    let (db, _dir) = test_db().await;
+    save(&db, "memory", "kite", BEFORE).await;
+    db.execute_batch_for_test(
+        "CREATE TRIGGER fail_the_cancelling BEFORE INSERT ON app_metadata
+         WHEN NEW.key LIKE 'source_correction:%'
+           AND json_extract(NEW.value, '$.entries[0].state') = 'undone'
+           AND json_extract(NEW.value, '$.finished') = 0
+         BEGIN SELECT RAISE(ABORT, 'test'); END;",
+    )
+    .await;
+    let slow = SlowModel::default();
+    let correction = correct_at_source(&db, request("kite"), &slow, None);
+    let changed_meanwhile = async {
+        slow.asked.notified().await;
+        db.execute_batch_for_test(
+            "UPDATE memories SET last_modified = last_modified + 1 WHERE source_id = 'kite';",
+        )
+        .await;
+        slow.answer.notify_one();
+    };
+    let (report, ()) = tokio::join!(correction, changed_meanwhile);
+    let report = report.unwrap();
+    assert!(report.corrected.is_empty());
+    assert_eq!(report.left[0].why, LeftReason::Unsure);
+    let receipt = db.correction_receipt(&report.undo_id).await.unwrap();
+    let new_id = receipt.unwrap().entries.remove(0).new_id;
+    assert!(db.memory_stands(&new_id).await.unwrap());
+
+    let undo = undo_source_correction(&db, &report.undo_id, None)
+        .await
+        .unwrap();
+    assert!(undo.put_back.is_empty() && undo.left.is_empty());
+    assert!(!db.memory_stands(&new_id).await.unwrap());
+    assert!(db.memory_stands("kite").await.unwrap());
+}
+
 const PAGE: &str = "Mira keeps the blue kite. [1]\nThe ribbon is still yellow.";
 
 /// A page whose only source mark names `cites`.

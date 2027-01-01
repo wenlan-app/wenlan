@@ -865,7 +865,9 @@ fn in_the_persons_terminal_undo_puts_a_stopped_page_back() {
         ),
         (
             "POST /api/pages/page_a/fix/source/undo",
-            theirs(json!({"left": []})),
+            theirs(json!({"left": [
+                {"kind": "memory", "id": "mem_a", "title": "Atlas ships Monday.", "why": "stopped"}
+            ]})),
         ),
     ]);
     let mut command = cli(&mcp);
@@ -884,6 +886,7 @@ fn in_the_persons_terminal_undo_puts_a_stopped_page_back() {
         .position(|line| line == "POST /api/pages/page_a/fix/source/undo")
         .expect("source restored");
     assert!(page < source, "{calls:?}");
+    assert!(said.contains("so check pages that use it too"), "{said}");
     assert!(
         said.contains("Atlas") && said.contains("version 1"),
         "{said}"

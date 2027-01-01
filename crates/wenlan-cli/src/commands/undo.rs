@@ -673,8 +673,13 @@ async fn undo(
             });
             let source = match client.undo_fix_page_source_as_person(id, *version).await {
                 Ok(Some(source)) if !source.left.is_empty() => format!(
-                    "warning: The page is back as it was, but this couldn't be put back: {}\n",
-                    super::fix::source_names(&source.left)
+                    "warning: The page is back as it was, but this couldn't be put back: {}{}\n",
+                    super::fix::source_names(&source.left),
+                    if source.left.iter().any(|left| left.why.as_deref() == Some("stopped")) {
+                        ". Wenlan was stopped during the fix, so check pages that use it too."
+                    } else {
+                        ""
+                    }
                 ),
                 // Only the person may put a source back. Whether this was a
                 // Fix now is not known here, so the line says "if".

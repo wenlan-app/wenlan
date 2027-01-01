@@ -6065,7 +6065,7 @@ export interface FixSourceItem {
   title: string;
   /** Why it was left as it is: `original` (the person's own file, an import,
    * an old chat), `locked`, `shared`, `unsure`, `never_said_it`; after an
-   * Undo, `changed_since`. */
+   * Undo, `changed_since`, or `stopped` when Wenlan stopped during the fix. */
   why?: string | null;
 }
 
