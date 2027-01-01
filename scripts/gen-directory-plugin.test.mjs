@@ -61,13 +61,14 @@ test("every tool the skills call is one the connector offers", () => {
   }
 });
 
-test("--check refuses a command, library rules, another plugin and a missing skill", () => {
+test("--check refuses a command, library rules, another plugin, the person's exact words and a missing skill", () => {
   const cases = [
     ["```bash\nls\n```", /code block/],
     ["Run `wenlan background on`.", /command/],
     ["Call `read_space_rules`.", /rules or skills/],
     ["Use claude plugin install x.", /another plugin/],
     ["Read ~/.wenlan/spaces.toml.", /local Wenlan path/],
+    ["- `said`: their line, word for word.", /exact words/],
   ];
   withTree((root) => {
     const skill = skillFile(root, "brief");
@@ -129,6 +130,45 @@ test("the listing has our icon: the manifest names a picture that ships", () => 
   const { icon } = JSON.parse(readFileSync(join(base, ".claude-plugin/plugin.json"), "utf8"));
   assert.match(icon, /^\.\//);
   assert.deepEqual([...readFileSync(join(base, icon)).subarray(1, 4)], [...Buffer.from("PNG")]);
+});
+
+test("publishing raises the version, skips an unchanged plugin and stops on a broken manifest", () => {
+  const root = mkdtempSync(join(tmpdir(), "publish-directory-"));
+  try {
+    const git = (cwd, ...args) => {
+      const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.hooksPath=/dev/null", ...args], { cwd, encoding: "utf8" });
+      assert.equal(r.status, 0, r.stderr);
+      return r.stdout.trim();
+    };
+    const work = join(root, "work");
+    const remote = join(root, "remote.git");
+    const manifest = join(work, "tooling/plugin-directory/.claude-plugin/plugin.json");
+    mkdirSync(dirname(manifest), { recursive: true });
+    git(root, "init", "-q", work);
+    git(root, "init", "-q", "--bare", remote);
+    const publish = (text) => {
+      writeFileSync(manifest, text);
+      git(work, "add", "-A");
+      git(work, "commit", "-q", "--allow-empty", "-m", "x");
+      return spawnSync("bash", [join(repo, "scripts/publish-directory-branch.sh"), remote], {
+        cwd: work,
+        encoding: "utf8",
+        env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" },
+      });
+    };
+    const live = () => JSON.parse(git(remote, "show", "claude-plugin-directory:.claude-plugin/plugin.json"));
+    assert.notEqual(publish("{").status, 0);
+    assert.equal(git(remote, "branch", "--list"), "");
+    assert.equal(publish('{"name":"a"}').status, 0);
+    assert.deepEqual(live(), { name: "a", version: "1.0.0" });
+    assert.match(publish('{"name":"a"}').stdout, /already matches/);
+    assert.equal(publish('{"name":"b"}').status, 0);
+    assert.deepEqual(live(), { name: "b", version: "1.0.1" });
+    assert.notEqual(publish("{").status, 0);
+    assert.deepEqual(live(), { name: "b", version: "1.0.1" });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("every shortcut tells a person without Wenlan where to get the app", () => {

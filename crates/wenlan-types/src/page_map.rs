@@ -83,7 +83,8 @@ pub struct OutlineLink {
     /// The target's Space name, only when it differs from this page's Space.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space: Option<String>,
-    /// True when the item's whole text is this one link.
+    /// True when the item's whole text is this one link, or when the item is
+    /// a link from text under no heading, drawn as a box of its own.
     #[serde(default)]
     pub whole_line: bool,
 }

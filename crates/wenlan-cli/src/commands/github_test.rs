@@ -35,6 +35,28 @@ fn signed_in() -> GithubSignInStatus {
 }
 
 #[test]
+fn ux_sign_9_declining_a_retry_says_the_library_is_still_on_its_way() {
+    let mut now = wenlan_types::github_folder::LibraryOnGithub {
+        suggested: Some("alex/notes".into()),
+        create: String::new(),
+        allow: String::new(),
+        library: None,
+        starting: true,
+        other_folder: None,
+        problem: Some(FolderSyncProblem::KeepsFailing {
+            said: "no answer".into(),
+        }),
+    };
+    let expected = "Nothing was changed. Your library is still on its way to \
+                    github.com/alex/notes. `wenlan github library --stop` ends that.";
+    assert_eq!(library::declined(&now), expected);
+    now.problem = None;
+    assert_eq!(library::declined(&now), expected);
+    now.starting = false;
+    assert_eq!(library::declined(&now), "Nothing was connected.");
+}
+
+#[test]
 fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
     let standing = Standing {
         sign_in: Some(signed_in()),
@@ -100,6 +122,7 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
     let coming = |problem| library::Coming {
         repository: "alex/notes".into(),
         problem,
+        tries_again: false,
     };
     let starting = Standing {
         library_coming: Some(coming(None)),
@@ -107,9 +130,22 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
     };
     let text = for_a_person(&starting, 0);
     assert!(text.ends_with("\nYour library and github.com/alex/notes\n  On its way there.\n"));
+    let unanswered = Standing {
+        library_coming: Some(library::Coming {
+            tries_again: true,
+            ..coming(Some(FolderSyncProblem::KeepsFailing {
+                said: "no answer".into(),
+            }))
+        }),
+        ..starting
+    };
+    let text = for_a_person(&unanswered, 0);
+    assert!(
+        text.contains("Not there yet. GitHub could not be reached. Wenlan tries again by itself.")
+    );
     let failed = Standing {
         library_coming: Some(coming(Some(FolderSyncProblem::NotAllowed))),
-        ..starting
+        ..unanswered
     };
     let text = for_a_person(&failed, 0);
     assert!(text.contains("Not there yet. Wenlan may not use"), "{text}");
@@ -212,6 +248,7 @@ async fn ux_sign_6_an_ai_tool_cannot_connect_a_folder() {
         (GithubCommand::SignIn, true),
         (GithubCommand::SignOut, false),
     ] {
+        let stops = matches!(command, GithubCommand::Library { stop: true, .. });
         let refusal = run(&client, Some(command), ResolvedFormat::Table, false)
             .await
             .unwrap_err()
@@ -223,6 +260,8 @@ async fn ux_sign_6_an_ai_tool_cannot_connect_a_folder() {
             "only the person can sign in"
         };
         assert!(refusal.starts_with(said), "{refusal}");
+        // What the person is asked to run does what was asked for.
+        assert_eq!(stops, refusal.contains("`wenlan github library --stop`"));
     }
 }
 

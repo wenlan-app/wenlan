@@ -10458,9 +10458,25 @@ dependencies = [
  "toml_edit 0.22.27",
  "unicode-normalization",
  "uuid",
+ "wenlan-format",
  "wenlan-types",
  "windows-sys 0.61.2",
  "zip",
+]
+
+[[package]]
+name = "wenlan-format"
+version = "0.24.9"
+dependencies = [
+ "chrono",
+ "log",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.18",
+ "unicode-normalization",
 ]
 
 [[package]]

@@ -360,7 +360,8 @@ function PlanRow({ rowKey, plan, same, review, open, onToggle, saidElsewhere }: 
 }) {
   const { t, i18n } = useTranslation();
   const titleId = useId();
-  const { busy, failed, answer } = usePlanAnswer(plan, same);
+  const twins = (review?.items ?? []).flatMap((item) => item.kind === "personal_plan" && same?.includes(item.plan.id) ? [item.plan] : []);
+  const { busy, failed, answer } = usePlanAnswer(plan, twins);
   const labels = planAnswers(t, plan, true);
   // A title that already counts the shared changes does not say them again,
   // unless plain text the count leaves out changed too.

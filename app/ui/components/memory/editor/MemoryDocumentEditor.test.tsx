@@ -101,6 +101,51 @@ describe("MemoryDocumentEditor", () => {
     expect(saveMemory).toHaveBeenCalledWith("memory-a", source, undefined, undefined, undefined, "Original source");
   });
 
+  it("sends the memory save before unload even with no read answer", () => {
+    setup();
+    readMemory.mockReturnValue(new Promise(() => {}));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Last words" } });
+    fireEvent(window, new Event("beforeunload", { cancelable: true }));
+    expect(saveMemory).toHaveBeenCalledWith("memory-a", "Last words", undefined, undefined, undefined, "Original source");
+  });
+
+  it("sends once on unload during a pending read even if the tab stays open", async () => {
+    const { flush } = setup();
+    const pendingRead = deferred<MemoryItem | null>();
+    readMemory.mockReturnValueOnce(pendingRead.promise);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Mock save" }));
+    expect(readMemory).toHaveBeenCalledWith("memory-a");
+    expect(saveMemory).not.toHaveBeenCalled();
+    fireEvent(window, new Event("beforeunload", { cancelable: true }));
+    expect(saveMemory).toHaveBeenCalledWith("memory-a", "Draft", undefined, undefined, undefined, "Original source");
+    await act(async () => {
+      pendingRead.resolve(memory());
+      expect(await flush()!()).toBe(true);
+    });
+    expect(saveMemory).toHaveBeenCalledOnce();
+  });
+
+  it("lets Back finish when hiding the tab saves during preflight", async () => {
+    const { flush } = setup();
+    const pendingRead = deferred<MemoryItem | null>();
+    readMemory.mockReturnValueOnce(pendingRead.promise);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Draft" } });
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      await act(async () => {
+        const back = flush()!();
+        fireEvent(document, new Event("visibilitychange"));
+        expect(saveMemory).toHaveBeenCalledWith("memory-a", "Draft", undefined, undefined, undefined, "Original source");
+        pendingRead.resolve(memory());
+        expect(await back).toBe(true);
+      });
+      expect(saveMemory).toHaveBeenCalledOnce();
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
   it("retains a failed draft, reports registered flush failure, and retries explicitly", async () => {
     saveMemory.mockRejectedValueOnce(new Error("offline"));
     const { flush } = setup();

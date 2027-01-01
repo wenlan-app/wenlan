@@ -3669,22 +3669,23 @@ mod tests {
             assert_eq!(location.tool, tool);
             assert_eq!(location.display(), path);
             assert!(!location.path.is_absolute());
-            let parts: Vec<_> = location
-                .path
-                .iter()
-                .map(|part| part.to_str().unwrap())
-                .collect();
-            for (root, separator) in [
-                ("/Users/fixture", "/"),
-                ("/home/fixture", "/"),
-                (r"C:\Users\fixture", "\\"),
-            ] {
-                assert_eq!(
-                    format!("{root}{separator}{}", parts.join(separator)),
-                    format!("{root}{separator}{}", path.replace('/', separator))
-                );
-            }
         }
+        // Discovery reads them under the home folder it is given, with this system's paths.
+        fs::write(
+            fixture.path().join(".claude.json"),
+            r#"{"mcpServers":{"docs":{"command":"docs-server"}}}"#,
+        )
+        .unwrap();
+        fs::write(
+            fixture.path().join(".codex/config.toml"),
+            "[mcp_servers.docs]\ncommand = \"docs-server\"\n",
+        )
+        .unwrap();
+        let adoption = Adoption::discover(fixture.path()).unwrap();
+        assert_eq!(
+            adoption.sources.keys().collect::<Vec<_>>(),
+            [Path::new(".claude.json"), Path::new(".codex/config.toml")]
+        );
     }
 
     #[test]

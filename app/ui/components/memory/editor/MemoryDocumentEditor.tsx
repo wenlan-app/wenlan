@@ -66,7 +66,7 @@ export function MemoryDocumentEditor({ memory, canonical, disabled, onRegisterFl
 
   useSaveBeforeLeaving(
     useCallback(() => !!controller.current?.snapshot.dirty, []),
-    useCallback(() => !disabledRef.current && controller.current?.flush(), []),
+    useCallback(() => !disabledRef.current && controller.current?.flush(true), []),
   );
   const change = useCallback((source: string) => {
     latestEditorText.current = source;

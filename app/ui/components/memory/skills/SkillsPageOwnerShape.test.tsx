@@ -164,13 +164,14 @@ describe("UX-SKILL-42: the Skills page", () => {
     await user.click(fromPlugins);
     expect(skillTiles().queryByRole("button", { name: "Open hooks-setup" })).toBeNull();
     expect(skillTiles().getAllByText("Tides")).toHaveLength(2);
+    expect(skillTiles().getByText("Outlook")).toBeVisible();
     await user.click(fromPlugins);
     expect(openSkill("hooks-setup")).toBeVisible();
     await user.type(screen.getByPlaceholderText("Search skills"), "codex tides");
     expect(skillTiles().getByText("Tides")).toBeVisible();
-    expect(skillTiles().queryByText("outlook")).toBeNull();
+    expect(skillTiles().queryByText("Outlook")).toBeNull();
     expect(skillTiles().queryByRole("button", { name: "Open tides" })).toBeNull();
-    expect(screen.queryByText(/No skills match/)).toBeNull();
+    expect(screen.queryByText(/No skill matches/)).toBeNull();
   });
 
   it("ux_skill_42_plugin_view_back_escape_and_search", async () => {
@@ -240,10 +241,11 @@ describe("UX-SKILL-42: the Skills page", () => {
     });
     await screen.findByText("Tides");
     const list = skillTiles();
+    expect(list.getByText("Rail")).toBeInTheDocument();
     await userEvent.click(list.getByRole("button", { name: "Tools" }));
     await userEvent.click(list.getByRole("button", { name: "Codex" }));
     expect(list.getByText("Tides")).toBeInTheDocument();
-    expect(list.queryByText("rail")).toBeNull();
+    expect(list.queryByText("Rail")).toBeNull();
     expect(list.queryByText("All · 0")).toBeNull();
   });
 
@@ -868,12 +870,13 @@ describe("UX-SKILL-42, UX-SKILL-41: new versions on the Skills page", () => {
       const result = await fixture(command, args, web);
       if (command !== "rules_setup_review_list") return result;
       const list = result as RulesReviewList;
-      return { ...list, updated: [], sent: (list.sent ?? []).map((entry) => ({ ...entry, name: "brainstorming", at: Date.now() / 1000 - 86400 * 2 })) };
+      return { ...list, updated: [], sent: (list.sent ?? []).map((entry) => ({ ...entry, name: "brainstorming", at: Date.now() / 1000 - 86400 * 2, changes: { count: 1 } })) };
     });
     await needList();
     const tile = await screen.findByRole("button", { name: "Undo sending brainstorming to the other tools" });
     expect(tile.parentElement).toHaveTextContent("Updated 2 days ago");
-    expect(screen.queryByText(/Wenlan updated .* skill/)).toBeNull();
+    // The line over the tiles is for the day of the edit only.
+    expect(document.querySelector(".skills-updated")).toBeNull();
     await userEvent.click(tile);
     await waitFor(() => expect(calls("rules_setup_undo_update")).toEqual([["rules_setup_undo_update", { id: "sent:owner-review" }]]));
   });
@@ -1082,7 +1085,8 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     // Wenlan does not hold it yet, so its tile does not say where it applies.
     expect(row.querySelector(".skills-tile-where")).toBeNull();
     expect(within(row).getByRole("img", { name: "Only in Claude Code" })).toBeInTheDocument();
-    expect(screen.queryByText(/aren’t in Wenlan/)).toBeNull();
+    expect(await needList()).not.toHaveTextContent(/last30days/i);
+    expect(within(row).queryByRole("button", { name: "last30days needs your answer" })).toBeNull();
     await userEvent.click(within(row).getByRole("button", { name: "Use last30days in all tools" }));
     await waitFor(() => expect(mock).toHaveBeenCalledWith("skills_import_local", { names: ["last30days"] }));
     // It says what the press did, and the skill moves to where it now is.

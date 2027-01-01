@@ -8,6 +8,10 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 
+#[path = "private_data_test.rs"]
+mod private_data_test;
+pub(crate) use private_data_test::private_data_dir;
+
 /// One request the stand-in got: `POST /token` and its headers and body.
 #[derive(Clone, Debug)]
 pub(crate) struct Seen {
@@ -196,7 +200,7 @@ pub(crate) async fn signed_in(
 #[tokio::test]
 async fn ux_sign_1_a_short_code_becomes_a_sign_in() {
     let fake = github(vec![refused("authorization_pending"), tokens(1, 28_800)]);
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_data_dir();
     let sign_in = GithubSignIn::open(dir.path(), fake.urls()).unwrap();
     assert_eq!(sign_in.status().state, GithubSignInState::SignedOut);
 
@@ -235,7 +239,7 @@ async fn ux_sign_8_the_name_and_picture_come_with_the_sign_in() {
         }
         fake.on("GET /api/user", vec![(200, user)])
             .on("GET /pictures/7?v=4&s=96", vec![picture]);
-        let dir = tempfile::tempdir().unwrap();
+        let dir = private_data_dir();
         let sign_in = GithubSignIn::open(dir.path(), fake.urls()).unwrap();
         sign_in.start().await.unwrap();
         let status = sign_in.check().await.unwrap();
@@ -279,7 +283,7 @@ async fn ux_sign_1_a_code_not_used_says_why() {
         ("incorrect_device_code", GithubSignInProblem::Refused),
     ] {
         let fake = github(vec![refused(error)]);
-        let dir = tempfile::tempdir().unwrap();
+        let dir = private_data_dir();
         let sign_in = GithubSignIn::open(dir.path(), fake.urls()).unwrap();
         sign_in.start().await.unwrap();
         let status = sign_in.check().await.unwrap();
@@ -292,7 +296,7 @@ async fn ux_sign_1_a_code_not_used_says_why() {
     // One that ran out here is not asked about again.
     let fake = github(vec![tokens(1, 28_800)]);
     fake.on("POST /device", vec![code(0)]);
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_data_dir();
     let sign_in = GithubSignIn::open(dir.path(), fake.urls()).unwrap();
     sign_in.start().await.unwrap();
     let status = sign_in.check().await.unwrap();
@@ -303,7 +307,7 @@ async fn ux_sign_1_a_code_not_used_says_why() {
 #[tokio::test]
 async fn the_code_is_not_asked_about_more_often_than_github_allows() {
     let fake = github(vec![refused("slow_down"), tokens(1, 28_800)]);
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_data_dir();
     let sign_in = GithubSignIn::open(dir.path(), fake.urls()).unwrap();
     sign_in.start().await.unwrap();
     let status = sign_in.check().await.unwrap();
@@ -319,7 +323,7 @@ async fn a_name_that_did_not_arrive_does_not_lose_the_tokens() {
         "GET /api/user",
         vec![(502, json!({})), (200, json!({"login": "alex"}))],
     );
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_data_dir();
     let sign_in = GithubSignIn::open(dir.path(), fake.urls()).unwrap();
     sign_in.start().await.unwrap();
     let status = sign_in.check().await.unwrap();
@@ -332,7 +336,7 @@ async fn a_name_that_did_not_arrive_does_not_lose_the_tokens() {
 async fn signing_out_wins_over_a_check_on_its_way() {
     let fake = github(vec![tokens(1, 28_800)]);
     fake.slow(Duration::from_millis(300));
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_data_dir();
     let sign_in = GithubSignIn::open(dir.path(), fake.urls()).unwrap();
     sign_in.start().await.unwrap();
     let checking = tokio::spawn({
@@ -351,7 +355,7 @@ async fn signing_out_wins_over_a_check_on_its_way() {
 #[tokio::test]
 async fn only_the_code_asked_for_last_counts() {
     let fake = github(vec![tokens(1, 28_800), refused("authorization_pending")]);
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_data_dir();
     let sign_in = GithubSignIn::open(dir.path(), fake.urls()).unwrap();
     // Signed out before the code came: it is not waited for.
     fake.slow(Duration::from_millis(300));
@@ -391,7 +395,7 @@ async fn an_older_code_that_comes_late_does_not_replace_a_newer_one() {
         )
     };
     fake.on("POST /device", vec![code("OLD"), code("NEW")]);
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_data_dir();
     let sign_in = GithubSignIn::open(dir.path(), fake.urls()).unwrap();
     fake.slow(Duration::from_millis(400));
     let older = tokio::spawn({
@@ -411,7 +415,7 @@ async fn an_older_code_that_comes_late_does_not_replace_a_newer_one() {
 #[tokio::test]
 async fn a_caller_that_hangs_up_does_not_lose_the_tokens() {
     let fake = github(vec![tokens(1, 60), tokens(2, 28_800)]);
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_data_dir();
     let sign_in = GithubSignIn::open(dir.path(), fake.urls()).unwrap();
     sign_in.start().await.unwrap();
     fake.slow(Duration::from_millis(200));
@@ -431,7 +435,7 @@ async fn a_caller_that_hangs_up_does_not_lose_the_tokens() {
 #[tokio::test]
 async fn a_renewal_that_could_not_be_saved_is_saved_before_it_is_used() {
     let fake = FakeGithub::start();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_data_dir();
     let root = dir.path().join("data");
     std::fs::create_dir(&root).unwrap();
     let sign_in = signed_in(&fake, &root, 60).await;
@@ -453,7 +457,7 @@ async fn a_renewal_that_could_not_be_saved_is_saved_before_it_is_used() {
 async fn wenlan_removed_on_github_right_after_the_yes_ends_the_wait() {
     let fake = github(vec![tokens(1, 28_800)]);
     fake.on("GET /api/user", vec![(401, json!({}))]);
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_data_dir();
     let sign_in = GithubSignIn::open(dir.path(), fake.urls()).unwrap();
     sign_in.start().await.unwrap();
     let status = sign_in.check().await.unwrap();
@@ -464,7 +468,7 @@ async fn wenlan_removed_on_github_right_after_the_yes_ends_the_wait() {
 #[tokio::test]
 async fn a_token_about_to_end_is_renewed_once_and_saved_first() {
     let fake = FakeGithub::start();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_data_dir();
     let sign_in = signed_in(&fake, dir.path(), 60).await;
     fake.on(
         "POST /token",
@@ -493,7 +497,7 @@ async fn a_token_about_to_end_is_renewed_once_and_saved_first() {
 #[tokio::test]
 async fn nothing_renews_a_token_while_it_is_used() {
     let fake = FakeGithub::start();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_data_dir();
     let sign_in = signed_in(&fake, dir.path(), 28_800).await;
     let held = sign_in.lease().await.unwrap();
     sign_in.renew_next_time(&held.token);
@@ -509,7 +513,7 @@ async fn nothing_renews_a_token_while_it_is_used() {
 #[tokio::test]
 async fn ux_sign_1_a_refused_sign_in_asks_to_sign_in_again() {
     let fake = FakeGithub::start();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_data_dir();
     let sign_in = signed_in(&fake, dir.path(), 60).await;
     // A bad moment at GitHub is not a refusal.
     fake.on(
@@ -535,7 +539,7 @@ async fn ux_sign_1_a_refused_sign_in_asks_to_sign_in_again() {
 #[tokio::test]
 async fn signing_out_wins_over_a_renewal_on_its_way() {
     let fake = FakeGithub::start();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_data_dir();
     let sign_in = signed_in(&fake, dir.path(), 60).await;
     fake.on("POST /token", vec![tokens(2, 28_800)]);
     fake.slow(Duration::from_millis(300));
@@ -555,7 +559,7 @@ async fn signing_out_wins_over_a_renewal_on_its_way() {
 #[tokio::test]
 async fn only_a_clear_answer_says_a_repository_is_private() {
     let fake = FakeGithub::start();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_data_dir();
     let sign_in = signed_in(&fake, dir.path(), 28_800).await;
     let about = |name: &str, private: bool, visibility: &str| json!({"full_name": name, "private": private, "visibility": visibility});
     let lease = sign_in.lease().await.unwrap();
@@ -611,7 +615,7 @@ async fn only_a_clear_answer_says_a_repository_is_private() {
 #[tokio::test]
 async fn a_token_github_stopped_taking_is_renewed_the_next_time() {
     let fake = FakeGithub::start();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_data_dir();
     let sign_in = signed_in(&fake, dir.path(), 28_800).await;
     fake.on("GET /api/repos/alex/journal", vec![(401, json!({}))])
         .on("POST /token", vec![refused("bad_refresh_token")]);
@@ -624,7 +628,7 @@ async fn a_token_github_stopped_taking_is_renewed_the_next_time() {
 #[tokio::test]
 async fn signing_out_ends_a_lease_and_leaves_no_file() {
     let fake = FakeGithub::start();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_data_dir();
     let sign_in = signed_in(&fake, dir.path(), 28_800).await;
     // As a daemon stopped while it saved leaves it.
     let left = format!(".{FILE_NAME}.1.abc.tmp");
@@ -644,7 +648,7 @@ async fn signing_out_ends_a_lease_and_leaves_no_file() {
 async fn the_file_is_the_persons_only_and_one_others_could_read_is_not_used() {
     use std::os::unix::fs::PermissionsExt;
     let fake = FakeGithub::start();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_data_dir();
     let _ = signed_in(&fake, dir.path(), 28_800).await;
     let path = dir.path().join(FILE_NAME);
     let mode = std::fs::metadata(&path).unwrap().permissions().mode();
@@ -658,7 +662,7 @@ async fn the_file_is_the_persons_only_and_one_others_could_read_is_not_used() {
 #[tokio::test]
 async fn a_sign_in_that_cannot_be_saved_is_not_one() {
     let fake = github(vec![tokens(1, 28_800)]);
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_data_dir();
     let root = dir.path().join("data");
     let sign_in = GithubSignIn::open(&root, fake.urls()).unwrap();
     // Said before the person types anything on GitHub.

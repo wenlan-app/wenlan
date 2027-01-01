@@ -98,7 +98,12 @@ pub async fn run(
             if !stop {
                 open_first(client).await?;
             }
-            only_the_person(client, THE_PERSONS, "wenlan github library")?;
+            let command = if stop {
+                "wenlan github library --stop"
+            } else {
+                "wenlan github library"
+            };
+            only_the_person(client, THE_PERSONS, command)?;
             if stop {
                 library::stop(client).await
             } else {
@@ -257,6 +262,7 @@ fn for_a_person(standing: &Standing, now: i64) -> String {
     if let Some(coming) = &standing.library_coming {
         let stands = match &coming.problem {
             None => "On its way there.".into(),
+            Some(_) if coming.tries_again => format!("Not there yet. {}", library::TRIES_AGAIN),
             Some(problem) => format!(
                 "Not there yet. {}",
                 library::why_not_there(problem, &coming.repository)

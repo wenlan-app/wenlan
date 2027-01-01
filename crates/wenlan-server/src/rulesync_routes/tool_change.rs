@@ -597,6 +597,7 @@ mod tests {
         let synced = super::super::sync_then_send(
             false,
             blocked,
+            false,
             || skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap(),
             || Ok(f.sync_with("")),
         );

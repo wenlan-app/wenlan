@@ -1073,16 +1073,19 @@ impl LlmProvider for FailsBut {
 #[tokio::test]
 async fn ux_hand_12_a_model_that_may_not_judge_a_page_does_not_grow_it() {
     let (db, _dir) = test_db().await;
+    // A plain fact may join, so only the model is in the way.
+    crate::page_waits::open_all(&db).await;
     page(&db).await;
     save(&db, "near", "The banner is blue.", "fact", None).await;
     db.record_enrichment_step_at_version("near", "entity_extract", "ok", None, 1)
         .await
         .unwrap();
-    let model: Arc<dyn LlmProvider> = Arc::new(Untried(Arc::new(Model {
+    let able: Arc<dyn LlmProvider> = Arc::new(Model {
         calls: Default::default(),
         reply: NOTHING,
         checks: Mutex::default(),
-    })));
+    });
+    let model: Arc<dyn LlmProvider> = Arc::new(Untried(able.clone()));
     let prompts = PromptRegistry::default();
     let report = crate::post_ingest::run_page_growth_slice(&db, &model, &prompts, -1.0, None)
         .await
@@ -1093,6 +1096,16 @@ async fn ux_hand_12_a_model_that_may_not_judge_a_page_does_not_grow_it() {
     assert_eq!(after.content, BODY);
     assert_eq!(after.source_memory_ids, ["old"]);
     assert_eq!(after.stale_reason, None);
+
+    // One that may judge is asked about the next fact for the same page.
+    save(&db, "more", "The banner has a border.", "fact", None).await;
+    db.record_enrichment_step_at_version("more", "entity_extract", "ok", None, 1)
+        .await
+        .unwrap();
+    let report = crate::post_ingest::run_page_growth_slice(&db, &able, &prompts, -1.0, None)
+        .await
+        .unwrap();
+    assert_eq!(report.llm_calls, 1);
 }
 
 /// Pages whose turn keeps failing do not hold up the next one.

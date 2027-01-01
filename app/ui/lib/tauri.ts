@@ -1434,7 +1434,8 @@ export interface RulesSkillProposal {
 
 export type RulesSkillHold = "runs_command" | "looks_like_key" | "hidden_text" | "file_added_or_removed" | "other_version"
   | "undone_before" | "left_out_other" | "no_save_time" | "skill_changed"
-  | "under_review" | "from_author" | "tool_has_own_version" | "tool_never_had_it";
+  | "under_review" | "from_author" | "tool_has_own_version" | "tool_never_had_it"
+  | "tool_copy_missing" | "listens_beyond_computer" | "delivery_failed";
 
 /** A tool a rule change leaves as it is until the person reviews it (UX-SKILL-39). */
 export interface SkippedTool {
@@ -1596,7 +1597,7 @@ export interface TextChanges {
 }
 export interface ToolLeftOut {
   tool: string;
-  why: "not_there" | "own_version";
+  why: "not_there" | "own_version" | "folder_gone";
 }
 export interface SkillUpdatedLine {
   /** Names this update for Undo. */
@@ -6483,7 +6484,8 @@ export interface LibraryOnGithub {
   /** GitHub's page where the person lets Wenlan use it. */
   allow: string;
   library?: GithubFolderStatus;
-  /** Bringing both sides together the first time, which can take minutes. */
+  /** Bringing both sides together the first time, which can take minutes.
+   *  With a `problem`, GitHub did not answer and it is tried again by itself. */
   starting?: boolean;
   /** The folder the library syncs through instead. */
   other_folder?: string;

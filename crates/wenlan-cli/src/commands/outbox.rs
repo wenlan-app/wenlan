@@ -96,23 +96,29 @@ pub async fn run(
         }
         OutboxCommand::Drain => {
             let report = client.drain_outbox().await?;
+            let mut summary = format!(
+                "Applied: {}, duplicate: {}, failed: {}, remaining: {}",
+                report.applied, report.duplicate, report.failed, report.remaining
+            );
+            for detail in &report.details {
+                if let Some(error) = &detail.error {
+                    summary.push_str(&format!(
+                        "\n{}: {} ({})",
+                        detail.outcome, detail.file, error
+                    ));
+                } else {
+                    summary.push_str(&format!("\n{}: {}", detail.outcome, detail.file));
+                }
+            }
             if !quiet {
                 match format {
                     ResolvedFormat::Json => print_json(&report)?,
-                    ResolvedFormat::Table => {
-                        println!(
-                            "Applied: {}, duplicate: {}, failed: {}, remaining: {}",
-                            report.applied, report.duplicate, report.failed, report.remaining
-                        );
-                        for detail in report.details {
-                            if let Some(error) = detail.error {
-                                println!("{}: {} ({})", detail.outcome, detail.file, error);
-                            } else {
-                                println!("{}: {}", detail.outcome, detail.file);
-                            }
-                        }
-                    }
+                    ResolvedFormat::Table if report.failed == 0 => println!("{summary}"),
+                    ResolvedFormat::Table => {}
                 }
+            }
+            if report.failed > 0 {
+                anyhow::bail!("{summary}");
             }
         }
     }
