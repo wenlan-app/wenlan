@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { updatePage, type PageHistoryItem } from "../../../lib/tauri";
+import { undoFixPageSource, updatePage, type PageHistoryItem } from "../../../lib/tauri";
 import { HistoryChangeDialog, historyTexts } from "./HistoryChangeDialog";
 import { PutBackButton } from "./PutBackButton";
 import PageInfo from "./PageInfo";
@@ -48,6 +48,7 @@ vi.mock("../../../lib/tauri", async (importOriginal) => ({
   getPageRevisions: (...args: unknown[]) => getPageRevisions(...(args as [])),
   getPageVersion: (pageId: string, version: number) => getPageVersion(pageId, version),
   updatePage: vi.fn(async () => ({ outcome: "conflict", message: "version moved" })),
+  undoFixPageSource: vi.fn(async () => ({ left: [] })),
 }));
 
 function renderInfo(archived = false) {
@@ -137,6 +138,13 @@ describe("page history", () => {
     const dialog = await openWithPutBack(run, [run, saved(1, "One.")]);
     await userEvent.click(await within(dialog).findByRole("button", { name: PUT_BACK }));
     expect(updatePage).toHaveBeenLastCalledWith(expect.objectContaining({ content: "One.", restoredFrom: 1 }));
+  });
+
+  it("ux_who_19_putting_back_an_ai_change_puts_its_source_back_too", async () => {
+    vi.mocked(updatePage).mockResolvedValueOnce({ outcome: "saved" } as Awaited<ReturnType<typeof updatePage>>);
+    const dialog = await openWithPutBack(history[0]!, history);
+    await userEvent.click(await within(dialog).findByRole("button", { name: PUT_BACK }));
+    await waitFor(() => expect(undoFixPageSource).toHaveBeenCalledWith("page-1", 3));
   });
 
   it("says so when the page changed again before the text could go back", async () => {

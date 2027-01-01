@@ -6,8 +6,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { getPageRevisions, updatePage, type PageHistoryItem } from "../../../lib/tauri";
+import { toast } from "sonner";
+import { getPageRevisions, undoFixPageSource, updatePage, type PageHistoryItem } from "../../../lib/tauri";
 import { Button } from "../settings/primitives";
+import { fixSourceUndoProblem } from "./fixSource";
 import { historyTexts } from "./HistoryChangeDialog";
 
 interface Props {
@@ -17,7 +19,7 @@ interface Props {
 }
 
 export function PutBackButton({ pageId, item, onDone }: Props) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const revisions = useQuery({
     queryKey: ["page-revisions-text", pageId],
@@ -58,6 +60,14 @@ export function PutBackButton({ pageId, item, onDone }: Props) {
         void queryClient.invalidateQueries({ queryKey });
       }
       onDone();
+      // A Fix now may have corrected where the words came from: back too, as
+      // its own Undo does. Nothing to put back for any other change.
+      if (current && item.kind === "ai_edit" && item.version != null) {
+        void undoFixPageSource(pageId, item.version).then(({ left }) => {
+          const problem = fixSourceUndoProblem(left, t, i18n.language);
+          if (problem) toast.error(problem);
+        }).catch(() => undefined);
+      }
     },
     // Opened again, the change compares with the page as it is by then.
     onError: () => void queryClient.invalidateQueries({ queryKey: ["page-revisions-text", pageId], refetchType: "none" }),

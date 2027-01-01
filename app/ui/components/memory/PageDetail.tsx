@@ -1524,7 +1524,8 @@ export default function PageDetail({
     void answer.then((report) => {
       if (undoneSources.has(answer)) return;
       const entry = fixNowEntry(id);
-      if (entry?.done && entry.source?.answer === answer) {
+      const shown = queryClient.getQueryData<{ version?: number }>(["page", id])?.version;
+      if (entry?.done && entry.source?.answer === answer && (shown ?? entry.done.version) === entry.done.version) {
         const version = report?.page_version ?? entry.done.version;
         setFixNowFor(id, {
           ...entry,
@@ -1542,7 +1543,7 @@ export default function PageDetail({
           : undefined);
       }
     });
-  }, [i18n.language, refreshFixedPage, setFixNowFor, t, undoSource]);
+  }, [i18n.language, queryClient, refreshFixedPage, setFixNowFor, t, undoSource]);
   const runFixNow = useCallback(async (from: number, to: number, note: string) => {
     const originPageId = pageId;
     if (!originPageId) return;

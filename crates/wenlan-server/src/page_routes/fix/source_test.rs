@@ -59,6 +59,17 @@ async fn ux_who_19_the_whole_sentence_and_only_the_source_it_cites_are_asked_abo
     assert!(!correction.now.contains(SECOND), "{}", correction.now);
     assert_eq!(correction.source_ids, ["mem_day"]);
 
+    // Text that fix did not write is not corrected anywhere.
+    let other = FixSourceRequest {
+        version: req.version,
+        start: req.start,
+        was: req.was.clone(),
+        now: "Sunday!".into(),
+        note: req.note.clone(),
+    };
+    let refused = asked(&scratch, &id, &other).await.unwrap_err();
+    assert_eq!(refused["code"], "fix_page_changed");
+
     // A later edit can change the citations, so the old fix cannot use them.
     person_edit(
         &scratch,
@@ -67,14 +78,6 @@ async fn ux_who_19_the_whole_sentence_and_only_the_source_it_cites_are_asked_abo
     )
     .await;
     let refused = asked(&scratch, &id, &req).await.unwrap_err();
-    assert_eq!(refused["code"], "fix_page_changed");
-
-    // Text that fix did not write is not corrected anywhere.
-    let other = FixSourceRequest {
-        now: "Sunday!".into(),
-        ..req
-    };
-    let refused = asked(&scratch, &id, &other).await.unwrap_err();
     assert_eq!(refused["code"], "fix_page_changed");
 }
 
@@ -199,6 +202,9 @@ async fn ux_who_19_undo_link_exists_before_the_first_source_change() {
     assert!(report.left.is_empty());
     model.resume.notify_one();
     task.await.unwrap().unwrap();
+    // Asked a second time, the first one's Undo would be lost.
+    let refused = asked(&scratch, &id, &req).await.unwrap_err();
+    assert_eq!(refused["code"], "fix_page_changed");
 }
 
 #[async_trait]

@@ -43,11 +43,11 @@ pub async fn handle_fix_page_source(
     Json(req): Json<FixSourceRequest>,
 ) -> Result<Json<FixSourceReport>, ServerError> {
     only_the_person(&state, header_space.as_deref(), actor.is_some(), &headers).await?;
-    let guard = page_lock(&id).lock_owned().await;
+    let lock = page_lock(&id);
     // The sources may be half corrected when the window closes: it is
     // finished all the same.
     tokio::spawn(async move {
-        let _guard = guard;
+        let _guard = lock.lock().await;
         let tool = tool_to_ask(&shown)?;
         let settings = wenlan_core::shared_space::settings_path();
         let correction = what_to_correct(&state, &id, &view, &settings, &req, tool).await?;
@@ -83,7 +83,12 @@ pub(super) async fn what_to_correct(
     {
         return Err(fix_error(Code::FixNoteInvalid, current));
     }
-    if page.version != req.version {
+    if page.status != "active" {
+        return Err(fix_error(Code::FixPageArchived, current));
+    }
+    // Asked about a fix once: a second time would take the first one's Undo.
+    let asked = db.get_app_metadata(&undo_key(id, req.version)).await?;
+    if page.version != req.version || asked.is_some() {
         return Err(fix_error(Code::FixPageChanged, current));
     }
     let fixed = page.content.clone();

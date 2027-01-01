@@ -86,8 +86,21 @@ test("ux_who_19_undo_before_the_source_answers_still_puts_the_source_back", asyn
   await expect(page.locator(".cm-line", { hasText: LINE })).toBeVisible();
   await expect.poll(() => called(mock, "undo_fix_page_source").length, { timeout: 1000 }).toBe(1);
   await expect(page.getByText("this couldn't be put back: “Offsite is Monday, north building”")).toBeVisible();
+  // The source's own answer comes after this and is not told.
+  await page.waitForTimeout(2800);
   await expect(page.getByText("Also fixed where it came from")).toHaveCount(0);
   expect(called(mock, "undo_fix_page_source")).toHaveLength(1);
+});
+
+test("ux_who_19_typed_past_before_the_source_answers_it_is_told_once_with_undo", async ({ page }) => {
+  const mock = await fixLine(page, { delay: 4000 });
+  await page.locator(".cm-line", { hasText: REPLY }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" More.");
+  const told = page.getByText("Also fixed where it came from");
+  await expect(told).toBeVisible({ timeout: 8000 });
+  await page.getByRole("button", { name: "Undo", exact: true }).last().click();
+  await expect.poll(() => called(mock, "undo_fix_page_source").length).toBe(1);
 });
 
 test("ux_who_19_closed_before_the_source_answers_it_is_told_once_with_undo", async ({ page }) => {

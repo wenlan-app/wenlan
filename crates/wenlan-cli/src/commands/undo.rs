@@ -671,12 +671,6 @@ async fn undo(
             let by_ai = now.history.iter().any(|item| {
                 item.version == Some(*version) && item.edited_by.as_deref() == Some("agent_refresh")
             });
-            use std::io::IsTerminal;
-            let terminal = super::page_tools::confirm_is_the_persons(
-                caller.agent_name.is_some() || client.session().is_some(),
-                std::io::stdin().is_terminal(),
-                std::io::stdout().is_terminal(),
-            );
             let source = match client.undo_fix_page_source_as_person(id, *version).await {
                 Ok(Some(source)) if !source.left.is_empty() => format!(
                     "warning: The page is back as it was, but this couldn't be put back: {}\n",
@@ -684,7 +678,7 @@ async fn undo(
                 ),
                 // Only the person may put a source back. Whether this was a
                 // Fix now is not known here, so the line says "if".
-                Ok(None) if !terminal && by_ai => {
+                Ok(None) if by_ai => {
                     "warning: Only the page was put back. If Fix now also changed where the words came from, that stays changed.\n".into()
                 }
                 Ok(_) => String::new(),
