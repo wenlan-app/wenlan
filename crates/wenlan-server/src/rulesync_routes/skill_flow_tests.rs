@@ -554,6 +554,26 @@ fn ux_skill_50_undo_of_a_save_made_while_a_tool_was_gone() {
     assert!(pending(&f).is_empty(), "{:?}", pending(&f));
 }
 
+/// A tool comes back with its own copy of a new skill, the same text but not
+/// one Wenlan put there. It is asked about, and until then holds no edit back.
+#[test]
+fn ux_skill_50_a_returned_tools_own_copy_of_the_same_text_holds_no_edit_back() {
+    let f = Fixture::new();
+    f.adopt_from_plan();
+    move_claude(&f, true);
+    save(&f, "codex", FIRST);
+    assert!(flow(&f), "{:?}", pending(&f));
+    move_claude(&f, false);
+    fs::create_dir_all(f.setup.home.join(HAND_CLAUDE).parent().unwrap()).unwrap();
+    f.write(HAND_CLAUDE, &copy(&f));
+    f.sync_with("");
+    assert!(!pending(&f).is_empty());
+    save(&f, "codex", "Hand six jobs to a helper.\n");
+    assert!(flow(&f), "{:?}", pending(&f));
+    assert!(copy(&f).contains("six jobs"));
+    assert!(f.text(HAND_CLAUDE).contains(FIRST));
+}
+
 #[test]
 fn ux_skill_50_failed_delivery_retries_at_next_sync() {
     let f = held();

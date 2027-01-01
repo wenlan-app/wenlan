@@ -2044,6 +2044,7 @@ impl SkillState<Vec<u8>> {
     fn queue_new_tool_deliveries(
         &mut self,
         home: &SkillHome,
+        managed: &BTreeMap<PathBuf, ManagedSkill>,
         enrolled: &BTreeSet<SavedSkillTool>,
         no_delivery: &BTreeSet<PathBuf>,
         blocked: &mut BTreeMap<PathBuf, (Code, String)>,
@@ -2074,20 +2075,26 @@ impl SkillState<Vec<u8>> {
                 if no_delivery.contains(&folder) {
                     continue;
                 }
-                // A tool that was away may come back with this very text: ask nothing then.
+                // A tool that was away may come back with this very text, in the
+                // folder Wenlan keeps for it: ask nothing then. Any other folder
+                // is not the person's copy to update until they say so.
                 let saved = variants.tools.get(&tool).or(variants.shared.as_ref());
                 let mut found = false;
                 let mut matches = saved.is_some();
                 for root in target.skill_roots() {
-                    match home.package(&Path::new(root).join(name), tool) {
+                    let place = Path::new(root).join(name);
+                    match home.package(&place, tool) {
                         Ok(Some(copy)) => {
                             found = true;
-                            if !saved.is_some_and(|files| {
-                                wenlan_core::rulesync_skill::same_skill_reading(
-                                    files,
-                                    &copy.files(),
-                                )
-                            }) {
+                            let kept_here = managed.contains_key(&place);
+                            if !kept_here
+                                || !saved.is_some_and(|files| {
+                                    wenlan_core::rulesync_skill::same_skill_reading(
+                                        files,
+                                        &copy.files(),
+                                    )
+                                })
+                            {
                                 matches = false;
                             }
                         }
@@ -4706,6 +4713,7 @@ pub(crate) fn collect_tool_proposals_beside(
     let mut unqueued = BTreeSet::new();
     store.state.queue_new_tool_deliveries(
         &home,
+        managed,
         enrolled,
         no_delivery,
         &mut blocked,
