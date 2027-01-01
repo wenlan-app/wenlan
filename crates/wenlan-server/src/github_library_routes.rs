@@ -621,11 +621,8 @@ async fn first(
             return Ok(Some(FolderSyncProblem::TwoLibraries(two)));
         }
         let db = state.read().await.db.clone();
-        let name = crate::spaces_routes::shared_member_name(
-            &db.ok_or(ServerError::DbNotInitialized)?,
-            None,
-        )
-        .await?;
+        let db = db.ok_or(ServerError::DbNotInitialized)?;
+        let name = crate::spaces_routes::shared_member_name(&db, None).await?;
         let begun = library::begin(&root, repository, &settings, &name, &sign_in, &wanted).await;
         if !wanted() {
             leave()?;
