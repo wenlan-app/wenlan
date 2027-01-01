@@ -1393,8 +1393,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   Your own files, imported texts and old chats are left as they are, and the
   page says that they still say the old thing. If the source could not be
   corrected, the fix on the page stands and the page says so. If Wenlan was
-  stopped halfway, Undo changes nothing and names what to look at (proposed by
-  the agents, not yet confirmed by Qi-Xuan).
+  stopped halfway, Undo changes nothing, names what to look at and says that
+  this may not be all, so pages that use these should be looked at too
+  (proposed by the agents, not yet confirmed by Qi-Xuan).
   Qi-Xuan, 2026-12-31: "The source like memories, file, page, and many more can
   be fixed quickly", then "yes" to this behaviour (that the fix stands when
   its source could not be corrected is the agents' own addition).
