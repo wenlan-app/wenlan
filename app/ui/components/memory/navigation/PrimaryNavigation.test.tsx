@@ -121,6 +121,24 @@ describe("PrimaryNavigation", () => {
     expect(screen.queryByText("Recent")).toBeNull();
   });
 
+  it("UX-FIND-4: clicking another Recent row replaces the previously clicked open page", async () => {
+    const navigation = (current: string | null, pages: string[], tabs: string[]) => (
+      <PrimaryNavigation {...SECTIONS} newSidebar active="pages" activePinnedPageId={current}
+        labels={{ ...labels, recent: "Recent" }} onOpenPinnedPage={vi.fn()} onNavigateSpaces={vi.fn()}
+        isPageOpen={id => tabs.includes(id)}
+        recentPages={pages.map(title => ({ id: title, title, section: "docs" }))} />
+    );
+    const titles = () => screen.queryAllByTitle(/./).filter(row => row.className.includes("notes-recent-page")).map(row => row.title);
+    const { rerender } = render(navigation(null, ["A", "B", "C", "D"], []));
+    expect(titles()).toEqual(["A", "B", "C"]);
+    await userEvent.click(screen.getByTitle("A"));
+    rerender(navigation("A", ["A", "B", "C", "D"], ["A"]));
+    expect(titles()).toEqual(["A", "B", "C"]);
+    await userEvent.click(screen.getByTitle("B"));
+    rerender(navigation("B", ["B", "A", "C", "D"], ["A", "B"]));
+    expect(titles()).toEqual(["B", "C", "D"]);
+  });
+
   it("UX-FIND-4: shows the same rows in the same order, with no More menu, Topics, Memories or Sources", () => {
     renderNavigation("pages");
     expect(railLabels()).toEqual(["Home", "Spaces", "Rules", "Plugins", "Docs", "Graph"]);
@@ -206,8 +224,10 @@ describe("PrimaryNavigation", () => {
     />);
     const row = (title: string) => screen.getByRole("button", { name: title }).closest(".notes-pinned-page") as HTMLElement;
     const drag = (from: string, to: string) => {
-      const dataTransfer = { effectAllowed: "" };
+      const dataTransfer = { effectAllowed: "", setData: vi.fn() };
       fireEvent.dragStart(row(from), { dataTransfer });
+      // WebKitGTK, the Linux app's web view, drops only a drag that carries something.
+      expect(dataTransfer.setData).toHaveBeenCalledWith("application/x-wenlan-star", expect.any(String));
       fireEvent.dragOver(row(to), { dataTransfer });
       fireEvent.drop(row(to), { dataTransfer });
     };

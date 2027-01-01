@@ -19,12 +19,13 @@ import {
 import { ConfirmDialog } from "../../../ConfirmDialog";
 import { relativeMs } from "../../page/format";
 import { FolderIcon } from "../../sharing/ShareDialog";
-import { SHARES_KEY, cloudName, notRead, shortFolder, useShares } from "../../sharing/sharing";
+import { SHARES_KEY, cloudName, notRead, shareFailure, shortFolder, useShares } from "../../sharing/sharing";
 import { SettingsGroup } from "../SettingsView";
 import { Button, SettingRow } from "../primitives";
 import { pickFolder } from "../../../../lib/pickFolder";
 import { useSyncSectionName } from "./accountQueries";
 import { NotSyncedLines } from "./NotSynced";
+import { LibrariesHold } from "./TwoLibraries";
 import { isWebBuild } from "../../../../web/runtime";
 import "../../sharing/sharing.css";
 import "./librarySync.css";
@@ -32,8 +33,12 @@ import "./librarySync.css";
 /** Google Drive for desktop, for a computer that has no Google Drive yet. */
 const GOOGLE_DRIVE_DOWNLOAD = "https://www.google.com/drive/download/";
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+/** Files of a library are there and its list is not. */
+const stillArriving = (error: unknown) => String(error).includes("still arriving");
+
+function failureText(t: TFunction, error: unknown): string {
+  if (stillArriving(error)) return t("twoLibraries.wait");
+  return shareFailure(t, error, (message) => t("librarySync.failed", { message }));
 }
 
 function libraryShare(shares: readonly SharedStatus[] | undefined): SharedStatus | undefined {
@@ -48,7 +53,7 @@ function syncLine(share: SharedStatus, t: TFunction, locale: string): string {
   }
   const last = share.last;
   if (!last) return t("sharing.syncing");
-  if (last.paused) return t("sharing.paused");
+  if (last.paused) return t(last.paused.includes("another library") ? "githubFolder.why.two_libraries" : "sharing.paused");
   if (last.counts.skipped > 0) return t("sharing.waiting", { count: last.counts.skipped });
   if (last.counts.waiting) return `${cloudLabel} · ${t("sharing.syncing")}`;
   const when = relativeMs(Date.parse(last.at), locale);
@@ -86,12 +91,12 @@ export default function LibrarySyncSettings({ heading, first, orSignIn = false, 
       await stopSharingLibrary();
       await refresh();
     } catch (caught) {
-      setError(errorText(caught));
+      setError(failureText(t, caught));
     }
   };
 
   const last = share?.last;
-  const problem = error ?? last?.error ?? null;
+  const problem = error ?? (last?.error ? failureText(t, last.error) : null);
   const warning = last?.held_back ? t("librarySync.heldBack") : null;
   // A browser cannot show the folder in Finder or Explorer; the owner's web
   // build still starts and moves syncing, choosing the folder by its path.
@@ -111,7 +116,7 @@ export default function LibrarySyncSettings({ heading, first, orSignIn = false, 
         }}
         statusLine={share?.not_synced?.length ? <NotSyncedLines items={share.not_synced} /> : undefined}
         warning={warning}
-        error={problem ? t("librarySync.failed", { message: problem }) : null}
+        error={problem}
       />
       {share && <NextSteps share={share} t={t} />}
       {share && (
@@ -272,12 +277,15 @@ export function LibrarySyncDialog({ onClose }: { readonly onClose: () => void })
     setLookedAt(null);
     setError(null);
     let there: SharedFolder | null = null;
+    let wait = false;
     try {
       there = await lookInSharedFolder(chosen);
-    } catch {
+    } catch (caught) {
       // A folder that cannot be read is reported when syncing starts.
+      wait = stillArriving(caught);
     }
     if (look !== looks.current) return;
+    if (wait) setError(t("twoLibraries.wait"));
     setFound(there);
     setLookedAt(chosen);
   };
@@ -326,6 +334,8 @@ export function LibrarySyncDialog({ onClose }: { readonly onClose: () => void })
     await lookIn(chosen);
   };
   const merging = found?.kind === "library";
+  /** The two never met: the person sees what each holds. */
+  const two = found?.two_libraries;
   // A Space or a page share keeps its folder to itself.
   const taken = found !== null && !merging;
   const start = async (event: React.FormEvent) => {
@@ -335,11 +345,14 @@ export function LibrarySyncDialog({ onClose }: { readonly onClose: () => void })
     setError(null);
     try {
       // One person, one member: the other computer's member is this one's.
-      await shareLibrary(folder, merging ? found.members[0]?.id : null);
+      await shareLibrary(folder, merging ? found.members[0]?.id : null, two?.library ?? null);
       await queryClient.invalidateQueries({ queryKey: SHARES_KEY });
       onClose();
     } catch (caught) {
-      setError(errorText(caught));
+      // Another library can have taken its place since: the person sees that
+      // one before they answer again.
+      if (merging || String(caught).includes("another library")) await lookIn(folder);
+      setError(failureText(t, caught));
     } finally {
       setPending(false);
     }
@@ -357,9 +370,11 @@ export function LibrarySyncDialog({ onClose }: { readonly onClose: () => void })
       <form onSubmit={start}>
         {merging ? (
           <>
-            <h2 id="library-sync-title">{t("librarySync.mergeTitle")}</h2>
-            <p className="library-sync-text">{t("librarySync.mergeText")}</p>
-            {folder && <p className="share-hint">{shortFolder(folder, t)}</p>}
+            <h2 id="library-sync-title">{t(two ? "twoLibraries.title" : "librarySync.mergeTitle")}</h2>
+            <p className="library-sync-text">{t(two ? "twoLibraries.line" : "librarySync.mergeText")}</p>
+            {folder && (two
+              ? <LibrariesHold two={two} place={shortFolder(folder, t)} />
+              : <p className="share-hint">{shortFolder(folder, t)}</p>)}
           </>
         ) : (
           <>
@@ -394,12 +409,12 @@ export function LibrarySyncDialog({ onClose }: { readonly onClose: () => void })
         {pending && progress && progress.total > 0 && (
           <p className="share-hint" role="status">{t("librarySync.progress", { done: progress.done, total: progress.total })}</p>
         )}
-        {error && <p className="share-warning" role="alert">{t("librarySync.failed", { message: error })}</p>}
+        {error && <p className="share-warning" role="alert">{error}</p>}
         <div className="share-actions">
-          <button type="button" className="share-secondary" onClick={onClose} disabled={pending}>{t("sharing.cancel")}</button>
+          <button type="button" className="share-secondary" onClick={onClose} disabled={pending}>{t(two ? "twoLibraries.no" : "sharing.cancel")}</button>
           <button type="submit" className="share-primary" disabled={!folder || taken || pending || lookedAt !== folder}>
             {merging
-              ? t(pending ? "librarySync.merging" : "librarySync.merge")
+              ? t(pending ? "librarySync.merging" : two ? "twoLibraries.yes" : "librarySync.merge")
               : t(pending ? "librarySync.starting" : "librarySync.start")}
           </button>
         </div>

@@ -15,6 +15,11 @@
   line-height: 1.45;
 }
 
+/* Above the lines it is about, never beside a review row's buttons. */
+.note-review-notice > .note-review-notice__message {
+  flex-basis: 100%;
+}
+
 .note-review-notice__content {
   display: grid;
   gap: 3px;

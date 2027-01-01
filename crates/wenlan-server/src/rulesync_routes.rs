@@ -68,7 +68,9 @@ mod key_shares;
 mod new_tool_skills;
 mod personal_files;
 pub(crate) mod personal_rules;
-pub(crate) use personal_rules::library::{library_tick, sidebar_order_tick};
+pub(crate) use personal_rules::library::{
+    how_many_here as rules_and_skills_here, library_tick, sidebar_order_tick,
+};
 mod personal_settings;
 mod read_when_needed;
 #[cfg(test)]

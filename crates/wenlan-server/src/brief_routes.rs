@@ -83,7 +83,11 @@ where
         return Ok(None);
     };
     let results = load(query.clone()).await?;
-    Ok(Some(BriefRelatedContext { query, results }))
+    Ok(Some(BriefRelatedContext {
+        query,
+        results,
+        words_only: false,
+    }))
 }
 
 /// POST /api/brief — read the complete Space Brief, optionally composed with
@@ -212,6 +216,7 @@ pub async fn handle_read_brief(
     let legacy_context_limit = request
         .legacy_context_limit
         .unwrap_or(RELATED_CONTEXT_LIMIT);
+    let words_only = !db.embedder_ready();
     let recall_db = Arc::clone(&db);
     let recall_grant = view.grant.clone();
     let recall_space = space.clone();
@@ -268,7 +273,10 @@ pub async fn handle_read_brief(
     })
     .await;
     let related_context = match related_context {
-        Ok(related_context) => {
+        Ok(mut related_context) => {
+            if let Some(related) = related_context.as_mut() {
+                related.words_only = words_only;
+            }
             if has_topic {
                 telemetry.record(
                     if related_context

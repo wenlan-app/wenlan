@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Books, Laptop } from "@phosphor-icons/react";
-import { keepLibraryOnGithub, libraryOnGithub } from "../../../../lib/tauri";
+import { keepLibraryOnGithub, libraryOnGithub, type TwoLibraries } from "../../../../lib/tauri";
 import { SHARES_KEY } from "../../sharing/sharing";
 import {
   GithubDialog,
@@ -22,6 +22,7 @@ import {
 } from "./githubDialog";
 import { GithubMark } from "./GithubMark";
 import { why } from "./GithubRow";
+import { LibrariesHold } from "./TwoLibraries";
 import { ACCOUNT_KEY, LIBRARY_ON_GITHUB_KEY, nameOf, useAccount, useGithubSignIn, useLibraryOnGithub } from "./accountQueries";
 
 /** How long the library step waits for the account to say whether another
@@ -41,7 +42,9 @@ export function SignInDialog({ start, onClose }: SignInDialogProps) {
   const live = useLive();
   const page = useGithubPage();
   const { forget } = page;
-  const [step, setStep] = useState<SignInStart | "make">(start);
+  const [step, setStep] = useState<SignInStart | "make" | "together">(start);
+  /** The library here and the one there, while the person is asked. */
+  const [two, setTwo] = useState<TwoLibraries | null>(null);
   const [pending, setPending] = useState(false);
   /** The library is on its way, which can take minutes. */
   const [syncing, setSyncing] = useState(false);
@@ -92,12 +95,12 @@ export function SignInDialog({ start, onClose }: SignInDialogProps) {
     begin();
   }, [begin, start]);
 
-  const connect = useCallback(async () => {
+  const connect = useCallback(async (together: string | null = null) => {
     if (!repository) return;
     setPending(true);
     const transfers = window.setTimeout(() => { if (live.current) setSyncing(true); }, TRANSFERS_AFTER_MS);
     try {
-      const answer = await keepLibraryOnGithub(repository);
+      const answer = await keepLibraryOnGithub(repository, together);
       queryClient.setQueryData(LIBRARY_ON_GITHUB_KEY, answer);
       await queryClient.invalidateQueries({ queryKey: SHARES_KEY });
       await queryClient.invalidateQueries({ queryKey: ACCOUNT_KEY });
@@ -106,9 +109,13 @@ export function SignInDialog({ start, onClose }: SignInDialogProps) {
       if (!answer.problem) close.current();
       // GitHub ended the sign-in, and this was the first use to notice.
       else if (answer.problem.why === "sign_in_again") begin();
+      else if (answer.problem.library && answer.problem.here && answer.problem.there) {
+        setTwo({ library: answer.problem.library, here: answer.problem.here, there: answer.problem.there });
+        setStep("together");
+      }
       else if (answer.problem.why !== "not_allowed") {
         setFailed(why(answer.problem, t, true));
-        setStep("library");
+        setStep((now) => now === "together" ? now : "library");
       }
       // GitHub says the same of a repository that is not there. One the
       // account knows is there.
@@ -165,6 +172,23 @@ export function SignInDialog({ start, onClose }: SignInDialogProps) {
         <button type="button" className="share-primary" disabled={pending || code.pending || asking || !repository} onClick={() => { setFailed(null); void connect(); }}>
           {t(pending ? "githubFolder.syncing" : waiting ? "account.bringHere" : "githubFolder.continue")}
         </button>
+      ),
+    }),
+    together: () => ({
+      title: t("twoLibraries.title"),
+      picture: <Laptop size={32} weight="light" />,
+      repository,
+      lock: true,
+      line: t("twoLibraries.line"),
+      status: failed ?? (syncing ? t("account.canClose") : null),
+      children: (
+        <>
+          {two && <LibrariesHold two={two} place={t("githubFolder.account")} />}
+          <button type="button" className="share-primary" disabled={pending} onClick={() => { setFailed(null); void connect(two?.library); }}>
+            {t(pending ? "githubFolder.syncing" : "twoLibraries.yes")}
+          </button>
+          <button type="button" className="share-link sign-in-other" disabled={pending} onClick={onClose}>{t("twoLibraries.no")}</button>
+        </>
       ),
     }),
     make: () => ({

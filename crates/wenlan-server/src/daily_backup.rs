@@ -78,8 +78,8 @@ fn due(newest: Option<&Backup>, changed_at: i64, now: i64) -> bool {
     newest.is_none_or(|newest| now - newest.taken_at >= EVERY && changed_at > newest.taken_at)
 }
 
-/// The latest write to the database, the pages folder's record or the saved
-/// rules.
+/// The latest write to the database, the pages folder's record, the saved
+/// rules or what a team has here.
 fn changed_at(places: &Places) -> i64 {
     [
         places.data.join("memorydb/origin_memory.db"),
@@ -87,7 +87,8 @@ fn changed_at(places: &Places) -> i64 {
         places.data.join("rulesync/personal.json"),
         places.pages.join(".wenlan/state.json"),
     ]
-    .iter()
+    .into_iter()
+    .chain(backup::team_files(places))
     .filter_map(|file| std::fs::metadata(file).ok()?.modified().ok())
     .map(seconds)
     .max()
@@ -171,5 +172,25 @@ mod tests {
         assert!(!due(Some(&newest), 2_000, 1_000 + EVERY - 1));
         assert!(due(Some(&newest), 2_000, 1_000 + EVERY));
         assert!(!due(Some(&newest), 1_000, 1_000 + 2 * EVERY));
+    }
+
+    #[test]
+    fn a_change_to_what_a_team_has_makes_a_backup_due() {
+        let root = tempfile::tempdir().unwrap();
+        let places = Places {
+            data: root.path().join("wenlan"),
+            home: root.path().join("home"),
+            pages: root.path().join("home/pages"),
+            backups: root.path().join("backups"),
+        };
+        assert_eq!(changed_at(&places), 0);
+        let rules = places.data.join("teams/acme/rules");
+        std::fs::create_dir_all(&rules).unwrap();
+        let rule = rules.join("tone.md");
+        std::fs::write(&rule, "Short.").unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(1_000);
+        let file = std::fs::File::options().write(true).open(&rule).unwrap();
+        file.set_modified(later).unwrap();
+        assert_eq!(changed_at(&places), seconds(later));
     }
 }

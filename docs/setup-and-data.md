@@ -81,18 +81,18 @@ Full workflow reference: [plugin/skills](../plugin/skills/README.md). Technical 
 
 ## Backup and removal
 
-Your pages and session notes are Markdown files; memories and the graph live in a local database. You can keep your knowledge when you uninstall the app.
+Your pages, session notes and memories are Markdown files, and the rest of your library is kept as files too. A local database is the index Wenlan searches (see "Your data as files" below). You can keep your knowledge when you uninstall the app.
 
 ### Default locations
 
-- Pages and session notes: `~/.wenlan/`.
+- Pages, saved skills, About you, session notes and the rules your AI tools read only when needed: `~/.wenlan/`. Your other rules are in the `rulesync` folder inside the folder of the next line. A later version will offer to move your pages, rules, skills and About you into one visible folder, `~/Wenlan/`, with a folder for each Space. It asks first, and nothing has moved yet.
 - Database and runtime data: `~/Library/Application Support/wenlan/` on macOS, `~/.local/share/wenlan/` on Linux, or `%LOCALAPPDATA%\wenlan\` on Windows.
 - On macOS and Linux, Wenlan closes the database folder to other accounts on the computer each time it starts. If you set your own data folder (`WENLAN_DATA_DIR`), your pages are inside it unless you chose another place for them, so other accounts can no longer read those either.
 - Your data as files: `files-mirror/` in the database folder. Every change is written to the write log there (`files-mirror/log/`) before the database takes it, and the readable files in `files-mirror/files/` follow within a few minutes. The database is only an index of these files: if the database file is missing or empty when Wenlan starts, Wenlan rebuilds it from the files and the log, the last changes included, then checks the pages against their sources again in the background. The check reuses the AI's earlier judgments, so text that has not changed needs no new ones. Once a day Wenlan also checks that the files rebuild the same database. A page or memory you delete permanently leaves the files and the log at the next refresh. Do not delete this folder. `WENLAN_FILES_MIRROR=0` turns it off; the database is then written alone, as in earlier versions.
 
 ### Going back to an earlier day
 
-Once a day, when something changed, Wenlan makes a backup of your pages, memories, rules and skills. The backups are in `wenlan-backups`, next to the database folder (with `WENLAN_DATA_DIR` set, in `backups` inside your own data folder).
+Once a day, when something changed, Wenlan makes a backup of your pages, memories, rules, skills and the files you added in the app. When a team is kept on this computer, its pages, rules and skills are in it too. Files in a folder you connected stay where you keep them and are not copied. The backups are in `wenlan-backups`, next to the database folder (with `WENLAN_DATA_DIR` set, in `backups` inside your own data folder).
 
 - `wenlan backup` lists them.
 - `wenlan backup restore` goes back to the newest one; add a name from the list for another day. It asks first, in your own terminal. It works too when a damaged library keeps Wenlan from starting. What was there before is kept, and the command prints how to undo the restore.
@@ -100,6 +100,8 @@ Once a day, when something changed, Wenlan makes a backup of your pages, memorie
 Wenlan keeps the last seven. An older one that holds more than twice the pages or memories of the newest stays longer, so that a library that came back empty does not push out the whole ones. What a restore set aside stays until you delete it.
 
 Your saved keys, sign-ins and settings are not in a backup, and a restore leaves them as they are. That includes the copies Wenlan keeps of a tool's own file when it holds something that looks like a key. Which AI tools are on stays too; it goes back only when you undo a restore, or when the library that was there can't be read, and the command says so. Tool settings you share through Wenlan go back together with your rules. A `.git` folder in your pages folder is left alone too. Rules and skills that you or a tool changed since the backup are still in that tool's own files, so Wenlan can bring them in again. In a Space or folder you share, the newer versions that others have come back too.
+
+What a team has never goes back by itself, so that a page taken back since is not shown to teammates again. The command says where the older copy is, and a page from it is shared again by hand. Each page there names who wrote it. The list of who is in the team is in no backup, and neither are the shared folders of Spaces that an older Wenlan hosted for a team. Your own pages in those Spaces are in it.
 
 The backups are on the same disk as your library: they help against damage and mistakes, not a lost computer. For that, copy the folders yourself:
 

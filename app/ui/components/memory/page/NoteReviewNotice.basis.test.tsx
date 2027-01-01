@@ -117,6 +117,17 @@ describe("NoteReviewNotice with a basis", () => {
     expect(container.querySelectorAll(".note-review-notice > .note-review-notice__actions")).toHaveLength(0);
   });
 
+  it("UX-ASK-10 says the page may be out of date when only a page it builds on changed", async () => {
+    renderNotice({ ...basePage, basis: [pending()] });
+    expect(await screen.findByText("This page may be out of date.")).toBeInTheDocument();
+  });
+
+  it("UX-ASK-10 does not call the page out of date for a minor edit of a page it builds on", async () => {
+    renderNotice({ ...basePage, basis: [pending({ minor_only: true })] });
+    await screen.findByText(/has an update to confirm \(minor edit\)/);
+    expect(screen.queryByText("This page may be out of date.")).toBeNull();
+  });
+
   it("shows one line per changed basis with its visible and tucked-away actions", async () => {
     const { onEditToConfirm, onUpdateFromSources } = renderNotice({
       ...basePage,

@@ -15,9 +15,9 @@ use wenlan_types::requests::{
     RestorePageVersionRequest,
 };
 use wenlan_types::responses::{
-    CreatePageResponse, ListMemoryRevisionsResponse, MemoryWholeResponse, PageReadResponse,
-    PageWriteOutcome, PageWriteResponse, RenamePageResponse, RestorePageVersionResponse,
-    ONLY_SUMMARY_SAVED, PAGE_STOPPED,
+    CreatePageResponse, ListMemoryRevisionsResponse, ListPageRevisionsResponse,
+    MemoryWholeResponse, PageReadResponse, PageWriteOutcome, PageWriteResponse, RenamePageResponse,
+    RestorePageVersionResponse, ONLY_SUMMARY_SAVED, PAGE_STOPPED,
 };
 use wenlan_types::WriteOutcome;
 
@@ -236,15 +236,17 @@ async fn answer(
             let found: PageReadResponse = client.page_json(Method::GET, &page, None::<&()>).await?;
             Ok(json!({ "basis": found.basis, "linked_changed": found.linked_changed }).to_string())
         }
-        "get_page_links" | "get_page_revisions" => {
-            let tail = if tool == "get_page_links" {
-                "links"
-            } else {
-                "revisions"
-            };
-            let path = format!("{page}/{tail}");
+        "get_page_links" => {
+            let path = format!("{page}/links");
             let found: Value = client.page_json(Method::GET, &path, None::<&()>).await?;
             Ok(found.to_string())
+        }
+        "get_page_revisions" => {
+            let path = format!("{page}/revisions");
+            let mut found: ListPageRevisionsResponse =
+                client.page_json(Method::GET, &path, None::<&()>).await?;
+            found.history.retain(|item| item.is_listed());
+            Ok(serde_json::to_string(&found)?)
         }
         "write_page" => {
             let body: RefreshPageRequest = serde_json::from_value(json!({
@@ -632,6 +634,21 @@ mod tests {
             seen[0].starts_with("get /api/memory/mem_1/revisions "),
             "{seen:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn ux_hist_1_a_stopped_pages_history_leaves_out_a_rename_too() {
+        let edit = |version: i64, by: &str| json!({ "kind": "ai_edit", "at": version, "version": version, "edited_by": by });
+        let history = json!({
+            "page_id": "page_1", "current_version": 3, "user_edited": false, "entries": [],
+            "history": [edit(3, "title_rename"), edit(2, "agent_refresh")],
+        });
+        let asks = json!({ "page_id": "page_1" });
+        let (said, _) = asked("get_page_revisions", asks, &[history]).await;
+        let said: Value = serde_json::from_str(&said).unwrap();
+        let listed = said["history"].as_array().unwrap();
+        assert_eq!(listed.len(), 1, "{said}");
+        assert_eq!(listed[0]["version"], 2);
     }
 
     #[tokio::test]

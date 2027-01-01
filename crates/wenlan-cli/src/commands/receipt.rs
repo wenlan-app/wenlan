@@ -10,6 +10,20 @@ pub(super) fn opener(base_url: &str) -> Opener<'_> {
     }
 }
 
+/// A receipt as JSON, with the command that undoes the change when its text
+/// shows one (UX-CLI-18).
+pub(super) fn json(
+    receipt: &impl serde::Serialize,
+    base_url: &str,
+    undo: Option<String>,
+) -> anyhow::Result<serde_json::Value> {
+    let mut value = serde_json::to_value(receipt)?;
+    if let Some(code) = undo.filter(|_| opener(base_url).can_undo()) {
+        value["undo"] = format!("wenlan undo {code}").into();
+    }
+    Ok(value)
+}
+
 pub(super) fn text(mut items: Vec<UpdatedItem>) -> String {
     for item in &mut items {
         item.title = super::skills::one_line(&item.title);

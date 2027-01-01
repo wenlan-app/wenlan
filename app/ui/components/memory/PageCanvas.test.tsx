@@ -42,6 +42,7 @@ vi.mock("@xyflow/react", async () => {
       <div
         data-testid="react-flow"
         data-edge-ids={edges.map((e: any) => e.id).join(",")}
+        data-edge-dashed={edges.filter((e: any) => e.style?.strokeDasharray).map((e: any) => e.id).join(",")}
         data-edge-outer={JSON.stringify(edges.filter((e: any) => e.data?.outer).map((e: any) => e.data.outer))}
         data-nodes-draggable={String(nodesDraggable)}
         // The pointer model is a set of props, so the props are what a test can
@@ -648,6 +649,35 @@ describe("PageCanvas", () => {
       base_revision: 7,
       status: "active",
     });
+  });
+
+  it("UX-VIEW-4 keeping a guessed box keeps its line too", async () => {
+    const { getPageMap } = await tauri();
+    const withBox = (status: "suggested" | "active") => makeMap({
+      nodes: [
+        node({ id: "n_root", ref_kind: "page", ref_id: "p1" }),
+        node({ id: "n_mem", parent_id: "n_root", ref_kind: "memory", ref_id: "mem_1" }),
+        node({ id: "n_guess", parent_id: "n_root", rank: 1, ref_kind: "page", ref_id: "p9", label: "Linked", status }),
+      ],
+      edges: [
+        { id: "edge_root", from_node: "n_root", to_node: "n_guess", kind: "suggested", label: null, status: "suggested" },
+        { id: "edge_side", from_node: "n_mem", to_node: "n_guess", kind: "suggested", label: null, status: "suggested" },
+      ],
+    });
+    const flow = async (name: string) => (await screen.findByTestId("react-flow")).getAttribute(name)?.split(",") ?? [];
+
+    (getPageMap as ReturnType<typeof vi.fn>).mockResolvedValue(withBox("suggested"));
+    const first = renderCanvas();
+    await revealSuggestions(first.user);
+    await waitFor(async () => expect(await flow("data-edge-dashed")).toEqual(["edge_root", "edge_side"]));
+    first.unmount();
+
+    (getPageMap as ReturnType<typeof vi.fn>).mockResolvedValue(withBox("active"));
+    renderCanvas();
+    await waitFor(async () => expect(await flow("data-edge-ids")).toContain("edge_side"));
+    expect(await flow("data-edge-dashed")).toEqual([""]);
+    // The tree's own line already joins the kept box to its page.
+    expect(await flow("data-edge-ids")).not.toContain("edge_root");
   });
 
   it("dismisses a suggestion without also navigating to it", async () => {
@@ -1554,6 +1584,17 @@ describe("PageCanvas direct manipulation", () => {
     fireEvent.keyDown(items[0]!, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
     await waitFor(() => expect(surface()).toHaveFocus());
+  });
+
+  it("takes a box's own label away while the map's menu is open, so it can't lie over it", async () => {
+    const { getPageMap } = await tauri();
+    (getPageMap as ReturnType<typeof vi.fn>).mockResolvedValue(makeMap());
+    const { user } = renderCanvas();
+    const box = (await screen.findByText("Page One")).closest("button")!;
+    expect(box).toHaveAttribute("title");
+    await user.click(screen.getByLabelText("pane contextmenu"));
+    await screen.findByRole("menu");
+    expect(box).not.toHaveAttribute("title");
   });
 
   it("offers page-scoped Generate in an empty-map context menu", async () => {

@@ -402,8 +402,9 @@ fn startup_rules_note(lines: &[wenlan_types::skills::SkillLine]) -> Option<Strin
 const QUERY_ONLY_TOOL_NAMES: &[&str] = &["brief", "recall", "get_page_sources", "read_space_rules"];
 /// What the `daily` profile lists: reading, saving, writing and reshaping
 /// pages, the approved working rules and saving one the person asks for,
-/// listing, finding and proposing skills, and writing pages on demand. Left out are the review queues, health
-/// checks and repairs, entities, folders, version history, reliance tracking
+/// listing, finding and proposing skills, writing pages on demand, and listing
+/// a page's versions and putting one back. Left out are the review queues, health
+/// checks and repairs, entities, folders, reliance tracking
 /// and the organize and research runs; a person reaches those with
 /// `wenlan connect <client> --all-tools` or `wenlan tool call` in a terminal.
 pub const DAILY_TOOL_NAMES: &[&str] = &[
@@ -441,6 +442,7 @@ pub const DAILY_TOOL_NAMES: &[&str] = &[
     "write_page",
     "rename_page",
     "get_page_revisions",
+    // What "undo" in the chat calls after a page was corrected.
     "restore_page_version",
     "delete_page",
     "delete_folder",
@@ -498,8 +500,8 @@ const PLUGIN_INSTRUCTIONS_NOTE: &str = "\n\nThis connection lists the tools the 
 /// Added to the standard instructions under the `daily` profile, so the AI
 /// tool knows the list it sees is not all of Wenlan.
 const DAILY_INSTRUCTIONS_NOTE: &str = "\n\nThis connection lists Wenlan's everyday tools. \
-     Wenlan has more: health checks and repairs, review queues, entities, folders, version \
-     history. With a terminal, `wenlan tool list` shows them and `wenlan tool call <name>` runs \
+     Wenlan has more: health checks and repairs, review queues, entities, folders. \
+     With a terminal, `wenlan tool list` shows them and `wenlan tool call <name>` runs \
      one; the person can list them all here with `wenlan connect <client> --all-tools`.";
 const WEB_WRITE_TOOL_NAMES: &[&str] = &[
     "brief",
@@ -5676,6 +5678,10 @@ impl WenlanMcpServer {
                         "\nRelated Context (query: {}):\n{}",
                         related.query, results_json
                     ));
+                    if related.words_only {
+                        output.push_str("\n\n");
+                        output.push_str(wenlan_types::responses::WORDS_ONLY_NOTE);
+                    }
                 }
                 output
             }
@@ -7824,16 +7830,22 @@ impl WenlanMcpServer {
                 held,
             });
         }
-        let wrote = !stayed && !resp.write.gated;
+        // On a locked page the version waits for the person as a card.
+        let waits = resp.write.gated;
         let text = format_update_page_response(&page_id, resp.write);
-        let text = match text.strip_prefix("Refreshed page ") {
+        let text = match (!stayed)
+            .then(|| text.strip_prefix("Refreshed page "))
+            .flatten()
+        {
             Some(rest) => format!("Restored version {restored_from} of page {rest}"),
             None => text,
         };
-        let text = if wrote {
-            format!("{text}\nrestored_from: {restored_from} (put back as a new version; history lists it as restored)")
+        let text = if waits {
+            format!("{text}\nNot put back yet: version {restored_from} waits for the user's yes on the page. Say so.")
+        } else if stayed {
+            format!("{text}\nNothing was put back: the page's text did not change.")
         } else {
-            text
+            format!("{text}\nrestored_from: {restored_from} (put back as a new version; history lists it as restored)")
         };
         Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
     }
@@ -9301,6 +9313,7 @@ impl WenlanMcpServer {
             entry.left_out.clear();
             entry.decision = None;
         }
+        resp.history.retain(|item| item.is_listed());
         for item in &mut resp.history {
             item.left_out.clear();
             item.decision = None;
@@ -12067,7 +12080,7 @@ fn web_write_description(name: &str) -> Option<&'static str> {
         "forget" => "Delete one memory by ID, only when the user explicitly asks to delete it. Find it with recall and show the user its text before you call this, because the app's own permission box shows only the ID. If several memories could be meant, ask which one. It leaves recall and pages but the user can restore it; a memory from the user's own note is refused. For corrections, prefer capture with the supersedes param pointing to the old memory: this preserves history. If your agent's trust level is below full, that supersedes write may stage for human review instead of taking effect immediately.",
         "ask_to_sync_rules" => "Use when the person asks what is waiting for their answer: asks them, in this app, about each rule change and skill waiting for it, or only the one with `id`. Only the person answers; you cannot answer for them. answer_rule_plan is the card's button, never yours to call.",
         "update_brief" => "Update the connected Space Brief only when the user asks to record current project status. Read brief first, then replace its summary or add, edit, move, gate, or complete items using the returned brief_version and item versions. Conflicts are reported without overwriting newer changes. Reuse operation_id when retrying the same update. Writes only reach the Space this connection is limited to.",
-        "write_page" => "Create or refresh a page. When the user asks to turn something from this conversation into a page, call write_page with a title and the content; source_memory_ids are optional. This write can replace an existing page: omit page_id to create a new page (title required), or pass page_id to refresh that page in place, which keeps its id and version history. Never delete_page and recreate a page to refresh it. Before a refresh, read_page and pass its page.version as expected_version: if the page moved on, the write is refused with nothing changed, so re-read and retry. Without expected_version, a refresh of a page the user wrote or edited is refused the same way. A page with review_required set stages every refresh as a revision card for the user to accept. To change a page's title at the user's explicit request, use rename_page; a refresh keeps the existing title. `minor: true` marks a small edit. Writes only reach the Space this connection is limited to.",
+        "write_page" => "Create or refresh a page. When the user asks to turn something from this conversation into a page, call write_page with a title and the content; source_memory_ids are optional. This write can replace an existing page: omit page_id to create a new page (title required), or pass page_id to refresh that page in place, which keeps its id and version history. Never delete_page and recreate a page to refresh it. Before a refresh, read_page and pass its page.version as expected_version: if the page moved on, the write is refused with nothing changed, so re-read and retry. Without expected_version, a refresh of a page the user wrote or edited is refused the same way. A page with review_required set stages every refresh as a revision card for the user to accept. To change a page's title at the user's explicit request, use rename_page; a refresh keeps the existing title. Keep the page's own layout. `minor: true` marks a small edit. Writes only reach the Space this connection is limited to.",
         "rename_page" => "Rename an existing page only when the user explicitly asks to change its title. Pass the page_id and expected_version from the latest read_page result; the version prevents renaming a page that changed since it was read. This keeps the page id and content and updates [[links]] to it. Do not call this to refresh content; write_page keeps an existing title when refreshing.",
         "delete_page" => "Remove a page by id only when the user explicitly asks to remove it. The page is archived, not destroyed: its history is kept and the user can restore it from the archive. A page the user wrote or edited, or locked for review, is refused. To refresh a page while preserving its id and version history, use write_page.",
         _ => return None,
@@ -12255,7 +12268,7 @@ impl WenlanMcpServer {
                 let description: String = match tool.name.as_ref() {
                     "recall" => format!("Search this shared Space for relevant pages. Matching pages are returned in supplemental_pages with their page IDs, titles, and text. General knowledge unrelated to the library does not require this tool. recall records the query and access activity in the connected library. {TEAM_CITING_RULES}"),
                     "get_page_sources" => format!("Read the available source list for a shared page. An empty list means there are no published sources in this Space. {TEAM_CITING_RULES}"),
-                    "write_page" => "Create or refresh a page in this shared Space. Before refreshing, read the page and pass its current version as expected_version. A refresh keeps existing source links and follows the page's review settings. Use shared pages as bases.".to_string(),
+                    "write_page" => "Create or refresh a page in this shared Space. Before refreshing, read the page and pass its current version as expected_version. A refresh keeps existing source links and follows the page's review settings. Keep the page's own layout. Use shared pages as bases.".to_string(),
                     _ => continue,
                 };
                 tool.description = Some(description.into());
@@ -12596,10 +12609,11 @@ impl WenlanMcpServer {
             }
         }
         let tool = request.name.clone();
+        let thread = crate::lock_state::codex_thread(&context.meta);
         let tcc = ToolCallContext::new(self, request, context);
-        let mut result =
-            crate::lock_state::with_session_pin(self.space_pin.clone(), self.tool_router.call(tcc))
-                .await?;
+        let call = self.tool_router.call(tcc);
+        let call = crate::lock_state::with_codex_thread(thread, call);
+        let mut result = crate::lock_state::with_session_pin(self.space_pin.clone(), call).await?;
         if tool == "ask_to_change_team" {
             return Ok(result);
         }
@@ -14206,6 +14220,17 @@ mod tests {
 
     fn visible_web_write_tools(transport: TransportMode) -> Vec<Tool> {
         make_server_with_profile(transport, "web-ai", None, ToolProfile::WebWrite).visible_tools()
+    }
+
+    #[test]
+    fn ux_material_8_a_web_ai_tool_is_told_to_keep_a_pages_layout() {
+        let _env = crate::lock_state::ENV_LOCK.blocking_lock();
+        for transport in [TransportMode::Stdio, TransportMode::Http] {
+            let tools = visible_web_write_tools(transport);
+            let write_page = tools.iter().find(|tool| tool.name == "write_page");
+            let said = write_page.and_then(|tool| tool.description.as_deref());
+            assert!(said.is_some_and(|text| text.contains("Keep the page's own layout.")));
+        }
     }
 
     #[test]
@@ -19150,6 +19175,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ux_find_12_a_brief_on_a_topic_by_words_only_says_so() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let _pin = pin_space(None).await;
+        for words_only in [true, false] {
+            let response = wenlan_types::BriefReadResponse {
+                state: wenlan_types::BriefReadState::Ready,
+                space: Some("work".into()),
+                brief: Some(wenlan_types::brief::Brief {
+                    space_id: "s".into(),
+                    space: "work".into(),
+                    last_session_summary: "Shipped storage.".into(),
+                    last_handoff_at: None,
+                    version: 1,
+                    active: vec![],
+                    backlog: vec![],
+                }),
+                related_context: Some(wenlan_types::BriefRelatedContext {
+                    query: "parking".into(),
+                    results: vec![],
+                    words_only,
+                }),
+                code_basis_pending: None,
+                code_basis_pending_explained: false,
+                getting_started: None,
+            };
+            let mock = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/api/brief"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(&response))
+                .mount(&mock)
+                .await;
+            let params = serde_json::from_value(serde_json::json!({"topic": "parking"})).unwrap();
+            let reply = stdio_server(mock.uri()).brief_impl(params).await.unwrap();
+            let text = text_of(&reply);
+            assert_eq!(
+                text.contains("only matched words, not meaning"),
+                words_only,
+                "{text}"
+            );
+            // The web connector says it too.
+            let projected = crate::query_output::project_brief(&response, 0, None, false).unwrap();
+            assert_eq!(
+                projected.related_context.unwrap().note.is_some(),
+                words_only
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn a_search_that_finds_only_pages_says_so_and_shows_the_part_that_matched() {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -21381,6 +21456,90 @@ mod tests {
         assert!(text.contains("restored_from: 2"), "{text}");
     }
 
+    #[tokio::test]
+    async fn a_version_that_was_not_put_back_is_not_said_to_be() {
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock = MockServer::start().await;
+        Mock::given(wiremock::matchers::method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "restored_from": 2,
+                "write": {"ok": true, "write_outcome": "unchanged"}
+            })))
+            .mount(&mock)
+            .await;
+        let params = RestorePageVersionParams {
+            page_id: "page_x".into(),
+            version: 2,
+            expected_version: 5,
+            person_asked: None,
+            session: None,
+        };
+        let server = stdio_server(mock.uri());
+        let text = text_of(&server.restore_page_version_impl(params).await.unwrap());
+        assert!(text.contains("Nothing was put back"), "{text}");
+        assert!(!text.contains("as a new version"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn restore_with_only_a_summary_change_does_not_claim_restoration() {
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock = MockServer::start().await;
+        Mock::given(wiremock::matchers::method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "restored_from": 2,
+                "write": {"ok": true, "write_outcome": "unchanged",
+                    "next_step": wenlan_types::responses::ONLY_SUMMARY_SAVED}
+            })))
+            .mount(&mock)
+            .await;
+        let text = text_of(
+            &stdio_server(mock.uri())
+                .restore_page_version_impl(RestorePageVersionParams {
+                    page_id: "page_x".into(),
+                    version: 2,
+                    expected_version: 5,
+                    person_asked: None,
+                    session: None,
+                })
+                .await
+                .unwrap(),
+        );
+        assert!(text.contains("only its summary changed"), "{text}");
+        assert!(text.contains("Nothing was put back"), "{text}");
+        assert!(!text.starts_with("Restored version "), "{text}");
+    }
+
+    #[tokio::test]
+    async fn restore_page_version_says_a_locked_page_waits() {
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock = MockServer::start().await;
+        Mock::given(wiremock::matchers::path(
+            "/api/pages/page_x/restore-version",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "restored_from": 2,
+            "write": {"ok": true, "gated": true}
+        })))
+        .mount(&mock)
+        .await;
+        let result = stdio_server(mock.uri())
+            .restore_page_version_impl(RestorePageVersionParams {
+                page_id: "page_x".into(),
+                version: 2,
+                expected_version: 5,
+                person_asked: None,
+                session: None,
+            })
+            .await
+            .unwrap();
+        let text = text_of(&result);
+        assert!(text.contains("Not put back yet"), "{text}");
+        assert!(!text.contains("put back as a new version"), "{text}");
+    }
+
     /// Each typed refusal reaches the agent as a fixed sentence it can act
     /// on; the one about the person's sentences names person_asked.
     #[tokio::test]
@@ -21791,6 +21950,46 @@ mod tests {
                 "lock {lock:?}: {queries:?}"
             );
         }
+    }
+
+    /// A rename is never an AI's edit in the one history (UX-HIST-1).
+    #[tokio::test]
+    async fn ux_hist_1_a_rename_and_a_move_are_not_listed_for_an_ai_tool() {
+        let mock = wiremock::MockServer::start().await;
+        let row = |version: i64, by: &str| {
+            serde_json::json!({
+                "kind": "ai_edit", "at": version, "version": version, "edited_by": by,
+            })
+        };
+        wiremock::Mock::given(wiremock::matchers::path("/api/pages/page_1/revisions"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "page_id": "page_1", "current_version": 4, "user_edited": false,
+                    "entries": [],
+                    "history": [
+                        row(4, "title_rename"), row(3, "space_move"),
+                        row(2, "agent_refresh"), row(1, "agent_create"),
+                    ],
+                })),
+            )
+            .mount(&mock)
+            .await;
+        let server = WenlanMcpServer::new(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Stdio,
+            "claude".into(),
+            None,
+        );
+        let reply = text_of(&server.get_page_revisions_impl("page_1").await.unwrap());
+        let (_, json) = reply.split_once('\n').unwrap();
+        let answer: serde_json::Value = serde_json::from_str(json).unwrap();
+        let versions: Vec<i64> = answer["history"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["version"].as_i64().unwrap())
+            .collect();
+        assert_eq!(versions, [2, 1], "{reply}");
     }
 
     /// A page's history with an entry in it goes out as one line, and stays

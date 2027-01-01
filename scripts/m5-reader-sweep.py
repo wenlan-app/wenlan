@@ -104,6 +104,16 @@ FN = re.compile(
 )
 PROSE = re.compile(r'\b(content|title|summary|excerpt|body|snippet)\b')
 SQLBLK = re.compile(r'"[^"]*(?:FROM|JOIN)\s+pages\b[^"]*"', re.I | re.S)
+RUST_LITERAL_OR_COMMENT = re.compile(
+    r'//[^\n]*|/\*.*?\*/|r(?P<hashes>\#*)".*?"(?P=hashes)|"(?:\\.|[^"\\])*"',
+    re.S,
+)
+MEMORY_SQL = re.compile(r'\b(?:FROM|JOIN)\s+(?:main\.)?memories(?:_fts\w*)?\b', re.I)
+MEMORY_TEXT = re.compile(
+    r'\b(?:content|title|source_text|summary|excerpt|snippet|structured_fields|retrieval_cue)\b|\*|\{', re.I)
+FORGOTTEN_GUARD = re.compile(r"supersede_mode[^\n]*?(?:<>|!=)\s*'evicted'", re.I)
+SQL_CONSTANT = re.compile(r"\b(?:const|static)\s+(\w+)\s*:\s*&(?:'static )?str\s*=\s*(.*?);\n", re.S)
+FORGOTTEN_ALLOWLIST = REPO_ROOT / 'crates/wenlan-core/contracts/forgotten-memory-readers.txt'
 RAW_STRING_START = re.compile(r'r(#{0,255})"')
 CHAR_LITERAL = re.compile(
     r"""'(?:\\(?:[nrt0\\'"]|x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]{1,6}\})|[^'\\])'"""
@@ -465,6 +475,66 @@ def _read_sources():
     }
 
 
+def forgotten_sql_constants(sources):
+    """Names of constants outside functions whose SQL reads memories."""
+    return {match.group(1) for text in sources.values() for match in SQL_CONSTANT.finditer(text)
+            if MEMORY_SQL.search(match.group(2))}
+
+
+def forgotten_readers(index, constants=()):
+    """Functions that may hand out memory text and do not plainly leave forgotten rows out.
+
+    One query with the filter in it passes by itself. Whatever the script cannot
+    tell (several queries, columns named elsewhere, SQL in a constant) needs a line.
+    """
+    found = set()
+    for function in index['functions']:
+        body = function['body']
+        literals = [match.group() for match in RUST_LITERAL_OR_COMMENT.finditer(body)
+                    if not match.group().startswith(('//', '/*'))]
+        code = RUST_LITERAL_OR_COMMENT.sub(' ', body)
+        queries = [sql for sql in literals if MEMORY_SQL.search(sql)]
+        named = [name for name in constants if re.search(r'\b%s\b' % name, code)]
+        # Without a SELECT before the table, the columns are in another string.
+        text = [sql for sql in queries if MEMORY_TEXT.search(sql)
+                or not re.search(r'\bSELECT\b', sql[:MEMORY_SQL.search(sql).start()], re.I)]
+        if not text and not named:
+            continue
+        one = len(queries) == 1 and not named and len(MEMORY_SQL.findall(queries[0])) == 1
+        if not (one and (FORGOTTEN_GUARD.search(queries[0])
+                         or re.search(r'\bnot_(?:self_archived|forgotten)\s*\(', code))):
+            found.add(function['locator'])
+    return found
+
+
+def forgotten_reader_errors(index, allowed, constants=()):
+    needs_reason = forgotten_readers(index, constants)
+    errors = [
+        '%s: add the filter, or list it with a reason' % locator
+        for locator in sorted(needs_reason - set(allowed))
+    ]
+    errors += [
+        '%s: allow-list entry no longer needs the list; remove it' % locator
+        for locator in sorted(set(allowed) - needs_reason)
+    ]
+    return errors
+
+
+def check_forgotten_readers(index, constants):
+    allowed = {}
+    for line_number, line in enumerate(FORGOTTEN_ALLOWLIST.read_text().splitlines(), 1):
+        if not line.strip() or line.lstrip().startswith('#'):
+            continue
+        parts = re.split(r'\s{2,}', line.strip(), maxsplit=1)
+        if len(parts) != 2 or not parts[1].strip() or parts[0] in allowed:
+            raise ValueError('invalid forgotten reader entry at line %d' % line_number)
+        allowed[parts[0]] = parts[1]
+    errors = forgotten_reader_errors(index, allowed, constants)
+    for error in errors:
+        print(error, file=sys.stderr)
+    return not errors
+
+
 def sweep(sources=None, index=None):
     if index is None:
         index = build_index(_read_sources() if sources is None else sources)
@@ -610,6 +680,44 @@ def selftest(repository_index=None):
     counted braces inside strings and comments, making `run_migrations` swallow
     later sibling methods and hiding a page-prose reader.
     """
+    fixture_index = build_index({'crates/wenlan-core/src/db.rs': '''
+fn bad() { let sql = "SELECT content FROM memories"; }
+fn good() { let sql = "SELECT title FROM memories WHERE supersede_mode != 'evicted'"; }
+'''})
+    assert forgotten_reader_errors(fixture_index, {}) == [
+        'core/db.rs::bad: add the filter, or list it with a reason'
+    ]
+    assert not forgotten_reader_errors(fixture_index, {'core/db.rs::bad': 'history'})
+    assert forgotten_reader_errors(fixture_index, {'core/db.rs::good': 'stale'})
+
+    mixed = build_index({'crates/wenlan-core/src/db.rs': '''
+fn mixed() {
+    let first = "SELECT content FROM memories WHERE supersede_mode != 'evicted'";
+    let second = "SELECT title FROM memories";
+}
+fn commented() {
+    // not_self_archived and evicted
+    let sql = "SELECT content FROM memories";
+}
+'''})
+    assert forgotten_reader_errors(mixed, {}) == [
+        'core/db.rs::commented: add the filter, or list it with a reason',
+        'core/db.rs::mixed: add the filter, or list it with a reason',
+    ]
+    extra_sources = {'crates/another/src/read.rs': '''
+const LINES_SQL: &str = "SELECT content FROM memories";
+fn wildcard() { let sql = "SELECT * FROM memories"; }
+fn columns() { let sql = "SELECT {cols} FROM memories"; }
+fn constant() { run(LINES_SQL); }
+fn parts() { let sql = String::from("SELECT content"); sql.push_str(" FROM memories"); }
+fn search() { let sql = "SELECT snippet(memories_fts) FROM memories_fts"; }
+fn ids() { let sql = "SELECT source_id FROM memories"; }
+'''}
+    assert forgotten_reader_errors(
+        build_index(extra_sources), {}, forgotten_sql_constants(extra_sources)
+    ) == ['crates/another/src/read.rs::%s: add the filter, or list it with a reason' % name
+          for name in ('columns', 'constant', 'parts', 'search', 'wildcard')]
+
     src = """#[cfg(test)]
 mod claim_identity_test;
 
@@ -909,6 +1017,13 @@ if __name__ == '__main__':
         try:
             selftest(repository_index)
             ok = check_inventory(rows)
+            sources = _read_sources()
+            for path in (REPO_ROOT / 'crates').glob('*/src/**/*.rs'):
+                if not path.name.endswith(('_test.rs', '_tests.rs')):
+                    relative = path.relative_to(REPO_ROOT).as_posix()
+                    if relative not in sources:
+                        sources[relative] = path.read_text(encoding='utf-8')
+            ok = check_forgotten_readers(build_index(sources), forgotten_sql_constants(sources)) and ok
         except (OSError, ValueError) as error:
             print('reader inventory check failed: %s' % error, file=sys.stderr)
             sys.exit(1)
