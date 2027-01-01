@@ -3675,6 +3675,11 @@ impl Pass<'_> {
             kept.meta.locked = locked_together(versions, mine, head.winner);
             (&kept != head.winner).then_some(kept)
         });
+        // Before the head is taken: after it, a pass that stopped here would
+        // find the page in step and never make the copy.
+        if let Together::Typed(typed) = &together {
+            self.keep_as_second_page(page, typed, head.winner).await?;
+        }
         let applied = self
             .apply_version(page, kept.as_ref().unwrap_or(head.winner))
             .await?;
@@ -4103,9 +4108,18 @@ impl Pass<'_> {
         }
         let taken = self.taken_titles(&id, beside).await?;
         let title = free_name(&taken, &mine.page.title, &who);
+        // In the Space it was written in: the other side may have moved the
+        // page where an AI tool reads that never could read this text.
+        let written_in = match self.scope {
+            Scope::Library => named_space(mine.space()),
+            _ => named_space(page.space.as_deref()),
+        };
+        if let (Scope::Library, Some(space)) = (self.scope, written_in) {
+            self.ensure_space(space).await?;
+        }
         let space = match self.scope {
             Scope::Space(space) => Some(space.clone()).into(),
-            Scope::Page(_) | Scope::Library => match named_space(page.space.as_deref()) {
+            Scope::Page(_) | Scope::Library => match written_in {
                 Some(space) => {
                     wenlan_types::space_context::WriteSpaceTarget::Named(space.to_string())
                 }
@@ -5178,6 +5192,9 @@ enum Together {
     Merged(Merged),
     /// Both changed the same lines: the edit here stays as a second page.
     Both,
+    /// An AI tool made one of the two texts, over what a person typed here:
+    /// this, the text as the person left it, stays as a second page.
+    Typed(Box<PageVersion>),
 }
 
 struct Merged {
@@ -5268,14 +5285,11 @@ async fn together(
         version.page.title == base.page.title && version.page.body == base.page.body
     };
     // An AI made one of the two texts. They are not joined by themselves, since
-    // the result could not say which lines are whose. What a person typed here
-    // since the version both come from is kept as a page of its own.
+    // the result could not say which lines are whose.
     if !people && !same_text(mine) && !same_text(winner) {
-        return Ok(if person_typed_since(db, page, base).await? {
-            Together::Both
-        } else {
-            Together::Notice
-        });
+        return Ok(typed_here(db, page, versions, mine, winner)
+            .await?
+            .map_or(Together::Notice, |typed| Together::Typed(Box::new(typed))));
     }
     let title = match pick(&base.page.title, &mine.page.title, &winner.page.title) {
         Some(title) => title.to_string(),
@@ -5304,30 +5318,47 @@ async fn together(
     }))
 }
 
-/// Whether a person changed this page's title or text here after `base`. When
-/// `base` was never here (two edits arrived as one), every change counts.
-async fn person_typed_since(
+/// `mine` with the newest text a person left on this page here, of which
+/// `winner` knows nothing. The AI edits after it are not part of it: a second
+/// page counts as the person's.
+async fn typed_here(
     db: &MemoryDB,
     page: &Page,
-    base: &PageVersion,
-) -> Result<bool, WenlanError> {
+    versions: &[PageVersion],
+    mine: &PageVersion,
+    winner: &PageVersion,
+) -> Result<Option<PageVersion>, WenlanError> {
+    let known = |row: &crate::db::PageHistoryEntry| {
+        versions.iter().any(|version| {
+            row.content == version.page.body
+                && row.title.as_deref() == Some(version.page.title.as_str())
+                && comes_after(versions, winner, &version.sha)
+        })
+    };
     // Newest first.
     let history = db.list_page_history(&page.id, i64::MAX).await?;
-    let after_base = history
-        .iter()
-        .position(|row| {
-            row.content == base.page.body && row.title.as_deref() == Some(base.page.title.as_str())
-        })
-        .unwrap_or(history.len());
-    Ok(history[..after_base].iter().enumerate().any(|(at, row)| {
-        matches!(
+    for (at, row) in history.iter().enumerate() {
+        if known(row) {
+            break;
+        }
+        let person = matches!(
             crate::authorship::version_author(&row.edited_by, &page.creation_kind),
             crate::authorship::VersionAuthor::Person
                 | crate::authorship::VersionAuthor::PersonAsked
-        ) && history
+        );
+        let changed = history
             .get(at + 1)
-            .is_none_or(|before| row.content != before.content || row.title != before.title)
-    }))
+            .is_none_or(|before| row.content != before.content || row.title != before.title);
+        if person && changed {
+            let mut typed = mine.clone();
+            typed.page.body = row.content.clone();
+            if let Some(title) = &row.title {
+                typed.page.title = title.clone();
+            }
+            return Ok(Some(typed));
+        }
+    }
+    Ok(None)
 }
 
 /// Whether the page is locked after `mine` and `winner`, made at the same

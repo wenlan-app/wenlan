@@ -1799,10 +1799,14 @@ async fn person_line_under_a_later_ai_edit_is_not_lost() {
             "Menu\n\nFish.\nRice with herbs.\nCake."
         );
         assert!(member.has_text("Person line.").await);
+        // The second page counts as the person's, so it holds no AI text.
+        assert!(!member.has_text("AI line.").await);
     }
 
     // A second clash on the same page takes nothing away.
-    a.ai_edit(&id, "Menu\n\nFish.\nRice with herbs.\nCake.\nTea.")
+    a.edit(&id, "Menu\n\nFish.\nRice with herbs.\nCake.\nPlates.")
+        .await;
+    a.ai_edit(&id, "Menu\n\nFish.\nRice with herbs.\nCake.\nPlates.\nTea.")
         .await;
     b.edit(&id, "Menu\n\nFish.\nRice with herbs.\nCake.\nCoffee.")
         .await;
@@ -1811,7 +1815,73 @@ async fn person_line_under_a_later_ai_edit_is_not_lost() {
     lib_settle(&a, &b, folder.path()).await;
     for member in [&a, &b] {
         assert!(member.has_text("Person line.").await);
+        assert!(member.has_text("Plates.").await);
         assert!(member.has_text("Coffee.").await);
+    }
+}
+
+/// The other computer moved the page to a Space others may read.
+#[tokio::test]
+async fn person_line_under_an_ai_edit_stays_in_the_space_it_was_written_in() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(folder.path()).await;
+    let id = a
+        .write("Menu", "Menu\n\nFish.\nRice.", SPACE.to_string().into())
+        .await;
+    b.db.create_space("Open", None, false).await.unwrap();
+    lib_settle(&a, &b, folder.path()).await;
+
+    a.edit(&id, "Menu\n\nFish.\nRice.\nPerson line.").await;
+    a.ai_edit(&id, "Menu\n\nFish.\nRice.\nPerson line.\nAI line.")
+        .await;
+    b.edit(&id, "Menu\n\nFish with herbs.\nRice.").await;
+    b.move_to(&id, Some("Open")).await;
+    let me = a.library_member_id();
+    b.lib_sync(folder.path(), Some(&me)).await.unwrap();
+    a.lib_sync(folder.path(), None).await.unwrap();
+    lib_settle(&a, &b, folder.path()).await;
+
+    for member in [&a, &b] {
+        let pages = member
+            .db
+            .list_pages_by_space("active", None, 1_000_000, 0)
+            .await
+            .unwrap();
+        let typed: Vec<_> = pages
+            .iter()
+            .filter(|page| page.content.contains("Person line."))
+            .map(|page| page.space.as_deref())
+            .collect();
+        assert_eq!(typed, [Some(SPACE)], "{pages:?}");
+        assert_eq!(
+            member.page(&id).await.unwrap().space.as_deref(),
+            Some("Open")
+        );
+    }
+}
+
+/// The same text on both sides, archived on the other, is no lost text.
+#[tokio::test]
+async fn the_same_text_archived_elsewhere_makes_no_second_page() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(folder.path()).await;
+    let id = a
+        .write("Menu", "Menu\n\nFish.", SPACE.to_string().into())
+        .await;
+    lib_settle(&a, &b, folder.path()).await;
+    for member in [&a, &b] {
+        member.edit(&id, "Menu\n\nFish.\nPerson line.").await;
+        member
+            .ai_edit(&id, "Menu\n\nFish.\nPerson line.\nAI line.")
+            .await;
+    }
+    b.archive(&id).await;
+    let me = a.library_member_id();
+    b.lib_sync(folder.path(), Some(&me)).await.unwrap();
+    a.lib_sync(folder.path(), None).await.unwrap();
+    lib_settle(&a, &b, folder.path()).await;
+    for member in [&a, &b] {
+        assert!(!member.has_text("Person line.").await);
     }
 }
 
@@ -1888,6 +1958,12 @@ async fn ai_only_clash_on_an_ai_written_base_makes_no_second_page() {
         .write("Menu", "Person line.", SPACE.to_string().into())
         .await;
     lib_settle(&a, &b, folder.path()).await;
+    // More edits than one pass puts into the other computer's history.
+    for count in 0..25 {
+        a.ai_edit(&id, &format!("Person line.\nFish {count}."))
+            .await;
+        a.lib_sync(folder.path(), None).await.unwrap();
+    }
     a.ai_edit(&id, "Person line.\nFish.").await;
     lib_settle(&a, &b, folder.path()).await;
 
