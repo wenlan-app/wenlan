@@ -77,6 +77,14 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
             post(handle_restore_page_version),
         )
         .route("/api/pages/{id}/fix", post(fix::handle_fix_page_range))
+        .route(
+            "/api/pages/{id}/fix/source",
+            post(fix::source::handle_fix_page_source),
+        )
+        .route(
+            "/api/pages/{id}/fix/source/undo",
+            post(fix::source::handle_undo_fix_page_source),
+        )
         .route("/api/pages/{id}/review", post(handle_review_page))
         .route(
             "/api/pages/{id}/review-required",

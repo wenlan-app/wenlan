@@ -970,3 +970,6 @@ async fn codex_turned_off_in_wenlan_is_not_asked() {
     .await
     .unwrap();
 }
+
+#[path = "fix/source_test.rs"]
+mod source_test;

@@ -121,6 +121,16 @@ pub const WAVE_3_PAGES: &[ExpectedContract] = &[
         SelectionGate::SingleId404,
     ),
     page_header_gate(
+        Method::Post,
+        "/api/pages/{id}/fix/source",
+        SelectionGate::SingleId404,
+    ),
+    page_header_gate(
+        Method::Post,
+        "/api/pages/{id}/fix/source/undo",
+        SelectionGate::SingleId404,
+    ),
+    page_header_gate(
         Method::Get,
         "/api/pages/{id}/sources",
         SelectionGate::ParentCollectionFiltered,

@@ -8,6 +8,8 @@ import type { FixSourceItem, FixSourceReport } from "../../../lib/tauri";
  * source never holds the page.
  */
 export interface FixSourceRun {
+  /** The page version the fix made, which Undo names. */
+  readonly version: number;
   /** Null when the source could not be corrected. */
   readonly answer: Promise<FixSourceReport | null>;
   /** Undefined until it answers. */
@@ -22,13 +24,16 @@ const MAX_TITLE = 60;
 const MAX_NAMED = 3;
 
 function named(items: readonly FixSourceItem[], t: TFunction, language: string): string {
-  const quoted = items.slice(0, MAX_NAMED).map(({ title }) => {
+  // A source that is gone or can't be read has no title to show.
+  const titled = items.filter(({ title }) => title.trim());
+  const quoted = titled.slice(0, MAX_NAMED).map(({ title }) => {
     const chars = [...title.trim()];
     return t("pageDetail.fixNow.source.name", {
       title: chars.length > MAX_TITLE ? `${chars.slice(0, MAX_TITLE).join("").trimEnd()}…` : chars.join(""),
     });
   });
-  if (items.length > MAX_NAMED) quoted.push(t("pageDetail.fixNow.source.more", { count: items.length - MAX_NAMED }));
+  const more = items.length - quoted.length;
+  if (more) quoted.push(t(quoted.length ? "pageDetail.fixNow.source.more" : "pageDetail.fixNow.source.unnamed", { count: more }));
   return new Intl.ListFormat(language, { type: "conjunction" }).format(quoted);
 }
 

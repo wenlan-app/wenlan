@@ -6068,10 +6068,8 @@ export interface FixSourceItem {
 export interface FixSourceReport {
   corrected: FixSourceItem[];
   left: FixSourceItem[];
-  /** Other pages that use a corrected source; they are checked next. */
+  /** Other pages that may say the old thing too; they are checked next. */
   pages_to_check: FixSourceItem[];
-  /** Null when nothing was changed. */
-  undo_id: string | null;
   /** The fixed page's version, when correcting its source moved it on. */
   page_version?: number | null;
 }
@@ -6085,9 +6083,10 @@ export async function fixPageSource(
   return invoke<FixSourceReport>("fix_page_source", { id, tool: tool ?? null, request });
 }
 
-/** Puts back what {@link fixPageSource} corrected; answers what it could not put back. */
-export async function undoFixPageSource(id: string, undoId: string): Promise<{ left: FixSourceItem[] }> {
-  return invoke<{ left: FixSourceItem[] }>("undo_fix_page_source", { id, request: { undo_id: undoId } });
+/** Puts back what {@link fixPageSource} corrected for the fix that made
+ * `version`; answers what it could not put back. */
+export async function undoFixPageSource(id: string, version: number): Promise<{ left: FixSourceItem[] }> {
+  return invoke<{ left: FixSourceItem[] }>("undo_fix_page_source", { id, request: { version } });
 }
 
 /** @deprecated Use {@link updatePage} instead. */

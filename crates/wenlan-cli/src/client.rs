@@ -1636,6 +1636,65 @@ impl WenlanClient {
         Ok(Err(refusal))
     }
 
+    /// POST /api/pages/{id}/fix/source as the person: correct where the fixed
+    /// words came from, with the tool that fixed them.
+    pub(crate) async fn fix_page_source_as_person(
+        &self,
+        id: &str,
+        req: &wenlan_types::requests::FixSourceRequest,
+        tool: Option<&str>,
+    ) -> Result<wenlan_types::responses::FixSourceReport> {
+        let query = tool.map_or(String::new(), |tool| {
+            format!("?{}={tool}", wenlan_types::requests::FIX_TOOL_QUERY)
+        });
+        self.fix_source_as_person(id, &query, req)
+            .await?
+            .context("this Wenlan can't correct sources yet")
+    }
+
+    /// Put back what [`Self::fix_page_source_as_person`] corrected for the fix
+    /// that made `version`. `None` where none can have been: an older Wenlan,
+    /// or an undo that is not the person's own.
+    pub(crate) async fn undo_fix_page_source_as_person(
+        &self,
+        id: &str,
+        version: i64,
+    ) -> Result<Option<wenlan_types::responses::UndoFixSourceReport>> {
+        if !self.is_local()
+            || self.names_an_agent()
+            || self.session().is_some()
+            || self.person_key().await.is_none()
+        {
+            return Ok(None);
+        }
+        let req = wenlan_types::requests::UndoFixSourceRequest { version };
+        self.fix_source_as_person(id, "/undo", &req).await
+    }
+
+    async fn fix_source_as_person<T: serde::de::DeserializeOwned>(
+        &self,
+        id: &str,
+        rest: &str,
+        req: &impl serde::Serialize,
+    ) -> Result<Option<T>> {
+        let path = format!("/api/pages/{}/fix/source{rest}", page_id_in_path(id)?);
+        let request = self
+            .person_request_here(reqwest::Method::POST, &path)
+            .await?
+            .json(req);
+        let url = format!("{}{path}", self.base_url);
+        let resp = self.send(request, &format!("POST {url} failed")).await?;
+        let status = resp.status();
+        if status.is_success() {
+            return Ok(Some(resp.json().await.context("parsing the answer")?));
+        }
+        let body = resp.text().await.unwrap_or_default();
+        if route_is_missing(status, &body) {
+            return Ok(None);
+        }
+        anyhow::bail!("{}", daemon_error_message(&body))
+    }
+
     pub(crate) async fn decide_newer_memory(
         &self,
         id: &str,

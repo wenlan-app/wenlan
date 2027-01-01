@@ -1468,9 +1468,9 @@ export default function PageDetail({
   }, [fixNowNotice, pageId, setFixNowFor, t]);
   const undoSource = useCallback(async (id: string, run: FixSourceRun) => {
     const report = await run.answer;
-    if (!report?.undo_id) return;
+    if (!report?.corrected.length) return;
     // Not known what was put back: every corrected source is named.
-    const { left } = await undoFixPageSource(id, report.undo_id).catch(() => ({ left: report.corrected }));
+    const { left } = await undoFixPageSource(id, run.version).catch(() => ({ left: report.corrected }));
     const problem = fixSourceUndoProblem(left, t, i18n.language);
     if (problem) toast.error(problem);
     void queryClient.invalidateQueries({ queryKey: ["pages"] });
@@ -1478,7 +1478,7 @@ export default function PageDetail({
   // The page is right already; where the sentence came from follows.
   const fixSource = useCallback((id: string, input: Parameters<typeof fixPageSource>[1]) => {
     const answer = fixPageSource(id, input).catch(() => null);
-    const run: FixSourceRun = { answer };
+    const run: FixSourceRun = { version: input.version, answer };
     setFixNowFor(id, (entry) => (entry?.done ? { ...entry, source: run } : entry));
     void answer.then((report) => {
       if (undoneSources.has(answer)) return;
@@ -1487,7 +1487,7 @@ export default function PageDetail({
         const version = report?.page_version ?? entry.done.version;
         setFixNowFor(id, {
           ...entry,
-          source: { answer, report },
+          source: { ...run, report },
           done: version === entry.done.version ? entry.done : { ...entry.done, version },
         });
         if (version !== entry.done.version) void refreshFixedPage(id);
@@ -1496,7 +1496,7 @@ export default function PageDetail({
       // The strip is gone (closed, or typed past): said once, with its own Undo.
       const lines = fixSourceLines(report, t, i18n.language);
       if (lines.length) {
-        toast(lines.join(" "), report?.undo_id
+        toast(lines.join(" "), report?.corrected.length
           ? { action: { label: t("pageDetail.fixNow.undo"), onClick: () => void undoSource(id, run) } }
           : undefined);
       }

@@ -663,6 +663,18 @@ async fn undo(
             let Ok(earlier) = page_undo(&now.history, now.current_version, *version) else {
                 bail!("\"{}\" changed again just now, so nothing was undone. Run `wenlan undo` to see what can be undone.", one_line(&name));
             };
+            // A fix may have corrected where the words came from: back too, and
+            // first, or the page would be said to rest on a replaced memory.
+            let source = match client.undo_fix_page_source_as_person(id, *version).await {
+                Ok(Some(source)) if !source.left.is_empty() => format!(
+                    "warning: The page is back as it was, but this couldn't be put back: {}\n",
+                    super::fix::source_names(&source.left)
+                ),
+                Ok(_) => String::new(),
+                Err(error) => format!(
+                    "warning: The page is back as it was, but where its words came from couldn't be checked: {error}\n"
+                ),
+            };
             let said = Session::start(caller)?.call_text(
                 "restore_page_version",
                 serde_json::json!({ "page_id": id, "version": earlier, "expected_version": version }),
@@ -670,7 +682,9 @@ async fn undo(
             ensure!(said.starts_with("Restored version "), "{said}");
             let mut item = receipt(UpdatedKind::Page, name, put_back, Some(OpenItem::Page(id)));
             item.scope = Some(format!("version {earlier}"));
-            (Some(item), super::page_tools::warnings_in(&said))
+            let mut warnings = super::page_tools::warnings_in(&said);
+            warnings.push_str(&source);
+            (Some(item), warnings)
         }
         Change::ArchivedPage { id, version } => {
             let restored = client.restore_archived_page(id, *version).await?;

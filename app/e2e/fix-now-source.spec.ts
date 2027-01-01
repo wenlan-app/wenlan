@@ -17,7 +17,6 @@ const REPORT: FixSourceReport = {
   corrected: [MEMORY],
   left: [OLD_CHAT, { kind: "memory", id: "mem-3", title: "Lunch order", why: "never_said_it" }],
   pages_to_check: [{ kind: "page", id: "p-2", title: "October calendar" }],
-  undo_id: "undo-1",
 };
 
 function fixture(sources: string[]): WenlanPage {
@@ -65,7 +64,7 @@ for (const width of [390, 1280]) {
     await expect(page.getByTestId("fix-now-undo")).toBeFocused();
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/source-checking-${width}.png` });
     await expect(source).toContainText("Also fixed where it came from: “Offsite is Monday, north building”.");
-    await expect(source).toContainText("1 other page that uses it is checked next.");
+    await expect(source).toContainText("1 other page that may say the same is checked next.");
     await expect(source).toContainText("Left as is, so it still says the old thing: “Chat about the offsite, October”.");
     await expect(source).not.toContainText("Lunch order");
     await expect(page.getByTestId("fix-now-undo")).toBeFocused();
@@ -77,7 +76,7 @@ for (const width of [390, 1280]) {
     await page.getByTestId("fix-now-undo").click();
     await expect(page.locator(".cm-line", { hasText: LINE })).toBeVisible();
     await expect(page.getByTestId("fix-now-before")).toHaveCount(0);
-    await expect.poll(() => called(mock, "undo_fix_page_source")[0]?.args).toMatchObject({ request: { undo_id: "undo-1" } });
+    await expect.poll(() => called(mock, "undo_fix_page_source")[0]?.args).toMatchObject({ request: { version: 4 } });
   });
 }
 
