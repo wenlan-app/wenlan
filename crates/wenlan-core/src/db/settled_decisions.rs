@@ -91,6 +91,16 @@ fn settled() -> String {
     )
 }
 
+pub(super) fn stands() -> String {
+    format!(
+        "m.source = 'memory' AND m.pending_revision = 0 AND {} AND {} AND {} AND NOT {}",
+        super::not_self_archived("m"),
+        super::not_held("m"),
+        super::not_hidden_by_superseder(&ReadScope::Global, "m"),
+        super::superseder_archives(&ReadScope::Global, "m"),
+    )
+}
+
 /// A plain fact someone saved: a chat often saves a correction as one that does
 /// not say what it corrects. Also a decision that is not settled: one from an AI
 /// app on the web carries no line of the person's.
@@ -141,6 +151,51 @@ pub(super) async fn unconfirm_replaced(
         libsql::params![replaced, space],
     )
     .await
+}
+
+pub(super) async fn finish_replacement(
+    conn: &libsql::Connection,
+    saved: &str,
+    replaced: &str,
+    now: i64,
+    excluded_page: Option<&str>,
+) -> Result<(), WenlanError> {
+    let err = |e: libsql::Error| WenlanError::VectorDb(format!("replace with saved: {e}"));
+    conn.execute(
+        "UPDATE memories SET last_modified = ?3 WHERE source_id IN (?1, ?2) AND source = 'memory'",
+        libsql::params![saved, replaced, now],
+    )
+    .await
+    .map_err(err)?;
+    let mut rows = conn
+        .query(
+            "SELECT space FROM memories WHERE source_id = ?1 AND source = 'memory' LIMIT 1",
+            libsql::params![saved],
+        )
+        .await
+        .map_err(err)?;
+    let space: Option<String> = match rows.next().await.map_err(err)? {
+        Some(row) => row.get(0).map_err(err)?,
+        None => None,
+    };
+    drop(rows);
+    let count = if excluded_page.is_some() && space.is_none() {
+        conn.execute(
+            "UPDATE memories SET confirmed = 0, held_reason = NULL, held_at = NULL WHERE source_id = ?1 AND source = 'memory' AND space IS NULL",
+            libsql::params![replaced],
+        ).await.map_err(err)?
+    } else {
+        let space = space.unwrap_or_else(|| super::UNFILED_SPACE_ID.to_string());
+        unconfirm_replaced(conn, replaced, &space)
+            .await
+            .map_err(err)?
+    };
+    if count > 0 {
+        MemoryDB::replace_memory_page_dependency_except(conn, replaced, saved, excluded_page)
+            .await?;
+    }
+    forget_unnamed(conn, saved).await.map_err(err)?;
+    Ok(())
 }
 
 impl MemoryDB {
@@ -480,13 +535,7 @@ impl MemoryDB {
             if behind.is_some() && is_forgotten(&conn, replaced).await.map_err(err)? {
                 return Ok(true);
             }
-            let stands = format!(
-                "m.source = 'memory' AND m.pending_revision = 0 AND {} AND {} AND {} AND NOT {}",
-                super::not_self_archived("m"),
-                super::not_held("m"),
-                super::not_hidden_by_superseder(&ReadScope::Global, "m"),
-                super::superseder_archives(&ReadScope::Global, "m"),
-            );
+            let stands = stands();
             let now = chrono::Utc::now().timestamp();
             let linked = conn
                 .execute(
@@ -518,34 +567,7 @@ impl MemoryDB {
             if linked == 0 {
                 return Ok(false);
             }
-            conn.execute(
-                "UPDATE memories SET last_modified = ?3
-                  WHERE source_id IN (?1, ?2) AND source = 'memory'",
-                libsql::params![saved, replaced, now],
-            )
-            .await
-            .map_err(err)?;
-            let mut rows = conn
-                .query(
-                    "SELECT space FROM memories WHERE source_id = ?1 AND source = 'memory' LIMIT 1",
-                    libsql::params![saved],
-                )
-                .await
-                .map_err(err)?;
-            let space: Option<String> = match rows.next().await.map_err(err)? {
-                Some(row) => row.get(0).map_err(err)?,
-                None => None,
-            };
-            drop(rows);
-            let space = space.unwrap_or_else(|| super::UNFILED_SPACE_ID.to_string());
-            if unconfirm_replaced(&conn, replaced, &space)
-                .await
-                .map_err(err)?
-                > 0
-            {
-                Self::replace_memory_page_dependency_in_transaction(&conn, replaced, saved).await?;
-            }
-            forget_unnamed(&conn, saved).await.map_err(err)?;
+            finish_replacement(&conn, saved, replaced, now, None).await?;
             if behind.is_some() {
                 let why = "Said what a replaced decision said";
                 Self::forget_in_transaction(&conn, replaced, "wenlan", why, false).await?;

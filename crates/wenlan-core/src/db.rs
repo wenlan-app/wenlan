@@ -150,6 +150,7 @@ pub mod sessions;
 pub mod settled_decisions;
 pub mod skill_grow;
 pub mod source_annotations;
+mod source_correction;
 pub(crate) mod source_lines;
 mod source_sync;
 mod space_context;
@@ -36717,6 +36718,15 @@ impl MemoryDB {
         old_source_id: &str,
         new_source_id: &str,
     ) -> Result<(), WenlanError> {
+        Self::replace_memory_page_dependency_except(conn, old_source_id, new_source_id, None).await
+    }
+
+    async fn replace_memory_page_dependency_except(
+        conn: &libsql::Connection,
+        old_source_id: &str,
+        new_source_id: &str,
+        excluded_page: Option<&str>,
+    ) -> Result<(), WenlanError> {
         // A page cites a memory through a live `cites` edge or, in pages
         // written before edges, only through the `source_memory_ids` JSON
         // mirror. Both move.
@@ -36752,7 +36762,12 @@ impl MemoryDB {
             return Ok(());
         }
 
-        Self::mark_pages_depending_on_memory_source(conn, "memory", old_source_id).await?;
+        Self::mark_pages_depending_on_memory_sources_except(
+            conn,
+            &[("memory".to_string(), old_source_id.to_string())],
+            excluded_page,
+        )
+        .await?;
 
         // G6 Stage 2 PR 2b: the page_sources/page_evidence insert-under-new-id
         // + delete-old-id rebind stops here -- `edges` is the sole live
@@ -59662,7 +59677,9 @@ impl MemoryDB {
                     // Compare unix epoch to RFC3339 last_compiled
                     if let Ok(compiled) = chrono::DateTime::parse_from_rfc3339(&page.last_compiled)
                     {
-                        if modified > compiled.timestamp() {
+                        if modified > compiled.timestamp()
+                            && !source_correction::seen(&conn, &page.id, sid).await?
+                        {
                             return Ok(true);
                         }
                     }

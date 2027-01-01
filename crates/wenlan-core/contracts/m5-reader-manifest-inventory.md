@@ -1761,6 +1761,7 @@ carrying the authority of agreement.
 | `core/db.rs::rebind_source_id` | `pub` | no | no | — | `core/db.rs::rebind_source_id_inner` |
 | `core/db.rs::rebind_source_id_with_source_page` | `pub` | no | **yes** | `server/source_routes.rs::sync_directory_source`, `server/source_routes/okf_sync.rs::sync_okf_source_in_batches` | `core/db.rs::rebind_source_id_inner` |
 | `core/db.rs::refresh_page_wikilinks` | `pub` | no | no | — | `core/synthesis/wikilinks.rs::resolve_against_pages` |
+| `core/db.rs::replace_memory_page_dependency_except` | `private` | no | no | — | `core/db.rs::mark_pages_depending_on_memory_sources_except` |
 | `core/db.rs::run_entity_enrichment_slice_inner` | `private` | no | no | — | `core/db.rs::apply_entity_extraction`, `core/db.rs::prepare_entity_enrichment` |
 | `core/db.rs::search_corrections_by_topic_scoped` | `pub` | no | no | — | `core/db.rs::search_memory` |
 | `core/db.rs::search_memory_cross_rerank` | `pub` | no | **yes** | `server/memory_routes.rs::handle_search_memory_inner` | `core/db.rs::search_memory_cross_rerank_cued` |
@@ -1796,6 +1797,7 @@ carrying the authority of agreement.
 | `core/db/page_restore.rs::restore_page` | `pub` | yes | no | — | `core/db/page_restore.rs::commit_page_restore` |
 | `core/db/page_source_links.rs::restored_page_links` | `pub` | no | **yes** | `server/page_routes.rs::handle_refresh_page_inner` | `core/db/page_export.rs::saved_citations_on` |
 | `core/db/presence_review.rs::review_page_with_presence` | `pub` | no | **yes** | `server/page_routes.rs::handle_review_page` | `core/db/presence_review.rs::review_in_txn` |
+| `core/db/removal.rs::forget_in_transaction_except` | `pub(super)` | no | no | — | `core/db.rs::mark_pages_depending_on_memory_sources_except` |
 | `core/db/repair_page_rename.rs::recover_rename_page_title_apply_receipt` | `pub(crate)` | no | no | — | `core/db/repair_page_rename.rs::rename_page_projection_matches_post` |
 | `core/db/scoped_pages.rs::list_pages_scoped_inner` | `private` | no | no | — | `core/db.rs::entity_row_browse_fence`, `core/db.rs::list_pages`, `core/db.rs::list_pages_browse` |
 | `core/db/scoped_pages.rs::list_recent_pages_with_badges_scoped` | `pub` | no | **yes** | `server/routes.rs::handle_recent_pages` | `core/db/scoped_pages.rs::list_recent_page_activity` |
@@ -1989,7 +1991,7 @@ carrying the authority of agreement.
 | `core/contradiction_fix.rs::closest_pages` | `private` | no | no | — | `core/db/scoped_pages.rs::search_pages_scoped` |
 | `core/contradiction_fix.rs::leave_for_an_ai_tool` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/contradiction_fix.rs::nothing_to_check` | `private` | no | no | — | `core/db.rs::get_page` |
-| `core/contradiction_fix.rs::put_first` | `pub` | no | **yes** | `server/sentence_check.rs::own_pages` | `core/db.rs::get_page`, `core/db/scoped_pages.rs::search_pages_scoped` |
+| `core/contradiction_fix.rs::put_first_except` | `pub(crate)` | no | no | — | `core/db.rs::get_page`, `core/db/scoped_pages.rs::search_pages_scoped` |
 | `core/contradiction_fix.rs::settle_next_unfinished_page` | `pub` | no | no | — | `core/contradiction_fix.rs::unfinished_pages` |
 | `core/contradiction_fix.rs::settle_now` | `private` | no | no | — | `core/contradiction_fix.rs::decisions_close_to`, `core/db.rs::get_page`, `core/steep.rs::says_what_was_cut` |
 | `core/contradiction_fix.rs::still_open` | `private` | no | no | — | `core/db.rs::get_page` |
@@ -2014,7 +2016,7 @@ carrying the authority of agreement.
 | `core/db.rs::new` | `pub` | yes | no | — | `core/db.rs::new_with_embedding_recovery` |
 | `core/db.rs::new_with_shared_embedder` | `pub` | no | no | — | `core/db.rs::new_with_shared_embedder_and_recovery` |
 | `core/db.rs::reassign_memories_space` | `pub` | no | **yes** | `server/spaces_routes.rs::handle_move_space` | `core/db/page_basis.rs::refresh_basis_all` |
-| `core/db.rs::replace_memory_page_dependency_in_transaction` | `private` | no | no | — | `core/db.rs::mark_pages_depending_on_memory_source` |
+| `core/db.rs::replace_memory_page_dependency_in_transaction` | `private` | no | no | — | `core/db.rs::replace_memory_page_dependency_except` |
 | `core/db.rs::replace_page_sources` | `pub` | no | no | — | `core/db/citation_provenance.rs::capture_detached_on` |
 | `core/db.rs::replace_source_page_inner` | `private` | no | no | — | `core/db.rs::append_page_history`, `core/db.rs::refresh_page_wikilinks` |
 | `core/db.rs::restore_entity_in_transaction` | `private` | no | no | — | `core/db.rs::append_page_history` |
@@ -2041,7 +2043,7 @@ carrying the authority of agreement.
 | `core/db/page_basis.rs::retarget_page_identity` | `pub(super)` | no | no | — | `core/db/page_basis.rs::refresh_basis_state` |
 | `core/db/page_drafts.rs::publish_page_draft` | `pub` | no | no | — | `core/db/page_drafts.rs::publish_page_draft_by` |
 | `core/db/removal.rs::change_hold` | `private` | no | no | — | `core/db.rs::mark_pages_depending_on_memory_source` |
-| `core/db/removal.rs::forget_in_transaction` | `pub(super)` | no | no | — | `core/db.rs::mark_pages_depending_on_memory_source` |
+| `core/db/removal.rs::forget_in_transaction` | `pub(super)` | no | no | — | `core/db/removal.rs::forget_in_transaction_except` |
 | `core/db/removal.rs::undo_forgetting` | `pub` | no | **yes** | `server/memory_routes.rs::handle_restore_memory` | `core/db.rs::mark_pages_depending_on_memory_source` |
 | `core/db/repair_page_regenerate.rs::regenerate_page_projection_cas` | `pub(crate)` | no | no | — | `core/db.rs::get_page`, `core/repair.rs::projection_page_row_on_connection` |
 | `core/db/repair_verification.rs::record_repair_verification_atomic` | `pub(crate)` | no | no | — | `core/repair.rs::projection_page_row_on_connection` |
@@ -2049,6 +2051,8 @@ carrying the authority of agreement.
 | `core/db/scoped_pages.rs::list_pages_scoped` | `pub` | no | **yes** | `server/knowledge_routes.rs::handle_list_knowledge_folders`, `server/page_routes.rs::handle_export_pages`, `server/repo_wiki_routes.rs::exportable_pages` | `core/db/scoped_pages.rs::list_pages_scoped_inner` |
 | `core/db/scoped_pages.rs::list_pages_scoped_browse` | `pub` | no | **yes** | `server/page_routes.rs::list_visible_browse_pages` | `core/db/scoped_pages.rs::list_pages_scoped_inner` |
 | `core/db/scoped_pages.rs::list_shared_pages_scoped` | `pub` | no | **yes** | `server/page_routes.rs::list_visible_browse_pages`, `server/team_library_routes.rs::migrate` | `core/db/scoped_pages.rs::list_pages_scoped_inner` |
+| `core/db/settled_decisions.rs::finish_replacement` | `pub(super)` | no | no | — | `core/db.rs::replace_memory_page_dependency_except` |
+| `core/db/source_correction.rs::undo_correction` | `pub(crate)` | no | no | — | `core/db.rs::replace_memory_page_dependency_except`, `core/db/removal.rs::forget_in_transaction_except` |
 | `core/document_enrichment.rs::clear_stored_text` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/document_enrichment.rs::run_document_enrichment_with_request_budget` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/document_enrichment.rs::write_document_source_page` | `private` | no | no | — | `core/db.rs::get_page` |
@@ -2128,6 +2132,7 @@ carrying the authority of agreement.
 | `core/shared_space/mod.rs::sync_missing` | `private` | yes | no | — | `core/db.rs::get_page`, `core/shared_space/member_import.rs::apply_hosted_create` |
 | `core/shared_space/mod.rs::sync_space` | `pub` | no | **yes** | `server/rulesync_routes/personal_rules/tests/library.rs::ux_sign_17_the_sidebar_order_stays_here_until_people_can_sign_in`, `server/spaces_routes.rs::host_sync`, `server/spaces_routes.rs::shared_sync` | `core/db.rs::get_page` |
 | `core/source_check.rs::claim` | `pub(crate)` | yes | no | — | `core/source_check.rs::readable_sources` |
+| `core/source_correction.rs::correct_at_source` | `pub` | no | no | — | `core/db.rs::get_page` |
 | `core/sources/page_watcher.rs::archive_deleted_pages` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/sources/page_watcher.rs::bring_back_archived_page` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/sources/page_watcher.rs::create_adopted_page` | `pub(crate)` | no | no | — | `core/db.rs::get_page` |
