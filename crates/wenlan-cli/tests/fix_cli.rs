@@ -343,7 +343,7 @@ fn in_the_persons_terminal_a_fix_prints_both_lines_and_the_undo() {
 #[test]
 fn ux_who_19_the_terminals_fix_reaches_the_source_and_says_so() {
     let report = json!({
-        "corrected": [{"kind": "memory", "id": "mem_1", "title": "Atlas ships in Marhc"}],
+        "corrected": [{"kind": "memory", "id": "mem_1", "title": "Atlas ships in Marhc."}],
         "left": [
             {"kind": "memory", "id": "mem_2", "title": "Old chat", "why": "original"},
             {"kind": "memory", "id": "mem_3", "title": "Team size", "why": "never_said_it"}

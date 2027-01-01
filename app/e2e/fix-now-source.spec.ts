@@ -11,7 +11,7 @@ const LINE = "The offsite is on Monday in the north building.";
 const SOURCE = `# ${TITLE}\n\nWe meet once a quarter.\n\n${LINE} Lunch is at noon.\n\nBring a laptop.\n`;
 const REPLY = "The offsite is on Tuesday in the south building.";
 const SHOTS = process.env.FIX_NOW_SHOTS;
-const MEMORY = { kind: "memory", id: "mem-1", title: "Offsite is Monday, north building" } as const;
+const MEMORY = { kind: "memory", id: "mem-1", title: "Offsite is Monday, north building." } as const;
 const OLD_CHAT = { kind: "memory", id: "mem-2", title: "Chat about the offsite, October", why: "original" } as const;
 const REPORT: FixSourceReport = {
   corrected: [MEMORY],

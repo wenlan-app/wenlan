@@ -27,7 +27,8 @@ function named(items: readonly FixSourceItem[], t: TFunction, language: string):
   // A source that is gone or can't be read has no title to show.
   const titled = items.filter(({ title }) => title.trim());
   const quoted = titled.slice(0, MAX_NAMED).map(({ title }) => {
-    const chars = [...title.trim()];
+    // A memory's title is often a whole sentence: its full stop ends ours too.
+    const chars = [...title.trim().replace(/[.。]$/u, "")];
     return t("pageDetail.fixNow.source.name", {
       title: chars.length > MAX_TITLE ? `${chars.slice(0, MAX_TITLE).join("").trimEnd()}…` : chars.join(""),
     });

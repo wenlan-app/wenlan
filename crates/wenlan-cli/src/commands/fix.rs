@@ -146,7 +146,11 @@ pub(super) fn source_names(sources: &[FixSourceItem]) -> String {
     let mut names: Vec<String> = sources
         .iter()
         .filter(|source| !source.title.trim().is_empty())
-        .map(|source| format!("\"{}\"", super::skills::one_line(&source.title)))
+        .map(|source| {
+            // A memory's title is often a whole sentence: no second full stop.
+            let title = super::skills::one_line(&source.title);
+            format!("\"{}\"", title.trim_end_matches(['.', '。']))
+        })
         .collect();
     // A source that is gone or can't be read has no title to show.
     match sources.len() - names.len() {
