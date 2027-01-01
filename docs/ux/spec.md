@@ -7400,8 +7400,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   computer or account does not end the library. The person sees their computers and
   connected AI tools in one list and removes one from any of the others; Wenlan
   refuses it the next time it asks. Wenlan
-  on it then stops syncing. When Wenlan's account service cannot be reached, a computer goes on for
-  a day and then sends and takes nothing until it has an answer; what is written on it is kept. What was already on it stays there, and whoever has the
+  on it then stops syncing. The removal stands in the shared copy
+  too, so it also counts when Wenlan's own service cannot be reached: a computer looks there before it takes in or
+  sends anything. Until the computer where the person pressed Remove has synced once, which takes seconds
+  while it is online, the lost one still sends and gets changes. What was already on it stays there, and whoever has the
   computer can still use its GitHub sign-in until that is ended in GitHub's settings:
   Wenlan says both and links there, or to Google's for a library in Drive. With the
   only computer gone, signing in on a new one brings back everything that had been sent.
@@ -7409,7 +7411,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   a new place. Wenlan never starts a second, empty library without saying so.
   Tests to write:
   `ux_anywhere_20_a_removed_computer_gets_nothing_more`,
-  `ux_anywhere_20_a_day_without_an_answer_pauses_syncing`,
+  `ux_anywhere_20_a_removal_counts_without_wenlans_service`,
   `ux_anywhere_20_a_new_computer_brings_the_library_back`.
   原文：「Promises good.」（2027-01-01 06:05Z, on the four promises of the page "How your library travels"）
 - **UX-ANYWHERE-21** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: an
