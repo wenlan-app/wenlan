@@ -20,7 +20,7 @@ Wenlan's **People** screen. Never use the terminal to answer for them.
 For other requests, resolve the command once:
 
 ```bash
-W="$(command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
+W="$(PATH="$PATH:$HOME/.local/bin:$HOME/.wenlan/bin"; command -v wenlan)"
 ```
 
 You run `status`. The person does the rest in Wenlan or with the full command below in their

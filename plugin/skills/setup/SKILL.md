@@ -152,7 +152,7 @@ while [ "$SECONDS" -lt "$deadline" ]; do
   sleep 1
 done
 if [ -z "$healthy" ]; then
-  W="$(command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
+  W="$(PATH="$PATH:$HOME/.local/bin:$HOME/.wenlan/bin"; command -v wenlan)"
   "$W" doctor
   exit 1
 fi
@@ -181,7 +181,7 @@ code.
 Run the Wenlan CLI doctor through the resolved binary path:
 
 ```bash
-W="$(command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
+W="$(PATH="$PATH:$HOME/.local/bin:$HOME/.wenlan/bin"; command -v wenlan)"
 "$W" doctor
 ```
 

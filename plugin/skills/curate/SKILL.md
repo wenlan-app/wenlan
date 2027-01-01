@@ -60,7 +60,7 @@ Revisions go through the **CLI**, not MCP — no deferred-tool round-trip, so th
 picker comes up fast. Resolve the binary once, then list:
 
 ```
-W="$(command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
+W="$(PATH="$PATH:$HOME/.local/bin:$HOME/.wenlan/bin"; command -v wenlan)"
 "$W" --format json curate
 ```
 

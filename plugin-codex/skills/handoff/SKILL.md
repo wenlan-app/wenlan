@@ -64,7 +64,7 @@ a Space, and the Brief update still runs.
 ## 2. Read the Brief before composing deltas
 
 ```bash
-W="$(command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
+W="$(PATH="$PATH:$HOME/.local/bin:$HOME/.wenlan/bin"; command -v wenlan)"
 brief_before=""
 daemon_down=0
 if [ -n "$space" ]; then

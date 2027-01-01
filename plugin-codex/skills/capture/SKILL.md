@@ -47,7 +47,7 @@ Unknown spaces are not auto-created. Register one through the resolved CLI
 binary, or omit `space` to store uncategorized:
 
 ```bash
-W="$(command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
+W="$(PATH="$PATH:$HOME/.local/bin:$HOME/.wenlan/bin"; command -v wenlan)"
 "$W" spaces add <space>
 ```
 
@@ -153,7 +153,7 @@ user means; when you cannot tell, ask the user, or capture without `entity`.
   registered spaces first:
 
 ```bash
-W="$(command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
+W="$(PATH="$PATH:$HOME/.local/bin:$HOME/.wenlan/bin"; command -v wenlan)"
 "$W" spaces list
 ```
 

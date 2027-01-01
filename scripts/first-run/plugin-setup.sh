@@ -131,7 +131,7 @@ check setup-finish -- wenlan setup --finish
 check setup-finish-connected -- bash -c '[ -s "$1" ] && ! grep -E "could not be fully set up|was not connected" "$1"' _ "$GAUNTLET_OUT/checks/setup-finish.log"
 
 # Step 4: doctor through the resolved binary, as the skill does.
-W="$(command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
+W="$(PATH="$PATH:$HOME/.local/bin:$HOME/.wenlan/bin"; command -v wenlan)"
 info doctor-binary "$W"
 check_output doctor "Daemon: running on" -- "$W" doctor
 
