@@ -467,6 +467,7 @@ pub(crate) fn writer(label: &str) -> Option<String> {
             | "create"
             | "person_asked"
             | "space_move"
+            | "title_rename"
             | "rename"
             | "human"
             | "person"
