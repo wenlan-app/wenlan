@@ -6,7 +6,7 @@ subject=$(sed -n '1p' "$1")
 case "$subject" in
   'Revert '*|'revert: '*|'fixup! '*|'squash! '*|'amend! '*) exit 0 ;;
 esac
-[[ -f $(git rev-parse --git-path MERGE_HEAD) || -f $(git rev-parse --git-path REVERT_HEAD) ]] && exit 0
+[[ -f $(git rev-parse --git-path MERGE_HEAD) || -f $(git rev-parse --git-path REVERT_HEAD) || -f $(git rev-parse --git-path CHERRY_PICK_HEAD) ]] && exit 0
 
 status=0
 git diff --cached --quiet --no-ext-diff || status=$?
@@ -14,22 +14,27 @@ git diff --cached --quiet --no-ext-diff || status=$?
 [[ $status == 1 ]] || exit "$status"
 code=0
 while IFS= read -r -d '' file; do
+  case "$file" in docs/*) continue ;; esac
+  shopt -s nocasematch
   case "$file" in
-    docs/*|*.md|*.txt|*.png|*.jpg|*.jpeg|*.gif|*.svg|*.webp|*.ico|*.icns|*.bmp|*.tif|*.tiff|*.avif|*.heic|*.lock|*lock.json|*lock.yaml|*lock.yml|*lockb) ;;
+    *.md|*.txt|*.png|*.jpg|*.jpeg|*.gif|*.svg|*.webp|*.ico|*.icns|*.bmp|*.tif|*.tiff|*.avif|*.heic|*.lock|*lock.json|*lock.yaml|*lock.yml|*lockb|LICENSE|*/LICENSE|.gitignore|*/.gitignore) ;;
     *) code=1 ;;
   esac
+  shopt -u nocasematch
 done < <(git diff --cached --name-only -z --no-renames)
 [[ $code == 0 ]] && exit 0
 
 count=0
 valid=0
+shopt -s nocasematch
 while IFS= read -r line || [[ -n $line ]]; do
-  if [[ $line =~ ^[Bb][Uu][Ii][Ll][Tt]-[Bb][Yy]: ]]; then
+  if [[ $line =~ ^Built-by: ]]; then
     count=$((count + 1))
+    while [[ $line == *[[:space:]] ]]; do line=${line%?}; done
     case "$line" in
-      'Built-by: Terra'|'Built-by: Muse'|'Built-by: a person'|'Built-by: automation') valid=1 ;;
+      'Built-by: Terra'|'Built-by: Muse'|'Built-by: Luna'|'Built-by: a person'|'Built-by: automation') valid=1 ;;
       'Built-by: Claude, '*)
-        reason=${line#Built-by: Claude, }
+        reason=${line:18}
         if [[ $reason != *'<'* && $reason != *'>'* ]] && printf '%s\n' "$reason" | grep -Eq '^[^[:alnum:]]*[[:alnum:]]+[^[:alnum:]]+[[:alnum:]]+[^[:alnum:]]+[[:alnum:]]+'; then
           valid=1
         fi ;;
@@ -41,8 +46,10 @@ done < "$1"
 printf '%s\n' 'Add one of these lines:' \
   'Built-by: Terra' \
   'Built-by: Muse' \
+  'Built-by: Luna' \
   'Built-by: Claude, <reason of at least three words>' \
   'Built-by: a person' \
   'Built-by: automation' \
+  'Sonnet, Opus, Haiku and Fable count as Claude.' \
   'Outside contributors can use WENLAN_ALLOW_NO_BUILDER=1 to commit without a builder.' >&2
 exit 1

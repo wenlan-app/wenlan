@@ -25,7 +25,7 @@ SAME_CAUSE = re.compile(r"^(?![^\n]*(?:<what>|<each place, or none>|<fixed here,
 
 
 # Which AI did most of the building, so who builds what is counted, not guessed.
-BUILT_BY = re.compile(r"^[ \t>*+-]*Built by:?\**:?[ \t]+\**(?:Claude\**[ \t]*,[ \t]*(?![^\n]*[<>])(?:[^\W_]+\b[^\w\n]*){2}[^\W_]+\b|(?:Terra|Muse|Luna|Sonnet|a person|automation)\b(?!\**[ \t]*(?:or\b|/)))", re.M | re.I)
+BUILT_BY = re.compile(r"^[ \t>*+-]*Built by:?\**:?[ \t]+\**(?:Claude\**[ \t]*,[ \t]*(?![^\n]*[<>])(?:[^\W_]+\b[^\w\n]*){2}[^\W_]+\b|(?:Terra|Muse|Luna|a person|automation)\b(?!\**[ \t]*(?:or\b|/)))", re.M | re.I)
 
 
 def intent_ids():
@@ -51,7 +51,7 @@ def problems(body, ids, must_name=(), fix=False, built=False):
     # A name inside a code block is an example, not an answer.
     says = re.sub(r"^[ \t]*(```|~~~).*?(?:^[ \t]*\1|\Z)", "", section(body, "What this PR does") or "", flags=re.M | re.S)
     if built and not BUILT_BY.search(says):
-        out.append('"What this PR does" has no line that says who built this: add "Built by: Terra", "Built by: Muse" or "Built by: Claude, <why neither of them>".')
+        out.append('"What this PR does" has no line that says who built this: add "Built by: Terra", "Built by: Muse", "Built by: Luna", "Built by: a person", "Built by: automation" or "Built by: Claude, <reason of at least three words>". Sonnet, Opus, Haiku and Fable count as Claude.')
     overlap = section(body, "Overlaps checked") or ""
     for number in must_name:
         if not re.search(r"(?<![\w/])#" + re.escape(str(number)) + r"(?!\w)", overlap):
