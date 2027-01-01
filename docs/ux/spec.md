@@ -3324,7 +3324,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Stop makes the page unreadable to AI tools at once but leaves it in Wenlan so
   it can be started again.
   Which pages AI tools read is decided by the current page, including for
-  older versions. A page marked "not for AI tools" stays out of lists, searches
+  older versions (planned: and by that version too, UX-ANYWHERE-12). A page marked "not for AI tools" stays out of lists, searches
   and their counts. A direct read or edit by anyone other than the person,
   including a forwarded team call, answers "The person stopped AI tools from
   reading this page." The person can still read and edit it in the app, their
@@ -7308,32 +7308,32 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   With three or more edits at once, each keeps its own writer, and the page, the suggestions and the
   second pages are the same whichever two meet first. A page counts as put together only once
   everything kept beside it is saved too.
-  Renaming and changing a picture are edits like any other, so a
-  rename here and an edit there end as one page. What decides who may read is not: no AI tool gets to read or follow a text
-  because two computers were put together, when its writer did not know of it. Four things decide that: the Space, the line
-  `#not-for-ai-tools`, the AI tools a rule or skill is for, and the archive. Where one side let more AI tools in and the
-  other wrote something without having seen that, the narrower one counts, and Wenlan says so and offers to let them in.
-  Where one side moved it to another Space, the unseen edit stays in the Space it was written in, as a page of
-  its own, and Wenlan says so and offers to move it along. Text and what decides who may read it arrive together or not at all,
-  also when the power goes in between, and an AI tool that may use only some Spaces never
-  reads in a page's history what was written while it was in a Space it may not use.
-  The same holds for a memory, a rule and a skill.
-  Where two people's answers can't both count, when a rule applies or which AI tools it is for, both travel as one open
-  choice, the same in every library. Wenlan asks once, and until then each computer goes on with its own answer.
-  A note in a connected vault is one page for every computer that has the vault, so an edit on any of them arrives
+  Renaming a page and changing a picture, in Wenlan or in another program, are edits like any other, so a
+  rename here and an edit there end as one page.
+  Only words, titles and pictures are put together. What decides whether an AI tool reads, follows or believes
+  something is not: its Space, the line `#not-for-ai-tools`, the AI tools it is for, when a rule applies, what kind of
+  memory it is, a lock, a memory on hold, archived and deleted for good. For pages, memories, rules and skills alike, such a change counts, and what
+  someone, a person or an AI tool, wrote elsewhere without having seen it is never put into the changed one. It is kept whole in the
+  archive as one of its own, on every computer. Wenlan says so once, shows both, and the person puts it in, brings it back
+  or deletes it. Until then no AI tool reads it and no rule in it applies. So a page moved to another Space never
+  brings along words written in the old one, and a page deleted for good stays deleted while the new words are kept (that the page stays
+  deleted and the new words are kept in the archive: agreed by Qi-Xuan, 2027-01-01 08:53Z, 「Sure」; that the archived one is
+  the whole version, and the same way for every such change: added by the agents). When two computers each changed
+  one of these, the newer counts and the other is kept the same way; only which AI tools a rule is for is put together as
+  UX-SIGN-12 says.
+  Text and what decides who may read it arrive together or not at all, also when the power goes in between. An AI tool reads
+  an earlier version only when it may read the page today and might read that version then. A person's yes to a memory counts
+  for the words it was given to, never for words put together later.
+  A delete for good covers every edit its computer had seen, also those written over since, so an old copy brings none of them back.
+  A second page that nobody edited or chose to keep is the edit it holds: such a delete takes it too, whichever arrives
+  first. Only when the person had the second page beside the first and deleted the first alone, the second stays.
+  Putting edits together is not writing: a late copy that only joins edits the
+  delete knew leaves nothing. `docs/PRIVACY.md` says this before a version that does it is released.
+  A note in a connected vault goes along in the library only after the person said so, with the place named, and two computers
+  have the same vault only when the person says it is the same. Then an edit on any of them arrives
   everywhere, also when the computer that sent the note first is gone. Wenlan writes nothing from the library into the vault;
   where the vault there is behind, it says so.
-  A delete for good covers every edit its computer had seen, also those written over since, so an old copy brings none of them back.
-  A second page that nobody edited or chose to keep is the edit it holds: such a delete takes it too, or puts it in the
-  archive when it had not seen that edit, whichever arrives first. Only when the person had the second page beside the first and deleted the first alone, the second stays.
-  A page deleted in one place and edited in another by someone who had not seen the
-  delete: a person's edit brings the page back, an AI's is kept in an
-  archived page and said. A page deleted for good stays deleted: a version
-  written without knowing of it, by a person or an AI tool, is kept whole as an archived page, a page of its own, on every
-  computer and whichever arrives first, and Wenlan says so and offers to delete that one for good too (that the page stays deleted and the
-  new words are kept in the archive: agreed by Qi-Xuan, 2027-01-01 08:53Z, 「Sure」; that the archived page is the whole version, on every
-  computer: added by the agents). Putting edits together is not writing: a late copy that only joins edits the
-  delete knew leaves nothing. `docs/PRIVACY.md` says this before a version that does it is released. Clocks decide which version is on top, never whether something is kept.
+  Clocks decide which version is on top, never whether something is kept.
   This holds whichever computer wakes first, with three computers, and when the
   connection, the power or the disk gives out in the middle. All computers end with the
   same library, and syncing once more changes nothing.
@@ -7343,10 +7343,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_anywhere_12_an_edit_that_never_saw_the_delete_is_kept`,
   `ux_anywhere_12_a_wrong_clock_loses_nothing`,
   `ux_anywhere_12_three_edits_give_one_result_in_any_order`,
-  `ux_anywhere_12_an_edit_that_never_saw_the_move_stays_in_its_space`,
+  `ux_anywhere_12_an_edit_that_never_saw_the_move_is_kept_apart`,
   `ux_anywhere_12_a_moved_pages_history_stays_with_its_space`,
-  `ux_anywhere_12_joining_never_lets_more_ai_tools_read`,
-  `ux_anywhere_12_two_answers_travel_as_one_open_choice`,
+  `ux_anywhere_12_no_ai_tool_reads_what_never_saw_the_change`,
+  `ux_anywhere_12_a_yes_counts_only_for_its_words`,
   `ux_anywhere_12_a_vault_note_edited_on_the_second_computer_arrives`,
   `ux_anywhere_12_three_copies_with_random_edits_lose_nothing` (pages, memories, rules,
   skills, pictures and order, with power cuts, full disks and lost replies), and the
@@ -7369,7 +7369,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   one that takes its place. A computer with nothing of its own is asked nothing. Added by the agents:
   the question also comes when one side has no pages but something else of its own: memories, archived pages, rules, skills or About you. And a cloud folder that is
   not downloaded yet counts as not known, so Wenlan waits, and a library that syncs again by itself after
-  signing in is checked the same way.
+  signing in is checked the same way. When two begin in the same empty folder at the same moment, neither takes in
+  anything of the other, both stop, and the question comes then.
   Tests to write:
   `ux_anywhere_14_two_libraries_come_together_only_after_a_yes`,
   `ux_anywhere_14_an_empty_computer_is_asked_nothing`.
@@ -7689,7 +7690,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   same Space on every computer, whatever it is called. Renamed on one, it is renamed on the others, and
   what a sleeping computer wrote in it lands in the same Space. A new Space with an old name is
   another one. A name never decides which AI tools may read a page: one whose Space is not known
-  for sure waits until the person says where it belongs: until then no AI tool reads it and a rule in it applies nowhere. A version of Wenlan from before this stops syncing and says that it needs the update. One folder name belongs to one Space, for its pages, memories, rules and skills alike, and works on
+  for sure is kept in the archive until the person says where it belongs: until then no AI tool reads it and a rule in it applies nowhere. A version of Wenlan from before this stops syncing and says that it needs the update. One folder name belongs to one Space, for its pages, memories, rules and skills alike, and works on
   Mac, Windows and Linux, also when two names differ only in capital letters.
   Tests to write:
   `ux_anywhere_29_a_late_edit_follows_its_space_after_a_rename`,
@@ -8344,7 +8345,8 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   原文：同 UX-SIGN-1 的選擇卡。
 - **UX-SIGN-3** `shipped` A connected notes folder and its private GitHub
   repository stay the same by themselves. Notes and attachments go only to that
-  repository, and only while GitHub says it is private. Files whose name starts
+  repository, and only while GitHub says it is private (planned: and along in the library, only after the person
+  said so with the place named, UX-ANYWHERE-12). Files whose name starts
   with a dot, such as Obsidian's settings, are not sent by Wenlan. One
   the person saved in Git by hand goes along, since that was their own act
   (as built, proposed by the agents, not yet confirmed by Qi-Xuan).
@@ -8421,7 +8423,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   only where Wenlan writes their rules. When both sides changed, both changes
   stay. When both changed which AI tools a rule is for, what either
   added or took out counts, and a sync never gives it to a tool the person did
-  not choose; when no tool is left, each computer keeps its own until the person makes them the same. While a text of rules holds what looks like a key or hidden characters,
+  not choose; when no tool is left, each computer keeps its own until the person makes them the same (planned: the newer counts and the other is kept in the archive, UX-ANYWHERE-12). While a text of rules holds what looks like a key or hidden characters,
   that text is not sent or taken, and a computer that suddenly has no rules
   deletes none elsewhere.
   原文：「Yes, but I mean, pages/skills/rules, if they sync the gdrive, how is it different than wenlan's account」（2026-12-27 16:44Z）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
