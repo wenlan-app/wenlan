@@ -12,7 +12,7 @@
 
 /// First 16 hex digits of the SHA-256 over every file's path and contents in
 /// `FILES`, sorted by path. Changes whenever any installed skill changes.
-pub const BUNDLE_VERSION: &str = "95201787a4951967";
+pub const BUNDLE_VERSION: &str = "1e91b9923e2a4eaf";
 
 /// Every file of the bundle as (path relative to the skills folder, contents),
 /// sorted by path.

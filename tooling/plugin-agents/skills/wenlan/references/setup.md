@@ -62,7 +62,7 @@ then run `/wenlan` again.
 If present but the local runtime is down:
 
 ```bash
-export PATH="$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin:$PATH"
+export PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"
 wenlan background on
 ```
 
