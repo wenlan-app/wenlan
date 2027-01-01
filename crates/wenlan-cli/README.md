@@ -2772,6 +2772,30 @@ List, archive, restore, merge, or alias knowledge-graph entities.
 wenlan entities [OPTIONS] <COMMAND>
 ```
 
+#### `wenlan entities topic-changes`
+
+List the topic moves of a memory.
+
+```text
+wenlan entities topic-changes [OPTIONS] <MEMORY_ID>
+```
+
+Arguments:
+
+- `<MEMORY_ID>`
+
+#### `wenlan entities undo-topic-change`
+
+Undo a topic move using its number in topic-changes.
+
+```text
+wenlan entities undo-topic-change [OPTIONS] <ID>
+```
+
+Arguments:
+
+- `<ID>`
+
 #### `wenlan entities list`
 
 List entities in every state, with their type, status, and memory count.
