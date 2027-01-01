@@ -5386,6 +5386,13 @@ async fn space_with_one_shared_line(scratch: &Scratch) -> String {
 /// The night writes `NIGHT` on the page and into the shared rules, beside the
 /// line that was there or in its place.
 async fn night_adds_a_line(scratch: &Scratch, space: &str, keep_first: bool) {
+    night_writes_a_line(scratch, space, keep_first).await;
+    let shared = shared_rules(scratch).await;
+    assert!(shared.contains(NIGHT), "{shared}");
+}
+
+/// The same night, which may have to leave the shared rules for later.
+async fn night_writes_a_line(scratch: &Scratch, space: &str, keep_first: bool) {
     let mut rules = rules_of(scratch, space).await;
     let first = rules.lines[0].clone();
     let mut night = first.clone();
@@ -5404,8 +5411,6 @@ async fn night_adds_a_line(scratch: &Scratch, space: &str, keep_first: bool) {
     );
     apply_space_lines_by_wenlan(&scratch.db, Some(&scratch.pages), &mut rules).await;
     scratch.db.set_space_rules_state(&rules).await.unwrap();
-    let shared = shared_rules(scratch).await;
-    assert!(shared.contains(NIGHT), "{shared}");
 }
 
 async fn undo_night(scratch: &Scratch, space: &str) -> (axum::http::StatusCode, serde_json::Value) {
@@ -5593,6 +5598,58 @@ async fn ux_skill_6_undo_of_a_night_can_be_finished_after_a_failure() {
     let page = scratch.db.get_page(&rules.rules_page_id.unwrap()).await;
     assert!(!page.unwrap().unwrap().content.contains(NIGHT));
     assert!(!shared_rules(&scratch).await.contains(NIGHT));
+}
+
+/// A night whose shared change waits for a tool's file can be undone, and the
+/// change does not come later. One that is in the shared rules already stays
+/// until that file is reviewed.
+#[tokio::test]
+async fn ux_skill_6_undo_of_a_night_works_while_its_shared_change_waits() {
+    use crate::rulesync_routes::personal_rules::{applied, removed_tool_file_for_test};
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    for waits in [true, false] {
+        let scratch = Scratch::new(true).await;
+        let _env = isolate_page_rule_store(&scratch);
+        // Nothing is rendered here; a named program keeps the real one from
+        // being fetched.
+        let _rulesync = EnvGuard::set(&[
+            ("WENLAN_RULESYNC", Path::new("1")),
+            ("WENLAN_RULESYNC_BINARY", Path::new("/bin/false")),
+        ]);
+        let space = space_with_one_shared_line(&scratch).await;
+        if waits {
+            removed_tool_file_for_test(true);
+            night_writes_a_line(&scratch, &space, true).await;
+            assert!(!shared_rules(&scratch).await.contains(NIGHT));
+        } else {
+            night_adds_a_line(&scratch, &space, true).await;
+            removed_tool_file_for_test(true);
+        }
+        let rules = rules_of(&scratch, &space).await;
+        let changes = rules.undo.clone().unwrap().shared_changes;
+        assert_eq!(changes.len(), 1);
+        assert_eq!(applied::any_applied(changes).await.unwrap(), !waits);
+
+        let (status, answer) = undo_night(&scratch, &space).await;
+        let after = rules_of(&scratch, &space).await;
+        let page = scratch.db.get_page(after.rules_page_id.as_ref().unwrap());
+        let page = page.await.unwrap().unwrap();
+        if waits {
+            assert_eq!(status, axum::http::StatusCode::OK, "{answer}");
+            assert!(!page.content.contains(NIGHT), "{}", page.content);
+            removed_tool_file_for_test(false);
+            applied::rules_tick(&scratch.shared).await;
+            assert!(!shared_rules(&scratch).await.contains(NIGHT));
+        } else {
+            assert_eq!(status, axum::http::StatusCode::CONFLICT, "{answer}");
+            assert_eq!(after, rules);
+            assert!(page.content.contains(NIGHT), "{}", page.content);
+            assert!(shared_rules(&scratch).await.contains(NIGHT));
+        }
+    }
 }
 
 /// A refused Undo changes nothing: not the page, not the shared rules, and it
