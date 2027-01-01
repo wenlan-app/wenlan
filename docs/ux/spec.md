@@ -7343,10 +7343,22 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   already has pages connects to a library that also has pages, Wenlan asks the person
   once before bringing them together, and before anything is sent. It says how many pages, memories, rules
   and skills on each side, and the place they go to. The person says yes or keeps them
-  apart. A computer with no pages of its own is asked nothing.
+  apart. A computer with nothing of its own, no page, memory, rule or skill, is asked
+  nothing. Anything at all is something of its own, also what stays on that computer, as a
+  skill with a picture, and when it can't be counted nothing comes together. Another
+  computer's name in the library is enough to ask, also before any of its pages came:
+  then Wenlan says that more is still arriving, and the numbers may be missing. When two computers begin in
+  one empty GitHub repository at the same moment, the second one is asked. A cloud drive
+  can bring the other library after this computer began: from then on neither takes
+  anything of the other before the yes.
   Tests to write:
   `ux_anywhere_14_two_libraries_come_together_only_after_a_yes`,
-  `ux_anywhere_14_an_empty_computer_is_asked_nothing`.
+  `ux_anywhere_14_an_empty_computer_is_asked_nothing`,
+  `ux_anywhere_14_a_computer_with_only_rules_or_skills_is_not_an_empty_one`,
+  `ux_anywhere_14_github_takes_the_name_of_one_before_any_page_is_sent`,
+  `ux_anywhere_14_rules_that_arrive_during_a_pass_wait_for_the_next`,
+  `ux_anywhere_14_skills_that_arrive_during_a_pass_wait_for_the_next`,
+  `ux_anywhere_14_a_library_that_arrives_late_is_mixed_with_nothing_before_a_yes`.
   原文：「Promises good.」（2027-01-01 06:05Z, on the four promises of the page "How your library travels"）
 - **UX-ANYWHERE-15** `planned` The person sees what AI tools saved while every computer was off, with which tool and
   when, and can undo each one. Undo keeps what was written after it. Accepting a
