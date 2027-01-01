@@ -19,7 +19,8 @@
 #           then Wenlan.app/Contents/MacOS/wenlan-mcp under /Applications or
 #           ~/Applications (WENLAN_APP_DIRS, colon-separated, overrides both),
 #           then wenlan-mcp.exe in the Windows installer's folders.
-#        b. ~/.wenlan/bin/wenlan-mcp — the path install.sh places binaries at.
+#        b. ~/.local/bin/wenlan-mcp, where a later install.sh places it, then
+#           ~/.wenlan/bin/wenlan-mcp, where it does today.
 #        c. ~/.cargo/bin/wenlan-mcp — `cargo install`.
 #        d. `wenlan-mcp` on PATH, for example from a package manager.
 #      Preferred over npx because (a) it's already on disk so MCP host
@@ -89,16 +90,22 @@ candidates=()
 # from anywhere (outside /Applications, a custom Windows install folder) is
 # found. One line, read as data and never sourced; a stale path (the app was
 # moved or removed) fails the checks below like any other candidate.
-recorded_path_file="${HOME}/.wenlan/bin/wenlan-mcp.path"
-if [ -f "${recorded_path_file}" ]; then
-  recorded=""
-  IFS= read -r recorded < "${recorded_path_file}" || true
-  recorded="${recorded%$'\r'}"
-  recorded="${recorded//\\//}"
-  if [ -n "${recorded}" ]; then
-    candidates+=("${recorded}")
+# A later app writes it in Wenlan's data folder, so that is read first.
+for recorded_path_file in \
+  "${LOCALAPPDATA:+${LOCALAPPDATA//\\//}/wenlan/wenlan-mcp.path}" \
+  "${HOME}/Library/Application Support/wenlan/wenlan-mcp.path" \
+  "${XDG_DATA_HOME:-${HOME}/.local/share}/wenlan/wenlan-mcp.path" \
+  "${HOME}/.wenlan/bin/wenlan-mcp.path"; do
+  if [ -f "${recorded_path_file}" ]; then
+    recorded=""
+    IFS= read -r recorded < "${recorded_path_file}" || true
+    recorded="${recorded%$'\r'}"
+    recorded="${recorded//\\//}"
+    if [ -n "${recorded}" ]; then
+      candidates+=("${recorded}")
+    fi
   fi
-fi
+done
 
 app_dirs="${WENLAN_APP_DIRS:-/Applications:${HOME}/Applications}"
 IFS=":" read -r -a app_dir_list <<< "${app_dirs}"
@@ -115,8 +122,10 @@ for win_dir in "${LOCALAPPDATA:+${LOCALAPPDATA}/Programs}" "${LOCALAPPDATA:-}" \
   "${PROGRAMFILES:-${ProgramFiles:-}}"; do
   if [ -n "${win_dir}" ]; then
     candidates+=("${win_dir//\\//}/Wenlan/wenlan-mcp.exe")
+    candidates+=("${win_dir//\\//}/Wenlan/bin/wenlan-mcp.exe")
   fi
 done
+candidates+=("${HOME}/.local/bin/wenlan-mcp")
 candidates+=("${HOME}/.wenlan/bin/wenlan-mcp" "${HOME}/.wenlan/bin/wenlan-mcp.exe")
 candidates+=("${HOME}/.cargo/bin/wenlan-mcp" "${HOME}/.cargo/bin/wenlan-mcp.exe")
 for candidate in "${candidates[@]}"; do

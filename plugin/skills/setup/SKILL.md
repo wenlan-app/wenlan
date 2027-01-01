@@ -25,8 +25,8 @@ stop. Leave installations, sharing and disabled choices alone.
 
 1. On the same local library, compare the names in `list_skills().skills`
    with the names marked `held` in `wenlan --format json skills list`.
-   Try `~/.wenlan/bin/wenlan` if the CLI is off PATH. Report local-only
-   skills separately.
+   If the CLI is off PATH, try `~/.local/bin/wenlan`, then
+   `~/.wenlan/bin/wenlan`. Report local-only skills separately.
 2. Compare the CLI's `delivered` entries for this tool with the skills
    it has enabled. Match by installed file or provider and declared name.
    A folder name can differ from the command. Recheck after providers
@@ -85,7 +85,7 @@ comparing numerically per component with build metadata (`+g<sha>`) stripped.
 
 ```bash
 npx -y wenlan@0.24.10 setup
-export PATH="$HOME/.wenlan/bin:$PATH"
+export PATH="$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin:$PATH"
 ```
 
 That is the same pinned package step 3 uses; the same platform limits and
@@ -95,10 +95,10 @@ newer runtime to match a stale plugin cache.
 
 ### 3. Bootstrap
 
-Detect whether the `wenlan` CLI is on PATH:
+Detect whether the `wenlan` CLI is installed:
 
 ```bash
-command -v wenlan >/dev/null 2>&1 && echo present || echo absent
+[ -n "$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan)" ] && echo present || echo absent
 ```
 
 If absent, install and configure local memory with the `wenlan` npm package,
@@ -108,7 +108,7 @@ finds and says what each got:
 
 ```bash
 npx -y wenlan@0.24.10 setup
-export PATH="$HOME/.wenlan/bin:$PATH"
+export PATH="$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin:$PATH"
 ```
 
 The package supports macOS Apple Silicon, Linux x64 or ARM64, and Windows x64,
@@ -121,6 +121,7 @@ then run `/wenlan` again.
 If present but the local runtime is down:
 
 ```bash
+export PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"
 wenlan background on
 ```
 
@@ -128,8 +129,9 @@ This starts Wenlan in the background and keeps its settings as they are. Do not
 run `wenlan setup --basic` here: older versions erase a saved API key, local
 model and Steep choice.
 
-Once the daemon answers, run `wenlan setup --finish`: it also turns tool
-sync on and brings the person's AI-tool setup in, then prints a short report.
+Once the daemon answers, run `wenlan setup --finish`, in a new shell after the
+same `export PATH` line: it also turns tool sync on and brings the person's
+AI-tool setup in, then prints a short report.
 Show the person that report, including its `Undo` line. There is no
 separate adopt step.
 
@@ -152,7 +154,7 @@ while [ "$SECONDS" -lt "$deadline" ]; do
   sleep 1
 done
 if [ -z "$healthy" ]; then
-  W="$(command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
+  W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan || echo "$HOME/.local/bin/wenlan")"
   "$W" doctor
   exit 1
 fi
@@ -181,7 +183,7 @@ code.
 Run the Wenlan CLI doctor through the resolved binary path:
 
 ```bash
-W="$(command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
+W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan || echo "$HOME/.local/bin/wenlan")"
 "$W" doctor
 ```
 

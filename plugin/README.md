@@ -39,7 +39,7 @@ Everything the plugin does is listed here so you can decide whether to install i
 
 The plugin itself sends nothing off your machine. What a conversation reads from Wenlan, your AI tools' notes included, goes to that AI tool's provider like anything else in the conversation. The daemon's full privacy notes are in [docs/PRIVACY.md](../docs/PRIVACY.md). Automatic Steep’s model-backed background work is opt-in and configured in the daemon with `wenlan steep configure`. On-demand Steep uses the connected AI tool; user-directed reorganization runs only when requested.
 
-The MCP runner picks a binary in this order: the `WENLAN_MCP_DEV_BIN` environment variable, a local override file next to the script, the installed `~/.wenlan/bin/wenlan-mcp`, then the pinned npm package. The runner reads `$HOME` to find the installed binary, which is why a reviewer may hold the local MCP command for a manual look.
+The MCP runner picks a binary in this order: the `WENLAN_MCP_DEV_BIN` environment variable, a local override file next to the script, the installed program in `~/.local/bin` (on Windows `%LOCALAPPDATA%\Programs\Wenlan\bin`), then the one in `~/.wenlan/bin`, then the pinned npm package. The runner reads `$HOME` to find the installed binary, which is why a reviewer may hold the local MCP command for a manual look.
 
 ## Where your data lives
 

@@ -25,7 +25,7 @@ is what keeps this cheap. The one exception is `--print` below.
 Resolve the binary once (the agent shell's PATH may omit `~/.wenlan/bin`):
 
 ```bash
-W="$(command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
+W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan || echo "$HOME/.local/bin/wenlan")"
 ```
 
 ## `/wenlan pages <query>` — open, or pick when ambiguous
@@ -35,7 +35,7 @@ launcher `open`/`xdg-open`, which a sandboxed shell can't reach, and would else
 fail with `kLSUnknownErr`):
 
 ```bash
-W="$(command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
+W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan || echo "$HOME/.local/bin/wenlan")"
 "$W" pages "<query>"
 ```
 
@@ -65,7 +65,7 @@ no editor or GUI at hand, print instead of opening. Sandbox can stay on; nothing
 launches:
 
 ```bash
-W="$(command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
+W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan || echo "$HOME/.local/bin/wenlan")"
 "$W" pages "<query>" --print
 ```
 
@@ -76,7 +76,7 @@ filename is chosen, rerun with it and `--print`.
 ## `/wenlan pages` — list recent
 
 ```bash
-W="$(command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
+W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan || echo "$HOME/.local/bin/wenlan")"
 "$W" --format table pages
 ```
 
