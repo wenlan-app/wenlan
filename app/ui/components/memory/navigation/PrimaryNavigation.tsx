@@ -69,7 +69,7 @@ type PrimaryNavigationProps = {
   readonly activeRecentTile?: { readonly kind: "skill" | "rule" | "team-page"; readonly id: string } | null;
   readonly onOpenPinnedPage?: (id: string) => void;
   readonly onUnpinPage?: (id: string) => void;
-  readonly onMovePinnedPage?: (id: string, targetId: string | null) => void;
+  readonly onMovePinnedPage?: (id: string, targetId: string) => void;
   readonly newSidebar?: boolean;
   readonly onNavigateActivity?: () => void;
   readonly activityNeedsYou?: boolean;

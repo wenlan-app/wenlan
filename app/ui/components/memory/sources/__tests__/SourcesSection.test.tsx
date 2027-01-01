@@ -60,16 +60,16 @@ describe("SourcesSection", () => {
     await i18n.changeLanguage("zh-Hant");
     try {
       const { container } = render(<SourcesSection />, { wrapper });
-      expect(await screen.findByText("1 個檔案未能讀取")).toBeInTheDocument();
-      expect(screen.getByText("2 個檔案未能讀取")).toBeInTheDocument();
-      expect(screen.getByText(/這些檔案存在 Google 雲端硬碟上/)).toBeInTheDocument();
-      expect(screen.getByText(/文瀾無法開啟這些檔案/)).toBeInTheDocument();
+      expect(await screen.findByText("有 1 個檔案讀不到")).toBeInTheDocument();
+      expect(screen.getByText("有 2 個檔案讀不到")).toBeInTheDocument();
+      expect(screen.getByText(/這些檔案存放在 Google 雲端硬碟上/)).toBeInTheDocument();
+      expect(screen.getByText(/文瀾打不開這些檔案/)).toBeInTheDocument();
       expect(screen.getAllByRole("button", { name: "重試同步" })).toHaveLength(2);
       fireEvent.click(screen.getAllByRole("button", { name: "更多" })[0]);
       expect(screen.getByRole("menuitem", { name: "在資料夾中顯示" })).toBeInTheDocument();
       fireEvent.click(screen.getByRole("menuitem", { name: "移除來源" }));
       expect(screen.getByText("移除「notes」？")).toBeInTheDocument();
-      expect(screen.getByText("1 個檔案和 2 則已匯入的記憶會留在文瀾資料庫中，但不再更新。")).toBeInTheDocument();
+      expect(screen.getByText("這裡有 1 個檔案。2 則已匯入的記憶會留在文瀾資料庫中，但不再更新。")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "取消" })).toBeInTheDocument();
       expect(container.textContent).not.toMatch(/Remove source|Removing|Remove “|Cancel|couldn't be read|Retry sync|Reveal in Finder|Show in folder|These files are stored|Wenlan couldn't open/);
     } finally {

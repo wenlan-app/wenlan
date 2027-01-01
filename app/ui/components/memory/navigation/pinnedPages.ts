@@ -69,16 +69,16 @@ export function renamePinnedPage(id: string, title: string): void {
   write(pages.map((page) => (page.id === id ? { id, title } : page)));
 }
 
-/** Drops a page after a lower target or before a higher target. */
-export function movePinnedPage(id: string, targetId: string | null): void {
+/** Drops a page on another: after it when dragged down, before it when dragged
+ * up. A target that is gone meanwhile moves nothing. */
+export function movePinnedPage(id: string, targetId: string): void {
   const pages = readPinnedPages();
-  const moved = pages.find((page) => page.id === id);
-  if (!moved || id === targetId) return;
-  const rest = pages.filter((page) => page.id !== id);
-  const target = targetId === null ? -1 : pages.findIndex((page) => page.id === targetId);
-  const at = target < 0 ? -1 : rest.findIndex((page) => page.id === targetId) + (pages.findIndex((page) => page.id === id) < target ? 1 : 0);
-  const next = at < 0 ? [...rest, moved] : [...rest.slice(0, at), moved, ...rest.slice(at)];
-  if (next.every((page, index) => page.id === pages[index]?.id)) return;
+  const from = pages.findIndex((page) => page.id === id);
+  const to = pages.findIndex((page) => page.id === targetId);
+  if (from < 0 || to < 0 || from === to) return;
+  const next = [...pages];
+  // Taken out first, the target of a move down stands one place earlier.
+  next.splice(to, 0, ...next.splice(from, 1));
   write(next);
 }
 
