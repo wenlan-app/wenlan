@@ -97,6 +97,27 @@ async fn ux_who_19_a_sentence_without_a_number_asks_about_every_source_of_the_pa
 }
 
 #[tokio::test]
+async fn ux_who_19_a_page_it_relies_on_is_asked_about_too() {
+    let (scratch, id) = scratch().await;
+    cite(&scratch, &id).await;
+    let now = chrono::Utc::now().to_rfc3339();
+    let body = format!("# Facts\n\n{FIRST}\n");
+    scratch
+        .db
+        .insert_page("page_facts", "Facts", None, &body, None, None, &[], &now)
+        .await
+        .unwrap();
+    scratch
+        .db
+        .mark_page_basis(&id, "page_facts", "test")
+        .await
+        .unwrap();
+    let req = fixed(&scratch, &id).await;
+    let correction = asked(&scratch, &id, &req).await.unwrap();
+    assert_eq!(correction.source_ids, ["mem_day", "page_facts"]);
+}
+
+#[tokio::test]
 async fn ux_who_19_only_the_person_may_correct_a_source_or_undo_it() {
     let (scratch, id) = scratch().await;
     let person = || {

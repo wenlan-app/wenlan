@@ -79,17 +79,20 @@ pub(super) async fn what_to_correct(
     }
     refuse_turned_off(state, tool, current).await?;
     let (from, to) = whole_sentences(&fixed, req.start, end);
+    let mut source_ids = wenlan_core::citations::sources_behind(
+        &fixed,
+        &page.citations,
+        &page.source_memory_ids,
+        from,
+        to,
+    );
+    // A page another page relies on carries no number in the text.
+    source_ids.extend(wenlan_core::page_history::basis_page_ids(&db, id).await?);
     Ok(SourceCorrection {
         page_id: id.to_string(),
         was: format!("{}{}{}", &fixed[from..req.start], req.was, &fixed[end..to]),
         now: fixed[from..to].to_string(),
-        source_ids: wenlan_core::citations::sources_behind(
-            &fixed,
-            &page.citations,
-            &page.source_memory_ids,
-            from,
-            to,
-        ),
+        source_ids,
         note: note.to_string(),
     })
 }
