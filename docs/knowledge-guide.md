@@ -25,7 +25,7 @@ Wenlan gives ongoing work a place outside the chat window. Keep selected documen
 - **Memories preserve what work teaches you.** Agents capture atomic decisions, lessons, corrections, and supersession with provenance.
 - **Pages compile current knowledge.** Wenlan turns relevant Sources and Memories into source-cited Markdown you can reuse, refresh, and review.
 
-**How updates work:** Sources and captured Memories can both support the same Page. Memory history records changes to individual Memories; Page history records the supporting evidence and revisions. During automatic refresh, eligible machine-maintained Pages can update directly, while Pages you have edited receive proposed revisions. Review lets you decide whether to apply an update; it is not a guarantee that the AI's conclusion is correct.
+**How updates work:** Sources and captured Memories can both support the same Page. Memory history records changes to individual Memories; Page history records the supporting evidence and revisions. During automatic refresh, sentences the AI wrote can change in place, on a Page you edited too. Your own sentences stay as written, and Wenlan proposes a change to one only when the facts behind it changed. On a locked Page, every AI change waits for your review. Review lets you decide whether to apply an update; it is not a guarantee that the AI's conclusion is correct.
 
 For technical readers: Wenlan follows the **LLM wiki** pattern. See the [implementation guide](https://wenlan.app/learn/distilled-wiki-pages-ai-memory) and [technical foundations](technical-foundations.md) for the data model, retrieval, and maintenance rules.
 
@@ -70,7 +70,7 @@ Generated pages can go stale; a memory store can fragment into disconnected fact
 
 `CAPTURE -> CLASSIFY -> ENRICH -> LINK -> RECONCILE`
 
-Capture and explicit supersession are core. Model-backed stages run only when the matching model is configured, and the reconcile pass is off by default.
+Capture and explicit supersession are core. Model-backed stages run only when the matching model is configured.
 
 | Operation | What Wenlan does |
 |---|---|
@@ -78,9 +78,9 @@ Capture and explicit supersession are core. Model-backed stages run only when th
 | **Classify** | With a configured language model, Wenlan assigns `identity`, `preference`, `decision`, `lesson`, `gotcha`, or `fact`; a precise type supplied by the caller remains authoritative. |
 | **Enrich** | With a configured language model, adds structured fields, retrieval cues, event dates, quality, importance, and tags when available. |
 | **Link** | Retains provenance and, when enrichment is enabled, connects Memories to entities and relations in the knowledge graph. |
-| **Reconcile** | Explicit replacements preserve a `supersedes` chain. A replacement from an agent whose trust level is below full queues for human review automatically, no flag required. An optional model-backed pass can also queue protected conflicts for review instead of overwriting history; that pass is off by default and must be explicitly enabled. |
+| **Reconcile** | Explicit replacements preserve a `supersedes` chain. A replacement from an agent whose trust level is below full queues for human review automatically, no flag required. With a model and automatic Steep on, Wenlan also compares files from connected folders with captured Memories and, where they directly contradict, queues a proposed correction to the Memory for your review instead of overwriting history. |
 
-Advanced configuration: set `WENLAN_ENABLE_DUAL_POOL_RESOLVE=1` to enable that reconcile pass.
+Advanced configuration: set `WENLAN_ENABLE_DOC_RECONCILE=0` to turn that check off.
 
 ### Maintained Page
 
@@ -91,10 +91,10 @@ Advanced configuration: set `WENLAN_ENABLE_DUAL_POOL_RESOLVE=1` to enable that r
 | **Distill** | Compiles related Sources and Memories into one Markdown Page. |
 | **Cite** | Retains citation records and verification status; automatic refresh discards a draft when its citation-support check fails. |
 | **Track** | Records which evidence supports the Page, why it became stale, and a bounded changelog. |
-| **Refresh** | When a Page is marked stale, rebuilds the eligible machine-maintained Page from current evidence. |
-| **Review** | During automatic refresh, turns changes to a Page you edited into a proposed revision instead of a silent rewrite. |
+| **Refresh** | After a new decision, a corrected fact or an edited file, adds what is new to a stale Page and corrects what is now wrong, without writing the Page anew. A locked Page, or one written only from files, is still rebuilt, and a locked one only as a proposal. With an on-device or OpenAI-compatible model, the rest wait for your AI tool. |
+| **Review** | During automatic refresh, leaves your own sentences as written and proposes a change to one only when the facts behind it changed. On a locked Page, every AI change waits for you. |
 
-For example, import a design document and capture a debugging decision in Codex. Wenlan can compile one Page that cites both. When that Page is automatically refreshed, it rebuilds from its current support; if you have edited it, the proposed change waits for review.
+For example, import a design document and capture a debugging decision in Codex. Wenlan can compile one Page that cites both. When a later decision contradicts that Page, automatic refresh corrects the affected sentences instead of rebuilding it. Sentences you wrote stay, and a change to one of them waits for your review.
 
 **Review scope:** this is an update policy, not a security barrier around your files. Direct file edits and the local manual-edit API do not pass through this queue. "Update from sources" keeps your sentences too: it adds what is new, and suggests a change where a newer source disagrees with you.
 
@@ -105,8 +105,8 @@ For example, import a design document and capture a debugging decision in Codex.
 Your durable synthesis remains ordinary files rather than a proprietary editor format:
 
 - **Plain files:** Pages and session notes stay as Markdown under `~/.wenlan/`.
-- **Inspectable history:** every page keeps its revisions (shown in the app, or via `get_page_revisions` over MCP), and because everything is plain files you can put `~/.wenlan` under your own version control.
-- **Obsidian coexistence:** Wenlan reads an existing vault as a source. Symlink `~/.wenlan/pages/` into the vault or export a Page from the desktop app; your edits remain human-owned, and later machine refreshes become reviewable revisions.
+- **Inspectable history:** every page keeps its revisions (shown in the app, or via `get_page_revisions` over MCP). Pages are plain files, so you can put `~/.wenlan/pages` under your own version control. Memories and Page history are not in that folder.
+- **Obsidian coexistence:** Wenlan reads an existing vault as a source. Symlink `~/.wenlan/pages/` into the vault and Wenlan reads back your edits there. They count as yours, and automatic refresh only proposes changes to them. A Page you export from the desktop app is a one-time copy.
 
 Pages are readable without the app:
 
