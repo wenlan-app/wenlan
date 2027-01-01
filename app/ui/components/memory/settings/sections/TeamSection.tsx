@@ -14,7 +14,7 @@ import { Button, SettingRow, Input, Field } from "../primitives";
 import { isWebBuild } from "../../../../web/runtime";
 import { SettingsGroup } from "../SettingsView";
 import { TEAM_FIREWALL_KEY, TEAM_KEY, TEAM_MEMBERSHIPS_KEY, prefillTeamUrl, rememberTeamUrl, useTeamFirewall, useTeamMemberships, useTeamStatus } from "../../sharing/team";
-import { notRead, SHARES_KEY, teamLabel, teamPausedText, useShares } from "../../sharing/sharing";
+import { notRead, SHARES_KEY, shareFailure, teamLabel, teamPausedText, useShares } from "../../sharing/sharing";
 import { teamGroups, TeamPeopleDialog, useLeaveTeam, type TeamGroup } from "../../team/TeamPage";
 import { JoinSharedDialog } from "../../sharing/JoinSharedDialog";
 import { StartTeamDialog } from "../../team/StartTeamDialog";
@@ -34,7 +34,7 @@ function JoinedTeam({ group, linkEnded, paused }: { readonly group: TeamGroup; r
     try {
       await leaveTeam();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(shareFailure(t, caught));
     }
   };
   return (
@@ -135,7 +135,7 @@ export default function TeamSection() {
         queryClient.invalidateQueries({ queryKey: SHARES_KEY }),
       ]);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(shareFailure(t, caught));
     }
   };
 
