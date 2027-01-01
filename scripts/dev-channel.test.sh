@@ -924,6 +924,50 @@ for _ in $(seq 40); do [ "$(cat "$log" 2>/dev/null | wc -l)" -eq 2 ] && break; /
 check "the nightly check compares main's build with the last release" \
   'head -1 "$log" | grep -q -- "--bin .*/last --embed-cache .*fastembed_cache$" \
    && tail -1 "$log" | grep -Eq -- "--bin $(dev "$root")/builds/[0-9a-f]+ .*--publish --sha .* --since v0.0.9 $root/state/results\\.[^ ]+ "'
+# While merges are held for a release, the same check starts by itself at any hour, once
+# for main's last build: nobody has to open a file or wait for 2 AM.
+hold() { printf '{"description": "%s"}' "$1" >"$root/state/hold.json"; }
+cp "$root/fake-bin/gh" "$root/state/plain-gh"
+printf '#!/usr/bin/env bash\ncase "$*" in *labels/merge-hold*) cat "%s/state/hold.json" ;; *statuses*) cat "%s/state/marks.json" ;; *) tar -czf - -C "%s/state/published" . ;; esac\n' "$root" "$root" "$root" >"$root/fake-bin/gh"
+echo '[{"context": "product-check/web", "description": "fine since v0.0.9"}]' >"$root/state/marks.json"
+day_check() {
+  rm -rf "$log" "$(dev "$root")/product-check"
+  NIGHTLY_HOUR=${1:-15} run "$root" nightly >/dev/null 2>&1 || true
+  for _ in $(seq "${2:-4}"); do [ "$(cat "$log" 2>/dev/null | wc -l)" -eq 2 ] && break; /bin/sleep 0.5; done
+}
+hold "Merging is open"; day_check
+check "without a release hold the check waits for the night" '[ ! -e "$log" ]'
+hold "Held until 2020-01-01T00:00Z for v0.1.0"; day_check
+check "a release hold that is over starts nothing" '[ ! -e "$log" ]'
+hold "Held until 2999-01-01T00:00Z for v0.1.0"; touch "$src/behind"; day_check
+check "a build that is behind main is not compared for a release" '[ ! -e "$log" ]'
+rm -f "$src/behind"; day_check 01
+check "just before the nightly check a release waits for it" '[ ! -e "$log" ]'
+day_check 15 40
+check "during a release hold the comparison starts by itself in the day" \
+  '[ "$(wc -l <"$log")" -eq 2 ] && tail -1 "$log" | grep -Eq -- "--publish --sha .* --since v0.0.9 "'
+again() { NIGHTLY_HOUR=$1 run "$root" nightly >/dev/null 2>&1 || true; for _ in $(seq "$2"); do [ "$(cat "$log" 2>/dev/null | wc -l)" -eq "$3" ] && break; /bin/sleep 0.5; done; }
+hours_ago() { touch -t 202001010000 "$(dev "$root")"/product-check/*/started; }
+again 16 2 0; again 03 2 0
+check "while a check may still run, no other starts, by day or night" '[ "$(wc -l <"$log")" -eq 2 ]'
+hours_ago; again 16 40 4
+check "a check that left no result is made again hours later" '[ "$(wc -l <"$log")" -eq 4 ]'
+hours_ago; echo '[{"context": "product-check/release", "description": "nothing worse since v0.0.9"}]' >"$root/state/marks.json"
+again 16 4 0
+check "a build that has its comparison is not compared again for a release" '[ "$(wc -l <"$log")" -eq 4 ]'
+again 03 40 6
+check "the night's check still runs" '[ "$(wc -l <"$log")" -eq 6 ]'
+echo '[]' >"$root/state/marks.json"
+mkdir -p "$root/home/wenlan-real-copy/product-check"; echo $$ >"$root/home/wenlan-real-copy/product-check/running"
+day_check
+check "a check started by hand is not disturbed" '[ ! -e "$log" ]'
+rm -f "$root/home/wenlan-real-copy/product-check/running"
+rm -rf "$log" "$(dev "$root")/product-check"; mkdir -p "$(dev "$root")/product-check/release.abc123"
+again 15 4 2
+check "a check run by hand is not disturbed between its two halves" '[ ! -e "$log" ]'
+rm -f "$root/state/marks.json"; day_check
+check "without an answer from GitHub nothing starts" '[ ! -e "$log" ]'
+mv "$root/state/plain-gh" "$root/fake-bin/gh"
 # A check of the last release that did not finish is no comparison; main is still checked.
 rm -rf "$log" "$(dev "$root")/product-check"
 echo 'case "$*" in *"--publish"*) ;; *) exit 1 ;; esac' >>"$src/scripts/product-check.sh"
