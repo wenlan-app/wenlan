@@ -385,6 +385,7 @@ jobs:
             # every other folder is named here: a frontend-only PR must not
             # compile the app. A new Rust folder under app/ needs a line.
             app-rust:
+              - 'clippy.toml'
               - 'app/*'
               - 'app/capabilities/**'
               - 'app/eval/**'
@@ -512,6 +513,10 @@ jobs:
               - 'scripts/test-grok-mcp-example.py'
               - 'scripts/validate-versions.sh'
               - 'scripts/validate-versions.test.sh'
+              - '.github/workflows/**'
+              - '.github/actions/**'
+              - '.github/zizmor.yml'
+              - '.github/actionlint.yaml'
               - 'scripts/check-agents-budget.py'
               - 'scripts/check-agents-budget.test.py'
               - 'scripts/pr_body_check.py'
@@ -1620,11 +1625,12 @@ jobs:
       - name: Verify exact base main CI succeeded
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: >-
           python3 trusted-main-ci-proof/scripts/release-promotion.py verify-main-ci
           --repository "$GITHUB_REPOSITORY"
           --sha "${{ github.event.pull_request.base.sha }}"
-          --line "${{ github.event.pull_request.base.ref }}"
+          --line "$BASE_REF"
           --wait-seconds 5400
 
   # On PRs and queue entries, Rust fmt + lint run only when their exact source
@@ -3233,6 +3239,9 @@ jobs:
             --dist-dir dist
       - name: Write untrusted release candidate claim manifest
         if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == format('release-please--branches--{0}', github.event.pull_request.base.ref) && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false && github.event.pull_request.user.login == '7xuanlu'
+        env:
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
         shell: bash
         run: |
           tree_sha="$(git rev-parse HEAD^{tree})"
@@ -3244,8 +3253,8 @@ jobs:
             --run-id "$GITHUB_RUN_ID" \
             --run-attempt "$GITHUB_RUN_ATTEMPT" \
             --pr-number "${{ github.event.pull_request.number }}" \
-            --pr-author "${{ github.event.pull_request.user.login }}" \
-            --base-ref "${{ github.event.pull_request.base.ref }}" \
+            --pr-author "$PR_AUTHOR" \
+            --base-ref "$BASE_REF" \
             --head-sha "${{ github.event.pull_request.head.sha }}" \
             --tree-sha "$tree_sha" \
             --version "$version" \
@@ -3486,6 +3495,13 @@ jobs:
         run: python3 scripts/release_files_check.test.py
       - name: Root files check
         run: python3 scripts/root_files_check.test.py
+      # Read-only. ShellCheck and pyflakes are off: our scripts have their own
+      # tests. zizmor stops only what it is sure of; .github/zizmor.yml says
+      # which files are left out and why.
+      - name: Workflow files are valid and safe
+        run: |
+          pipx run --spec actionlint-py==1.7.12.25 actionlint -shellcheck= -pyflakes=
+          pipx run zizmor==1.34.0 --offline --no-progress --min-severity=medium --min-confidence=high .github
       # app-frontend runs these tests when the app filter matches.
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
         if: (needs.detect-changes.outputs.ux-spec == 'true' || needs.detect-changes.outputs.script-suites == 'true') && needs.detect-changes.outputs.app != 'true'

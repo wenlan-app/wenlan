@@ -21,6 +21,19 @@ describe("production browser adapter", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("UX-HAND-3: says which Brief lines Wenlan filled in by itself", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(url.includes("plain") ? {} : { brief: {
+      last_session_summary: "",
+      active: [
+        { id: "a", text: "Guessed", added_at: 2, filled_by_wenlan: true },
+        { id: "b", text: "Handed off", added_at: 1 },
+      ],
+    } }))));
+    const brief = await liveInvoke("get_space_brief", { name: "Work" }) as { active: { id: string; filled_by_wenlan: boolean }[] };
+    expect(brief.active.map((item) => [item.id, item.filled_by_wenlan])).toEqual([["a", true], ["b", false]]);
+  });
+
   it("sends files as bytes and shows a page's pictures from the daemon", async () => {
     vi.stubGlobal("__WENLAN_WEB__", true);
     const fetch = vi.fn(async (url: string, _init?: RequestInit) => url.includes("resolve")
