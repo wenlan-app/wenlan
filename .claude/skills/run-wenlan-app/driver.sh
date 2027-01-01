@@ -162,7 +162,7 @@ case "${1:-}" in
     git ls-files -z -co --exclude-standard -- "${dirs[@]}" Cargo.toml Cargo.lock \
       ':(top,exclude)app/ui' ':(top,exclude)app/public' ':(top,exclude)app/e2e' | xargs -0 touch -c # -c: skip dangling fixture symlinks
     bash scripts/prepare-sidecars.sh --force-build
-    TAURI_CONFIG="$(tauri_config)" cargo build --manifest-path app/Cargo.toml
+    TAURI_CONFIG="$(tauri_config)" cargo build --manifest-path app/Cargo.toml --features dev-control
     mkdir -p "$APP_DIR"
     rm -f "$STAMP"
     clone_into_app_dir

@@ -10,6 +10,39 @@ reversed, add a new entry and mark the old one "Replaced by"; do not delete it.
 Leave out private notes, names of people outside the project and anything not
 already public.
 
+## 2027-01-01: One visible folder holds the library, one folder per Space
+
+Planned. Nothing has moved yet: today pages, About you, saved skills and some of the rules
+are in the hidden `~/.wenlan`, beside the program, and the other rules in the data folder.
+
+- **Chosen:** `~/Wenlan/` with `spaces/<Space>/` holding that Space's `pages`, `memories`,
+  `rules` and `skills`, the same four folders at the top for what is in no Space or counts
+  everywhere, `USER.md` for About you, and a hidden `.wenlan/` inside it for Wenlan's own
+  files. GitHub or Drive gets the same folders, without About you while that stays on its computer. The old `~/.wenlan` shrinks to links, with
+  a copy of the program on Windows. One person has one library with Spaces.
+- **How:** first a version that understands both layouts and moves nothing, then one
+  question and one move of everything.
+- **Why:** a person can find and open what is theirs, and a Space is one folder that can be
+  looked at, copied or given to a team as a whole.
+- **Turned down**, by the maintainer the second and the last, by the agents the others:
+  - A folder per kind with the Spaces under each, the layout of today's `pages/`. One Space would be
+    spread over four places.
+  - `.wenlan` beside `Wenlan` in the home folder for good. It is less work, but leaves two places to
+    understand.
+  - Several libraries or vaults for one person, as in Obsidian. Spaces already keep things apart,
+    and an AI tool can look across them.
+  - `Documents/Wenlan`. Many people let iCloud or OneDrive sync that folder, and two programs would
+    then sync the same files.
+  - Memories as files that take edits. What a restore depends on would be where anyone can
+    change it, so they are there to read.
+  - For the folder of saved versions: `Sync data`, `System (do not edit)` and `versions`.
+- **The cost:** one level more to open, and everything that reads pages has to learn to leave
+  the other folders alone.
+- **Later, a direction and not a plan yet:** a team gets a place of its own with the same shape,
+  and no folder per member. Whether a team Space that only some may see gets its own repository is open.
+- **Source:** the maintainer, 2027-01-01; [UX spec](ux/spec.md#your-library-from-anywhere),
+  UX-ANYWHERE-25 to 27.
+
 ## 2026-12-31: Five rules of simple design, and a check before a rule
 
 - **Chosen:** five rules for every change, in `AGENTS.md` under "Writing changes":

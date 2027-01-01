@@ -1657,7 +1657,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     requireSourcePreview();
     return http("POST", `/api/skills/spaces/${enc(String(a.spaceId))}/undo`, undefined, AS_PERSON);
   },
-  list_skill_suggestions: () => get("/api/skills/suggestions", AS_PERSON),
+  list_skill_suggestions: () => get("/api/skills/suggestions?with_applied=true", AS_PERSON),
   apply_skill_suggestion: (a) => {
     requireSourcePreview();
     return http("POST", `/api/skills/suggestions/${enc(String(a.suggestionId))}/apply`, undefined, AS_PERSON);

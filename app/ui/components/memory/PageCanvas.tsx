@@ -2700,6 +2700,11 @@ function PageCanvasInner({
     for (const e of map?.edges ?? []) {
       if (e.status === "dismissed") continue;
       if (!rendered.has(e.from_node) || !rendered.has(e.to_node)) continue;
+      // A guessed line comes with a guessed box, so keeping the box keeps it.
+      const ends = [byId.get(e.from_node)?.node, byId.get(e.to_node)?.node];
+      const guessed = e.status === "suggested" && ends.some((n) => n?.status === "suggested");
+      // Once kept, the tree's own line already joins a box to its parent.
+      if (!guessed && !e.label && ends[1]?.parent_id === e.from_node) continue;
       edges.push({
         id: e.id,
         source: e.from_node,
@@ -2709,7 +2714,7 @@ function PageCanvasInner({
         style: {
           stroke: palette.bridge,
           strokeWidth: 1,
-          strokeDasharray: "4 3",
+          ...(guessed ? { strokeDasharray: "4 3" } : {}),
         },
       });
     }

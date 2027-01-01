@@ -1164,7 +1164,7 @@ async fn apply_page(
         }),
         20,
     )?;
-    if super::page_summary_backfill::summary_follows_body(conn, &page.id).await? {
+    if super::page_summary_backfill::summary_follows_body(conn, &page.id).await? == Some(true) {
         super::page_summary_backfill::set_summary_from_body(conn, &page.id, &body).await?;
     }
     let kind = crate::pages::page_kind_for(title, &page.creation_kind, status);

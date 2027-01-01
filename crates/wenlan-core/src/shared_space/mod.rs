@@ -3797,11 +3797,22 @@ impl Pass<'_> {
         }
         Ok(Some(Held {
             sha: head.winner.sha.clone(),
-            version: Some(if self.library && kept.is_some() {
-                page.version
-            } else {
-                applied.at
-            }),
+            version: Some(
+                if self.library
+                    && applied.at == page.version
+                    && kept.as_ref().is_some_and(|kept| {
+                        kept.page.title != head.winner.page.title
+                            || kept.page.body != head.winner.page.body
+                    })
+                {
+                    // No page has this version: the next pass shares the text kept here.
+                    0
+                } else if self.library && kept.is_some() {
+                    page.version
+                } else {
+                    applied.at
+                },
+            ),
             space: match kept {
                 Some(_) if self.library => {
                     Some(named_space(head.winner.space()).unwrap_or("").to_string())
@@ -4287,12 +4298,16 @@ impl Pass<'_> {
             && version::body_digest(
                 &self.shared_body(&current.content, &local_citations(&current)),
             ) != head.meta.body_digest;
-        let stays_archived = head.meta.archived && current.status == "archived" && !newer_text;
-        let title = if deleted || stays_archived {
-            current.title.clone()
-        } else {
-            self.free_title(id, &head.page.title, head).await?
-        };
+        let title =
+            if deleted || (!self.library && head.meta.archived && current.status == "archived") {
+                current.title.clone()
+            } else {
+                self.free_title(id, &head.page.title, head).await?
+            };
+        let stays_archived = head.meta.archived
+            && current.status == "archived"
+            && !newer_text
+            && current.title == title;
         if current.status == "archived" && !stays_archived {
             let retitle = (title != current.title).then_some(title.as_str());
             let restored = self
@@ -5328,9 +5343,13 @@ fn together(
     let people = mine.by_person() && winner.by_person();
     // Deleted for good: the edit stays in the page archived here, never as a
     // page of its own.
-    if mine.meta.archived
+    if mine.is_delete_marker()
         || winner.is_delete_marker()
-        || (!library && (!people || winner.meta.archived || mine.space() != winner.space()))
+        || (!library
+            && (!people
+                || mine.meta.archived
+                || winner.meta.archived
+                || mine.space() != winner.space()))
     {
         return Together::Notice;
     }
@@ -5338,7 +5357,10 @@ fn together(
         library && mine.page.title == winner.page.title && mine.page.body == winner.page.body;
     let base = common_base(versions, mine, winner).or(alike.then_some(winner));
     let Some(base) = base else {
-        return if people {
+        // The version both came from went with a delete for good: what was
+        // archived here stays archived, never as a page of its own.
+        let deleted = mine.meta.archived && versions.iter().any(PageVersion::is_delete_marker);
+        return if people && !deleted {
             Together::Both
         } else {
             Together::Notice
@@ -5347,7 +5369,10 @@ fn together(
     let same_text = |version: &PageVersion| {
         version.page.title == base.page.title && version.page.body == base.page.body
     };
-    if !people && !same_text(mine) && !same_text(winner) {
+    // An archive alone that lost: the person is told the page is back.
+    if (mine.meta.archived && same_text(mine))
+        || (!people && !same_text(mine) && !same_text(winner))
+    {
         return Together::Notice;
     }
     let title = match pick(&base.page.title, &mine.page.title, &winner.page.title) {
@@ -5562,6 +5587,10 @@ mod tests;
 #[cfg(test)]
 #[path = "sync_test.rs"]
 mod sync_tests;
+
+#[cfg(test)]
+#[path = "three_copies_test.rs"]
+mod three_copies_test;
 
 #[cfg(test)]
 mod member_sync_guard_test;

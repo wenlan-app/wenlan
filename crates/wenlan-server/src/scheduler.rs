@@ -353,16 +353,33 @@ fn apply_power_source(
 }
 
 /// UX-QUIET-1: re-checked before every item of an ambient lap, so a person
-/// who comes back mid-lap, a computer that warms up, or a battery that runs
-/// low mid-lap stops the next item instead of waiting for the lap to end. The
-/// rest window is deliberately not re-checked: the lap's own cooldown is
-/// charged after the lap.
+/// who comes back mid-lap, a computer that warms up, gets busy or runs short
+/// of memory, or a battery that runs low stops the next item instead of
+/// waiting for the lap to end. The rest window is deliberately not
+/// re-checked: the lap's own cooldown is charged after the lap.
 fn ambient_item_may_start(
     host_activity: HostActivitySnapshot,
     low_battery: bool,
-    route_runs_here: bool,
+    everyday_pin: Option<wenlan_core::refinery::EverydaySource>,
+    others: ResourceSnapshot,
 ) -> bool {
-    host_activity_block_reason(host_activity).is_none() && !(low_battery && route_runs_here)
+    host_activity_block_reason(host_activity).is_none()
+        && !(low_battery && background_route_runs_here(everyday_pin))
+        && route_policy(everyday_pin).block_reason(others).is_none()
+}
+
+/// What heavy work on this route needs free: a model on this computer takes
+/// its own memory on top.
+fn route_policy(everyday_pin: Option<wenlan_core::refinery::EverydaySource>) -> ResourcePolicy {
+    let on_device = matches!(
+        everyday_pin,
+        Some(wenlan_core::refinery::EverydaySource::OnDevice)
+    );
+    ResourcePolicy::conservative().with_additional_memory_headroom(if on_device {
+        ON_DEVICE_INFERENCE_HEADROOM_BYTES
+    } else {
+        0
+    })
 }
 
 /// UX-QUIET-1, light work: reading conversations keeps "Working on" current
@@ -391,17 +408,8 @@ fn light_background_block_reason(
     let Some(memory) = memory else {
         return Some(ResourceBlockReason::Unavailable);
     };
-    let on_device = matches!(
-        everyday_pin,
-        Some(wenlan_core::refinery::EverydaySource::OnDevice)
-    );
-    let policy = ResourcePolicy::conservative().with_additional_memory_headroom(if on_device {
-        ON_DEVICE_INFERENCE_HEADROOM_BYTES
-    } else {
-        0
-    });
     // The CPU limit is for heavy work; light work only needs the memory.
-    policy.block_reason(ResourceSnapshot {
+    route_policy(everyday_pin).block_reason(ResourceSnapshot {
         cpu_usage_percent: 0.0,
         ..memory
     })
@@ -489,6 +497,53 @@ fn sample_memory() -> ResourceSnapshot {
         available_memory_bytes: system.available_memory(),
         total_memory_bytes: system.total_memory(),
     }
+}
+
+/// How busy the other programs are right now, and the free memory: read over
+/// one second between two items, while Wenlan starts nothing new.
+async fn sample_others() -> ResourceSnapshot {
+    let (system, own) = read_second().await;
+    ResourceSnapshot {
+        cpu_usage_percent: others_cpu_percent(system.global_cpu_usage(), own, system.cpus().len()),
+        available_memory_bytes: system.available_memory(),
+        total_memory_bytes: system.total_memory(),
+    }
+}
+
+/// The computer after one second of measuring, and Wenlan's own processor use
+/// in that second.
+async fn read_second() -> (sysinfo::System, f32) {
+    use sysinfo::{CpuRefreshKind, MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate};
+    let own = [sysinfo::Pid::from_u32(std::process::id())];
+    let mut system = sysinfo::System::new_with_specifics(
+        sysinfo::RefreshKind::nothing()
+            .with_cpu(CpuRefreshKind::nothing().with_cpu_usage())
+            .with_memory(MemoryRefreshKind::nothing().with_ram()),
+    );
+    let read = |system: &mut sysinfo::System| {
+        system.refresh_cpu_usage();
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&own),
+            false,
+            ProcessRefreshKind::nothing().with_cpu(),
+        );
+    };
+    read(&mut system);
+    // On Windows a process's first reading keeps no starting point, so the
+    // second is set once a reading counts.
+    tokio::time::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL + Duration::from_millis(50)).await;
+    read(&mut system);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    read(&mut system);
+    system.refresh_memory();
+    let used = system.process(own[0]).map_or(0.0, |own| own.cpu_usage());
+    (system, used)
+}
+
+/// The whole computer's processor use without Wenlan's own. A process is
+/// measured against one processor, the computer against all of them.
+fn others_cpu_percent(whole: f32, own: f32, processors: usize) -> f32 {
+    (whole - own / processors.max(1) as f32).max(0.0)
 }
 
 struct SystemResourceProbe {
@@ -2973,17 +3028,20 @@ pub fn spawn_scheduler(
                         for job in ambient_schedule.drain_due(ambient_now, availability) {
                             // The gate was read on entry; read it again before
                             // every later item (UX-QUIET-1).
-                            if !std::mem::take(&mut first_item)
-                                && !ambient_item_may_start(
+                            if !std::mem::take(&mut first_item) {
+                                // Takes a second, so who is here is read after it.
+                                let others = sample_others().await;
+                                if !ambient_item_may_start(
                                     sample_host_activity(),
                                     sample_low_battery(),
-                                    background_route_runs_here(everyday_pin),
-                                )
-                            {
-                                tracing::info!(
-                                    "[scheduler] ambient lap stopped before job={job:?}: the computer is in use, warm, or low on battery"
-                                );
-                                break;
+                                    everyday_pin,
+                                    others,
+                                ) {
+                                    tracing::info!(
+                                        "[scheduler] ambient lap stopped before job={job:?}: the computer is in use, warm, busy, short of memory, or low on battery"
+                                    );
+                                    break;
+                                }
                             }
                             // A toggle can land during this lap. Do not start
                             // another inference job after an explicit Off.

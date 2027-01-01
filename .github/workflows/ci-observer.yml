@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   # A fixed group can retain only one pending run, silently dropping receipts
-  # during bursts. Keep every completed CI run/attempt independently observable.
+  # during bursts. Keep every observed CI run/attempt independently observable.
   group: ci-observer-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
   cancel-in-progress: false
 
@@ -22,6 +22,9 @@ env:
 jobs:
   collect:
     name: collect completed-run evidence
+    # Not for pull requests: one small job for each of their runs was a third of
+    # the jobs waiting for a machine on 2027-01-01, ahead of the merge queue's.
+    if: github.event.workflow_run.event != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

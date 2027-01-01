@@ -295,7 +295,9 @@ pub async fn library_if_shared<T: serde::de::DeserializeOwned>(
     let (url, response) = library_answer(url, key, path).await?;
     let status = response.status();
     match status.as_u16() {
-        401 | 403 | 404 => Ok(None),
+        // The key itself: nothing of this team opens any more.
+        401 => Err(LINK_ENDED.into()),
+        403 | 404 => Ok(None),
         _ if status.is_success() => library_json(&url, response).await.map(Some),
         _ => Err(refused(&url, status)),
     }

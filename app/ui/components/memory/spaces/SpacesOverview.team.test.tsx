@@ -36,6 +36,22 @@ beforeEach(async () => {
   ]);
 });
 
+const acmeSide: ScopeState = {
+  teams: [],
+  team: { key: "team:t1", team: { id: "t1", name: "Acme" }, hosted: false, owner: false, host: "https://team.example.com", shares: [] },
+  setScope: () => undefined,
+  teamSpaces: new Set(),
+  inScope: () => true,
+  teamWritable: [],
+};
+const renderAcmeSide = (open: () => void) => render(
+  <QueryClientProvider client={createQueryClient()}>
+    <ScopeProvider value={acmeSide}>
+      <SpacesOverview labels={labels} onSelectSpace={() => undefined} onOpenTeamPage={open} />
+    </ScopeProvider>
+  </QueryClientProvider>,
+);
+
 describe("SpacesOverview team groups", () => {
   it("UX-SHARE-5 lists the hosted team's Spaces with their pages, and opens those", async () => {
     api.listShares.mockResolvedValue([]);
@@ -142,7 +158,7 @@ describe("SpacesOverview team groups", () => {
         },
       }],
     });
-    renderOverview({ onOpenTeamPage: open });
+    renderAcmeSide(open);
     const group = await screen.findByTestId("team-joined-library");
     expect(within(group).getByRole("heading", { name: "Team · Acme" })).toBeInTheDocument();
     expect(within(group).getByRole("heading", { name: "Roadmap" })).toBeInTheDocument();
@@ -164,20 +180,23 @@ describe("SpacesOverview team groups", () => {
         },
       }],
     });
-    renderOverview({ onOpenTeamPage: open });
+    renderAcmeSide(open);
     const group = await screen.findByTestId("team-joined-library");
     expect(within(group).getByRole("heading", { name: "Whole team" })).toBeInTheDocument();
     fireEvent.click(within(group).getByRole("button", { name: "Team announcement" }));
     expect(open).toHaveBeenCalledWith("t1", "team-page");
   });
 
-  it("shows Private when a joined team exists without legacy shares", async () => {
+  it("UX-TEAM-MEMBER-1 shows nothing of a joined team beneath Private", async () => {
     api.listShares.mockResolvedValue([]);
     api.teamJoinedLibrary.mockResolvedValue({
-      teams: [{ team: { id: "t1", name: "Acme" }, library: { state: "ready", team_pages: [], spaces: [] } }],
+      teams: [{ team: { id: "t1", name: "Acme" }, library: { state: "ready", team_pages: [{ id: "team-page", title: "Team announcement", space: null, published_by: null, published_at: null }], spaces: [] } }],
     });
     renderOverview();
-    expect(await screen.findByRole("heading", { name: "Private" })).toBeInTheDocument();
+    await waitFor(() => expect(api.teamJoinedLibrary).toHaveBeenCalled());
+    expect(await screen.findByText("Reading")).toBeInTheDocument();
+    expect(screen.queryByTestId("team-joined-library")).not.toBeInTheDocument();
+    expect(screen.queryByText("Team announcement")).not.toBeInTheDocument();
   });
 
   it("UX-SHARE-4 creates a team-side Space with CreateSpace and does not create a private one", async () => {

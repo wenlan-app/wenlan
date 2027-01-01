@@ -548,6 +548,11 @@ says otherwise, build to these.
   "Settled" means the person said it, or the source the sentence was written from says
   it. A source settles facts only, never a rule, a skill, a permission or the person's
   decision. A sentence an AI wrote on a page never becomes a rule (UX-SKILL-51).
+  Proposed by the agents, not yet confirmed by Qi-Xuan. Wenlan learns from Codex itself
+  which conversation a decision was typed in. When the line is not found, their own
+  sentence stays and a suggestion waits on the page, also on a page in no Space. Tests
+  `ux_ask_7_codex_names_its_conversation_in_each_call` and
+  `ux_ask_7_their_sentence_stays_when_they_did_not_type_the_decision`.
 - **UX-ASK-8** `planned` An update changes only the sentences the news is about; every
   other sentence stays letter for letter, and Wenlan never deletes a sentence by itself
   (UX-HAND-7). A page update by Wenlan's own background work goes on under UX-ASK-6 only
@@ -613,7 +618,9 @@ UX-SKILL-36, UX-SKILL-43 (a new version's text now counts too), UX-SKILL-45 and
 UX-SKILL-50. The PR that builds a part changes that requirement.
 
 Built so far for UX-ASK-5: the person's own sentences on a page, in a Claude Code or Codex
-conversation (UX-WHO-2).
+conversation (UX-WHO-2). The old and the new sentence come first in what the AI tool
+is told, and the call that takes them back is one it has listed, named with all it
+needs (`ux_hand_9_a_check_names_each_page_it_changed_and_the_way_back`).
 
 Built so far for UX-ASK-8: when a memory or a decision changed, Wenlan's
 background corrects one sentence at a time or adds a passage (UX-HAND-7,
@@ -669,14 +676,14 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 
 ## Team member view
 
-- **UX-TEAM-MEMBER-1** `shipped` A joined team's published pages appear live on that team's own side (UX-TEAM-MEMBER-6), where the list of Spaces has whole-team pages first and the remaining pages grouped by Space; the rows are read-only and have no page or Space management actions.
+- **UX-TEAM-MEMBER-1** `shipped` A joined team's published pages appear live on that team's own side (UX-TEAM-MEMBER-6), where the list of Spaces has whole-team pages first and the remaining pages grouped by Space, and never beneath Private; the rows are read-only and have no page or Space management actions.
 - **UX-TEAM-MEMBER-2** `shipped` Opening a joined team page shows its title, body, publisher line and read-only label; a citation the publisher did not share reads as 「私人來源」/「私人来源」/"private source" without exposing its text.
 - **UX-TEAM-MEMBER-3** `shipped` When a team server cannot be reached, the member view says only the localized plain-language unreachable message and offers Retry; it does not expose a URL, id, path or error code. When the server answers but the page was withdrawn or the person lost access to it, the page says "This page is no longer shared with you." and offers no Retry.
 - **UX-TEAM-MEMBER-4** `shipped` After joining, the app invalidates the live joined-library read so newly visible team pages do not wait for a sync loop.
 - **UX-TEAM-MEMBER-5** `shipped` A joined team page with no citations shows no Citations heading.
 - **UX-TEAM-MEMBER-6** `shipped` On a joined team's side, Home and Docs list that team's published pages (newest send first, with their Space or "Whole team", publisher and time), read-only, opening the team's copy; Docs never says "No pages yet" while the team has pages. The team this computer hosts works the same on its own side: the pages published to it are in its Home, Docs, Spaces and search, each once. Private shows none of them. The window shows one side at a time, Private or one team, in the app and in the person's own browser, and shows no page until it knows which Spaces belong to a team. 原文：選擇卡「Yes, update them」（2026-12-23 19:46Z，問：把規則改成新左欄的樣子）；「Yes, change the rule」（2026-12-24 04:02Z，問：自己的團隊列表要顯示發布給它的頁面）
 - **UX-TEAM-MEMBER-7** `shipped` A view-only team member sees View only by the team name, readable Spaces without New, and no prompt to start writing; page info shows no broken time or sections the team cannot provide. Tests: `team.test.ts`, `TeamAccountMenu.test.tsx`, `SpacesOverview.creation.test.tsx`, `PagesOverview.test.tsx`, `PageDetail.team-member.test.tsx`.
-- **UX-TEAM-MEMBER-8** `shipped` When the team server no longer accepts a member's link (they were removed, or a new link was made), the team's pages, Settings › Team, `wenlan team status` and `wenlan team rules received` say the link stopped working and to ask the team's owner for a new one, with no Retry. Settings › Team names every joined team and offers to leave one that someone else owns. Tests: `joinedLibrary.test.tsx`, `TeamSection.test.tsx`, `team_cli.rs`.
+- **UX-TEAM-MEMBER-8** `shipped` When the team server no longer accepts a member's link (they were removed, or a new link was made), the team's pages, Settings › Team, `wenlan team status` and `wenlan team rules received` say the link stopped working and to ask the team's owner for a new one, with no Retry. Settings › Team names every joined team and offers to leave one that someone else owns. A team page opened then says the same. Tests: `joinedLibrary.test.tsx`, `TeamSection.test.tsx`, `team_cli.rs`, `TeamJoinedPage.test.tsx`.
 
 ## Handoff between AI sessions
 
@@ -1147,13 +1154,17 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   is opened there again; if the same paragraph changed meanwhile it asks. A
   change from elsewhere never takes the caret out of the text (both proposed
   by an agent, 2026-12-30, not yet settled by the maintainer). Lines added
-  directly above and below one paragraph count as the same paragraph and ask. A memory
+  directly above and below one paragraph count as the same paragraph and ask. It also
+  asks when a line that appears twice leaves open where a change belongs, and when both
+  changes would meet in one code block, fenced or indented. A memory
   edited in its own editor is sent when its tab closes, and is still refused if the
   memory changed elsewhere (both proposed by an agent, 2026-12-31, not yet settled by
   the maintainer). Tests:
   `pageAutosave.test.ts`, `PageDetail.test.tsx`,
   `UX-SAVE-1 a tab closed right after an AI tool changed the page`,
   `UX-SAVE-1 asks about lines added on both sides of one paragraph`,
+  `UX-SAVE-1 asks when a line that appears twice leaves open where a change belongs`,
+  `UX-SAVE-1 asks when two changes would meet in one code block`,
   `sends the memory save before unload even with no read answer`.
 - **UX-SAVE-2** `shipped` When Wenlan stops and is back, an open screen reads
   again by itself what it could not load; nobody has to reload it. Proposed by
@@ -1193,6 +1204,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 - **UX-VIEW-4** `shipped` The mind map draws the page's own headings, items
   and the links written in the page, with nothing to accept. Memories and
   connections the AI guesses are dashed, and count only once you keep them.
+  Keeping a guessed box keeps its line too, so nothing stays dashed without a
+  way to keep it. Test `UX-VIEW-4 keeping a guessed box keeps its line too`.
   原文：心智圖直接畫出頁面自己的標題、條目和寫在頁面裡的連結，不用收下。AI 猜的記憶和關聯是虛線，你收下才算。
 - **UX-VIEW-8** `shipped` A box drawn from the page is the page. Renaming
   it, adding a line beside or under it, moving it (Option-arrow, or dragging
@@ -1210,7 +1223,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   headings in place, read-only and on a tinted band; links inside it are grey
   and one hop only (a click makes that page the center, with a way back). A
   link back to the center never expands, and the same page written twice is a
-  door plus a grey copy that goes to it.
+  door plus a grey copy that goes to it. A link in any cell of a table is a door
+  under its row. Test `ux_view_9_a_link_in_any_table_cell_is_a_door`.
   原文：「ok 沒問題」（2026-11-11），核准了心智圖「門」的草圖
 - **UX-VIEW-6** `planned` A thing's short text is a recap in a fixed order:
   where it stands and the next step (at most two sentences), what is decided,
@@ -1302,6 +1316,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   A page you set to follow another page is the same standing ask: when that
   page changes, the AI tool brings yours in line, your sentences included,
   and restoring an earlier version undoes it; a locked page waits as a card.
+  An undo leaves every sentence with the one who wrote it, also when an AI
+  tool did it because you asked: what the AI wrote does not become yours. Tests
+  `ux_who_2_an_undo_leaves_every_sentence_with_its_writer` and
+  `ux_who_2_what_an_undo_brings_back_has_the_writer_it_had_there`.
   No rewrite of a page is refused because the page also cites sources its
   Space can no longer read, whether you asked for the change or the AI tool
   read the page and updates it: sentences the change leaves as they were keep their
@@ -1491,7 +1509,13 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   archived with its history and a memory is forgotten; both can be restored,
   and only the person can delete for good. Wenlan's own background work never
   brings a forgotten one back. Every removal is listed in Activity
-  with who did it. A diagram or file an AI tool kept by itself in a session is
+  with who did it. Proposed by the agents, not yet confirmed by Qi-Xuan: a
+  forgotten memory is left out of everything Wenlan reads back to you or an
+  AI tool (search, the briefing, a page's sources and history, the graph),
+  except where it is offered for restoring. Tests:
+  `forgotten_memory_leaves_content_readers`,
+  `forgotten_memory_leaves_entity_readers` and
+  `m5_reader_inventory_matches_current_tree`. A diagram or file an AI tool kept by itself in a session is
   the AI's own work, so an AI may archive it unless you edited it; what you
   imported stays yours.
   原文：「都同意，請根據這去解決根本問題」（2026-11-08，回覆信任檢查清單第 12、13 條：「刪除改成封存，你寫的頁 AI 不能刪，留下紀錄」「沒名字的請求當成 AI；刪除先進可還原的垃圾桶」）；「修掉」（2026-11-10，回覆：AI 自己存的圖，AI 可以收起來（之後還能救回來）；你匯入的東西照舊只有你能動）
@@ -1944,7 +1968,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   anyone could label a call as that button, but only ChatGPT holds the
   access of a connection made from ChatGPT, so every other connection is
   refused it. One risk stays: a program on this computer running as the
-  same person can still say yes for them. Tests
+  same person can still say yes for them. The card shows everything
+  Wenlan says came of a yes, such as a server whose key stayed where it was (test
+  `ux_chat_17 Turn on shows all that Wenlan says came of it, and only Wenlan's own words count`). Tests
   `ux_chat_17_a_plain_model_call_to_the_card_tool_is_refused`,
   `ux_chat_17_a_card_call_naming_another_action_is_refused`,
   `ux_chat_17_the_card_button_call_turns_it_on`,
@@ -2758,25 +2784,33 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_find_11_a_title_says_it_is_only_a_question`.
 - **UX-FIND-12** `shipped` While the search model is missing (its first
   download is still running, or the network blocks it), Wenlan searches by
-  words and says so, for your own library, in your AI tools, `wenlan recall`, `wenlan status` and
+  words and says so, for your own library, in your AI tools (a Brief on a topic too), `wenlan recall`, `wenlan status` and
   `wenlan doctor`, so nobody takes "nothing found" for "never saved". A page
   that has some of the words still comes back, the best match first. A word in
   a script written without spaces (公寓) is found inside a sentence, with the
   model and without it. Proposed by the agents, not yet confirmed by Qi-Xuan. Tests
   `ux_find_12_without_the_model_a_page_with_some_of_the_words_is_found`,
   `ux_find_12_a_chinese_word_inside_a_sentence_is_found`,
-  `ux_find_12_a_search_by_words_only_says_so` and
+  `ux_find_12_a_search_by_words_only_says_so`,
+  `ux_find_12_a_brief_on_a_topic_by_words_only_says_so` and
   `ux_find_12_status_says_the_search_model_is_missing`.
 - **UX-FIND-13** `shipped` When a page is corrected, its line in the page list,
   the one an AI tool reads first, says the new answer right away, on every
   computer the page reaches. A summary someone wrote separately stays as it is.
-  Proposed by the agents, not yet confirmed by Qi-Xuan. Test
-  `ux_find_13_a_correction_reaches_the_page_list_without_a_restart`.
+  Proposed by the agents, not yet confirmed by Qi-Xuan. Tests
+  `ux_find_13_a_correction_reaches_the_page_list_without_a_restart`,
+  `ux_find_13_a_start_keeps_a_summary_someone_wrote`,
+  `ux_find_13_a_steep_rewrite_keeps_a_summary_someone_wrote`,
+  `ux_find_13_a_background_refresh_keeps_a_summary_someone_wrote`,
+  `ux_find_13_a_steep_rewrite_fills_a_page_without_a_summary` and
+  `ux_find_13_a_line_differing_only_in_source_marks_is_refreshed`.
 - **UX-FIND-14** `shipped` An AI tool that reads a page gets its text, its
   version, what is out of date and which source backs which sentence, without
-  Wenlan's own bookkeeping, so a short page stays a short read.
-  Proposed by the agents, not yet confirmed by Qi-Xuan. Test
-  `ux_find_14_a_page_read_keeps_the_text_and_leaves_out_the_bookkeeping`.
+  Wenlan's own bookkeeping, so a short page stays a short read. A source that
+  only shares the words and that no model has read says so.
+  Proposed by the agents, not yet confirmed by Qi-Xuan. Tests
+  `ux_find_14_a_page_read_keeps_the_text_and_leaves_out_the_bookkeeping` and
+  `ux_find_14_a_page_read_says_which_sources_no_model_has_read`.
 
 ## Activity
 
@@ -2794,7 +2828,9 @@ Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問
   and open only when you open them or a link leads there.
 - **UX-ACT-5** `shipped` On a team's side, Activity shows only what
   happened in that team, grouped by person: changes and reads in its
-  Spaces, and each page published to it, opening the team's copy. A team whose
+  Spaces, and each page published to it, opening the team's copy. One event in
+  several of its Spaces shows too, but never one that also touched another Space
+  (test `ux_act_5_an_event_in_two_of_a_teams_spaces_is_on_its_side`). A team whose
   server can't be reached says so, never that nothing happened. A
   teammate's AI tool reads "a teammate's AI tool", never its stored name.
 - **UX-ACT-6** `shipped` The first time you open a team in a window, it opens
@@ -2851,7 +2887,8 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   In a folder, a file with a new date counts as changed, also when its size is
   the same. A folder of over 5,000 files says how many are not checked.
 - **UX-MATERIAL-3** `shipped` One dialog settles them one after another. Changed:
-  before and now, with "Still fine", "Edit the card" and "Stop tracking".
+  before and now, with "Still fine", "Edit the card" and "Stop tracking". When
+  the card has no picture, it says there is no earlier one to compare with.
   Missing: Wenlan looks nearby first and asks where it is only when it finds
   nothing. No file is ever moved, copied or changed.
 - **UX-MATERIAL-4** `shipped` The same works from an AI tool and the terminal on
@@ -2864,7 +2901,7 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   A person links nothing by hand. A folder is not used by a page that only uses
   a file with a card of its own.
 - **UX-MATERIAL-6** `shipped` A card line `Dropped: why`, or `Dropped for
-  <picked card on the same page>: why`, fades that card. Any other page that still uses the file
+  <picked card on the same page>: why`, fades that card, all of it when it has no picture. Any other page that still uses the file
   says it was dropped and why, with one button to the one picked. Where that page
   names it in its text, it says in which page, right after the name; a page that
   says for itself what came of the file shows only its own words.
@@ -2874,7 +2911,8 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   press on the name of a picture, video or sound shows or plays that one in the
   card; a file that is gone is crossed out.
 - **UX-MATERIAL-8** `shipped` A card is one way to lay a page out, not the only
-  one. An AI tool keeps the page's own layout, and saves why a card was dropped
+  one. An AI tool keeps the page's own layout (one on the web is told so too, test
+  `ux_material_8_a_web_ai_tool_is_told_to_keep_a_pages_layout`), and saves why a card was dropped
   only when the person said why. A person can add a card by hand from the "/"
   menu.
 - **UX-MATERIAL-9** `shipped` A picture, video or sound is followed wherever a
@@ -2969,7 +3007,9 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
 - **UX-SPACE-1** `shipped` A Space's page opens with its Brief, in plain
   words: where the work stands in a sentence or two, when an AI tool last
   handed off, and what is in progress, newest first, one line each. Three
-  show; the rest fold under "N more". The Brief sits in one white panel with a thin border:
+  show; the rest fold under "N more". A summary an AI tool wrote as
+  lines or bullets keeps its lines, never run together (test
+  `ux_space_1_a_summary_keeps_its_first_two_sentences`). The Brief sits in one white panel with a thin border:
   where it stands on the left, what is in progress on the right. A Space
   with no Brief is its pages alone. No other new buttons or panels. Exception:
   the one-time how-I-work ask (UX-SKILL-1).
@@ -2977,9 +3017,11 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
 - **UX-SPACE-2** `shipped` Each night, a Space whose Brief changed gets
   those lines written for people, in their language, with no pull request
   numbers, version numbers, hashes or paths; until then an item shows the
-  first sentence the AI wrote. The night closes an item only when a newer
-  note in the Space says, word for word, that it is done, and records the
-  close in the Brief's history. The Brief text the AI tool wrote is kept as
+  first sentence the AI wrote. The night closes an item only when a note
+  written in the Space after that item was added says, word for word, that it
+  is done (tests `ux_space_2_a_note_older_than_the_item_never_closes_it`,
+  `ux_space_2_a_renamed_space_does_not_make_an_old_note_new`), and
+  records the close in the Brief's history. The Brief text the AI tool wrote is kept as
   it is.
   原文：同 UX-SPACE-1：選擇卡「照做，連 Brief 清理一起」，問：「照這張草圖做 Space 頁面，並讓每晚整理順便清理 Brief？」（2026-11-10 23:15Z）
 - **UX-SPACE-3** `shipped` Under the Brief are the Space's pages, with no
@@ -3303,7 +3345,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
 - **UX-SKILL-3** `shipped` Under those lines, a suggestion for a skill the
   person owns shows the old line struck through, the proposed grounded line,
   and the newer source page and date. Nothing changes until the person presses
-  Change; Don't change dismisses it, and an applied change can be undone.
+  Change; Don't change dismisses it, and an applied change can be undone. It
+  stays on the page with Undo for 14 days, also after they left the page, as
+  long as the skill has not changed since and the rule behind it is still approved.
   原文：「可以」（2026-11-15 17:33Z，回覆[草圖](https://claude.ai/artifact/EqEaFuewDn2qBRyBrG7eHn)）。
 - **UX-SKILL-4** `shipped` Home shows at most one quiet line, with no numbers,
   when an AI tool reported changing its approach to follow an earlier decision
@@ -3348,7 +3392,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   target list. Wenlan keeps the rule pages and their provenance available.
   Wenlan moves these rules once, by itself, by the evidence bar of
   UX-SKILL-51, and tells the person after, with Undo (UX-SKILL-52). After the move, tool files get
-  these lines, preferences included, from shared rules alone.
+  these lines, preferences included, from shared rules alone. "Undo last night" then takes
+  the night's lines out of the shared rules too, so no AI tool keeps following one
+  (`ux_skill_6_undo_of_a_night_takes_its_line_out_of_the_shared_rules`).
   原文：「現在只想要把這層整合好再 .wenlan」（2026-11-15 22:20Z）；「AGENTS 檔案可以分層 不論是個人還是空間/專案/repo」（2026-11-15 22:39Z）。
 - **UX-SKILL-7** `shipped` For a Space connected to a repository, the wiki
   pull request also puts that Space's own rules (rules only, not decisions or
@@ -6283,7 +6329,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   is one of the person's own that its tools hold the same way: one they
   brought in from their tools with the same files in each, or one Wenlan
   has saved for all tools. A connected tool that does not have the skill
-  does not get it from the edit and is not asked about it; a skill that sits
+  does not get it from the edit and is not asked about it; one whose folder is
+  gone is left out, named, and asked when it comes back (UX-SKILL-50); a skill that sits
   in one tool only is shared to every tool by itself, with Undo, unless a
   stated reason keeps it there (UX-SKILL-42, UX-SKILL-46). An edit stays a question
   (UX-SKILL-42) when it is not plain: the skill came from an author, a tool
@@ -6294,6 +6341,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   blank lines after the front matter: an edit of only those is taken without a
   line, and any other edit that would change no other tool's copy stays a
   question. A sync names the files a send wrote.
+  A returning tool whose copy already reads the same as the saved skill counts
+  as having it, without a question.
   Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),
   2026-12-02.
   Sharing a one-tool skill to every tool follows Qi-Xuan's 2026-12-09 product
@@ -7169,7 +7218,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   made to it on GitHub does not come into Wenlan. With end-to-end encryption on
   (UX-ANYWHERE-6, not built) these files could not be read on GitHub.
   Two pages with the same title, and a title another system cannot use as a file name,
-  each get a file of their own. Today only one computer, the first of the library, writes
+  each get a file of their own. `Pages` and `Sync data` are
+  the names as built, and the row below checks those. Once UX-ANYWHERE-25 is built, its names and
+  shape take their place. Today only one computer, the first of the library, writes
   `Pages`, so it is as old as that computer's last sync (UX-ANYWHERE-19).
   What happens to such an edit is UX-ANYWHERE-21.
   Later, not now, proposed by the agents: an edit the person makes to a page's file on
@@ -7284,9 +7335,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Test to write:
   `ux_anywhere_13_a_computer_without_git_syncs`.
   原文：「Thought that it's a tool only for the development. […] But I'm open to that.」（2027-01-01 01:44Z）
-- **UX-ANYWHERE-14** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: when
-  a computer that already has pages connects to a library that also has pages, Wenlan says
-  once what will come together, before anything is sent: how many pages, memories, rules
+- **UX-ANYWHERE-14** `planned` When a computer that
+  already has pages connects to a library that also has pages, Wenlan asks the person
+  once before bringing them together, and before anything is sent. It says how many pages, memories, rules
   and skills on each side, and the place they go to. The person says yes or keeps them
   apart. A computer with nothing of its own, no page, memory, rule or skill, is asked
   nothing. Anything at all is something of its own, also what stays on that computer, as a
@@ -7304,13 +7355,14 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_anywhere_14_rules_that_arrive_during_a_pass_wait_for_the_next`,
   `ux_anywhere_14_skills_that_arrive_during_a_pass_wait_for_the_next`,
   `ux_anywhere_14_a_library_that_arrives_late_is_mixed_with_nothing_before_a_yes`.
-- **UX-ANYWHERE-15** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: the
-  person sees what AI tools saved while every computer was off, with which tool and
+  原文：「Promises good.」（2027-01-01 06:05Z, on the four promises of the page "How your library travels"）
+- **UX-ANYWHERE-15** `planned` The person sees what AI tools saved while every computer was off, with which tool and
   when, and can undo each one. Undo keeps what was written after it. Accepting a
   suggestion changes only the lines it is about, on the page as it is then.
   Tests to write:
   `ux_anywhere_15_a_save_from_the_web_is_listed_and_undone`,
   `ux_anywhere_15_accepting_a_suggestion_keeps_later_edits`.
+  原文：「Promises good.」（2027-01-01 06:05Z, on the four promises of the page "How your library travels"）
 - **UX-ANYWHERE-16** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: what
   the online service may do. It can open only the one place the library is kept in, never
   the person's other files there. Limits set per AI tool, such as one Space or reading
@@ -7320,8 +7372,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Tests to write:
   `ux_anywhere_16_a_tool_limited_to_one_space_gets_no_other`,
   `ux_anywhere_16_the_switch_off_takes_the_access_back`.
-- **UX-ANYWHERE-17** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan:
-  moving the library to another place, or stopping, loses nothing. The new place holds
+- **UX-ANYWHERE-17** `planned` Moving the library to another place loses nothing:
+  Wenlan checks that everything arrived before it leaves the old place. Proposed by the
+  agents, not yet confirmed by Qi-Xuan: stopping loses nothing either. The new place holds
   every page, memory, rule, skill and picture the old one did, compared file by file,
   before the old one is left. A computer that was off during the move is told, and its
   unsent edits come along. After stopping, every computer has the whole library and
@@ -7330,6 +7383,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Tests to write:
   `ux_anywhere_17_a_computer_asleep_during_the_move_loses_nothing`,
   `ux_anywhere_17_stopping_leaves_the_whole_library_on_each_computer`.
+  原文：「Promises good.」（2027-01-01 06:05Z, on the four promises of the page "How your library travels"）
 - **UX-ANYWHERE-18** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: an
   older Wenlan beside a newer one loses nothing. The library carries a format number that
   releases already read (0.24.10 does): when an older one could lose text, the number goes up, and the older one refuses and sends nothing until it is updated, while
@@ -7343,8 +7397,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   time per page. Today the first computer of a library does the last two alone.
   Test to write:
   `ux_anywhere_19_everything_goes_on_with_the_first_computer_off`.
-- **UX-ANYWHERE-20** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: a
-  lost computer or account does not end the library. The person sees their computers and
+- **UX-ANYWHERE-20** `planned` The person can remove a lost
+  computer, and a new one brings back everything that had been sent. Proposed by the
+  agents, not yet confirmed by Qi-Xuan, the rest: a lost
+  computer or account does not end the library. The person sees their computers and
   connected AI tools in one list and removes one from any of the others; Wenlan
   refuses it the next time it asks. Wenlan
   on it then stops syncing. What was already on it stays there, and whoever has the
@@ -7356,6 +7412,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Tests to write:
   `ux_anywhere_20_a_removed_computer_gets_nothing_more`,
   `ux_anywhere_20_a_new_computer_brings_the_library_back`.
+  原文：「Promises good.」（2027-01-01 06:05Z, on the four promises of the page "How your library travels"）
 - **UX-ANYWHERE-21** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: an
   edit made to a page's file on GitHub is not written over without a word. It is kept
   aside and the person is told. Today the next sync writes over it, and the `README.md`
@@ -7373,6 +7430,150 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_anywhere_22_a_library_syncs_through_google_drive_without_googles_app`,
   `ux_anywhere_22_a_folder_from_googles_app_is_copied_once_after_a_yes`.
   原文：「it's not an ideal experiences where people experiences to use the Drive app. What if the users, they don't have the Google Drive app, but they still have the Google Drive services, right? And would OpenDAL help us to have a better experience to just not having it」（2027-01-01 03:27Z, voice-typed）
+- **UX-ANYWHERE-23** `planned` Memories, rules and skills can be read in the shared copy
+  too, wherever the library is kept, in the folders of UX-ANYWHERE-25. Today only pages
+  can (UX-ANYWHERE-7). Proposed by the agents, not yet confirmed by Qi-Xuan, the rest: memories are one file per month in the folder of their Space,
+  newest first, each with its day and who saved it, so a save writes one small file
+  again. Rules are one file for the rules every AI tool gets, one per tool with rules of
+  its own, and one file per rule that is read only when needed. A skill is a folder with
+  its `SKILL.md` and other text files, as an AI tool reads them. They hold the newest text
+  only, and only what the library itself syncs, so nothing of a team's or another
+  person's. An edit made to them on GitHub does not come into Wenlan, as with pages (UX-ANYWHERE-21).
+  What is forgotten or removed in Wenlan leaves them with the next sync, and GitHub's own
+  history keeps it. Two computers write the same files from the same library.
+  Tests to write:
+  `ux_anywhere_23_memories_rules_and_skills_have_a_folder_to_read`,
+  `ux_anywhere_23_a_forgotten_memory_leaves_the_folder`.
+  原文：to "Should memories, rules and skills get a readable folder too?"：「Yes...」（2027-01-01 05:43Z）
+
+- **UX-ANYWHERE-24** `planned` What of a library travels, and what stays. Nothing stays
+  behind without a reason written here. What is not in the first line does not travel today.
+  - **Travels today:** pages, the pictures in them (each up to 20 MB, 200 MB in all), memories,
+    rules for AI tools, the skills the person gave every AI tool, and the order of the sidebar with
+    the names in it. Rules, skills and the order travel once the person is signed in or keeps the
+    library on GitHub.
+  - **Should be added** (suggested by the agents, no answer yet): a page's looks, maps, the
+    settings of a Space, its "How I work" pages and its skills.
+  - **Also suggested by the agents, no answer yet:** what a person shares between their AI tools on one
+    computer (UX-SKILL-26) and no shared copy holds today. Subagents and connectors (MCP servers,
+    never a key, only the name of the setting it is in) get a folder of their own, `agents` and `connectors`, that is
+    there only when there is something in it. A command goes with the skills. Hooks run programs by themselves, so
+    they come later, with a yes on each computer. Permissions and plugins stay with each tool.
+  - **Open:** About you. Today it stays on its computer on purpose (UX-YOU-5, UX-ANYWHERE-9). The
+    agents suggest that it travels to the person's own computers and never further. Until there is an
+    answer it does not.
+  - **Later:** the Brief and handoffs (settled 2027-01-01 02:19Z, 「Handoffs and briefs put them
+    in the todo later」). Suggested by the agents: people and topics the person named or joined, and
+    suggestions that wait for the person, so they can be answered on any computer.
+  - **Stays out** (suggested by the agents): sign-ins and keys, always. Settings of one computer.
+    Conversations kept whole, which are large and the most private. Source files, which stay where the
+    person keeps them while the page keeps the link. The search index, which each computer makes again.
+    Programs, logs and the daily backups.
+  A kind of thing added to Wenlan later gets a line here in the same change.
+  Tests to write:
+  `ux_anywhere_24_every_kind_wenlan_keeps_travels_or_has_a_reason_to_stay`.
+  原文：「Are u sure that capture everything we have currently?」（2027-01-01 06:22Z）；「I don't want to let the discussion fade away.」（2027-01-01 06:46Z）；「I remember we had like that something like then the agent and I don't know, like plugin, like connector, like basically many more harness files」（2027-01-01 07:45Z）
+
+- **UX-ANYWHERE-25** `planned` One folder a person can see, `Wenlan`, holds their whole
+  library, and each Space is one folder in it. Decided by Qi-Xuan, 2027-01-01 07:33Z.
+  Nothing has moved yet.
+
+  ```text
+  ~/Wenlan/
+    spaces/
+      Trips/     pages/  memories/  rules/  skills/
+      Work/      pages/  memories/  rules/  skills/
+    pages/       pages in no Space
+    memories/    memories in no Space
+    rules/       rules that count everywhere
+    skills/      skills that count everywhere
+    USER.md      About you
+    .wenlan/     Wenlan's own files
+  ```
+
+  - **Today:** pages (unless the person chose another folder), `USER.md`, saved skills and the
+    rules read only when needed are in a hidden folder, `~/.wenlan`, beside the program. The rules
+    every AI tool gets, each tool's own, and skills brought in from a tool are in the rules store in
+    Wenlan's data folder. The pages of a Space have a folder only when the person chose that,
+    and its skills are in `~/.wenlan/spaces/<Space>/skills/`. Memories have no folder made for a
+    person to read (UX-ANYWHERE-27). Another requirement that names `~/.wenlan` or Wenlan's folder means
+    this place, until the move.
+  - **What counts there:** pages, rules, skills and About you in this folder are the real
+    files, and an edit made in any editor stands. Memories are for reading. About you, rules,
+    skills and memories are never taken for pages, so what shares or exports pages
+    never meets them (UX-YOU-5).
+  - **`.wenlan` inside it** holds what the library needs and a person leaves alone. The search
+    index, sign-ins and settings of this one computer stay in Wenlan's data folder.
+  - **In GitHub or Drive** the folders have the same names, without `USER.md` while that stays on its
+    computer (UX-ANYWHERE-24). There `.wenlan` holds every saved version, which the computers need to
+    sync. It takes the place of `Sync data`, and of `同步資料（請勿打開）` in a Google Drive or iCloud
+    folder. The folders to read take the place of `Pages`, and of `給 AI 讀的頁面`. Proposed by the agents, not yet
+    confirmed by Qi-Xuan: a newer Wenlan knows both names. It starts a new library with the new ones
+    and never renames a folder that is there, because an older Wenlan would start a
+    second library in that cloud folder. When an existing one gets the new names, and where a phone AI then leaves its
+    files (`收件匣` today), is open.
+  - **The old `~/.wenlan`** shrinks to a few links, because installed plugins and terminals
+    look there for the program. On Windows, where such a link may need special rights, it keeps a
+    copy of the program. Wenlan never promises that it will disappear.
+  - **How people get there:** first a version that understands both layouts and moves nothing.
+    Then Wenlan asks once, and moves pages, Spaces, rules, skills and About you together.
+    Proposed by the agents, not yet confirmed by Qi-Xuan, the rest: if one
+    part cannot be moved, all of it stays where it was. A library that was moved can be moved back in one step. A pages folder the person chose themselves stays where it is. Without a yes nothing moves, and nothing
+    stops working. If a `Wenlan` folder that is not a library is there already, Wenlan
+    leaves it alone and says so.
+  - **One library with Spaces**, not several libraries or vaults for one person. A Space is
+    one folder, so it can be opened, copied or given to someone as a whole.
+  - **Turned down:** `System (do not edit)` (「I don't like the system name.」, 06:45Z) and
+    `versions` (「I don't like to code a version as well.」, 06:46Z) for the folder of saved
+    versions, `Sync data` (「can it be more better named?」, 06:22Z), and keeping `.wenlan` beside
+    `Wenlan` (「I mean why .wenlan not sit under wenlan」, 07:27Z).
+  - **Open:** where added source files go, and the small files of one computer that sit in `~/.wenlan` today,
+    such as `spaces.toml` and the undo steps of About you (the agents suggest Wenlan's data folder).
+  Tests to write: `ux_anywhere_25_a_version_that_knows_both_layouts_moves_nothing`,
+  `ux_anywhere_25_memories_rules_and_skills_are_never_taken_for_pages`,
+  `ux_anywhere_25_one_yes_moves_everything_or_nothing`,
+  `ux_anywhere_25_the_readable_folders_have_the_same_names_in_both_places`.
+  原文：「I don't see the space separation in anywhere.」（2027-01-01 07:25Z）；「Space, why not a dedicated folder?」（07:27Z）；「What about this, what's the best future status」（07:28Z）；to the picture above：「Yes, please update related spec docs」（07:33Z）
+
+- **UX-ANYWHERE-26** `planned` A person can have their own library and be in a team at the same
+  time, and the pages, memories, rules and skills of one never enter the other's place unless the person sends them.
+  - **Today:** one computer that stays on keeps the team's pages, and teammates read them from
+    there. A page reaches the team only when the person sends it (UX-SHARE-2), as a second copy,
+    and the person's own stays where it was. The person's shared copy never holds the team's pages.
+    The names of a team's Spaces and folders do go along in the order of the sidebar.
+    Tried on a made-up library on 2027-01-01 with one person: a page that was not sent was nowhere
+    in the team's folder. Not tried: a second person who joins.
+  - **Missing:** on the computer that keeps a team's pages, the daily backup (UX-CLI-22) leaves out the
+    copies teammates read, with the team's rules and skills.
+    To be repaired, and going back to an older backup must not show teammates a page
+    that was taken back since. Who is in the team stays out of every backup.
+  - **Later, a direction the agents proposed (shown to Qi-Xuan 2027-01-01 07:01Z, no answer to this part):** the team gets a private place of its own, such as
+    `acme/wenlan` in the company's GitHub, never inside a person's. It has the same shape as a
+    person's library (UX-ANYWHERE-25): folders for what the whole team sees, and one folder per
+    team Space. There is no folder per member, because what a member has not sent stays in
+    that member's own library. Teams come after the personal library.
+  - **Open:** whether a team Space that only some members may see gets a repository of its own,
+    since GitHub lets people into a whole repository and not into one folder.
+  Tests to write: `ux_anywhere_26_a_page_not_sent_is_nowhere_in_the_teams_place`,
+  `ux_anywhere_26_the_persons_shared_copy_holds_no_page_of_a_team`,
+  `ux_cli_22_the_backup_holds_the_teams_pages`.
+  原文：「and the team dir structure, what about a person and a team at the same time」（2027-01-01 06:23Z）
+
+- **UX-ANYWHERE-27** `planned` A person can read their memories as files on their own
+  computer, signed in or not: `Wenlan/spaces/<Space>/memories/<year>-<month>.md`, and
+  `Wenlan/memories/` for those in no Space (UX-ANYWHERE-25), as in the
+  shared copy (UX-ANYWHERE-23). Today each memory is
+  a file already, but in the data folder, one per memory and named by a code.
+  Proposed by the agents, not yet confirmed by Qi-Xuan, the rest: newest first, each with its day and who saved it.
+  The folder is for reading. Each file says at the top that Wenlan writes it and that a change made
+  there is not taken in. Such a change is written over, and the text with it is kept beside the file. What is forgotten or deleted leaves the file, and any text kept beside it, within 5 minutes. It is one more thing written
+  from the library and never read back, so the
+  file copy in the data folder stays what Wenlan rebuilds from: moving that copy here would put what a restore depends
+  on where anyone can edit it.
+  Tests to write: `ux_anywhere_27_memories_are_readable_files_on_this_computer`,
+  `ux_anywhere_27_a_forgotten_memory_leaves_the_file`,
+  `ux_anywhere_27_an_edit_in_the_folder_changes_no_memory`.
+  原文：「Why memory still in database? Isn't that already in the markdown? Or is something undone? It's the gaps too close.」（2027-01-01 06:55Z, the last part read as "it's the gap to close"）
 
 ### How a build is checked against this section
 
@@ -7388,6 +7589,11 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
 |14, 15 joining libraries, seeing and undoing|First|the tests named there|the screens walked on a copy of real data|
 |4 quickly|First|a copy that is behind says so|twenty timed edits between two computers on home internet, 18 within 60 seconds|
 |7 readable on GitHub|First|the file names and texts|the repository opened in a browser|
+|23 memories, rules and skills readable too|First|the tests named there|the repository opened in a browser, on a made-up library|
+|24 what travels|First|the tests named there|two computers and the shared copy opened side by side, on a made-up library with every kind|
+|25 one folder, a folder per Space|First: the version that moves nothing. Later, in a release after it: the question and the move|the tests named there|a copy of a real library moved, and moved back, on a Mac and on Windows, the folder open in Obsidian, and an installed plugin of 0.24.10 still finding Wenlan|
+|27 memories readable on the computer|Later, with the move of 25, so that no folder appears before the question|the tests named there|the folder opened in a file manager on a made-up library with two Spaces|
+|26 a person and a team|First: the backup. Later: the rest|the tests named there|the computer that keeps the team gone back to a backup; two people on two computers, one page sent and one not|
 |21 an edit made on GitHub|Later|the test named there|a file changed in the browser|
 |1, 5, 9 reach with computers off|First|the tests named there, on a made-up library of 5,000 pages|two real AI tools on the web, all computers off: save in one, read in the other, one of them in Chinese|
 |6, 16 private, and what the service may open|First|the limits and the switch|the access list at GitHub before and after switching off; the privacy page read against the code|
@@ -7526,7 +7732,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   sit under `wenlan help all`. The first `wenlan repo publish` asks
   once whether to open a pull request every day, and Enter means yes;
   with nobody to ask, the daily run stays off and the command that turns it
-  on is named. That daily run saves the wiki pages it writes without asking,
+  on is named, with the Space, the repository and an AI tool installed here. That daily run saves the wiki pages it writes without asking,
   whichever AI tool does it, unless the person set that tool to ask. Wenlan never ties a repository that is not yours without a yes;
   a repository GitHub lets you push to (your team's) counts as yours.
   Tests `ux_cli_5_the_first_save_in_your_repository_makes_its_space`,
@@ -7549,6 +7755,8 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   `ux_cli_5_a_daily_codex_run_may_save_its_wiki_pages`,
   `ux_cli_5_undo_through_the_daemon_gives_the_saves_back`,
   `ux_cli_5_a_removed_project_space_leaves_its_page_files`,
+  `ux_cli_5_a_first_publish_with_nobody_to_ask_names_the_daily_command`,
+  `ux_cli_5_the_daily_command_names_the_space_the_repository_and_the_tool`,
   `ux_cli_5_recall_fills_up_with_what_is_in_no_space` and
   `ux_cli_5_a_first_capture_makes_the_space_and_says_so`.
   原文：「跟空間啥的一起思考呢？」（2026-11-16 08:15Z）；「對 還有意思是指 讓他們進到 repo 後就可以下指令不用 wenlan repo 動作」（2026-11-16 08:30Z）；「那這樣 wenlan space 還有存在必要？」「還是說要怎麼整合整併」（2026-11-16 08:33Z）；「繼續推進」（2026-11-16 08:35Z）；「感覺可以」（2026-11-16，答「讓 init 多問一句『要不要每天自動開 PR』，預設是要」）；「可」（2026-11-18 06:00Z，答「組織的 repo，init 不要再多一步確認」）。
@@ -7603,7 +7811,11 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   one line say that the save went to no Space and that `wenlan init` makes one,
   the first time in that repository and never again. An AI tool or a script is
   never asked and is not shown the line; a command that cannot go on fails and
-  names `wenlan init`.
+  names `wenlan init`. `wenlan status` says there is no Space here and that the
+  first save makes one.
+  Tests `ux_cli_7_status_in_a_repository_with_no_space_names_no_setup`,
+  `ux_cli_7_publish_in_a_repository_that_is_not_set_up_names_init_and_changes_nothing` and
+  `ux_cli_7_a_command_that_works_without_setup_says_nothing_to_a_script`.
   原文：「怎樣更好的 DX UX」（2026-11-17 05:28Z）；「沒問題，那繼續」（2026-11-17 06:45Z）。
   Qi-Xuan, 2026-12-29 ("Agree all", on the journey list: "Set up once, never per project").
 - **UX-CLI-8** `shipped` One `wenlan setup` run brings everything in. Once
@@ -7689,7 +7901,9 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   file and the tool ("Keep the change in .claude/CLAUDE.md for Claude Code
   only?"). A plan that waits for the person's yes, such as taking out the
   older heading, is answered with just its ID: the person types yes or no in
-  their own terminal, never from an AI session or piped input. `wenlan rules
+  their own terminal, never from an AI session or piped input. No turns any
+  waiting rule change down, as No on the Rules page does, and Enter leaves it
+  waiting. `wenlan rules
   status` lists a tool that gets the rules when it asks as "on request".
   The list (`wenlan rules review` with no id) cuts an item's first line to
   two rows of the terminal and its change to one screen, and names
@@ -7703,7 +7917,9 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   answer." The JSON list gives each waiting rule change's `diff`, not the
   whole rules before and after it, and `wenlan rules shared propose --format
   json` prints the plan as JSON.
-  Tests `ux_cli_11_review_takes_the_start_of_an_id`,
+  Tests `ux_cli_11_no_turns_a_waiting_rule_change_down`,
+  `ux_cli_11_no_in_the_terminal_sends_the_refusal`,
+  `ux_cli_11_review_takes_the_start_of_an_id`,
   `ux_cli_11_the_json_list_shows_what_changes_not_the_whole_rules`,
   `ux_cli_11_an_applied_id_says_it_was_applied`,
   `ux_cli_11_review_confirm_names_the_file_and_the_tool`,
@@ -7726,7 +7942,8 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   `wenlan rules status`; a quiet connect, as from setup or init, says that in
   one line on stderr. Only this tool's own state is reported, never another
   tool's. A tool that gets no rule file (Claude Desktop, VS Code) is told
-  nothing about rules. From an AI session nothing is sent: the line says that
+  nothing about rules. From an AI session, or a shell an AI tool opened,
+  nothing is sent: the line says that
   if your rules are not in the tool yet, run `wenlan rules sync` from your own
   terminal, and setup run by an AI tool prints it for a tool it newly connects. When nothing has been brought in
   yet, connect keeps its note on how to bring it in.
@@ -7739,6 +7956,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   `ux_cli_12_quiet_connect_syncs_without_output`,
   `ux_cli_12_quiet_connect_says_one_line_on_stderr_when_the_rules_did_not_arrive`,
   `ux_cli_12_connect_from_an_ai_session_does_not_sync_and_says_who_can`,
+  `ux_cli_12_connect_from_an_ai_tools_shell_does_not_sync`,
   `ux_cli_12_ai_run_setup_names_rules_sync_for_a_newly_connected_tool` and
   `ux_cli_12_connect_keeps_the_adopt_note_when_nothing_was_brought_in`.
 - **UX-CLI-13** `shipped` `wenlan lint` says in plain words what each check
@@ -7817,7 +8035,8 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   Saves of rules, pages, skills and memories use the AI tool's wording
   (UX-CHAT-16, UX-CHAT-22). Open uses the connected web address; for another
   computer it gives a plain address to open on the computer running Wenlan.
-  Removed items have no Open line. JSON receipts carry the undo code when available.
+  Removed items have no Open line. JSON receipts carry the undo code when available,
+  as `undo`, the command to type (test `ux_cli_18_json_receipts_carry_the_undo`).
   Applying a whole reviewed rules plan, team decisions,
   locks and source imports keep their own output; undoing a change is
   UX-CLI-19. Tests
@@ -7855,6 +8074,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   general Activity limit, which is between 1 and 1000. For a
   Wenlan on another address of this computer, the printed command is followed by
   that address in words. Tests
+  `ux_cli_19_a_page_writes_undo_names_another_address`,
   `ux_cli_19_receipt_shows_undo_only_when_available`,
   `ux_cli_19_only_the_newest_page_change_is_undone`,
   `ux_cli_19_a_rename_a_move_and_an_accepted_change_offer_no_undo`,
@@ -7904,7 +8124,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   原文：「Sounds good, let's go build, you as the lead」（2026-12-16，經協調者轉述）。
   Qi-Xuan, 2026-12-24 ("OK" to "Show changes first in Activity, with what your tools read behind a filter").
 - **UX-CLI-22** `shipped` Once a day, when something changed, Wenlan keeps a
-  dated backup of the pages, memories, rules and skills, apart from the library.
+  dated backup of the pages, memories, rules, skills and the files added in the app, apart from the library.
   `wenlan backup` lists them; `wenlan backup restore` goes back to the newest or
   to a named one, also when a damaged library keeps Wenlan from starting. Going
   back is the person's own: it says what will happen and asks in their terminal,
@@ -7929,6 +8149,8 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   `a_restore_that_stopped_part_way_is_finished_by_running_it_again`,
   `a_backup_that_cannot_be_restored_changes_nothing`,
   `a_week_is_kept_and_a_shrunken_library_pushes_nothing_out`,
+  `ux_cli_22_a_file_added_in_the_app_comes_back`,
+  `ux_cli_22_added_files_are_copied_after_the_database`,
   `the_list_says_what_there_is_and_how_to_go_back`.
   原文：card "Yes, in this order"（2026-12-24），item 3 "A daily backup you can
   restore: one copy a day, and one step to go back".
@@ -8026,7 +8248,10 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   `wenlan github library` turns it on. Wenlan uses only a private repository
   that is empty or already holds a Wenlan library, never one beside another way
   the library syncs, and never syncs a notes folder with that repository. Edits
-  on two computers come together, and signing out leaves every page here and on
+  on two computers come together. When an AI tool made one of two edits of the
+  same page, the newest one is shown, the other stays in the revision history of
+  the computer it was made on, and the page says so there once, with a button
+  that opens it. Signing out leaves every page here and on
   GitHub. When the same person signs in again here, the library comes back to
   the same repository by itself, unless they had stopped it, also when GitHub
   cannot be reached just then or Wenlan restarts. While it waits, Settings and
@@ -8036,7 +8261,9 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   no upload starts; one that is already going out finishes. AI tools can see
   where the library is kept and how it stands, in `wenlan github`, and cannot
   change it.
-  Test: `ux_sign_9_the_old_library_stays_away_after_a_restart`.
+  Tests: `ux_sign_9_the_old_library_stays_away_after_a_restart`,
+  `ux_sign_9_a_line_typed_before_an_ai_edit_stays_in_the_history_and_is_told`,
+  `ux_sign_9 says once that another of the person's computers won, and opens what was here`.
   原文：「simple one's better」（2026-12-27 06:53Z，對象：儲存庫名字）；選擇卡「In your own Google or GitHub」（2026-12-27 16:56Z）
 - **UX-SIGN-10** `planned` The Wenlan account knows how a person signs in, where
   their library is and which computers they use, and never holds a page. On a
@@ -8081,10 +8308,14 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   in one line under the library in Settings and in `wenlan github`: which
   picture, rules or skill, and why, such as over 20 MB or may hold a
   key. The same for rules and skills from another computer that could not be
-  saved here yet. It asks nothing, and goes away when it no longer holds. A
-  skill meant for only some tools, or installed from an author, is not listed.
-  Test: `a_picture_that_does_not_fit_stays_and_nothing_is_written_over` (also a
-  synced picture drawn over outside Wenlan).
+  saved here yet, for a rule that stays in this computer's own version because
+  the other computer has another one that can't be joined with it, and for rules that stopped
+  syncing because all of them were gone here at once. It asks nothing, and goes
+  away when it no longer holds. A skill meant for only some tools, or installed from an author, is not listed.
+  Tests: `a_picture_that_does_not_fit_stays_and_nothing_is_written_over` (also a
+  synced picture drawn over outside Wenlan),
+  `ux_sign_14_a_rule_for_no_ai_tool_in_common_stays_apart_and_is_said`,
+  `ux_sign_14_rules_all_gone_at_once_are_not_removed_elsewhere_and_it_is_said`.
   原文：（尚無本人原話；2026-12-28 夜間由協調者提出「Nothing stays behind silently」，待本人看過）
 - **UX-SIGN-16** `shipped` The person's own order of the sidebar (UX-FIND-4)
   comes along with the library, once people can sign in (UX-SIGN-17): Spaces,
@@ -8124,9 +8355,12 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   AI tool for shows your words.
   An earlier version comes back with its source links, so its numbers point to
   the sources they had then. A source deleted or forgotten since stays gone,
-  and no source the page has now is taken off. Tests:
+  and no source the page has now is taken off. However many edits of
+  your own a page has, they never push what an AI changed out of the list
+  (proposed by the agents, not yet confirmed by Qi-Xuan). Tests:
   `restoring_in_the_app_brings_back_links_and_numbers_point_where_they_did`,
-  `restoring_from_an_ai_tool_brings_back_links_but_not_a_forgotten_source`.
+  `restoring_from_an_ai_tool_brings_back_links_but_not_a_forgotten_source`,
+  `ux_hist_1_an_ai_edit_stays_listed_among_many_person_edits`.
   原文：一頁一本歷史，三種變動在同一個列表。選擇卡「你改的、AI 改的、来源变了」（2026-10-31 17:34）
 - **UX-HIST-2** `shipped` Every entry opens to show what changed.
   原文：每筆都能打開看改了什麼。
@@ -8282,6 +8516,10 @@ written by AI.
      free, plus 2 GB more for a model on this
      computer (no published benchmark; the 2 GB is the memory one local
      inference was measured to add on the reference Mac).
+
+  Between two items the processor is read over one second without Wenlan's own
+  use (tests `ux_quiet_1_each_item_of_a_lap_rechecks_all_of_them` and
+  `ux_quiet_1_own_use_is_measured_over_the_second_between_items`).
 
   There is no rest between items: while the computer stays free, Wenlan keeps
   going, and it stops as soon as one of these no longer holds. BOINC, KDE's

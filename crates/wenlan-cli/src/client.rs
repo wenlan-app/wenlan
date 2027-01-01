@@ -1845,7 +1845,7 @@ impl WenlanClient {
                 &format!("POST {} failed", url),
             )
             .await?;
-        let resp = ensure_daemon_success(resp, &url).await?;
+        let resp = ensure_ok(resp, &url).await?;
         resp.json()
             .await
             .context("parsing /api/memory/entities/list response")
@@ -2844,7 +2844,7 @@ impl WenlanClient {
                 &format!("POST {} failed", url),
             )
             .await?;
-        let resp = ensure_daemon_success(resp, &url).await?;
+        let resp = ensure_ok(resp, &url).await?;
         resp.json()
             .await
             .context("parsing /api/memory/entities/{id}/merge response")
@@ -2860,7 +2860,7 @@ impl WenlanClient {
                 &format!("POST {} failed", url),
             )
             .await?;
-        let resp = ensure_daemon_success(resp, &url).await?;
+        let resp = ensure_ok(resp, &url).await?;
         resp.json()
             .await
             .context("parsing /api/memory/entities/{id}/aliases response")
@@ -3216,7 +3216,7 @@ impl WenlanClient {
                 &format!("GET {url} failed"),
             )
             .await?;
-        let resp = ensure_daemon_success(resp, &url).await?;
+        let resp = ensure_ok(resp, &url).await?;
         resp.json().await.context("parsing wiki repo response")
     }
 
@@ -3231,7 +3231,7 @@ impl WenlanClient {
         let resp = self
             .send(self.http.put(&url).json(req), &format!("PUT {url} failed"))
             .await?;
-        let resp = ensure_daemon_success(resp, &url).await?;
+        let resp = ensure_ok(resp, &url).await?;
         resp.json().await.context("parsing wiki repo response")
     }
 
@@ -3241,7 +3241,7 @@ impl WenlanClient {
         let resp = self
             .send(self.http.delete(&url), &format!("DELETE {url} failed"))
             .await?;
-        let resp = ensure_daemon_success(resp, &url).await?;
+        let resp = ensure_ok(resp, &url).await?;
         let body: serde_json::Value = resp.json().await.context("parsing unbind response")?;
         Ok(body
             .get("removed")
@@ -3266,7 +3266,7 @@ impl WenlanClient {
                 &format!("POST {url} failed"),
             )
             .await?;
-        let resp = ensure_daemon_success(resp, &url).await?;
+        let resp = ensure_ok(resp, &url).await?;
         resp.json().await.context("parsing wiki docs response")
     }
 
@@ -3284,7 +3284,7 @@ impl WenlanClient {
                 &format!("POST {url} failed"),
             )
             .await?;
-        let resp = ensure_daemon_success(resp, &url).await?;
+        let resp = ensure_ok(resp, &url).await?;
         resp.json().await.context("parsing wiki publish response")
     }
 
@@ -3637,7 +3637,7 @@ impl WenlanClient {
     /// bundle of every exportable page into `dir`. Used by
     /// `wenlan export okf`. The daemon owns the safety checks (absolute
     /// path, empty-or-previous-export target); its error text reaches the
-    /// caller through `ensure_daemon_success`.
+    /// caller through `ensure_ok`.
     ///
     /// The daemon version is checked first: a daemon older than
     /// [`OKF_EXPORT_DAEMON_FLOOR`] ignores `format` and writes an Obsidian
@@ -3665,7 +3665,7 @@ impl WenlanClient {
                 &format!("POST {} failed", url),
             )
             .await?;
-        let resp = ensure_daemon_success(resp, &url).await?;
+        let resp = ensure_ok(resp, &url).await?;
         resp.json()
             .await
             .context("parsing /api/pages/export response")
@@ -3865,9 +3865,6 @@ fn daemon_refusal_message(status: reqwest::StatusCode, body: &str) -> String {
     message
 }
 
-/// Non-success response -> `anyhow::Error` carrying the daemon's own error
-/// message. Used by `list_entities`, `merge_entity`, `add_entity_alias` and
-/// `export_pages_okf`, which keep the status and address in every case.
 #[derive(Debug)]
 pub(crate) struct SharedEditStaleRevision;
 
@@ -3890,17 +3887,7 @@ pub(crate) fn shared_edit_stale_revision(body: &str) -> bool {
         .is_some_and(|code| code == wenlan_types::rulesync::SHARED_EDIT_STALE_REVISION_CODE)
 }
 
-async fn ensure_daemon_success(resp: reqwest::Response, url: &str) -> Result<reqwest::Response> {
-    if resp.status().is_success() {
-        return Ok(resp);
-    }
-    let status = resp.status();
-    let body = resp.text().await.unwrap_or_default();
-    let msg = daemon_error_message(&body);
-    anyhow::bail!("daemon returned {status} for {url}: {msg}");
-}
-
-/// `ensure_daemon_success` for the team and sharing commands. A 4xx there is
+/// `ensure_ok` for the team and sharing commands. A 4xx there is
 /// the daemon telling the person what to change ("this is not an invite
 /// link", "no member has that id"), so its message is the whole error: the
 /// status line and the daemon's own address say nothing they can act on. A

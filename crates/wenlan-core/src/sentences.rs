@@ -158,6 +158,7 @@ pub async fn page_authorship(
     }
     let mut accepted: HashMap<i64, HashSet<String>> = HashMap::new();
     let mut restored: HashMap<i64, HashSet<String>> = HashMap::new();
+    let mut put_back: HashMap<i64, i64> = HashMap::new();
     for entry in db.list_sentence_history("page", &page.id).await? {
         let Some(version) = entry.version else {
             continue;
@@ -172,6 +173,9 @@ pub async fn page_authorship(
                 }
             }
             OP_SENTENCE_REVERT => {
+                if let Some(from) = entry.data.get("restored_from").and_then(|v| v.as_i64()) {
+                    put_back.insert(version, from);
+                }
                 let hashes = entry
                     .data
                     .get("restored_hashes")
@@ -191,6 +195,7 @@ pub async fn page_authorship(
         &versions,
         &accepted,
         &restored,
+        &put_back,
         truncated,
     ))
 }
@@ -679,7 +684,7 @@ enum ProposalGrant {
 /// that only the person may change, this is the one way past `reason_required`
 /// for a sentence whose own sources did not change: the grant is the
 /// contradicting memory, which must exist, stand now and be in the page's own
-/// Space, and the proposal says which one it came from so the person can judge
+/// Space (or both in none), and the proposal says which one it came from so the person can judge
 /// it. The page is not touched; the person decides.
 ///
 /// `None` when nothing was filed because a proposal already waits on this
@@ -711,7 +716,7 @@ pub async fn propose_contradicted_sentence(
     let page = load_page(db, page_id).await?;
     let cited = page.source_memory_ids.iter().any(|id| id == memory_id);
     let space = memory.space.as_deref();
-    let allowed = same_space(db, space, page.space.as_deref()).await
+    let allowed = crate::contradiction_fix::same_place(db, space, page.space.as_deref()).await
         || (cited && crate::contradiction_fix::may_quote_here(db, &page, space).await?);
     if !allowed {
         return Err(WenlanError::Validation(format!(
@@ -1826,6 +1831,39 @@ pub async fn revert_ai_write(
         version: new_version,
         reverted,
         skipped,
+    })
+}
+
+/// Records that version `landed` put version `from` back, so its sentences
+/// keep the writer they had: asking for an undo does not make the AI's
+/// sentences the person's. The write has landed, so a failure is only logged.
+/// Boxed, because the page writes that call it have little stack to spare.
+#[inline(never)]
+pub(crate) fn record_put_back<'a>(
+    db: &'a MemoryDB,
+    page_id: &'a str,
+    from: i64,
+    landed: i64,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
+    Box::pin(async move {
+        let recorded = db
+            .append_sentence_history(NewHistoryEntry {
+                ts: chrono::Utc::now().timestamp(),
+                tx: &format!("tx_{}", uuid::Uuid::new_v4().simple()),
+                actor: &person(),
+                op: OP_SENTENCE_REVERT,
+                target: &page_target(page_id),
+                version: Some(landed),
+                why: None,
+                text: None,
+                digest_before: None,
+                digest_after: None,
+                data: &serde_json::json!({ "restored_from": from }),
+            })
+            .await;
+        if let Err(error) = recorded {
+            log::warn!("[sentences] {page_id} v{landed}: who wrote what was not kept: {error}");
+        }
     })
 }
 
