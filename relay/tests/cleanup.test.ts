@@ -27,7 +27,7 @@ async function managed(t: any) {
 
 test('expired transient records are removed, live and unknown records are preserved', async () => {
   const store = new MemoryStore();
-  for (const prefix of ['pairing:', 'authorization-pairing:', 'oauth-request:', 'oauth-client:']) {
+  for (const prefix of ['pairing:', 'authorization-pairing:', 'oauth-request:', 'oauth-client:', 'oauth-client-muse:']) {
     store.data.set(`${prefix}expired`, { expiresAt: now });
     store.data.set(`${prefix}live`, { expiresAt: now + 1 });
   }
@@ -35,7 +35,26 @@ test('expired transient records are removed, live and unknown records are preser
   await maintainAuthority(store, noop, now);
   for (const key of store.data.keys()) assert(!key.endsWith('expired'));
   assert(store.data.has('future-schema:do-not-delete'));
-  assert.equal([...store.data.keys()].filter(k => k.endsWith('live')).length, 4);
+  assert.equal([...store.data.keys()].filter(k => k.endsWith('live')).length, 5);
+});
+
+test('a directory grant survives maintenance while its own consent lives, and ends with it', async t => {
+  const store = await managed(t);
+  const directory = { grantId: 'm'.repeat(16), clientId: identity.clientId };
+  const directoryAuth = 'e'.repeat(64);
+  await replaceClientAuthorization(store, id, identity.clientId, directoryAuth, undefined, true);
+  assert(await claimAuthorizationGrant(store, directory, permission, directoryAuth, true));
+  const revoked: string[] = [];
+  const revoke = async (grant: string) => { revoked.push(grant); };
+  await maintainAuthority(store, revoke, now);
+  assert(await authorizationGrantActive(store, identity, permission, false));
+  assert(await authorizationGrantActive(store, directory, permission, true));
+  assert.deepEqual(revoked, []);
+  // Ending the directory consent ends the directory grant alone.
+  store.data.delete(await clientKey(id, identity.clientId, true));
+  await maintainAuthority(store, revoke, now);
+  assert.deepEqual(revoked, [directory.grantId]);
+  assert(await authorizationGrantActive(store, identity, permission, false));
 });
 
 test('expired short-code indexes and lookup-miss counters are swept; live ones are kept', async () => {

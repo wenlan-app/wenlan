@@ -208,14 +208,14 @@ export function tunnelOrigin(value: string): string | null {
 }
 
 /** Preserve existing tunnel session hashes; reverse connections have their own
- * binding so a replacement socket cannot inherit a prior MCP session.
+ * binding so a replacement socket cannot inherit a prior MCP session. The
+ * surfaces stay out: binding them would end the person's open sessions on
+ * the relay host at the next refresh, and a directory grant is checked
+ * against them on every request anyway (routeServesMuse).
  */
 export function connectorBinding(route: ConnectorRoute): string {
   const binding: unknown[] = [route.id, route.tunnelOrigin, route.backendToken, route.generation];
   if (route.reverseConnectionId !== undefined) binding.push('reverse', route.reverseConnectionId);
-  // A build that gains or loses a surface is not the backend a session
-  // opened against, so its sessions retire instead of carrying over.
-  if (route.surfaces !== undefined) binding.push('surfaces', route.surfaces);
   return JSON.stringify(binding);
 }
 
@@ -489,24 +489,16 @@ function toolUnavailable(id: string | number): Response {
     { status: 200, headers: { 'cache-control': 'no-store' } });
 }
 
-/** Reads that only a write grant (or Muse) may call today. They are not in
- * QUERY_TOOLS, because moving them there would widen every query grant
- * already consented to; they are named here only so reading a page does not
- * spend the hourly write budget.
+/** True for a tools/call the separate per-grant write limit counts: any tool
+ * outside the grant's own reads. On the relay host that counts page reads
+ * too, as it always has; on the directory host all six reads are free.
+ * Anything unparseable is not a write call.
  */
-const PAGE_READ_TOOLS = new Set(['read_page', 'list_pages']);
-
-/** True for a tools/call that can change the library: what the separate
- * per-grant write limit counts. Query tools and page reads never count, an
- * unknown name does (it is refused later, but guessing names is not free),
- * and anything unparseable is not a write call.
- */
-export function isWriteToolCall(bytes: Uint8Array): boolean {
+export function isWriteToolCall(bytes: Uint8Array, muse = false): boolean {
   try {
     const rpc = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes));
     return !!rpc && !Array.isArray(rpc) && rpc.method === 'tools/call'
-      && typeof rpc.params?.name === 'string' && !QUERY_TOOLS.has(rpc.params.name)
-      && !PAGE_READ_TOOLS.has(rpc.params.name);
+      && typeof rpc.params?.name === 'string' && !(muse ? MUSE_READ_TOOLS : QUERY_TOOLS).has(rpc.params.name);
   } catch {
     return false;
   }

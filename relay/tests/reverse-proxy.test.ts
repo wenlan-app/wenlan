@@ -141,4 +141,8 @@ test('existing tunnel session binding bytes are unchanged', () => {
   const tunnel = { ...route, reverseConnectionId: undefined, tunnelOrigin: 'https://old.trycloudflare.com' };
   assert.equal(connectorBinding(tunnel), JSON.stringify([tunnel.id, tunnel.tunnelOrigin, tunnel.backendToken, tunnel.generation]));
   assert.notEqual(connectorBinding(route), connectorBinding({ ...route, reverseConnectionId: 'x'.repeat(43) }));
+  // The first refresh after the relay learned surfaces must not end open sessions.
+  for (const surfaces of [[], ['muse-directory-readonly-v1']]) {
+    assert.equal(connectorBinding({ ...tunnel, surfaces }), connectorBinding(tunnel));
+  }
 });

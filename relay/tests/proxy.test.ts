@@ -350,12 +350,7 @@ test('query grants keep exactly the query tools; write grants add the web write 
 test('write tool calls are told apart from query tools and protocol methods', () => {
   const bytes = (value: unknown) => new TextEncoder().encode(typeof value === 'string' ? value : JSON.stringify(value));
   const call = (name: unknown) => ({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: {} } });
-  for (const name of WRITE_TOOLS.filter(name => !['read_page', 'list_pages'].includes(name))) {
-    assert.equal(isWriteToolCall(bytes(call(name))), true, name);
-  }
-  // Reading pages is not writing, even though only a write grant may do it
-  // today: it must not spend the hourly write budget.
-  for (const name of ['read_page', 'list_pages']) assert.equal(isWriteToolCall(bytes(call(name))), false, name);
+  for (const name of WRITE_TOOLS) assert.equal(isWriteToolCall(bytes(call(name))), true, name);
   assert.equal(isWriteToolCall(bytes(call('unknown_tool'))), true, 'an unknown name still counts');
   for (const name of QUERY) assert.equal(isWriteToolCall(bytes(call(name))), false, name);
   for (const value of [call(5), call(undefined), { jsonrpc: '2.0', id: 1, method: 'tools/list' },
@@ -577,8 +572,8 @@ test('a Muse grant reads six tools, and writes eight only when the person chose 
   // Muse read does.
   const bytes = (name: string) => new TextEncoder().encode(JSON.stringify({ jsonrpc: '2.0', id: 1,
     method: 'tools/call', params: { name, arguments: {} } }));
-  for (const name of MUSE_WRITE_TOOLS) assert.equal(isWriteToolCall(bytes(name)), true, name);
-  for (const name of MUSE_READ_TOOLS) assert.equal(isWriteToolCall(bytes(name)), false, name);
+  for (const name of MUSE_WRITE_TOOLS) assert.equal(isWriteToolCall(bytes(name), true), true, name);
+  for (const name of MUSE_READ_TOOLS) assert.equal(isWriteToolCall(bytes(name), true), false, name);
   // A build that named both Muse surfaces when its route was verified.
   const museRoute: ConnectorRoute = { ...route, surfaces: [MUSE_READONLY_SURFACE, MUSE_READWRITE_SURFACE] };
   const statusOf = async (as: QueryGrant, name: string, args: object = {}, selected = museRoute) => {

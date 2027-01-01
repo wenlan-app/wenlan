@@ -29,7 +29,7 @@ const RATE_WINDOW_CAP = 4096;
  * limit. Bounds one connected client regardless of its IPs.
  */
 const GRANT_REQUESTS_PER_MINUTE = 120;
-/** Write tool calls (tools/call that can change the library) per write grant per
+/** Write tool calls (tools/call outside the host's reads) per write grant per
  * hour, on top of the per-minute grant limit. Bounds a runaway or misled agent.
  */
 const GRANT_WRITES_PER_HOUR = 60;

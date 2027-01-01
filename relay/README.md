@@ -633,7 +633,7 @@ address:
 | Every request | 600 per minute in total |
 | Anonymous (no credential) | 120 per minute per address |
 | `/mcp` with a bearer token | 120 per minute per OAuth grant, after the token is verified |
-| `/mcp` `tools/call` that can change the library, on a write grant (page reads never count) | 60 per hour per OAuth grant (`grant-write-hour`), 300 inside a made-up reviewer library still pinned by a live write login, in addition to the per-minute limit; search-only grants never reach it |
+| `/mcp` `tools/call` outside the query tools, on a write grant (on the directory host page reads do not count) | 60 per hour per OAuth grant (`grant-write-hour`), 300 inside a made-up reviewer library still pinned by a live write login, in addition to the per-minute limit; search-only grants never reach it |
 | Device API with a device credential | 120 per minute per device |
 | Credentials the relay rejects | 60 per minute per address; each credentialed request counts until it is verified and is then refunded, so concurrent guesses stay bounded |
 | `/devices`, `/devices/reverse` (turning Web access on) | 10 per hour per address, 100 per day in total |
@@ -1143,7 +1143,8 @@ the credential, generation, route and grants untouched, and answers the new
 `expiresAt`. A real device, a lapsed credential, a rotated or scope-changed
 binding and a sample password all refuse. Grants, consent and client
 registrations keep their own 90-day caps and refresh tokens their 30 idle
-days: extension buys that signing in again still works, not a longer grant.
+days. A device's end also caps its grants, so an extension lets an issued
+grant run to its own end instead of the device's old one, never past it.
 Two things outside the relay still have to happen before a listing can rely
 on this: something must call the endpoint well before each wall, and the
 daemon, which checks its stored credential expiry locally, must learn the

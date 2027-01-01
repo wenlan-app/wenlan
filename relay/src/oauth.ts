@@ -167,7 +167,7 @@ export async function forwardOAuthQuery(
   // Muse writes spend it like any other, deleting included; its reads
   // do not (proxy.ts isWriteToolCall).
   if (limits.limitWrite && isWriteGrant(queryGrant) && request.method === 'POST'
-    && isWriteToolCall(await readQueryBody(request.clone()).catch(() => new Uint8Array()))) {
+    && isWriteToolCall(await readQueryBody(request.clone()).catch(() => new Uint8Array()), muse)) {
     const retryAfter = await limits.limitWrite(token.grantId, queryGrant);
     if (retryAfter > 0) {
       if (await revoked()) return challenge(origin);
