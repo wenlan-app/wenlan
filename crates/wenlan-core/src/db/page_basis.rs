@@ -1357,6 +1357,48 @@ impl MemoryDB {
         Ok(entry)
     }
 
+    /// One correction changed all these pages: nobody has to confirm to `pages`
+    /// what it `wrote`, each as page, version before and version after. Only
+    /// where the basis was fine before and still is at the version after.
+    pub(crate) async fn confirm_corrected_bases(
+        &self,
+        pages: &[String],
+        wrote: &[(String, i64, i64)],
+    ) -> Result<(), BasisError> {
+        let conn = self.conn.lock().await;
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        for (basis, before, after) in wrote {
+            let mut rows = tx
+                .query(
+                    "SELECT content FROM page_history \
+                     WHERE page_id = ?1 AND version >= ?2 AND version < ?3",
+                    libsql::params![basis.as_str(), *before, *after],
+                )
+                .await?;
+            let mut fine = Vec::new();
+            while let Some(row) = rows.next().await? {
+                fine.push(basis_text_digest(&row.get::<String>(0)?));
+            }
+            drop(rows);
+            for page in pages {
+                let waits = load_row(&tx, page, basis).await?.is_some_and(|row| {
+                    row.state == BASIS_STATE_PENDING && fine.contains(&row.confirmed_digest)
+                });
+                if !waits {
+                    continue;
+                }
+                match confirm_page_basis_on_conn(&tx, page, basis, *after, "human").await {
+                    Ok(_) | Err(BasisError::MovedOn { .. } | BasisError::BasisUnavailable(_)) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Every basis of a note, oldest first.
     pub async fn list_page_basis(&self, page_id: &str) -> Result<Vec<PageBasisEntry>, WenlanError> {
         let conn = self.conn.lock().await;

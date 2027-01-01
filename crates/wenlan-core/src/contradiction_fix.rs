@@ -3165,6 +3165,7 @@ async fn change_in_place_now(
     }
     .map_err(|e| e.to_string())?;
     if result.wrote {
+        crate::source_correction::confirm_bases_after_check(db, memory_id).await;
         // Its own version, not one somebody wrote right after it.
         return Ok(InPlace::Wrote(expected_version + 1));
     }

@@ -538,6 +538,31 @@ async fn page_citing(db: &MemoryDB, id: &str, content: &str, cites: Option<&str>
     }
 }
 
+/// A page based on `basis`, the way one page rests on another.
+async fn page_based_on(db: &MemoryDB, id: &str, basis: &str) {
+    page_citing(db, id, BEFORE, None).await;
+    db.mark_page_basis(id, basis, 1, "human").await.unwrap();
+}
+
+/// The state of the page's only basis, and the version it was confirmed at.
+async fn basis_of(db: &MemoryDB, id: &str) -> (String, i64) {
+    let basis = db.list_page_basis(id).await.unwrap().remove(0);
+    (basis.state, basis.confirmed_version)
+}
+
+/// The person's fix of `kite-page`, and of `base-page` behind it.
+async fn fixed_with_its_basis(db: &MemoryDB) -> SourceCorrectionReport {
+    let page = db.get_page("kite-page").await.unwrap().unwrap();
+    super::save_page(db, &page, AFTER.into(), None, None)
+        .await
+        .unwrap();
+    let report = correct_at_source(db, request("base-page"), &model(REPLY), None)
+        .await
+        .unwrap();
+    assert_eq!(text_of(db, "base-page").await, AFTER);
+    report
+}
+
 async fn text_of(db: &MemoryDB, id: &str) -> String {
     db.get_page(id).await.unwrap().unwrap().content
 }
@@ -561,7 +586,7 @@ async fn page_is_left(db: &MemoryDB, why: LeftReason) {
 async fn ux_who_19_source_page_is_corrected_and_undone_exactly() {
     let (db, _dir) = test_db().await;
     page_citing(&db, "base-page", BEFORE, None).await;
-    page_citing(&db, "user-page", PAGE, Some("base-page")).await;
+    page_based_on(&db, "user-page", "base-page").await;
     let report = correct_at_source(&db, request("base-page"), &model(REPLY), None)
         .await
         .unwrap();
@@ -624,8 +649,11 @@ async fn ux_who_19_memory_cited_by_the_source_page_follows() {
 #[tokio::test]
 async fn ux_who_19_two_pages_citing_each_other_end() {
     let (db, _dir) = test_db().await;
-    page_citing(&db, "base-page", PAGE, Some("other-page")).await;
-    page_citing(&db, "other-page", PAGE, Some("base-page")).await;
+    page_citing(&db, "base-page", BEFORE, None).await;
+    page_based_on(&db, "other-page", "base-page").await;
+    db.mark_page_basis("base-page", "other-page", 1, "human")
+        .await
+        .unwrap();
     let model = model(REPLY);
     let report = correct_at_source(&db, request("base-page"), &model, None)
         .await
@@ -635,8 +663,51 @@ async fn ux_who_19_two_pages_citing_each_other_end() {
     assert_eq!(model.calls.load(Ordering::SeqCst), 2);
     assert!(report.pages_to_check.is_empty());
     for id in ["base-page", "other-page"] {
-        assert_eq!(text_of(&db, id).await, PAGE.replace("blue", "green"));
+        assert_eq!(text_of(&db, id).await, AFTER);
+        assert_eq!(basis_of(&db, id).await, ("ok".into(), 2));
     }
+}
+
+#[tokio::test]
+async fn ux_who_19_a_fixed_page_does_not_ask_to_confirm_its_corrected_basis() {
+    let (db, _dir) = test_db().await;
+    page_citing(&db, "base-page", BEFORE, None).await;
+    page_based_on(&db, "kite-page", "base-page").await;
+    page_based_on(&db, "user-page", "base-page").await;
+    fixed_with_its_basis(&db).await;
+    assert_eq!(basis_of(&db, "kite-page").await, ("ok".into(), 2));
+    // Not changed by the correction: it asks as always.
+    assert_eq!(basis_of(&db, "user-page").await, ("pending".into(), 1));
+}
+
+#[tokio::test]
+async fn ux_who_19_undo_leaves_the_basis_of_the_fixed_page_fine() {
+    let (db, _dir) = test_db().await;
+    page_citing(&db, "base-page", BEFORE, None).await;
+    page_based_on(&db, "kite-page", "base-page").await;
+    let report = fixed_with_its_basis(&db).await;
+    undo_source_correction(&db, &report.undo_id, None)
+        .await
+        .unwrap();
+    assert_eq!(text_of(&db, "base-page").await, BEFORE);
+    assert_eq!(basis_of(&db, "kite-page").await, ("ok".into(), 3));
+}
+
+#[tokio::test]
+async fn ux_who_19_a_basis_that_waited_before_still_waits() {
+    let (db, _dir) = test_db().await;
+    page_citing(&db, "base-page", "Mira has a blue kite.", None).await;
+    page_based_on(&db, "kite-page", "base-page").await;
+    let base = db.get_page("base-page").await.unwrap().unwrap();
+    super::save_page(&db, &base, BEFORE.into(), None, None)
+        .await
+        .unwrap();
+    let report = fixed_with_its_basis(&db).await;
+    assert_eq!(basis_of(&db, "kite-page").await, ("pending".into(), 1));
+    undo_source_correction(&db, &report.undo_id, None)
+        .await
+        .unwrap();
+    assert_eq!(basis_of(&db, "kite-page").await, ("pending".into(), 1));
 }
 
 #[tokio::test]
@@ -773,10 +844,14 @@ async fn says_green(db: &MemoryDB, id: &str) -> bool {
 async fn ux_who_19_one_undo_puts_back_the_other_pages() {
     let (db, _dir) = test_db().await;
     let report = corrected_with_two_pages(&db).await;
+    db.mark_page_basis("second-page", "first-page", 1, "human")
+        .await
+        .unwrap();
     let checked = settle_after_correction(&db, &report.undo_id, &PageModel::default(), None)
         .await
         .unwrap();
     assert_eq!(checked.len(), 2);
+    assert_eq!(basis_of(&db, "second-page").await, ("ok".into(), 2));
     for id in ["first-page", "second-page"] {
         assert!(says_green(&db, id).await);
     }
@@ -789,6 +864,7 @@ async fn ux_who_19_one_undo_puts_back_the_other_pages() {
     for id in ["first-page", "second-page"] {
         assert_eq!(text_of(&db, id).await, BEFORE);
     }
+    assert_eq!(basis_of(&db, "second-page").await, ("ok".into(), 3));
     let again = undo_source_correction(&db, &report.undo_id, None)
         .await
         .unwrap();

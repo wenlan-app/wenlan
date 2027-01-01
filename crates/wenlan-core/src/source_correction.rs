@@ -460,7 +460,8 @@ async fn save_page(
         .then_some(now)
 }
 
-/// Put the words right on a page. What its changed sentence cites comes back.
+/// Put the words right on a page. What its changed sentence cites and the pages
+/// it is based on come back.
 async fn correct_page(
     db: &MemoryDB,
     receipt: &mut Receipt,
@@ -483,7 +484,9 @@ async fn correct_page(
     if !matches!(kept, Ok(Some(kept)) if kept.content == page.content) {
         return Err(LeftReason::Unsure);
     }
-    let cited = cited_there(&page, &change.was);
+    let mut rests_on = cited_there(&page, &change.was);
+    let bases = db.list_page_basis(&page.id).await.unwrap_or_default();
+    rests_on.extend(bases.into_iter().map(|basis| basis.basis_page_id));
     receipt.pages.push(PageEntry {
         id: page.id.clone(),
         old_version: page.version,
@@ -507,7 +510,7 @@ async fn correct_page(
     }
     // "started" is enough for Undo, which compares the text itself.
     let _ = db.save_correction_receipt(receipt).await;
-    saved.map(|_| cited).ok_or(LeftReason::Unsure)
+    saved.map(|_| rests_on).ok_or(LeftReason::Unsure)
 }
 
 pub async fn correct_at_source(
@@ -550,8 +553,8 @@ pub async fn correct_at_source(
                 (Source::Page(page), Err(why)) => report.left.push(leave_page(&page, why)),
                 (Source::Page(page), Ok(change)) => {
                     match correct_page(db, &mut receipt, &page, &change, knowledge_path).await {
-                        Ok(cited) => {
-                            wanted.extend(cited);
+                        Ok(rests_on) => {
+                            wanted.extend(rests_on);
                             report.corrected.push(CorrectedSource {
                                 kind: "page".into(),
                                 id,
@@ -674,6 +677,9 @@ pub async fn correct_at_source(
                 .push(leave(db, "memory", &new_id, LeftReason::Unsure).await),
         }
     }
+    if let Err(error) = confirm_own_bases(db, &receipt).await {
+        log::warn!("[source-correction] a page still asks to confirm its basis: {error}");
+    }
     // The database failed: the person is still told about every source.
     for (id, _, _) in rest {
         report
@@ -689,14 +695,55 @@ pub async fn correct_at_source(
     Ok(report)
 }
 
+/// A page this correction changed may rest on another one it changed: nobody
+/// is asked to confirm there what they just corrected.
+async fn confirm_own_bases(db: &MemoryDB, receipt: &Receipt) -> Result<(), WenlanError> {
+    let mut changed = receipt.changed_pages();
+    let corrected = receipt.pages.iter().filter(|page| page.state == "done");
+    let mut wrote: Vec<(String, i64, i64)> = corrected
+        .map(|page| (page.id.clone(), page.old_version, page.old_version + 1))
+        .collect();
+    let stands = receipt.entries.iter().filter(|e| e.state != "undone");
+    let memories: Vec<String> = stands.map(|entry| entry.new_id.clone()).collect();
+    for memory_id in &memories {
+        for page_id in db.pages_changed_for(memory_id).await? {
+            if changed.contains(&page_id) {
+                continue;
+            }
+            let Some((page, version)) = checked_page(db, &page_id, &memories).await? else {
+                continue;
+            };
+            // No digest: something else changed it too.
+            if !page.new_digest.is_empty() {
+                wrote.push((page_id.clone(), page.old_version, version));
+            }
+            changed.push(page_id);
+        }
+    }
+    Ok(db.confirm_corrected_bases(&changed, &wrote).await?)
+}
+
+/// [`confirm_own_bases`] once a check wrote a page because of this memory.
+pub(crate) async fn confirm_bases_after_check(db: &MemoryDB, memory_id: &str) {
+    let confirmed = async {
+        match db.correction_that_wrote(memory_id).await? {
+            Some(receipt) => confirm_own_bases(db, &receipt).await,
+            None => Ok(()),
+        }
+    };
+    if let Err(error) = confirmed.await {
+        log::warn!("[source-correction] a page still asks to confirm its basis: {error}");
+    }
+}
+
 /// Put a page back to the text it had at `old_version`, as a new version, only
-/// while its text is still the one that was written. `None` when the old text
-/// stands there already.
+/// while its text is still the one that was written. With the version it was
+/// at. `None` when the old text stands there already.
 async fn put_page_back(
     db: &MemoryDB,
     entry: &PageEntry,
     knowledge_path: Option<&Path>,
-) -> Result<Option<CorrectedSource>, LeftSource> {
+) -> Result<Option<(CorrectedSource, i64)>, LeftSource> {
     let Ok(Some(page)) = db.get_page(&entry.id).await else {
         return Err(LeftSource {
             kind: "page".into(),
@@ -728,13 +775,14 @@ async fn put_page_back(
     {
         return Err(changed(&page));
     }
-    Ok(Some(CorrectedSource {
+    let put_back = CorrectedSource {
         kind: "page".into(),
         id: page.id,
         title: page.title,
         was: page.content,
         now: old.content,
-    }))
+    };
+    Ok(Some((put_back, page.version)))
 }
 
 pub async fn undo_source_correction(
@@ -748,13 +796,22 @@ pub async fn undo_source_correction(
     let Some(mut receipt) = db.correction_receipt(undo_id).await? else {
         return Ok(undo);
     };
+    let mut pages = vec![receipt.page_id.clone()];
+    let mut wrote = Vec::new();
+    let mut note = |undo: &mut SourceCorrectionUndo, put_back: Option<(CorrectedSource, i64)>| {
+        if let Some((page, before)) = put_back {
+            pages.push(page.id.clone());
+            wrote.push((page.id.clone(), before, before + 1));
+            undo.put_back.push(page);
+        }
+    };
     for at in (0..receipt.pages.len()).rev() {
         if receipt.pages[at].state == "undone" {
             continue;
         }
         match put_page_back(db, &receipt.pages[at], knowledge_path).await {
             Ok(put_back) => {
-                undo.put_back.extend(put_back);
+                note(&mut undo, put_back);
                 receipt.pages[at].state = "undone".into();
                 // Lost, a second Undo finds the old text there and does nothing.
                 let _ = db.save_correction_receipt(&receipt).await;
@@ -775,26 +832,30 @@ pub async fn undo_source_correction(
             if !done.insert(page_id.clone()) {
                 continue;
             }
-            let Some(entry) = checked_page(db, &page_id, &undone).await? else {
+            let Some((entry, _)) = checked_page(db, &page_id, &undone).await? else {
                 continue;
             };
             match put_page_back(db, &entry, knowledge_path).await {
-                Ok(put_back) => undo.put_back.extend(put_back),
+                Ok(put_back) => note(&mut undo, put_back),
                 Err(left) => undo.left.push(left),
             }
         }
+    }
+    if let Err(error) = db.confirm_corrected_bases(&pages, &wrote).await {
+        log::warn!("[source-correction] a page still asks to confirm its basis: {error}");
     }
     Ok(undo)
 }
 
 /// What checks wrote on this page because of these memories, read from its
-/// history. `None` when that was put back already. Without a digest of the new
-/// text when something else was written in between or since: the page stays.
+/// history, and the version the page is at. `None` when that was put back
+/// already. Without a digest of the new text when something else was written in
+/// between or since: the page stays.
 async fn checked_page(
     db: &MemoryDB,
     page_id: &str,
     undone: &[String],
-) -> Result<Option<PageEntry>, WenlanError> {
+) -> Result<Option<(PageEntry, i64)>, WenlanError> {
     let Some(page) = db.get_page(page_id).await? else {
         return Ok(None);
     };
@@ -821,7 +882,7 @@ async fn checked_page(
     let last = written.last().and_then(|entry| entry["version"].as_i64());
     let untouched = written.iter().all(ours) && last == Some(page.version);
     let old = db.get_page_history_at(page_id, old_version).await?;
-    Ok(Some(PageEntry {
+    let entry = PageEntry {
         id: page_id.to_string(),
         old_version,
         old_digest: old.map(|old| digest(&old.content)).unwrap_or_default(),
@@ -831,7 +892,8 @@ async fn checked_page(
             String::new()
         },
         state: "done".into(),
-    }))
+    };
+    Ok(Some((entry, page.version)))
 }
 
 /// Check the pages that wait because of this correction, one after another.
