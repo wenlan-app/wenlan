@@ -7246,21 +7246,22 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Test to write:
   `ux_anywhere_13_a_computer_without_git_syncs`.
   原文：「Thought that it's a tool only for the development. […] But I'm open to that.」（2027-01-01 01:44Z）
-- **UX-ANYWHERE-14** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: when
-  a computer that already has pages connects to a library that also has pages, Wenlan says
-  once what will come together, before anything is sent: how many pages, memories, rules
+- **UX-ANYWHERE-14** `planned` When a computer that
+  already has pages connects to a library that also has pages, Wenlan asks the person
+  once before bringing them together, and before anything is sent. It says how many pages, memories, rules
   and skills on each side, and the place they go to. The person says yes or keeps them
   apart. A computer with no pages of its own is asked nothing.
   Tests to write:
   `ux_anywhere_14_two_libraries_come_together_only_after_a_yes`,
   `ux_anywhere_14_an_empty_computer_is_asked_nothing`.
-- **UX-ANYWHERE-15** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: the
-  person sees what AI tools saved while every computer was off, with which tool and
+  原文：「Promises good.」（2027-01-01 06:05Z, on the four promises of the page "How your library travels"）
+- **UX-ANYWHERE-15** `planned` The person sees what AI tools saved while every computer was off, with which tool and
   when, and can undo each one. Undo keeps what was written after it. Accepting a
   suggestion changes only the lines it is about, on the page as it is then.
   Tests to write:
   `ux_anywhere_15_a_save_from_the_web_is_listed_and_undone`,
   `ux_anywhere_15_accepting_a_suggestion_keeps_later_edits`.
+  原文：「Promises good.」（2027-01-01 06:05Z, on the four promises of the page "How your library travels"）
 - **UX-ANYWHERE-16** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: what
   the online service may do. It can open only the one place the library is kept in, never
   the person's other files there. Limits set per AI tool, such as one Space or reading
@@ -7270,8 +7271,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Tests to write:
   `ux_anywhere_16_a_tool_limited_to_one_space_gets_no_other`,
   `ux_anywhere_16_the_switch_off_takes_the_access_back`.
-- **UX-ANYWHERE-17** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan:
-  moving the library to another place, or stopping, loses nothing. The new place holds
+- **UX-ANYWHERE-17** `planned` Moving the library to another place loses nothing:
+  Wenlan checks that everything arrived before it leaves the old place. Proposed by the
+  agents, not yet confirmed by Qi-Xuan: stopping loses nothing either. The new place holds
   every page, memory, rule, skill and picture the old one did, compared file by file,
   before the old one is left. A computer that was off during the move is told, and its
   unsent edits come along. After stopping, every computer has the whole library and
@@ -7280,6 +7282,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Tests to write:
   `ux_anywhere_17_a_computer_asleep_during_the_move_loses_nothing`,
   `ux_anywhere_17_stopping_leaves_the_whole_library_on_each_computer`.
+  原文：「Promises good.」（2027-01-01 06:05Z, on the four promises of the page "How your library travels"）
 - **UX-ANYWHERE-18** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: an
   older Wenlan beside a newer one loses nothing. The library carries a format number that
   releases already read (0.24.10 does): when an older one could lose text, the number goes up, and the older one refuses and sends nothing until it is updated, while
@@ -7293,8 +7296,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   time per page. Today the first computer of a library does the last two alone.
   Test to write:
   `ux_anywhere_19_everything_goes_on_with_the_first_computer_off`.
-- **UX-ANYWHERE-20** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: a
-  lost computer or account does not end the library. The person sees their computers and
+- **UX-ANYWHERE-20** `planned` The person can remove a lost
+  computer, and a new one brings back everything that had been sent. Proposed by the
+  agents, not yet confirmed by Qi-Xuan, the rest: a lost
+  computer or account does not end the library. The person sees their computers and
   connected AI tools in one list and removes one from any of the others; Wenlan
   refuses it the next time it asks. Wenlan
   on it then stops syncing. What was already on it stays there, and whoever has the
@@ -7306,6 +7311,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Tests to write:
   `ux_anywhere_20_a_removed_computer_gets_nothing_more`,
   `ux_anywhere_20_a_new_computer_brings_the_library_back`.
+  原文：「Promises good.」（2027-01-01 06:05Z, on the four promises of the page "How your library travels"）
 - **UX-ANYWHERE-21** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: an
   edit made to a page's file on GitHub is not written over without a word. It is kept
   aside and the person is told. Today the next sync writes over it, and the `README.md`
