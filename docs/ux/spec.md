@@ -1367,7 +1367,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   Qi-Xuan, 2026-12-31: "The source like memories, file, page, and many more can
   be fixed quickly", then "yes" to this behaviour (the last sentence is the
   agents' own addition).
-  Checks: `ux_who_19_the_memory_behind_the_sentence_is_corrected_and_one_undo_brings_it_back`,
+  Tests: `ux_who_19_the_memory_behind_the_sentence_is_corrected_and_one_undo_brings_it_back`,
   `ux_who_19_source_page_is_corrected_and_undone_exactly`,
   `ux_who_19_one_undo_puts_back_the_other_pages` and
   `ux_who_19_the_strip_says_what_else_was_fixed_and_one_undo_puts_all_back`.
