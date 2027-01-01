@@ -62,7 +62,7 @@ then run `/wenlan` again.
 If present but the local runtime is down:
 
 ```bash
-export PATH="$HOME/.wenlan/bin:$PATH"
+export PATH="$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin:$PATH"
 wenlan background on
 ```
 
@@ -70,8 +70,9 @@ This starts Wenlan in the background and keeps its settings as they are. Do not
 run `wenlan setup --basic` here: older versions erase a saved API key, local
 model and Steep choice.
 
-Once the daemon answers, run `wenlan setup --finish`: it also turns tool
-sync on and brings the person's AI-tool setup in, then prints a short report.
+Once the daemon answers, run `wenlan setup --finish`, in a new shell after the
+same `export PATH` line: it also turns tool sync on and brings the person's
+AI-tool setup in, then prints a short report.
 Show the person that report, including its `Undo` line. There is no
 separate adopt step.
 
@@ -94,7 +95,7 @@ while [ "$SECONDS" -lt "$deadline" ]; do
   sleep 1
 done
 if [ -z "$healthy" ]; then
-  W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan)"
+  W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan || echo "$HOME/.local/bin/wenlan")"
   "$W" doctor
   exit 1
 fi
@@ -110,7 +111,7 @@ launchd load failure, port 7878 already in use, or a local runtime crash.
 Run the Wenlan CLI doctor through the resolved binary path:
 
 ```bash
-W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan)"
+W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan || echo "$HOME/.local/bin/wenlan")"
 "$W" doctor
 ```
 

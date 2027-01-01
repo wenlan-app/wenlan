@@ -85,7 +85,7 @@ comparing numerically per component with build metadata (`+g<sha>`) stripped.
 
 ```bash
 npx -y wenlan@0.24.10 setup
-export PATH="$HOME/.wenlan/bin:$PATH"
+export PATH="$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin:$PATH"
 ```
 
 That is the same pinned package step 3 uses; the same platform limits and
@@ -108,7 +108,7 @@ finds and says what each got:
 
 ```bash
 npx -y wenlan@0.24.10 setup
-export PATH="$HOME/.wenlan/bin:$PATH"
+export PATH="$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin:$PATH"
 ```
 
 The package supports macOS Apple Silicon, Linux x64 or ARM64, and Windows x64,
@@ -121,6 +121,7 @@ then run `/wenlan` again.
 If present but the local runtime is down:
 
 ```bash
+export PATH="$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin:$PATH"
 wenlan background on
 ```
 
@@ -128,8 +129,9 @@ This starts Wenlan in the background and keeps its settings as they are. Do not
 run `wenlan setup --basic` here: older versions erase a saved API key, local
 model and Steep choice.
 
-Once the daemon answers, run `wenlan setup --finish`: it also turns tool
-sync on and brings the person's AI-tool setup in, then prints a short report.
+Once the daemon answers, run `wenlan setup --finish`, in a new shell after the
+same `export PATH` line: it also turns tool sync on and brings the person's
+AI-tool setup in, then prints a short report.
 Show the person that report, including its `Undo` line. There is no
 separate adopt step.
 
@@ -152,7 +154,7 @@ while [ "$SECONDS" -lt "$deadline" ]; do
   sleep 1
 done
 if [ -z "$healthy" ]; then
-  W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan)"
+  W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan || echo "$HOME/.local/bin/wenlan")"
   "$W" doctor
   exit 1
 fi
@@ -181,7 +183,7 @@ code.
 Run the Wenlan CLI doctor through the resolved binary path:
 
 ```bash
-W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan)"
+W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan || echo "$HOME/.local/bin/wenlan")"
 "$W" doctor
 ```
 

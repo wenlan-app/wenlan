@@ -12,7 +12,7 @@ is what keeps this cheap. The one exception is `--print` below.
 Resolve the binary once (the agent shell's PATH may omit `~/.wenlan/bin`):
 
 ```bash
-W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan)"
+W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan || echo "$HOME/.local/bin/wenlan")"
 ```
 
 ## `/wenlan pages <query>` — open, or print the matches
@@ -20,7 +20,7 @@ W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/
 Run ONE shell block:
 
 ```bash
-W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan)"
+W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan || echo "$HOME/.local/bin/wenlan")"
 "$W" pages "<query>"
 ```
 
@@ -42,7 +42,7 @@ When the user passes `--print`, or asks to see the page in chat because there is
 no editor or GUI at hand, print instead of opening. Nothing launches:
 
 ```bash
-W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan)"
+W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan || echo "$HOME/.local/bin/wenlan")"
 "$W" pages "<query>" --print
 ```
 
@@ -53,7 +53,7 @@ filename is chosen, rerun with it and `--print`.
 ## `/wenlan pages` — list recent
 
 ```bash
-W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan)"
+W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan || echo "$HOME/.local/bin/wenlan")"
 "$W" --format table pages
 ```
 
