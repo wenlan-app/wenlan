@@ -1807,6 +1807,7 @@ carrying the authority of agreement.
 | `core/db.rs::update_page_content` | `pub` | no | **yes** | `server/rulesync_routes/personal_rules/tests/applied.rs::ai_page`, `server/rulesync_routes/personal_rules/tests/applied.rs::thirty_seven_lines_only_the_persons_own_pass_rest_one_removed_line` | `core/db.rs::try_update_page_content` |
 | `core/db.rs::upsert_documents_at_optional_page_fence` | `private` | no | no | — | `core/db/citation_sources.rs::guard_on`, `core/db/page_export.rs::capture_pending_on` |
 | `core/db/citation_provenance.rs::apply_on` | `pub(super)` | yes | no | — | `core/db/citation_provenance.rs::preserved_on` |
+| `core/db/citation_provenance.rs::capture_deleted_on` | `pub(super)` | no | no | — | `core/db/citation_provenance.rs::capture_kind_on` |
 | `core/db/citation_provenance.rs::capture_detached_on` | `pub(super)` | no | no | — | `core/db/citation_provenance.rs::capture_kind_on` |
 | `core/db/citation_provenance.rs::capture_on` | `pub(super)` | yes | no | — | `core/db/citation_provenance.rs::capture_kind_on` |
 | `core/db/citation_provenance.rs::restore_citation_provenance` | `pub(crate)` | no | no | — | `core/db/citation_provenance.rs::preserved_on` |
@@ -2058,7 +2059,7 @@ carrying the authority of agreement.
 | `core/db.rs::create_documents` | `pub` | no | no | — | `core/db.rs::upsert_documents_at_optional_page_fence` |
 | `core/db.rs::create_documents_with_write_spaces` | `pub` | no | **yes** | `server/ingest_routes.rs::handle_ingest_webpage_inner` | `core/db.rs::upsert_documents_at_optional_page_fence` |
 | `core/db.rs::delete_bulk` | `pub` | no | no | — | `core/db.rs::mark_pages_depending_on_memory_sources` |
-| `core/db.rs::delete_by_source_id_in_transaction` | `private` | no | no | — | `core/db.rs::mark_pages_depending_on_memory_source`, `core/db/citation_provenance.rs::capture_detached_on` |
+| `core/db.rs::delete_by_source_id_in_transaction` | `private` | no | no | — | `core/db.rs::mark_pages_depending_on_memory_source`, `core/db/citation_provenance.rs::capture_deleted_on` |
 | `core/db.rs::delete_by_time_range` | `pub` | no | **yes** | `server/indexed_files_routes.rs::handle_delete_by_time_range` | `core/db.rs::mark_pages_depending_on_memory_sources` |
 | `core/db.rs::delete_page` | `pub` | yes | no | — | `core/db.rs::delete_page_recorded` |
 | `core/db.rs::delete_space` | `pub` | yes | no | — | `core/db.rs::mark_pages_depending_on_memory_sources`, `core/db/page_basis.rs::refresh_basis_all` |
