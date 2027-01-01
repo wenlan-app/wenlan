@@ -49,9 +49,10 @@ pub struct LibraryHolds {
     /// Archived pages. They travel too.
     pub archived: usize,
     pub memories: usize,
-    /// 0 as well while rules and skills do not travel with the library.
     pub rules: usize,
     pub skills: usize,
+    /// It holds something, also when none of these numbers count it.
+    pub something: bool,
     /// Some of its files cannot be read yet, as while a cloud drive still
     /// brings them: there is more than these numbers say.
     pub arriving: bool,

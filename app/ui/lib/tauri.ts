@@ -1934,6 +1934,8 @@ export interface LibraryHolds {
   memories: number;
   rules: number;
   skills: number;
+  /** It holds something, also when none of these numbers count it. */
+  something: boolean;
   /** Some of its files cannot be read yet, so there is more than this. */
   arriving: boolean;
 }

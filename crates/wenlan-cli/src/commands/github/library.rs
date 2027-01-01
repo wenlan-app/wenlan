@@ -102,7 +102,15 @@ fn holds(library: &LibraryHolds) -> String {
         kinds.push("more still arriving".into());
     }
     if kinds.is_empty() {
-        kinds.push("nothing yet".into());
+        let other = library.something;
+        kinds.push(
+            if other {
+                "something of its own"
+            } else {
+                "nothing yet"
+            }
+            .into(),
+        );
     }
     kinds.join(", ")
 }
@@ -289,6 +297,11 @@ mod library_test {
         ] {
             assert!(asked.contains(part), "{part}: {asked}");
         }
+        let uncounted = LibraryHolds {
+            something: true,
+            ..LibraryHolds::default()
+        };
+        assert_eq!(holds(&uncounted), "something of its own");
     }
 
     #[test]

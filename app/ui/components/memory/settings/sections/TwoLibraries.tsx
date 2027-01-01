@@ -18,7 +18,7 @@ export function LibrariesHold({ two, place }: {
       .map((kind) => t(`twoLibraries.${kind}`, { count: library[kind] }).replaceAll(" ", "\u00a0"));
     return (
       <>
-        {parts.length > 0 ? parts.join(t("githubFolder.listJoin")) : !library.arriving && t("twoLibraries.nothing")}
+        {parts.length > 0 ? parts.join(t("githubFolder.listJoin")) : !library.arriving && t(library.something ? "twoLibraries.something" : "twoLibraries.nothing")}
         {library.arriving && <div>{t("twoLibraries.arriving")}</div>}
       </>
     );

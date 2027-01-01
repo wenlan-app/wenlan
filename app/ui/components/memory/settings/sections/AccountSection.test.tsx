@@ -181,7 +181,7 @@ describe("Settings › Account", () => {
   it("UX-ANYWHERE-14: asks once before the library here and the one in GitHub come together", async () => {
     now({});
     show();
-    const two = { why: "two_libraries", library: "lib-1", here: { pages: 1, archived: 0, memories: 0, rules: 2, skills: 0, arriving: false }, there: { pages: 120, archived: 0, memories: 900, rules: 14, skills: 3, arriving: false } };
+    const two = { why: "two_libraries", library: "lib-1", here: { pages: 1, archived: 0, memories: 0, rules: 2, skills: 0, something: true, arriving: false }, there: { pages: 120, archived: 0, memories: 900, rules: 14, skills: 3, something: true, arriving: false } };
     vi.mocked(keepLibraryOnGithub).mockResolvedValueOnce({ ...NOT_KEPT, problem: two });
     fireEvent.click(await screen.findByRole("button", { name: "Keep it in GitHub" }));
     press("Continue");

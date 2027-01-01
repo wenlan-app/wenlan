@@ -190,8 +190,8 @@ describe("library sync row", () => {
       kind: "library", name: "library", members: [{ id: "m-1", name: "Me" }],
       two_libraries: {
         library: "lib-1",
-        here: { pages: 0, archived: 0, memories: 0, rules: 0, skills: 0, arriving: false },
-        there: { pages: 120, archived: 3, memories: 900, rules: 14, skills: 1, arriving: true },
+        here: { pages: 0, archived: 0, memories: 0, rules: 0, skills: 0, something: true, arriving: false },
+        there: { pages: 120, archived: 3, memories: 900, rules: 14, skills: 1, something: true, arriving: true },
       },
     });
     renderRow();
@@ -201,7 +201,7 @@ describe("library sync row", () => {
       expect(await screen.findByText("Bring two libraries together?")).toBeInTheDocument();
     };
     await openBox();
-    expect(screen.getByText("Nothing yet")).toBeInTheDocument();
+    expect(screen.getByText("Something of its own")).toBeInTheDocument();
     expect(screen.getByText("120 pages, 3 archived pages, 900 memories, 14 rules, 1 skill")).toBeInTheDocument();
     expect(screen.getByText("More is still arriving")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Not now" }));
@@ -213,7 +213,7 @@ describe("library sync row", () => {
   });
 
   it("UX-ANYWHERE-14: a yes to one library is not a yes to another that took its place", async () => {
-    const holds = { pages: 2, archived: 0, memories: 0, rules: 0, skills: 0, arriving: false };
+    const holds = { pages: 2, archived: 0, memories: 0, rules: 0, skills: 0, something: true, arriving: false };
     const other = (library: string, pages: number) => ({
       kind: "library" as const, name: "library", members: [{ id: library, name: "Me" }],
       two_libraries: { library, here: holds, there: { ...holds, pages } },
@@ -230,6 +230,24 @@ describe("library sync row", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("another library");
     await userEvent.click(screen.getByRole("button", { name: "Bring together" }));
     await waitFor(() => expect(shareLibrary).toHaveBeenLastCalledWith(FOLDER, "lib-2", "lib-2"));
+  });
+
+  it("UX-ANYWHERE-14: asks about a library that arrived in an empty folder before Start", async () => {
+    const holds = { pages: 2, archived: 0, memories: 0, rules: 0, skills: 0, something: true, arriving: false };
+    vi.mocked(open).mockResolvedValue(FOLDER);
+    vi.mocked(lookInSharedFolder).mockResolvedValueOnce(null).mockResolvedValue({
+      kind: "library", name: "library", members: [{ id: "m-1", name: "Me" }],
+      two_libraries: { library: "lib-1", here: holds, there: { ...holds, pages: 9 } },
+    });
+    vi.mocked(shareLibrary).mockRejectedValueOnce("This place already holds another library.");
+    renderRow();
+    await userEvent.click(await screen.findByRole("button", { name: "Sync to other computers and phone" }));
+    await userEvent.click(screen.getByRole("button", { name: "Choose…" }));
+    const start = screen.getByRole("button", { name: "Start syncing" });
+    await waitFor(() => expect(start).toBeEnabled());
+    await userEvent.click(start);
+    expect(await screen.findByText("Bring two libraries together?")).toBeInTheDocument();
+    expect(screen.getByText("9 pages")).toBeInTheDocument();
   });
 
   it("UX-ANYWHERE-14: a folder that holds another library now says it waits for a yes", async () => {

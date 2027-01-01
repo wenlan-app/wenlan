@@ -1667,7 +1667,7 @@ impl Member {
             agree_to_library(&self.settings(), folder, id).await?;
         }
         // Like the daemon, on a computer with no rules.
-        super::meet(&self.db, &self.settings(), folder, (0, 0)).await?;
+        super::meet(&self.db, &self.settings(), folder, Default::default()).await?;
         Box::pin(sync_space(
             &self.db,
             SyncTarget {
@@ -4297,7 +4297,12 @@ async fn edits_on_three_computers_keep_one_page_and_every_memory_text() {
 // ===== Two libraries that never met =====
 
 async fn asked(one: &Member, folder: &Path) -> Option<wenlan_types::shared_space::TwoLibraries> {
-    super::two_libraries(&one.db, &one.settings(), folder, (3, 1))
+    let rules = super::RulesHere {
+        rules: 3,
+        skills: 1,
+        any: true,
+    };
+    super::two_libraries(&one.db, &one.settings(), folder, rules)
         .await
         .unwrap()
 }
@@ -4390,7 +4395,7 @@ async fn ux_anywhere_14_a_library_is_known_by_its_own_id_and_not_by_its_pages() 
     let list = engine.join(SPACE_FILE);
     let aside = folder.join("aside.json");
     std::fs::rename(&list, &aside).unwrap();
-    let files_first = super::two_libraries(&b.db, &b.settings(), folder, (0, 0)).await;
+    let files_first = super::two_libraries(&b.db, &b.settings(), folder, Default::default()).await;
     let said = format!("{files_first:?} {:?}", peek_folder(folder));
     assert_eq!(said.matches("still arriving").count(), 2, "{said}");
     std::fs::rename(&aside, &list).unwrap();
@@ -4549,11 +4554,15 @@ async fn ux_anywhere_14_an_empty_computer_is_asked_nothing() {
     a.lib_sync(folder.path(), None).await.unwrap();
     let (db, settings) = (&b.db, b.settings());
     let with = |rules| super::two_libraries(db, &settings, folder.path(), rules);
-    assert_eq!(with((0, 0)).await.unwrap(), None);
-    // One rule of its own is something to ask about, and a start that was not
+    assert_eq!(with(Default::default()).await.unwrap(), None);
+    // A rule or skill no number counts is something to ask about, and a start that was not
     // told how many there are takes nobody in.
-    let met = super::meet(db, &settings, folder.path(), (1, 0)).await;
-    assert!(met.unwrap().is_some());
+    let only_a_heading = super::RulesHere {
+        any: true,
+        ..Default::default()
+    };
+    let met = super::meet(db, &settings, folder.path(), only_a_heading).await;
+    assert!(met.unwrap().unwrap().here.something);
     let uncounted = b.share(&library(), folder.path()).await;
     assert!(uncounted
         .unwrap_err()
@@ -4565,7 +4574,7 @@ async fn ux_anywhere_14_an_empty_computer_is_asked_nothing() {
     join_as(&settings, &library(), folder.path(), "h1646", None).unwrap();
     let pass = || sync_shared_spaces(db, &settings, None, None, &[], None);
     assert!(format!("{:?}", pass().await).contains("another library"));
-    let met = super::meet(db, &settings, folder.path(), (0, 0)).await;
+    let met = super::meet(db, &settings, folder.path(), Default::default()).await;
     assert_eq!(met.unwrap(), None);
     pass().await;
     assert_eq!(b.library_member_id(), a.library_member_id());

@@ -105,7 +105,7 @@ pub mod skills;
 mod team_offer;
 mod team_skill_offer;
 pub use meeting::{
-    agree_to_library, has_strangers, meet, two_libraries, ASKS_FIRST, STILL_ARRIVING,
+    agree_to_library, has_strangers, meet, two_libraries, RulesHere, ASKS_FIRST, STILL_ARRIVING,
 };
 pub(crate) use meeting::{begin_library, knows_library};
 #[cfg(any(test, feature = "scratch-config"))]

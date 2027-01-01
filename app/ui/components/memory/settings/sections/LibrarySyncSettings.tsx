@@ -351,7 +351,7 @@ export function LibrarySyncDialog({ onClose }: { readonly onClose: () => void })
     } catch (caught) {
       // Another library can have taken its place since: the person sees that
       // one before they answer again.
-      if (merging) await lookIn(folder);
+      if (merging || String(caught).includes("another library")) await lookIn(folder);
       setError(failureText(t, caught));
     } finally {
       setPending(false);

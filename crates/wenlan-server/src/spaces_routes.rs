@@ -395,7 +395,7 @@ pub(crate) async fn meet(
 }
 
 /// Not counted is an error, never none: nobody would be asked.
-async fn rules_and_skills_here() -> Result<(usize, usize), ServerError> {
+async fn rules_and_skills_here() -> Result<wenlan_core::shared_space::RulesHere, ServerError> {
     let counted = crate::rulesync_routes::rules_and_skills_here().await;
     counted.map_err(|error| ServerError::Internal(format!("your rules: {error:#}")))
 }

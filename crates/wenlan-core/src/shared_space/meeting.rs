@@ -226,6 +226,18 @@ pub async fn knows_library(settings_path: &Path, chosen: &Path) -> bool {
     there.is_ok_and(|(any, strangers)| any && strangers.is_empty())
 }
 
+/// The rules and skills of this computer, also while they do not travel yet:
+/// they will once the person signs in, and nobody asks then.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RulesHere {
+    /// What the person is shown.
+    pub rules: usize,
+    pub skills: usize,
+    /// Whether there is any text or skill of the person's at all. A heading
+    /// counts as no rule, and a skill with a picture stays here.
+    pub any: bool,
+}
+
 /// Whether `chosen` holds anything of a library this computer never met.
 /// Without that there is nothing to count or to ask.
 pub async fn has_strangers(settings_path: &Path, chosen: &Path) -> Result<bool, WenlanError> {
@@ -248,14 +260,12 @@ pub async fn agree_to_library(
 }
 
 /// The library in `chosen` and the one here, when they never were one and
-/// both hold something. `None` when there is nothing to ask. `rules_here` is
-/// how many rules and skills this computer has, also while they do not travel
-/// yet: they will once the person signs in, and nobody asks then.
+/// both hold something. `None` when there is nothing to ask.
 pub async fn two_libraries(
     db: &MemoryDB,
     settings_path: &Path,
     chosen: &Path,
-    rules_here: (usize, usize),
+    rules_here: RulesHere,
 ) -> Result<Option<TwoLibraries>, WenlanError> {
     Ok(compare(db, settings_path, chosen, rules_here).await?.1)
 }
@@ -267,7 +277,7 @@ pub async fn meet(
     db: &MemoryDB,
     settings_path: &Path,
     chosen: &Path,
-    rules_here: (usize, usize),
+    rules_here: RulesHere,
 ) -> Result<Option<TwoLibraries>, WenlanError> {
     let (strangers, question) = compare(db, settings_path, chosen, rules_here).await?;
     if question.is_none() && !strangers.is_empty() {
@@ -280,7 +290,7 @@ async fn compare(
     db: &MemoryDB,
     settings_path: &Path,
     chosen: &Path,
-    rules_here: (usize, usize),
+    rules_here: RulesHere,
 ) -> Result<(BTreeSet<String>, Option<TwoLibraries>), WenlanError> {
     let (_, strangers) = there_at(settings_path, chosen).await?;
     if strangers.is_empty() {
@@ -310,12 +320,17 @@ async fn compare(
         *count = travels.count();
     }
     here.memories = memories::how_many_here(db, &own_spaces).await?;
-    (here.rules, here.skills) = rules_here;
-    if here == LibraryHolds::default() {
+    (here.rules, here.skills) = (rules_here.rules, rules_here.skills);
+    // The numbers are for the person. Empty is a computer with nothing at all,
+    // whatever travels.
+    let (pages, memories) = db.export_content_heads().await?;
+    here.something = pages > 0 || !memories.is_empty() || rules_here.any;
+    if !here.something {
         return Ok((strangers, None));
     }
     let mut there = blocking(move || holds(&folder)).await?;
-    if there == LibraryHolds::default() {
+    there.something = there != LibraryHolds::default();
+    if !there.something {
         // The list names a computer. Its pages can still come: the cloud drive
         // brings them later, or that computer has not sent them yet.
         there.arriving = true;
