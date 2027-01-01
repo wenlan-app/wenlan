@@ -314,7 +314,8 @@ pub async fn correct_at_source(
         }
     }
     let changes = ask(&request, &sources, model).await;
-    for ((id, detail), change) in sources.iter().zip(changes) {
+    let mut rest = sources.iter().zip(changes);
+    for ((id, detail), change) in rest.by_ref() {
         let Change {
             was,
             becomes,
@@ -433,6 +434,12 @@ pub async fn correct_at_source(
                 });
             }
         }
+    }
+    // The database failed: the person is still told about every source.
+    for ((id, _), _) in rest {
+        report
+            .left
+            .push(leave(db, "memory", id, LeftReason::Unsure).await);
     }
     Ok(report)
 }

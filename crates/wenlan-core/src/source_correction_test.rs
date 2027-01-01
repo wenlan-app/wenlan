@@ -18,18 +18,27 @@ struct Model {
     reply: &'static str,
     calls: AtomicUsize,
     asked: std::sync::Mutex<String>,
+    limit: usize,
+    first_fails: bool,
 }
 
 #[async_trait]
 impl LlmProvider for Model {
     async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        let calls = self.calls.fetch_add(1, Ordering::SeqCst);
         *self.asked.lock().unwrap() = request.user_prompt;
+        if self.first_fails && calls == 0 {
+            return Err(LlmError::InferenceFailed("test".into()));
+        }
         Ok(self.reply.into())
     }
 
     fn is_available(&self) -> bool {
         true
+    }
+
+    fn synthesis_token_limit(&self) -> usize {
+        self.limit
     }
 
     fn name(&self) -> &str {
@@ -46,6 +55,8 @@ fn model(reply: &'static str) -> Model {
         reply,
         calls: AtomicUsize::new(0),
         asked: Default::default(),
+        limit: 8000,
+        first_fails: false,
     }
 }
 
@@ -434,5 +445,59 @@ async fn ux_who_18_sources_share_one_question_and_each_needs_one_answer() {
             ("four", LeftReason::Unsure),
             ("five", LeftReason::NeverSaidIt),
         ]
+    );
+}
+
+#[tokio::test]
+async fn ux_who_18_failed_question_leaves_only_its_own_sources() {
+    let (db, _dir) = test_db().await;
+    save(&db, "memory", "one", "Mira keeps the blue kite.").await;
+    save(&db, "memory", "two", "Noor keeps the blue kite.").await;
+    let mut request = request("one");
+    request.source_ids = vec!["one".into(), "two".into()];
+    let one = db.get_memory_detail("one").await.unwrap().unwrap();
+    let asked = super::question(&request, &[("one".into(), one)]);
+    // Room for one source in a question, not for two.
+    let model = Model {
+        limit: (super::SYSTEM.len() + asked.len()).div_ceil(3),
+        first_fails: true,
+        ..model(REPLY)
+    };
+    let report = correct_at_source(&db, request, &model).await.unwrap();
+    assert_eq!(model.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(report.left.len(), 1);
+    assert_eq!(report.left[0].id, "one");
+    assert_eq!(report.left[0].why, LeftReason::Unsure);
+    assert_eq!(report.corrected.len(), 1);
+    let new = db.get_memory_detail(&report.corrected[0].id).await;
+    assert_eq!(new.unwrap().unwrap().content, "Noor keeps the green kite.");
+}
+
+#[tokio::test]
+async fn ux_who_18_sources_after_a_database_failure_are_listed() {
+    let (db, _dir) = test_db().await;
+    let ids = ["one", "two", "three"];
+    for id in ids {
+        save(&db, "memory", id, &format!("{id} keeps the blue kite.")).await;
+    }
+    db.execute_batch_for_test(
+        "CREATE TRIGGER fail_second_correction BEFORE INSERT ON app_metadata
+         WHEN NEW.key LIKE 'source_correction:%' AND json_array_length(NEW.value, '$.entries') > 1
+         BEGIN SELECT RAISE(ABORT, 'test'); END;",
+    )
+    .await;
+    let mut request = request("one");
+    request.source_ids = ids.map(String::from).into();
+    let model = model(
+        r#"[{"source":1,"was":"blue kite","becomes":"green kite"},
+            {"source":2,"was":"blue kite","becomes":"green kite"},
+            {"source":3,"was":"blue kite","becomes":"green kite"}]"#,
+    );
+    let report = correct_at_source(&db, request, &model).await.unwrap();
+    assert_eq!(report.corrected.len(), 1);
+    let left: Vec<_> = report.left.iter().map(|l| (l.id.as_str(), l.why)).collect();
+    assert_eq!(
+        left,
+        [("two", LeftReason::Unsure), ("three", LeftReason::Unsure)]
     );
 }
