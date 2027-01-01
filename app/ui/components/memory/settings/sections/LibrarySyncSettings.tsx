@@ -19,7 +19,7 @@ import {
 import { ConfirmDialog } from "../../../ConfirmDialog";
 import { relativeMs } from "../../page/format";
 import { FolderIcon } from "../../sharing/ShareDialog";
-import { SHARES_KEY, cloudName, notRead, shortFolder, useShares } from "../../sharing/sharing";
+import { SHARES_KEY, cloudName, notRead, shareFailure, shortFolder, useShares } from "../../sharing/sharing";
 import { SettingsGroup } from "../SettingsView";
 import { Button, SettingRow } from "../primitives";
 import { pickFolder } from "../../../../lib/pickFolder";
@@ -33,8 +33,8 @@ import "./librarySync.css";
 /** Google Drive for desktop, for a computer that has no Google Drive yet. */
 const GOOGLE_DRIVE_DOWNLOAD = "https://www.google.com/drive/download/";
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+function failureText(t: TFunction, error: unknown): string {
+  return shareFailure(t, error, (message) => t("librarySync.failed", { message }));
 }
 
 function libraryShare(shares: readonly SharedStatus[] | undefined): SharedStatus | undefined {
@@ -87,12 +87,12 @@ export default function LibrarySyncSettings({ heading, first, orSignIn = false, 
       await stopSharingLibrary();
       await refresh();
     } catch (caught) {
-      setError(errorText(caught));
+      setError(failureText(t, caught));
     }
   };
 
   const last = share?.last;
-  const problem = error ?? last?.error ?? null;
+  const problem = error ?? (last?.error ? failureText(t, last.error) : null);
   const warning = last?.held_back ? t("librarySync.heldBack") : null;
   // A browser cannot show the folder in Finder or Explorer; the owner's web
   // build still starts and moves syncing, choosing the folder by its path.
@@ -112,7 +112,7 @@ export default function LibrarySyncSettings({ heading, first, orSignIn = false, 
         }}
         statusLine={share?.not_synced?.length ? <NotSyncedLines items={share.not_synced} /> : undefined}
         warning={warning}
-        error={problem ? t("librarySync.failed", { message: problem }) : null}
+        error={problem}
       />
       {share && <NextSteps share={share} t={t} />}
       {share && (
@@ -345,7 +345,7 @@ export function LibrarySyncDialog({ onClose }: { readonly onClose: () => void })
       // Another library can have taken its place since: the person sees that
       // one before they answer again.
       if (merging) await lookIn(folder);
-      setError(errorText(caught));
+      setError(failureText(t, caught));
     } finally {
       setPending(false);
     }
@@ -402,7 +402,7 @@ export function LibrarySyncDialog({ onClose }: { readonly onClose: () => void })
         {pending && progress && progress.total > 0 && (
           <p className="share-hint" role="status">{t("librarySync.progress", { done: progress.done, total: progress.total })}</p>
         )}
-        {error && <p className="share-warning" role="alert">{t("librarySync.failed", { message: error })}</p>}
+        {error && <p className="share-warning" role="alert">{error}</p>}
         <div className="share-actions">
           <button type="button" className="share-secondary" onClick={onClose} disabled={pending}>{t(two ? "twoLibraries.no" : "sharing.cancel")}</button>
           <button type="submit" className="share-primary" disabled={!folder || taken || pending || lookedAt !== folder}>
