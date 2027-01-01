@@ -1278,7 +1278,8 @@ export default function Main({
         setQuery(nextQuery);
         setPendingDraftSearchQuery(null);
       }, () => {
-        pendingDraftSearchCancelRef.current = null;
+        // Search opens over the page, so an edit that couldn't be saved stays there.
+        applySearchQuery(nextQuery);
       });
       return;
     }

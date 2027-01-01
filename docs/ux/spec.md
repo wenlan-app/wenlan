@@ -2537,6 +2537,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   original words from conversations. The groups come in this order: what you're
   working on, pages, points on the map, the words said in conversations, then
   topics. Memories, the AI's own notes, have no group of their own.
+  Search also works while the open page can't be saved; the page keeps its edit.
+  Test `UX-FIND-1: searches, with the editor still open, when the page cannot be
+  saved`.
   原文：一個框，結果包含頁、圖上的點和對話裡的原話。選擇卡「一个搜寻框找全部」（2026-11-01 22:19）；分組順序「正在做的事 → 笔记 → 图上的点 → 原话」、主題留在最後，「其他都可以」（2026-11-01 23:47）
 - **UX-FIND-2** `shipped` Opening a source shows that sentence with a little
   of what came before and after, and where it is used. You can expand it to

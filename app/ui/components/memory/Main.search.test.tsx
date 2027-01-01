@@ -2105,7 +2105,7 @@ describe("Main search", () => {
     expect(screen.queryByTestId("page-draft-editor")).not.toBeInTheDocument();
   });
 
-  it("keeps a new draft editor visible when its first global search query cannot flush", async () => {
+  it("UX-FIND-1: searches, with the editor still open, when the page cannot be saved", async () => {
     draftFlushMock.mockResolvedValue(false);
     useSearchMock.mockImplementation(() => {
       const [query, setLocalQuery] = useState("");
@@ -2133,6 +2133,7 @@ describe("Main search", () => {
     expect(getSearchInput()).toHaveValue(
       "architecture",
     );
+    await waitFor(() => expect(setSearchQueryMock).toHaveBeenCalledWith("architecture"));
   });
 
   it("stays in the editor when a sidebar destination cannot save the draft", async () => {
