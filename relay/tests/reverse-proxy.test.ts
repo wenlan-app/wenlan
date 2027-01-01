@@ -137,6 +137,19 @@ test('connection replacement during a response rejects its next chunk', async ()
   assert.equal(cancelled, true);
 });
 
+test('a desktop that stops naming the directory surface ends an open directory response', async () => {
+  const surfaces = ['muse-directory-readonly-v1', 'muse-directory-readwrite-v1'];
+  let current: ConnectorRoute = { ...route, surfaces };
+  let controller: ReadableStreamDefaultController<Uint8Array>;
+  const response = await forwardQuery(rpc(), { ...grant, muse: true }, { publicOrigin: origin, loadRoute: async () => current,
+    fetchReverse: async () => new Response(new ReadableStream<Uint8Array>({ start(c) { controller = c; } })) });
+  assert.equal(response.status, 200);
+  current = { ...route, surfaces: [] };
+  const failure = assert.rejects(response.body!.getReader().read());
+  controller!.enqueue(new Uint8Array([1]));
+  await failure;
+});
+
 test('existing tunnel session binding bytes are unchanged', () => {
   const tunnel = { ...route, reverseConnectionId: undefined, tunnelOrigin: 'https://old.trycloudflare.com' };
   assert.equal(connectorBinding(tunnel), JSON.stringify([tunnel.id, tunnel.tunnelOrigin, tunnel.backendToken, tunnel.generation]));

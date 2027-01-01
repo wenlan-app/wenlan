@@ -13,6 +13,7 @@ const requireTool = createRequire(join(resolve(process.env.WENLAN_RELAY_TOOLCHAI
 const { Miniflare } = requireTool('miniflare');
 const { build } = requireTool('esbuild');
 const origin = 'https://wenlan-relay.example';
+const directory = 'https://wenlan-muse.example';
 const candidate = { backendToken: 'b'.repeat(43), space: 'review' };
 
 async function deadline(promise, label, timeoutMs = 4000) {
@@ -35,6 +36,8 @@ function peer(socket) {
   let statusNextRequest = null;
   let heartbeatNextStream = false;
   let partialNextStream = false;
+  // A session per handshake: the relay refuses a second grant joining the first one's.
+  let sessions = 0;
   socket.addEventListener('close', () => {
     for (const response of responses.values()) clearTimeout(response.timer);
     responses.clear();
@@ -68,7 +71,8 @@ function peer(socket) {
         const stream = frame.path === '/mcp' && frame.method === 'GET';
         let value;
         if (frame.path === '/connector-info') value = { contract_version: 1, server: 'wenlan-mcp',
-          tool_profile: 'query-only', authentication: 'bearer', space: candidate.space };
+          tool_profile: 'query-only', authentication: 'bearer', space: candidate.space,
+          version: '0.0.0', surfaces: ['muse-directory-readonly-v1', 'muse-directory-readwrite-v1'] };
         else {
           assert.equal(frame.path, '/mcp');
           const rpc = frame.method === 'POST' ? JSON.parse(Buffer.from(frame.body, 'base64').toString()) : {};
@@ -80,7 +84,7 @@ function peer(socket) {
         if (stream) partialNextStream = false;
         send({ type: 'response', id: frame.id, status: 200, headers: {
           'content-type': stream ? 'text/event-stream' : 'application/json',
-          ...(frame.path === '/mcp' ? { 'mcp-session-id': 'synthetic-private-session' } : {}),
+          ...(frame.path === '/mcp' ? { 'mcp-session-id': frame.headers['mcp-session-id'] ?? `synthetic-private-session-${++sessions}` } : {}),
         } });
       } else if (frame.type === 'credit') {
         const response = responses.get(frame.id);
@@ -210,7 +214,7 @@ test('actual Worker reverse enrollment, OAuth routing, reconnect and revocation 
   const runtime = new Miniflare({ modules: true, script: bundled.outputFiles[0].text,
     compatibilityDate: '2026-09-08', compatibilityFlags: ['enable_request_signal'], host: '127.0.0.1', port: 0,
     unsafeDirectSockets: [{ host: '127.0.0.1', port: 0, proxy: true }],
-    bindings: { PUBLIC_ORIGIN: origin }, kvNamespaces: ['OAUTH_KV'],
+    bindings: { PUBLIC_ORIGIN: origin, MUSE_ORIGIN: directory }, kvNamespaces: ['OAUTH_KV'],
     durableObjects: { AUTHORITY: { className: 'RelayAuthority', useSQLite: true } },
     outboundService: () => { outboundCalls++; return new Response(null, { status: 502 }); },
   });
@@ -290,13 +294,46 @@ test('actual Worker reverse enrollment, OAuth routing, reconnect and revocation 
       const response = await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'initialize' }, oauthHeaders);
       assert.equal(response.status, 200, await response.clone().text()); await response.text();
       const session = response.headers.get('mcp-session-id');
-      assert.notEqual(session, 'synthetic-private-session');
+      assert.doesNotMatch(session, /synthetic-private-session/);
       return { ...oauthHeaders, 'mcp-session-id': session };
     }
     let mcpHeaders = await initialize();
     const query = { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'brief', arguments: {} } };
     const queried = await post('/mcp', query, mcpHeaders);
     assert.equal(queried.status, 200); await queried.text();
+    await t.test('UX-CLOUD-12: a directory grant reaches the desktop marked, the person\'s own unmarked', async () => {
+      const at = (path, init) => runtime.dispatchFetch(`${directory}${path}`, { ...init, credentials: 'omit', redirect: 'manual' });
+      const json = (path, value, headers = {}) => at(path, { method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(value) });
+      const redirect_uri = 'https://client.example/callback';
+      const resource = `${directory}/mcp`;
+      const registered = await (await json('/oauth/register', { client_name: 'Directory synthetic client',
+        redirect_uris: [redirect_uri], grant_types: ['authorization_code', 'refresh_token'],
+        response_types: ['code'], token_endpoint_auth_method: 'none' })).json();
+      const secret = randomBytes(32).toString('base64url');
+      const asked = await at(`/authorize?${new URLSearchParams({ response_type: 'code', client_id: registered.client_id,
+        redirect_uri, resource, scope: 'wenlan:query', code_challenge_method: 'S256',
+        code_challenge: createHash('sha256').update(secret).digest('base64url') })}`);
+      assert.equal(asked.status, 303);
+      const asker = asked.headers.get('set-cookie').split(';')[0];
+      assert.equal((await post(`/pairings/${asker.split('=')[1].split('.')[0]}/approve`,
+        { approved: true, clientId: registered.client_id, resource, space: candidate.space }, deviceHeaders)).status, 200);
+      const done = await json('/pairing/complete', {}, { cookie: asker, origin: directory });
+      const code = new URL((await done.json()).redirectTo).searchParams.get('code');
+      const issued = await (await at('/oauth/token', { method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: secret,
+          client_id: registered.client_id, redirect_uri, resource }).toString() })).json();
+      const seen = connected.requests.length;
+      // The client's own copy of the marker counts for nothing on either host.
+      const opened = await json('/mcp', { jsonrpc: '2.0', id: 1, method: 'initialize' },
+        { authorization: `Bearer ${issued.access_token}`, 'x-wenlan-surface': 'forged' });
+      assert.equal(opened.status, 200, await opened.clone().text()); await opened.text();
+      const own = await post('/mcp', query, { ...mcpHeaders, 'x-wenlan-surface': 'forged' });
+      assert.equal(own.status, 200); await own.text();
+      assert.deepEqual(connected.requests.slice(seen).filter(frame => frame.path === '/mcp')
+        .map(frame => frame.headers['x-wenlan-surface']), ['muse-directory', undefined]);
+    });
     await t.test('legacy refresh and renew reject reverse devices without probing or closing their socket', async () => {
       const beforeCalls = outboundCalls;
       for (const path of ['/devices/refresh', '/devices/renew']) {
