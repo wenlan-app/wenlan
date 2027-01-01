@@ -2,7 +2,7 @@
 //! One dated copy of the library, the rules and the skills a day
 //! (`wenlan_core::store::backup`), and only after a change.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use wenlan_core::store::backup::{self, Backup, Places};
@@ -78,21 +78,6 @@ fn due(newest: Option<&Backup>, changed_at: i64, now: i64) -> bool {
     newest.is_none_or(|newest| now - newest.taken_at >= EVERY && changed_at > newest.taken_at)
 }
 
-/// Every file and folder in `folder`, at any depth. A folder counts too: its
-/// time is when something in it was taken out.
-fn within(folder: PathBuf) -> Vec<PathBuf> {
-    let mut found = vec![folder];
-    let mut at = 0;
-    while at < found.len() {
-        if !found[at].is_symlink() {
-            let inside = std::fs::read_dir(&found[at]).into_iter().flatten();
-            found.extend(inside.flatten().map(|entry| entry.path()));
-        }
-        at += 1;
-    }
-    found
-}
-
 /// The latest write to the database, the pages folder's record, the saved
 /// rules or what a team has here.
 fn changed_at(places: &Places) -> i64 {
@@ -103,9 +88,7 @@ fn changed_at(places: &Places) -> i64 {
         places.pages.join(".wenlan/state.json"),
     ]
     .into_iter()
-    .chain(within(
-        places.data.join(wenlan_core::team_library::TEAMS_DIR),
-    ))
+    .chain(backup::team_files(places))
     .filter_map(|file| std::fs::metadata(file).ok()?.modified().ok())
     .map(seconds)
     .max()

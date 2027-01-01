@@ -645,3 +645,34 @@ async fn ux_cli_22_a_folder_linked_to_another_of_wenlans_is_refused() {
     std::os::unix::fs::symlink(places.home.join("elsewhere"), &added).unwrap();
     library.take(NOON).await.unwrap();
 }
+
+/// What a team has here, in any layout: on another disk it is copied and seen
+/// from there, and a pages folder that overlaps it is refused.
+#[cfg(unix)]
+#[tokio::test]
+async fn ux_cli_22_a_teams_folders_never_come_in_through_the_pages() {
+    let mut library = Library::new().await;
+    let (data, home) = (library.places.data.clone(), library.places.home.clone());
+    let teams = data.join("teams");
+    let disk = home.join("disk");
+    std::fs::create_dir_all(teams.join("acme/pages")).unwrap();
+    std::fs::write(teams.join("acme/pages/one.md"), "Ours.").unwrap();
+    std::fs::rename(&teams, &disk).unwrap();
+    std::os::unix::fs::symlink(&disk, &teams).unwrap();
+    assert!(team_files(&library.places).contains(&disk.join("acme/pages/one.md")));
+    let backup = library.take(NOON).await.unwrap();
+    assert!(backup.dir.join("data/teams/acme/pages/one.md").is_file());
+
+    let pages = library.places.pages.clone();
+    for folder in [&teams, &teams.join("acme"), &disk] {
+        library.places.pages = folder.clone();
+        let error = library.take(NOON).await.unwrap_err().to_string();
+        assert!(error.contains("your pages folder"), "{error}");
+    }
+    // The older kind of shared Space, moved into the pages behind a link.
+    library.places.pages = pages.clone();
+    std::fs::create_dir_all(pages.join("old/spaces")).unwrap();
+    std::os::unix::fs::symlink(pages.join("old/spaces"), data.join("team-spaces")).unwrap();
+    let error = library.take(NOON).await.unwrap_err().to_string();
+    assert!(error.contains("your pages folder"), "{error}");
+}

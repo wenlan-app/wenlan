@@ -469,18 +469,27 @@ fn separate(places: &Places) -> Result<(), WenlanError> {
             "your pages folder holds Wenlan's own folders. Give your pages a folder of their own.",
         ));
     }
-    // A link to another part would bring here what that part leaves out.
+    // Overlapping another part, or the folders of Spaces a team shares the
+    // older way, would bring here what those leave out.
     let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let all: Vec<(&Part, PathBuf)> = PARTS
         .iter()
         .map(|part| (part, real(&part.live(places))))
         .collect();
-    for (part, folder) in all.iter().filter(|(part, _)| part.is_link(places)) {
+    let team_spaces = real(&places.data.join(crate::team::SPACES_DIR));
+    for (part, folder) in &all {
         let meets = |other: &PathBuf| folder.starts_with(other) || other.starts_with(folder);
-        if all
-            .iter()
-            .any(|(other, at)| !std::ptr::eq(*other, *part) && meets(at))
-        {
+        let others = all.iter().filter(|(other, _)| !std::ptr::eq(*other, *part));
+        if !others.map(|(_, at)| at).chain([&team_spaces]).any(meets) {
+            continue;
+        }
+        if part.root == Root::Pages {
+            return Err(invalid(
+                "your pages folder is, holds or lies in another of Wenlan's own folders. Give \
+                 your pages a folder of their own.",
+            ));
+        }
+        if part.is_link(places) {
             return Err(invalid(format!(
                 "{} is a link to another of Wenlan's own folders. Make it a folder of its own.",
                 part.path
@@ -639,6 +648,22 @@ pub fn list(backups: &Path) -> Vec<Backup> {
         })
         .collect();
     found.sort_by(|a, b| (b.taken_at, &b.name).cmp(&(a.taken_at, &a.name)));
+    found
+}
+
+/// Every file and folder of what a team has here, at any depth, also when the
+/// person put it on another disk behind a link. A folder counts too: its time
+/// is when something in it was taken out.
+pub fn team_files(places: &Places) -> Vec<PathBuf> {
+    let mut found = vec![TEAM.live(places)];
+    let mut at = 0;
+    while at < found.len() {
+        if !found[at].is_symlink() {
+            let inside = std::fs::read_dir(&found[at]).into_iter().flatten();
+            found.extend(inside.flatten().map(|entry| entry.path()));
+        }
+        at += 1;
+    }
     found
 }
 
