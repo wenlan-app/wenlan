@@ -81,12 +81,13 @@ carry a synced folder, and the line merge is our own.
   Drive, not yet with a real account.
 - **Proposed 2027-01-01, not yet confirmed:** one part per place, the same on a computer
   and in the online service: OpenDAL for Google Drive, GitHub's own web interface for
-  GitHub. This would replace "Git keeps carrying a library to GitHub" above, so that Git
-  only joins texts. Why: GitHub's web interface takes many files in one save, refuses a
+  GitHub. This would replace "Git for GitHub", agreed the same day, and for GitHub also
+  the service's way through OpenDAL above, so that Git only joins texts. Why: GitHub's web interface takes many files in one save, refuses a
   save that is not on top of the newest, and needs no Git program or Git folder.
-  Reading through it was tried, saving was not. It is tested against today's Git way
-  before the choice. Turned down for the online service: libgit2 (Cloudflare has no Git
-  program or lasting disk, and the service only reads and adds).
+  Reading through it was tried, saving was not. It is still to be tested
+  against today's Git way before the choice. Turned down for the online service: libgit2
+  (not shown to run on Cloudflare, which keeps no lasting disk, and not needed, since the
+  service only reads and adds).
 - **Later:** session handoffs and the Brief also sync (the maintainer, 2027-01-01).
 - **Not yet shown:** OpenDAL's Google Drive on all three systems and in the web version.
   A try comes before anything is built on it.
