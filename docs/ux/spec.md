@@ -7597,8 +7597,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     07:53Z), suggested by the agents, no answer yet: files the person added to Wenlan as a source are
     copied to `~/.wenlan/sources`. Their text is in the library, and the files are in no shared copy. The
     daily backup holds them (UX-CLI-22). They get a folder `sources` and stay on their computer. A theme the person made, and their picture, stay on their computer.
-  - **Later:** the Brief and handoffs (settled 2027-01-01 02:19Z, 「Handoffs and briefs put them
-    in the todo later」). Suggested by the agents: people and topics the person named or joined, and
+  - **Will be added** (decided by Qi-Xuan, 2027-01-01 18:44Z): the Brief and handoffs, to the
+    person's own computers and their GitHub or Drive, in the second of two steps (UX-ANYWHERE-31). It takes the place of
+    「Handoffs and briefs put them in the todo later」 (02:19Z).
+  - **Later,** suggested by the agents: people and topics the person named or joined, and
     the other suggestions that wait for the person, so they can be answered on any computer.
   - **Stays out** (suggested by the agents): sign-ins and keys, always. Settings of one computer.
     Conversations kept whole, which are large and the most private. Files and folders that are only connected stay where the
@@ -7614,14 +7616,14 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 
 - **UX-ANYWHERE-25** `planned` One folder a person can see, `Wenlan`, holds their whole
   library, and each Space is one folder in it. Decided by Qi-Xuan, 2027-01-01 07:33Z, `agents` and
-  `connectors` at 07:52Z.
+  `connectors` at 07:52Z, `BRIEF.md` and `handoffs` at 18:44Z.
   Nothing has moved yet.
 
   ```text
   ~/Wenlan/
     spaces/
-      Trips/     pages/  memories/  rules/  skills/
-      Work/      pages/  memories/  rules/  skills/
+      Trips/     BRIEF.md  handoffs/  pages/  memories/  rules/  skills/
+      Work/      BRIEF.md  handoffs/  pages/  memories/  rules/  skills/
     pages/       pages in no Space
     memories/    memories in no Space
     rules/       rules that count everywhere
@@ -7642,7 +7644,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     this place, until the move.
   - **What counts there:** pages, rules, skills, agents, connectors and About you in this folder are
     the real files, and an edit made in any editor stands. A person who has no agents or no connectors never sees
-    that folder. Memories are for reading. About you, rules,
+    that folder. Memories are for reading, and so are the Brief and handoffs (UX-ANYWHERE-31). About you, rules,
     skills, agents, connectors and memories are never taken for pages, so what shares or exports pages
     never meets them (UX-YOU-5). Pages are read and written only in `pages` folders. A connected
     Obsidian vault keeps its copy inside `pages/`, whatever its name is, and a folder that lies in the library
@@ -7704,9 +7706,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     versions, `Sync data` (「can it be more better named?」, 06:22Z), and keeping `.wenlan` beside
     `Wenlan` (「I mean why .wenlan not sit under wenlan」, 07:27Z).
   - **What has no place yet,** suggested by the agents, no answer yet:
-    - The Brief of a Space becomes `BRIEF.md` in the folder of the Space, written by Wenlan and only for reading,
-      as `sessions/_status/<Space>.md` is today. A handoff is not a file. It updates the Brief and
-      leaves memories. Where the Brief's earlier states go is open.
+    - Where the Brief's earlier states go is open. The Brief and handoffs themselves have a place
+      (UX-ANYWHERE-31).
     - Session logs of older versions, in `~/.wenlan/sessions`, stay where they are. Wenlan writes them no
       more, and people let their AI tools keep their own handoffs there.
     - Files added as a source go to `sources` at the top, and the pages' links to them follow.
@@ -7816,6 +7817,42 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_anywhere_30_the_line_says_when_the_library_was_last_complete`,
   `ux_anywhere_30_an_exported_space_has_its_pictures`.
 
+- **UX-ANYWHERE-31** `planned` A person can read where each job stands as files in the folder of its
+  Space (UX-ANYWHERE-25): `BRIEF.md`, a short overview with one line per job, and `handoffs/`, one
+  page per open job with the details. Decided by Qi-Xuan, 2027-01-01 18:44Z, to the folder picture and the two
+  steps told before the yes.
+  - **Today** there are no such files. The Brief is in the library, a line per job and, when an AI tool
+    wrote them (UX-HAND-1) or Wenlan filled them in (UX-HAND-3), its details.
+  - AI tools write both through Wenlan, and the person only reads the files.
+  - A finished job's page leaves `handoffs/` and stays findable in Wenlan.
+  - **Two steps.** First the files on each computer, each showing its own Brief. Then the same folders on the person's
+    other computers and in their own GitHub or Drive, with the rest of the joining work, because two chats can change
+    the same Brief at once.
+  - A team Space gets neither for now, so private work never lands where a team looks.
+  - Proposed by the agents, not yet confirmed by Qi-Xuan, the rest:
+    - The files show what the Brief already holds, so there is no second copy to keep current. Each says at the
+      top that Wenlan writes it and that a change made there is not taken in, as for memories (UX-ANYWHERE-27).
+      They are never taken for pages, so what shares or exports pages never meets them.
+    - A Space that is given to a team or to someone else goes without them.
+    - Every open job has a page. One without details says so there.
+    - A finished job's line leaves `BRIEF.md` too. A search in Wenlan for words of its line finds it,
+      with the day it was finished, and for words of its details on a computer that has them.
+    - Text Wenlan took from a chat word for word, which it does when a chat stopped without a handoff and no AI could sum it up, stays on
+      its computer. The page in the shared copy has the line, and says that the details are on that computer.
+    - The second step waits until a Space is the same Space everywhere (UX-ANYWHERE-29). Jobs are then joined
+      one by one. Two new jobs both stay. When one job was changed on two computers, the newest words are in the Brief and the others in its
+      history. One that was finished here and changed there is open again.
+    - `docs/PRIVACY.md` says that the Brief and handoffs go along before a version does it.
+    - Handoffs that people's AI tools keep in `~/.wenlan/sessions` stay where they are.
+  Tests to write: `ux_anywhere_31_every_open_job_has_its_line_and_its_page`,
+  `ux_anywhere_31_a_finished_job_leaves_the_files_and_a_search_finds_it`,
+  `ux_anywhere_31_an_edit_in_a_file_changes_no_job`,
+  `ux_anywhere_31_a_team_space_gets_no_brief_file`,
+  `ux_anywhere_31_a_space_given_to_a_team_goes_without_brief_and_handoffs`,
+  `ux_anywhere_31_words_taken_from_a_chat_stay_on_the_computer`,
+  `ux_anywhere_31_jobs_changed_on_two_computers_are_joined_one_by_one`.
+  原文：「Let's address the saved location with the file structures together」（2027-01-01 18:36Z）；「Yes!」（18:44Z, to the folder picture with `BRIEF.md` and `handoffs/`, after the two steps were told）
+
 ### How a build is checked against this section
 
 A requirement marked `planned` here becomes `shipped` only when its row has passed on the
@@ -7834,6 +7871,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
 |24 what travels|First|the tests named there|two computers and the shared copy opened side by side, on a made-up library with every kind|
 |25 one folder, a folder per Space|First: the version that moves nothing. Later, in a release after it: the question and the move|the tests named there|a copy of a real library moved, and moved back, on a Mac and on Windows, the folder open in Obsidian, and an installed plugin of 0.24.10 still finding Wenlan|
 |27 memories readable on the computer|Later, with the move of 25, so that no folder appears before the question|the tests named there|the folder opened in a file manager on a made-up library with two Spaces|
+|31 the Brief and open jobs readable|Later, with the move of 25: the files on one computer. After 29: the other computers and the shared copy|the tests named there|both files read in a plain editor with Wenlan stopped, on a made-up library with two Spaces; then one job changed on two computers, both offline|
 |29 a Space by any name|First: a late edit follows its Space. Later, with the move of 25: the folders|the tests named there|a Space renamed on one of two computers while the other is off|
 |30 what could be brought back|First: the line and its list. Later: the export|the tests named there|the line read on a computer that is behind|
 |28 About you on the person's other computers|First|the tests named there|one line added to a made-up About you on one computer, read by an AI tool on the other|
