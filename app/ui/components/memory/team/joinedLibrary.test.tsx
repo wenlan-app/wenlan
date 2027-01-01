@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -54,13 +54,16 @@ beforeEach(async () => {
 });
 
 describe("a joined team's pages on its Home and Docs", () => {
-  it.each([["web", true], ["desktop", false]])("UX-TEAM-MEMBER-6 keeps joined pages off Private and counts and opens them on the selected side (%s)", async (_where, web) => {
+  it.each([["web", true, true], ["desktop", false, true], ["desktop, old sidebar", false, false]])("UX-TEAM-MEMBER-6 keeps joined pages off Private and counts and opens them on the selected side (%s)", async (_where, web, newSidebar) => {
     vi.mocked(isWebBuild).mockReturnValue(web);
-    setExperiment("new-sidebar", true);
+    setExperiment("new-sidebar", newSidebar);
     function Count() { return <span data-testid="count">{useShownJoinedPageCount()}</span>; }
     const open = vi.fn();
     const privateView = wrap(null, <><Count /><JoinedTeamLibraryGroups onOpenPage={open} /></>);
-    expect(await screen.findByTestId("count")).toHaveTextContent("0");
+    // Judged once the library is in, or nothing would show either way.
+    await vi.waitFor(() => expect(api.teamJoinedLibrary).toHaveBeenCalled());
+    await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+    expect(screen.getByTestId("count")).toHaveTextContent("0");
     expect(screen.queryByTestId("team-joined-library")).not.toBeInTheDocument();
     privateView.unmount();
     wrap(acme, <><Count /><JoinedTeamLibraryGroups onOpenPage={open} /></>);

@@ -668,7 +668,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 
 ## Team member view
 
-- **UX-TEAM-MEMBER-1** `shipped` A joined team's published pages appear live on that team's own side (UX-TEAM-MEMBER-6), never beneath Private, where the list of Spaces has whole-team pages first and the remaining pages grouped by Space; the rows are read-only and have no page or Space management actions.
+- **UX-TEAM-MEMBER-1** `shipped` A joined team's published pages appear live on that team's own side (UX-TEAM-MEMBER-6), where the list of Spaces has whole-team pages first and the remaining pages grouped by Space, and never beneath Private; the rows are read-only and have no page or Space management actions.
 - **UX-TEAM-MEMBER-2** `shipped` Opening a joined team page shows its title, body, publisher line and read-only label; a citation the publisher did not share reads as 「私人來源」/「私人来源」/"private source" without exposing its text.
 - **UX-TEAM-MEMBER-3** `shipped` When a team server cannot be reached, the member view says only the localized plain-language unreachable message and offers Retry; it does not expose a URL, id, path or error code. When the server answers but the page was withdrawn or the person lost access to it, the page says "This page is no longer shared with you." and offers no Retry.
 - **UX-TEAM-MEMBER-4** `shipped` After joining, the app invalidates the live joined-library read so newly visible team pages do not wait for a sync loop.
@@ -3301,7 +3301,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   and the newer source page and date. Nothing changes until the person presses
   Change; Don't change dismisses it, and an applied change can be undone. It
   stays on the page with Undo for 14 days, also after they left the page, as
-  long as the skill has not changed since.
+  long as the skill has not changed since and the rule behind it is still approved.
   原文：「可以」（2026-11-15 17:33Z，回覆[草圖](https://claude.ai/artifact/EqEaFuewDn2qBRyBrG7eHn)）。
 - **UX-SKILL-4** `shipped` Home shows at most one quiet line, with no numbers,
   when an AI tool reported changing its approach to follow an earlier decision

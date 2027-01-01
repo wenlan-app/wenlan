@@ -43,8 +43,9 @@ export function useListedTeamLibraries(filter: string): JoinedTeamLibraries["tea
   const scope = useScope();
   const wanted = filter.trim().toLocaleLowerCase();
   const [newSidebar] = useExperiment("new-sidebar");
-  // With sides, a joined team's pages are on that team's own side only.
-  const hasSides = newSidebar && !isTeamMemberMode();
+  // With sides, a joined team's pages are on that team's own side only. Just
+  // the browser's old layout and a member's own window have none.
+  const hasSides = (newSidebar || !isWebBuild()) && !isTeamMemberMode();
   return (query.data?.teams ?? []).filter(({ team }) => {
     const shown = !!scope.team && (scope.team.key === `team:${team?.id}` || scope.team.team?.id === team?.id);
     const hosted = scope.teams.some((group) => group.hosted && group.team?.id === team?.id);
