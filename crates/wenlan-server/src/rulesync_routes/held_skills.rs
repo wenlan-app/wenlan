@@ -1511,6 +1511,17 @@ pub(crate) fn shown_version(setup: &Setup, name: &str) -> anyhow::Result<Option<
     Ok(skill.map(|skill| listed_version(&skill.bytes)))
 }
 
+/// Whether there is any skill here that did not come with Wenlan, also one
+/// that stays on this computer or can't be read.
+pub(super) fn holds_a_skill(setup: &Setup, registry: &Path) -> anyhow::Result<bool> {
+    let from_others = skill_registry::held_ready_skills(registry)?;
+    if !from_others.withheld.is_empty() {
+        return Ok(true);
+    }
+    let (held, _, key_like) = gather_in(setup, registry, false, true)?;
+    Ok(!key_like.is_empty() || held.iter().any(|skill| !skill.wenlan_owned))
+}
+
 /// The person's own skills, for the library: the ones every tool gets go
 /// along to the other computers. One for some tools, one from an author, one
 /// with a file that is not text, one another computer would refuse to show,

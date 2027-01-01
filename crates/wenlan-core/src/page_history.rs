@@ -72,10 +72,8 @@ pub fn fold_save_runs(
         };
         if joins {
             let (first, _) = run.expect("a joined run is open");
-            let before = first - 1;
             let mut merged = item;
             merged.first_version = Some(first);
-            merged.changed_sentences = changed_between(rows, before, merged.version);
             *out.last_mut().expect("a joined run has an entry") = merged;
         } else {
             run = match (folds(item.edited_by.as_deref()), item.version) {
@@ -83,6 +81,11 @@ pub fn fold_save_runs(
                 _ => None,
             };
             out.push(item);
+        }
+    }
+    for folded in &mut out {
+        if let Some(first) = folded.first_version {
+            folded.changed_sentences = changed_between(rows, first - 1, folded.version);
         }
     }
     out
@@ -432,6 +435,42 @@ async fn build_page_history_inner(
         });
     }
 
+    // A full changelog has dropped its oldest AI entries and kept the person's
+    // (`append_changelog_entry`); the versions themselves are all kept. A
+    // dropped edit is listed from its own row, so no change goes missing
+    // without a word. Such a row does not say which AI tool wrote it. Another
+    // member's list stays as the changelog has it. The oldest row is how the
+    // page began, not an edit: the birth above lists it where it is known.
+    let full = entries.len() >= crate::db::PAGE_CHANGELOG_CAP;
+    let listed: HashSet<i64> = items.iter().filter_map(|item| item.version).collect();
+    let mut from_rows: HashSet<i64> = HashSet::new();
+    if full && shared_scope.is_none() {
+        let first = own.last().map(|row| row.version);
+        for row in own.iter().filter(|row| {
+            !listed.contains(&row.version)
+                && row.edited_by != "archive"
+                && Some(row.version) != first
+        }) {
+            from_rows.insert(row.version);
+            items.push(PageHistoryItem {
+                kind: kind_of_edit(&row.edited_by),
+                at: row.created_at,
+                version: Some(row.version),
+                edited_by: Some(row.edited_by.clone()),
+                agent: None,
+                delta_summary: None,
+                text: None,
+                source: None,
+                changed_sentences: None,
+                person_asked: None,
+                restored_from: None,
+                left_out: Vec::new(),
+                decision: None,
+                first_version: None,
+            });
+        }
+    }
+
     // This page's version at a moment: the newest edit at or before it.
     let mut edits: Vec<(i64, i64)> = items
         .iter()
@@ -453,6 +492,18 @@ async fn build_page_history_inner(
         .flatten()
         .collect();
     let mut items = fold_save_runs(items, &own, &keep);
+    // Read only for the rows still listed: a long history folds to few.
+    for item in &mut items {
+        let Some(version) = item.version.filter(|version| from_rows.contains(version)) else {
+            continue;
+        };
+        if item.first_version.is_none() {
+            item.changed_sentences = changed_sentences_at(&own, version);
+        }
+        if include_text {
+            item.text = texts.get(&version).map(|text| (*text).to_string());
+        }
+    }
 
     // Archives and restores, with who did them when that was recorded. A
     // restore already has its changelog entry; an archive has only its

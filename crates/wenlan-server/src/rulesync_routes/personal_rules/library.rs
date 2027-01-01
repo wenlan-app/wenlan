@@ -18,6 +18,7 @@ use std::time::Instant;
 
 use wenlan_core::shared_space::rules::{self as shared, Part, Texts};
 use wenlan_core::shared_space::skills as shared_skills;
+use wenlan_core::shared_space::RulesHere as HowMany;
 use wenlan_types::account::AccountState;
 use wenlan_types::shared_space::{NotSynced, NotSyncedKind, NotSyncedWhy};
 
@@ -86,6 +87,35 @@ async fn travels_now(state: &SharedState) -> bool {
 /// takes along what it always did, until then.
 pub(super) fn travels(account: Option<AccountState>, on_github: bool) -> bool {
     on_github || account.is_some_and(|state| state != AccountState::Off)
+}
+
+/// How many rules and skills this computer has of its own. An error when they
+/// cannot be counted: that is not the same as none.
+pub(crate) async fn how_many_here() -> Result<HowMany> {
+    let counted = tokio::task::spawn_blocking(|| {
+        // A daemon with no folder of AI tools still has the rules Wenlan keeps.
+        let data = wenlan_core::config::data_root().join("rulesync");
+        let home = Setup::tool_home().unwrap_or_else(|_| data.join("no-tools"));
+        let registry = wenlan_core::skill_registry::default_wenlan_root();
+        count(&Setup::new(home, data), &registry)
+    })
+    .await;
+    counted?
+}
+
+pub(super) fn count(setup: &Setup, registry: &Path) -> Result<HowMany> {
+    use crate::rulesync_routes::held_skills::{holds_a_skill, skills_for_library};
+    let Some((rules, kept)) = rules_here(setup)? else {
+        anyhow::bail!("a change to them is not finished");
+    };
+    let rules = rules.unwrap_or_default();
+    let mut texts = rules.iter().filter(|(part, _)| **part != Part::Undone);
+    let any_text = !kept.is_empty() || texts.any(|(_, text)| !text.trim().is_empty());
+    Ok(HowMany {
+        rules: shared::how_many(&rules),
+        skills: skills_for_library(setup, registry)?.travel.len(),
+        any: any_text || holds_a_skill(setup, registry)?,
+    })
 }
 
 async fn pass(state: &SharedState, db: &wenlan_core::db::MemoryDB) -> Result<()> {
