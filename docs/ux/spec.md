@@ -719,8 +719,19 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
     what is open, the next step. A finished line leaves the list and stays findable. A
     summary older than the newest lines is replaced too. The person sees at most one
     short line about it.
-  - **What it leaves alone.** It writes no memory and changes no page, rule or skill. A
-    decision is saved as a memory when it is made, not at the handoff, and pages follow a
+  - **Missed decisions.** Decided by Qi-Xuan, 2027-01-01 19:26Z: "yes" to "Should its
+    reminder also save missed decisions?" Decisions are still saved when they are made.
+    The same reminder also asks for any decision the person settled in this chat that is
+    not saved yet. It saves only what the person settled, never an idea, a question or the
+    AI tool's own choice, and saves nothing when nothing is missing. Proposed by the agents:
+    the AI tool looks in Wenlan first, a decision already there is not saved again, one that
+    changes an earlier decision replaces it (UX-HAND-9), and each saved one is named to the
+    person in its one line and can be undone.
+    **Off until tested:** made-up chats must first show no wrong and no duplicate memory.
+    They hold settled decisions, ideas dropped again, decisions already saved, and a changed
+    mind. Known limit: a chat of only talk gets no reminder, so a decision missed there
+    stays missed.
+  - **What it leaves alone.** It changes no page, rule or skill. Pages follow a
     changed decision on their own way (UX-HAND-7, UX-HAND-9, UX-HAND-17). It touches no
     line of another chat and writes nothing into a team Space.
     When no AI could sum up a chat, Wenlan keeps the start of the chat itself as details;
@@ -735,7 +746,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
     chat is told when the last handoff was and that newer work may be missing.
   Tests to write: `ux_hand_18_a_commit_since_the_last_handoff_asks_once`,
   `ux_hand_18_a_chat_of_questions_is_never_asked`,
-  `ux_hand_18_it_changes_only_its_own_line_and_no_memory_or_page`,
+  `ux_hand_18_it_changes_only_its_own_line_and_no_page`,
+  `ux_hand_18_a_settled_decision_not_saved_yet_is_saved_once`,
+  `ux_hand_18_an_idea_or_a_saved_decision_is_not_saved`,
   `ux_hand_18_a_finished_line_leaves_the_list_and_is_found`,
   `ux_hand_18_an_old_summary_is_named_with_its_date`,
   `ux_hand_18_an_old_handoff_tells_its_age`, and a real try in each tool named above.
@@ -793,8 +806,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `import_pending_requires_the_resolved_matching_space`,
   `import_pending_claims_before_posting_and_leaves_a_replacement_pending`, and
   `import_pending_refuses_symlink_files_and_archive_directories`.
-- **UX-HAND-7** `shipped` A handoff changes the Brief only. It does not write a
-  memory, a page, any AI tool's memory files, or `AGENTS.md`. Pages stay
+- **UX-HAND-7** `shipped` A handoff changes the Brief only, and from UX-HAND-18 on it
+  also saves a decision the person settled that isn't saved yet. It does not write
+  a page, any AI tool's memory files, or `AGENTS.md`. Pages stay
   current another way, and nobody has to start it. When a source of a page
   changes, Wenlan by itself does not write that page anew (UX-HAND-12 names the
   two exceptions): it changes only what the source now contradicts, and adds
