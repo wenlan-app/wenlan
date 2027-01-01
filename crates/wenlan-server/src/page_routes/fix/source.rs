@@ -10,6 +10,21 @@ use wenlan_core::source_correction::{self, SourceCorrection};
 use wenlan_types::requests::{FixSourceRequest, UndoFixSourceRequest};
 use wenlan_types::responses::{FixSourceItem, FixSourceReport, UndoFixSourceReport};
 
+static PAGE_LOCKS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>,
+> = std::sync::LazyLock::new(Default::default);
+
+fn page_lock(id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    let mut locks = PAGE_LOCKS.lock().unwrap();
+    locks.retain(|_, lock| lock.strong_count() > 0);
+    if let Some(lock) = locks.get(id).and_then(std::sync::Weak::upgrade) {
+        return lock;
+    }
+    let lock = Arc::new(tokio::sync::Mutex::new(()));
+    locks.insert(id.to_string(), Arc::downgrade(&lock));
+    lock
+}
+
 /// Where the undo of a fix's sources is kept, by the page version the fix made.
 fn undo_key(id: &str, version: i64) -> String {
     format!("fix_source_undo:{id}:{version}")
@@ -28,18 +43,22 @@ pub async fn handle_fix_page_source(
     Json(req): Json<FixSourceRequest>,
 ) -> Result<Json<FixSourceReport>, ServerError> {
     only_the_person(&state, header_space.as_deref(), actor.is_some(), &headers).await?;
-    let tool = tool_to_ask(&shown)?;
-    let settings = wenlan_core::shared_space::settings_path();
-    let correction = what_to_correct(&state, &id, &view, &settings, &req, tool).await?;
-    let Some(model) = find_tool(&shown, tool).await? else {
-        return Err(fix_error(Code::FixToolMissing, None, tool));
-    };
+    let guard = page_lock(&id).lock_owned().await;
     // The sources may be half corrected when the window closes: it is
     // finished all the same.
-    tokio::spawn(async move { correct(&state, correction, req.version, model).await })
-        .await
-        .map_err(|error| ServerError::Internal(error.to_string()))?
-        .map(Json)
+    tokio::spawn(async move {
+        let _guard = guard;
+        let tool = tool_to_ask(&shown)?;
+        let settings = wenlan_core::shared_space::settings_path();
+        let correction = what_to_correct(&state, &id, &view, &settings, &req, tool).await?;
+        let Some(model) = find_tool(&shown, tool).await? else {
+            return Err(fix_error(Code::FixToolMissing, None, tool));
+        };
+        correct(&state, correction, req.version, model).await
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map(Json)
 }
 
 /// The fixed sentence before and after, and the sources it came from.
@@ -64,15 +83,10 @@ pub(super) async fn what_to_correct(
     {
         return Err(fix_error(Code::FixNoteInvalid, current));
     }
-    // The person may have typed on since: the fix is read where it landed.
-    let fixed = if page.version == req.version {
-        page.content.clone()
-    } else {
-        db.get_page_history_at(id, req.version)
-            .await?
-            .map(|row| row.content)
-            .ok_or_else(|| fix_error(Code::FixPageChanged, current))?
-    };
+    if page.version != req.version {
+        return Err(fix_error(Code::FixPageChanged, current));
+    }
+    let fixed = page.content.clone();
     let end = req.start + req.now.len();
     if fixed.get(req.start..end) != Some(req.now.as_str()) {
         return Err(fix_error(Code::FixPageChanged, current));
@@ -89,6 +103,7 @@ pub(super) async fn what_to_correct(
     // A page another page relies on carries no number in the text.
     source_ids.extend(wenlan_core::page_history::basis_page_ids(&db, id).await?);
     Ok(SourceCorrection {
+        undo_id: uuid::Uuid::new_v4().to_string(),
         page_id: id.to_string(),
         was: format!("{}{}{}", &fixed[from..req.start], req.was, &fixed[end..to]),
         now: fixed[from..to].to_string(),
@@ -124,13 +139,11 @@ pub(super) async fn correct(
         .ok_or(ServerError::DbNotInitialized)?;
     let page_root = page_root(state).await;
     let page_id = correction.page_id.clone();
+    db.set_app_metadata(&undo_key(&page_id, version), &correction.undo_id)
+        .await?;
     let done =
         source_correction::correct_at_source(&db, correction, model.as_ref(), page_root.as_deref())
             .await?;
-    if !done.corrected.is_empty() {
-        db.set_app_metadata(&undo_key(&page_id, version), &done.undo_id)
-            .await?;
-    }
     let pages_to_check: Vec<_> = done
         .pages_to_check
         .into_iter()
@@ -182,20 +195,23 @@ pub async fn handle_undo_fix_page_source(
     Json(req): Json<UndoFixSourceRequest>,
 ) -> Result<Json<UndoFixSourceReport>, ServerError> {
     only_the_person(&state, header_space.as_deref(), actor.is_some(), &headers).await?;
-    let (db, _) = named_page(&state, &id, &view).await?;
-    // A fix that corrected no source has nothing to put back.
-    let Some(undo_id) = db.get_app_metadata(&undo_key(&id, req.version)).await? else {
-        return Ok(Json(UndoFixSourceReport::default()));
-    };
-    let page_root = page_root(&state).await;
+    let lock = page_lock(&id);
     let undone = tokio::spawn(async move {
-        source_correction::undo_source_correction(&db, &undo_id, page_root.as_deref()).await
+        let _guard = lock.lock().await;
+        let (db, _) = named_page(&state, &id, &view).await?;
+        let Some(undo_id) = db.get_app_metadata(&undo_key(&id, req.version)).await? else {
+            return Ok::<_, ServerError>(UndoFixSourceReport::default());
+        };
+        let page_root = page_root(&state).await;
+        let undone =
+            source_correction::undo_source_correction(&db, &undo_id, page_root.as_deref()).await?;
+        Ok(UndoFixSourceReport {
+            left: left(undone.left),
+        })
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))??;
-    Ok(Json(UndoFixSourceReport {
-        left: left(undone.left),
-    }))
+    Ok(Json(undone))
 }
 
 fn left(sources: Vec<source_correction::LeftSource>) -> Vec<FixSourceItem> {

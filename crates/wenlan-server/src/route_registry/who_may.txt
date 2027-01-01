@@ -136,8 +136,8 @@ post|/api/pages/{id}/export-capture|free
 post|/api/pages/{id}/files|free
 post|/api/pages/{id}/files/find|free
 post|/api/pages/{id}/fix|handler
-post|/api/pages/{id}/fix/source|handler
-post|/api/pages/{id}/fix/source/undo|handler
+post|/api/pages/{id}/fix/source|person
+post|/api/pages/{id}/fix/source/undo|person
 delete|/api/pages/{id}/look|free
 put|/api/pages/{id}/look|free
 post|/api/pages/{id}/look/error|free

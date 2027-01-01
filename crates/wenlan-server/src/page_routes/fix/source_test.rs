@@ -59,15 +59,15 @@ async fn ux_who_19_the_whole_sentence_and_only_the_source_it_cites_are_asked_abo
     assert!(!correction.now.contains(SECOND), "{}", correction.now);
     assert_eq!(correction.source_ids, ["mem_day"]);
 
-    // The person typed on before the source was asked about: still that fix.
+    // A later edit can change the citations, so the old fix cannot use them.
     person_edit(
         &scratch,
         &id,
         &format!("# Plan\n\nNew line.\n\n{FIXED}[1] {SECOND}[2]\n"),
     )
     .await;
-    let correction = asked(&scratch, &id, &req).await.unwrap();
-    assert!(correction.was.starts_with(FIRST), "{}", correction.was);
+    let refused = asked(&scratch, &id, &req).await.unwrap_err();
+    assert_eq!(refused["code"], "fix_page_changed");
 
     // Text that fix did not write is not corrected anywhere.
     let other = FixSourceRequest {
@@ -129,7 +129,7 @@ async fn ux_who_19_only_the_person_may_correct_a_source_or_undo_it() {
         for headers in [vec![], agent.clone()] {
             let (status, json) = call(&scratch.state, uri, body.clone(), &headers).await;
             assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {json}");
-            assert_eq!(json["code"], "fix_not_the_person");
+            assert_eq!(json["code"], "needs_the_person");
         }
     }
     // A fix that corrected no source has nothing to put back.
@@ -146,6 +146,60 @@ async fn ux_who_19_only_the_person_may_correct_a_source_or_undo_it() {
 
 /// The person's tool, asked about a source: always the same change.
 struct Corrects;
+
+struct Paused {
+    entered: tokio::sync::Notify,
+    resume: tokio::sync::Notify,
+}
+
+#[async_trait]
+impl LlmProvider for Paused {
+    async fn generate(&self, _: LlmRequest) -> Result<String, LlmError> {
+        self.entered.notify_one();
+        self.resume.notified().await;
+        Ok(r#"[{"source":1,"was":"Monday","becomes":"Tuesday"}]"#.into())
+    }
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn name(&self) -> &str {
+        "claude-code"
+    }
+    fn backend(&self) -> LlmBackend {
+        LlmBackend::Api
+    }
+}
+
+#[tokio::test]
+async fn ux_who_19_undo_link_exists_before_the_first_source_change() {
+    let (scratch, id) = scratch().await;
+    cite(&scratch, &id).await;
+    let req = fixed(&scratch, &id).await;
+    let correction = asked(&scratch, &id, &req).await.unwrap();
+    let model = Arc::new(Paused {
+        entered: Default::default(),
+        resume: Default::default(),
+    });
+    let state = scratch.state.clone();
+    let waiting = model.clone();
+    let version = req.version;
+    let task = tokio::spawn(async move { correct(&state, correction, version, waiting).await });
+    model.entered.notified().await;
+    let key = format!("fix_source_undo:{id}:{version}");
+    let undo_id = scratch
+        .db
+        .get_app_metadata(&key)
+        .await
+        .unwrap()
+        .expect("link before source changes");
+    let report =
+        wenlan_core::source_correction::undo_source_correction(&scratch.db, &undo_id, None)
+            .await
+            .unwrap();
+    assert!(report.left.is_empty());
+    model.resume.notify_one();
+    task.await.unwrap().unwrap();
+}
 
 #[async_trait]
 impl LlmProvider for Corrects {

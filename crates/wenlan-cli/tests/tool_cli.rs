@@ -863,6 +863,10 @@ fn in_the_persons_terminal_undo_puts_a_stopped_page_back() {
             "POST /api/pages/page_a/restore-version",
             theirs(json!({"restored_from": 1, "write": {"ok": true, "write_outcome": "wrote"}})),
         ),
+        (
+            "POST /api/pages/page_a/fix/source/undo",
+            theirs(json!({"left": []})),
+        ),
     ]);
     let mut command = cli(&mcp);
     command
@@ -870,16 +874,74 @@ fn in_the_persons_terminal_undo_puts_a_stopped_page_back() {
         .env("WENLAN_DATA_DIR", dir.path());
     let code = wenlan_types::undo::undo_code("page", "page_a", 2);
     let said = common::in_terminal(&command, &["undo", &code], "");
-    assert!(
-        requests
-            .try_iter()
-            .any(|(line, _)| line == "POST /api/pages/page_a/restore-version"),
-        "{said}"
-    );
+    let calls: Vec<_> = requests.try_iter().map(|(line, _)| line).collect();
+    let page = calls
+        .iter()
+        .position(|line| line == "POST /api/pages/page_a/restore-version")
+        .expect("page restored");
+    let source = calls
+        .iter()
+        .position(|line| line == "POST /api/pages/page_a/fix/source/undo")
+        .expect("source restored");
+    assert!(page < source, "{calls:?}");
     assert!(
         said.contains("Atlas") && said.contains("version 1"),
         "{said}"
     );
+}
+
+#[test]
+fn ux_who_19_piped_page_undo_leaves_sources_for_a_terminal() {
+    const KEY: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("person.key"), KEY).unwrap();
+    let mcp = stand_in(dir.path(), &[text("Restored version 1")]);
+    let edit = |version: i64| {
+        json!({"kind": "ai_edit", "at": 1_800_000_000 + version,
+        "version": version, "edited_by": "agent_refresh", "text": format!("Text {version}")})
+    };
+    let revisions = json!({"page_id":"page_a", "current_version":2, "user_edited":false,
+        "entries":[], "history":[edit(2), edit(1)]})
+    .to_string();
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/health", json!({"status":"ok", "db_initialized":true, "version":"test", "data_root":dir.path()}).to_string()),
+        ("GET /api/pages/recent-changes?limit=100", json!([{"page_id":"page_a", "title":"Atlas", "change_kind":"revised", "changed_at_ms":1_800_000_002_000_i64}]).to_string()),
+        ("GET /api/pages/page_a/revisions?include=text", revisions.clone()),
+        ("GET /api/pages/page_a/revisions?include=text", revisions),
+        ("GET /api/activities?actions=forget,memory_restore", json!({"activities":[]}).to_string()),
+        ("GET /api/rules/setup/review?with_also=true", "{}".into()),
+    ]);
+    let code = wenlan_types::undo::undo_code("page", "page_a", 2);
+    let mut command = cli(&mcp);
+    common::outside_ai_tools(&mut command);
+    let output = command
+        .env("WENLAN_HOST", host)
+        .env("WENLAN_DATA_DIR", dir.path())
+        .env_remove("WENLAN_SESSION")
+        .env_remove("CODEX_THREAD_ID")
+        .args(["undo", &code])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let calls: Vec<_> = requests.try_iter().map(|(line, _)| line).collect();
+    let sent = self::calls(dir.path());
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["name"], "restore_page_version");
+    assert_eq!(
+        sent[0]["arguments"],
+        json!({"page_id":"page_a", "version":1, "expected_version":2})
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|line| line == "POST /api/pages/page_a/fix/source/undo"),
+        "{calls:?}"
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Undo in a terminal"));
 }
 
 /// Run with no terminal at all, as a program does, a page request is not the

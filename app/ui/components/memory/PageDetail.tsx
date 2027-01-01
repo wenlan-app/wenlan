@@ -1510,10 +1510,8 @@ export default function PageDetail({
     setFixNowFor(pageId, (entry) => entry && entry.notice ? (entry.draft ? { ...entry, notice: null } : null) : entry);
   }, [fixNowNotice, pageId, setFixNowFor, t]);
   const undoSource = useCallback(async (id: string, run: FixSourceRun) => {
-    const report = await run.answer;
-    if (!report?.corrected.length) return;
     // Not known what was put back: every corrected source is named.
-    const { left } = await undoFixPageSource(id, run.version).catch(() => ({ left: report.corrected }));
+    const { left } = await undoFixPageSource(id, run.version).catch(async () => ({ left: (await run.answer)?.corrected ?? [] }));
     const problem = fixSourceUndoProblem(left, t, i18n.language);
     if (problem) toast.error(problem);
     void queryClient.invalidateQueries({ queryKey: ["pages"] });
@@ -1631,10 +1629,8 @@ export default function PageDetail({
       dropFixNow(id, outcome.outcome === "failure" ? { reason: outcome.message } : "undoChanged", "", done.from);
       return void refreshFixedPage(id);
     }
-    if (state.source) {
-      undoneSources.add(state.source.answer);
-      void undoSource(id, state.source);
-    }
+    if (state.source) undoneSources.add(state.source.answer);
+    void undoSource(id, state.source ?? { version: done.version, answer: Promise.resolve(null) });
     // The editor drawn for the old text starts with a caret after it.
     const at = done.from + done.before.length;
     lastSelectionRef.current = { pageId: id, selection: { anchor: at, head: at } };
