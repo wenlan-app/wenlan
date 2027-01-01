@@ -89,6 +89,7 @@ On Linux the daemon usually runs as a `systemd --user` service, and that service
 |---|---|
 | `WENLAN_REMOTE_LINK_DIR` | Optional absolute override for the daemon's remote-link profile directory. The daemon rejects an empty or relative value. |
 | `WENLAN_REMOTE_STORE_DIR` | Legacy fallback directory override for the remote-link store, used only when `WENLAN_REMOTE_LINK_DIR` is unset. |
+| `WENLAN_DIRECTORY_SURFACE` | Set by the daemon on its remote MCP child: this daemon leaves out the pages that hold rules for a connection made through an app directory. Without it the child reports no `surfaces` and the relay refuses such a connection. Not meant to be set by hand. |
 | `WENLAN_REMOTE_MCP_TOKEN` | Secret passed to the remote MCP child process for authenticating its relay connection; never log or expose it. |
 | `WENLAN_DEV_RELAY_ORIGIN` | Development-only relay origin override used by the remote-link supervisor; unset for normal relay discovery. |
 | `WENLAN_RELAY_CONTRACT_ORIGIN` | Required synthetic origin for the relay transport contract test fixture. |

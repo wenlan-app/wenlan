@@ -432,17 +432,29 @@ impl MemoryDB {
         Ok(ids)
     }
 
+    /// Each page with the folder it was asked to go to when it was started.
+    pub async fn initial_folder_paths(&self) -> Result<Vec<(String, String)>, WenlanError> {
+        let conn = self.conn.lock().await;
+        let failed = |e: libsql::Error| WenlanError::VectorDb(format!("draft folders: {e}"));
+        let mut rows = conn
+            .query(
+                "SELECT page_id, folder_path FROM page_draft_create_requests WHERE folder_path <> ''",
+                (),
+            )
+            .await
+            .map_err(failed)?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next().await.map_err(failed)? {
+            out.push((row.get(0).map_err(failed)?, row.get(1).map_err(failed)?));
+        }
+        Ok(out)
+    }
+
     /// Pages not in a file yet, meant for a folder that is gone, go to the
     /// top level.
     pub async fn clear_initial_folder_paths(&self, folder: &str) -> Result<u64, WenlanError> {
-        let conn = self.conn.lock().await;
-        conn.execute(
-            "UPDATE page_draft_create_requests SET folder_path = ''
-             WHERE folder_path = ?1 OR substr(folder_path, 1, length(?1) + 1) = ?1 || '/'",
-            libsql::params![folder],
-        )
-        .await
-        .map_err(|e| WenlanError::VectorDb(format!("clear draft folder: {e}")))
+        self.change_initial_folder_paths(folder, |_| String::new())
+            .await
     }
 
     /// Pages not in a file yet follow a renamed folder: where they were asked
@@ -452,16 +464,40 @@ impl MemoryDB {
         from: &str,
         to: &str,
     ) -> Result<u64, WenlanError> {
+        self.change_initial_folder_paths(from, |rest| format!("{to}{rest}"))
+            .await
+    }
+
+    /// `new` gets what follows `folder` in each path. One in a folder named
+    /// Rules is noted first, and one saved there meanwhile keeps its path.
+    async fn change_initial_folder_paths(
+        &self,
+        folder: &str,
+        new: impl Fn(&str) -> String,
+    ) -> Result<u64, WenlanError> {
+        let mut paths = self.initial_folder_paths().await?;
+        paths.retain(|(_, path)| {
+            path.strip_prefix(folder)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        });
+        let held = paths
+            .iter()
+            .filter(|(_, path)| crate::skill_grow::may_be_in_rules_folder(&format!("{path}/")));
+        self.remember_rules_pages(held.map(|(id, _)| id.as_str()))
+            .await?;
         let conn = self.conn.lock().await;
-        // By length, not LIKE: a folder name may hold % or _.
-        conn.execute(
-            "UPDATE page_draft_create_requests
-             SET folder_path = ?2 || substr(folder_path, length(?1) + 1)
-             WHERE folder_path = ?1 OR substr(folder_path, 1, length(?1) + 1) = ?1 || '/'",
-            libsql::params![from, to],
-        )
-        .await
-        .map_err(|e| WenlanError::VectorDb(format!("rename draft folder: {e}")))
+        let mut changed = 0;
+        for (id, path) in &paths {
+            changed += conn
+                .execute(
+                    "UPDATE page_draft_create_requests SET folder_path = ?3
+                     WHERE page_id = ?1 AND folder_path = ?2",
+                    libsql::params![id.as_str(), path.as_str(), new(&path[folder.len()..])],
+                )
+                .await
+                .map_err(|e| WenlanError::VectorDb(format!("change draft folder: {e}")))?;
+        }
+        Ok(changed)
     }
 
     #[allow(clippy::too_many_arguments)]

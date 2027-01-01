@@ -153,6 +153,7 @@ function GrantRow({ grant, language, busy, confirming, onAskRemove, onCancelRemo
         <div className="flex-1 min-w-0 basis-40 space-y-1">
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium break-words">
             <span>{name}</span>
+            {grant.directory === true && <Tag tone="neutral">{t("remoteAccess.directoryTag")}</Tag>}
             {active && (
               <Tag tone={grant.access === "write" ? "accent" : "neutral"}>
                 {grant.access === "write" ? t("remoteAccess.accessTagWrite") : t("remoteAccess.accessTagQuery")}

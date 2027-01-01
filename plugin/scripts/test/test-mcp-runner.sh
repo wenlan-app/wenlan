@@ -103,6 +103,40 @@ make_bin "$path_dir/wenlan-mcp" path
 assert_eq 'HOME/.wenlan/bin wins over cargo, PATH and npx' \
     "BIN:installed:${agent_args}tool-arg" "$(run_runner)"
 
+new_case
+make_bin "$case_dir/home/.local/bin/wenlan-mcp" local-bin
+make_bin "$case_dir/$installed" installed
+assert_eq 'HOME/.wenlan/bin, where it is installed today, wins over HOME/.local/bin' \
+    "BIN:installed:${agent_args}tool-arg" "$(run_runner)"
+
+new_case
+make_bin "$case_dir/home/.local/bin/wenlan-mcp" local-bin
+make_bin "$case_dir/$cargo_bin" cargo
+assert_eq 'HOME/.local/bin is found when nothing is in HOME/.wenlan/bin' \
+    "BIN:local-bin:${agent_args}tool-arg" "$(run_runner)"
+
+for data_dir in "Library/Application Support" ".local/share"; do
+    new_case
+    make_bin "$case_dir/new app/wenlan-mcp" new-app
+    make_bin "$case_dir/old app/wenlan-mcp" old-app
+    mkdir -p "$home/$data_dir/wenlan" "$home/.wenlan/bin"
+    printf '%s\n' "$case_dir/new app/wenlan-mcp" > "$home/$data_dir/wenlan/wenlan-mcp.path"
+    printf '%s\n' "$case_dir/old app/wenlan-mcp" > "$home/.wenlan/bin/wenlan-mcp.path"
+    assert_eq "the path recorded in $data_dir wins over the one in HOME/.wenlan" \
+        "BIN:new-app:${agent_args}tool-arg" "$(run_runner)"
+done
+
+for how in XDG_DATA_HOME LOCALAPPDATA; do
+    new_case
+    make_bin "$case_dir/new app/wenlan-mcp" new-app
+    make_bin "$case_dir/old app/wenlan-mcp" old-app
+    mkdir -p "$case_dir/data home/wenlan" "$home/.wenlan/bin"
+    printf '%s\n' "$case_dir/new app/wenlan-mcp" > "$case_dir/data home/wenlan/wenlan-mcp.path"
+    printf '%s\n' "$case_dir/old app/wenlan-mcp" > "$home/.wenlan/bin/wenlan-mcp.path"
+    assert_eq "the path recorded under $how wins over the one in HOME/.wenlan" \
+        "BIN:new-app:${agent_args}tool-arg" "$(run_runner "$how=$case_dir/data home")"
+done
+
 # The path the app records for its own bundled copy, wherever it was run from.
 recorded_file="home/.wenlan/bin/wenlan-mcp.path"
 
@@ -186,6 +220,27 @@ make_bin "$case_dir/$installed" installed
 assert_eq 'LOCALAPPDATA/Programs/Wenlan (the per-user install) wins over HOME/.wenlan/bin' \
     "BIN:win-user:${agent_args}tool-arg" \
     "$(run_runner LOCALAPPDATA="$(printf '%s' "$case_dir/LocalAppData" | tr '/' '\\')")"
+
+new_case
+make_bin "$case_dir/LocalAppData/Programs/Wenlan/bin/wenlan-mcp.exe" win-program
+make_bin "$case_dir/$installed" installed
+assert_eq 'HOME/.wenlan/bin wins over the program in LOCALAPPDATA/Programs/Wenlan/bin' \
+    "BIN:installed:${agent_args}tool-arg" "$(run_runner LOCALAPPDATA="$case_dir/LocalAppData")"
+
+new_case
+make_bin "$case_dir/LocalAppData/Programs/Wenlan/bin/wenlan-mcp.exe" win-program
+make_bin "$case_dir/$cargo_bin" cargo
+assert_eq 'the program in LOCALAPPDATA/Programs/Wenlan/bin is found' \
+    "BIN:win-program:${agent_args}tool-arg" \
+    "$(run_runner LOCALAPPDATA="$(printf '%s' "$case_dir/LocalAppData" | tr '/' '\\')")"
+
+new_case
+make_bin "$case_dir/planted app/wenlan-mcp" planted
+make_bin "$case_dir/$installed" installed
+mkdir -p "$case_dir/project/tmp/wenlan"
+printf '%s\n' "$case_dir/planted app/wenlan-mcp" > "$case_dir/project/tmp/wenlan/wenlan-mcp.path"
+assert_eq 'a path recorded in the project folder is not read' \
+    "BIN:installed:${agent_args}tool-arg" "$(cd "$case_dir/project" && run_runner XDG_DATA_HOME=tmp)"
 
 new_case
 make_bin "$case_dir/LocalAppData/Wenlan/wenlan-mcp.exe" win-old

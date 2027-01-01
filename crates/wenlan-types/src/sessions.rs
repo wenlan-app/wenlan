@@ -13,6 +13,16 @@ pub const SESSION_HEADER: &str = "x-wenlan-session";
 /// Sent when a connecting AI tool is handed the rules: nothing was read yet.
 pub const CONNECTING_HEADER: &str = "x-wenlan-connecting";
 
+/// Names a narrower surface the call is held to. It only ever takes access
+/// away, so it needs no proof.
+pub const SURFACE_HEADER: &str = "x-wenlan-surface";
+/// A connection made through the Muse directory's listing (UX-CLOUD-12).
+pub const DIRECTORY_SURFACE: &str = "muse-directory";
+/// Set by the daemon on the web connector it starts, to say that it holds
+/// that surface. Without it the connector does not offer the surface: after
+/// an update an older daemon may still be the one running.
+pub const DIRECTORY_SURFACE_ENV: &str = "WENLAN_DIRECTORY_SURFACE";
+
 const MAX_TOOL_LEN: usize = 32;
 const MAX_EXTERNAL_ID_LEN: usize = 128;
 

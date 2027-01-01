@@ -703,11 +703,11 @@ impl MemoryDB {
             let mut rows = conn
                 .query(
                     &format!(
-                        "SELECT id, content FROM pages WHERE id IN ({placeholders}) \
-                         UNION ALL SELECT m.source_id, p.content FROM memories m \
+                        "SELECT id, content, id FROM pages WHERE id IN ({placeholders}) \
+                         UNION ALL SELECT m.source_id, p.content, p.id FROM memories m \
                          JOIN pages p ON p.id = m.supersedes \
                          WHERE m.source_id IN ({placeholders}) \
-                         UNION ALL SELECT m.id, p.content FROM memories m \
+                         UNION ALL SELECT m.id, p.content, p.id FROM memories m \
                          JOIN pages p ON p.id = m.supersedes \
                          WHERE m.id IN ({placeholders})"
                     ),
@@ -717,7 +717,9 @@ impl MemoryDB {
                 .map_err(error)?;
             while let Some(row) = rows.next().await.map_err(error)? {
                 let content: String = row.get(1).map_err(error)?;
-                if !grant.allows_page(&content) {
+                let page: String = row.get(2).map_err(error)?;
+                let holds_rules = grant.rules_pages().is_some_and(|ids| ids.contains(&page));
+                if holds_rules || !grant.allows_page(&content) {
                     stopped.insert(row.get(0).map_err(error)?);
                 }
             }
@@ -760,7 +762,7 @@ impl MemoryDB {
     /// Allow room for stopped pages before taking a limited window. The substring
     /// only narrows the scan. The same line check as rule delivery decides.
     pub async fn stopped_page_count(&self, grant: &TruthGrant) -> Result<usize, WenlanError> {
-        let mut stopped = 0;
+        let mut stopped = grant.rules_pages().map_or(0, |ids| ids.len());
         if grant.is_tool() {
             let conn = self.conn.lock().await;
             let mut rows = conn
