@@ -794,7 +794,11 @@ async fn ux_cli_22_a_teammates_edit_stays_when_the_host_goes_back_to_an_earlier_
     // This one left the Space and came back: another stay there.
     now.create_space("Home", None, false).await.unwrap();
     for space in ["Home", "Design"] {
-        now.set_page_workspace(&moved, Some(space)).await.unwrap();
+        let version = now.get_page(&moved).await.unwrap().unwrap().version;
+        let all = wenlan_core::read_scope::ReadScope::Global;
+        now.set_page_space(&moved, Some(space), version, &all)
+            .await
+            .unwrap();
     }
     sync_hosted_test_folder(&f, &now).await;
 
