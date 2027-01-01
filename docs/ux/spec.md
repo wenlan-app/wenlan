@@ -7311,7 +7311,11 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Renaming and changing a picture are edits like any other, so a
   rename here and an edit there end as one page. Moving to another Space is not, because other AI tools
   may read there: an edit by someone who had not seen the move stays in the Space it was written in, as a page of
-  its own, and Wenlan says so and offers to move it along.
+  its own, and Wenlan says so and offers to move it along. A page that comes with a new Space and new text never
+  shows the text in the old Space, also when the power goes in between, and an AI tool that may use only some Spaces never
+  reads in a page's history what was written while it was in a Space it may not use.
+  A second page that nobody edited or chose to keep is the edit it holds: a delete for good that knew
+  that edit as part of the page takes it too, whichever arrives first. A delete made after the two were split does not.
   A page deleted in one place and edited in another by someone who had not seen the
   delete: a person's edit brings the page back, an AI's is kept in an
   archived page and said. A page deleted for good stays deleted: a version
@@ -7330,6 +7334,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_anywhere_12_a_wrong_clock_loses_nothing`,
   `ux_anywhere_12_three_edits_give_one_result_in_any_order`,
   `ux_anywhere_12_an_edit_that_never_saw_the_move_stays_in_its_space`,
+  `ux_anywhere_12_a_moved_pages_history_stays_with_its_space`,
   `ux_anywhere_12_three_copies_with_random_edits_lose_nothing` (pages, memories, rules,
   skills, pictures and order, with power cuts, full disks and lost replies), and the
   same by hand on two real computers.
