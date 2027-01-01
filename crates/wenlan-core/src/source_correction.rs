@@ -443,14 +443,33 @@ fn save_name(undo_id: &str, page_id: &str) -> String {
     format!("{undo_id}:{page_id}")
 }
 
-/// Whether the save named `save` was written. It is recorded in the same step
-/// as the page, so the same words saved by somebody else are not taken for it.
-async fn was_written(db: &MemoryDB, save: &str) -> Result<bool, WenlanError> {
+/// The version that the save named `save` wrote, `None` when it wrote nothing.
+/// It is recorded in the same step as the page, so the same words saved by
+/// somebody else are not taken for it.
+async fn written_at(db: &MemoryDB, save: &str) -> Result<Option<i64>, WenlanError> {
     let Some(stored) = db.get_operation_receipt(SAVES, save).await? else {
-        return Ok(false);
+        return Ok(None);
     };
     let result: crate::post_write::WriteResult = serde_json::from_str(&stored.response)?;
-    Ok(result.wrote)
+    Ok(result.version.filter(|_| result.wrote))
+}
+
+/// Whether the page still holds the words that the save named `save` wrote,
+/// and held them all along: the same words written again later are somebody
+/// else's. A new name or another Space changes only the version.
+async fn still_ours(db: &MemoryDB, page: &Page, save: &str) -> bool {
+    let Ok(Some(written)) = written_at(db, save).await else {
+        return false;
+    };
+    // Equal: nothing since. Older: another copy of the library was put back.
+    if written >= page.version {
+        return written == page.version;
+    }
+    let since = db.list_page_history(&page.id, page.version - written).await;
+    since.is_ok_and(|since| {
+        let mut since = since.iter().filter(|then| then.version > written);
+        since.all(|then| then.content == page.content)
+    })
 }
 
 /// Save `content` the way the person's own edit is saved, over exactly this
@@ -490,7 +509,7 @@ async fn save_page(
     // A save can report a failure after the page itself was written.
     let now = db.get_page(&page.id).await.ok().flatten()?;
     let ours = version == Some(now.version)
-        || (digest(&now.content) == planned && matches!(was_written(db, save).await, Ok(true)));
+        || (digest(&now.content) == planned && matches!(written_at(db, save).await, Ok(Some(_))));
     ours.then_some(now)
 }
 
@@ -537,7 +556,7 @@ async fn correct_page(
     let corrected = change.corrected.clone();
     let saved = save_page(db, &page, corrected, None, knowledge_path, &save).await;
     // Without a clear answer the page may still have been written.
-    let untouched = saved.is_none() && matches!(was_written(db, &save).await, Ok(false));
+    let untouched = saved.is_none() && matches!(written_at(db, &save).await, Ok(None));
     let entry = &mut receipt.pages[at];
     match &saved {
         Some(saved) => {
@@ -790,13 +809,24 @@ pub(crate) async fn confirm_bases_after_check(db: &MemoryDB, memory_id: &str) {
 
 /// Put a page back to the text it had at `old_version`, as a new version, only
 /// while its text is still the one that this correction wrote. With the version
-/// it was at. `None` when the old text stands there already.
+/// it was at. `None` when the old text stands there already. `undo_id` for a
+/// page that the correction itself saved; what a check wrote is told apart by
+/// [`checked_page`].
 async fn put_page_back(
     db: &MemoryDB,
-    undo_id: &str,
+    undo_id: Option<&str>,
     entry: &PageEntry,
     knowledge_path: Option<&Path>,
 ) -> Result<Option<(CorrectedSource, i64)>, LeftSource> {
+    if let Some(path) = knowledge_path.filter(|_| entry.state == "started") {
+        // A save that stopped after the page's file and before the database:
+        // the file would bring its words back later, so they count now.
+        let taken = crate::sources::page_watcher::take_in_waiting_edit(db, path, &entry.id);
+        if let Err(error) = Box::pin(taken).await {
+            log::warn!("[source-correction] a page's file was not read before Undo: {error}");
+        }
+    }
+    let save = undo_id.map(|undo_id| save_name(undo_id, &entry.id));
     let Ok(Some(page)) = db.get_page(&entry.id).await else {
         return Err(LeftSource {
             kind: "page".into(),
@@ -813,14 +843,10 @@ async fn put_page_back(
     if text != entry.new_digest || page.status != "active" {
         return Err(changed(&page));
     }
-    // Stopped before it knew: the same words can be somebody else's save.
-    if entry.state == "started"
-        && !matches!(
-            was_written(db, &save_name(undo_id, &entry.id)).await,
-            Ok(true)
-        )
-    {
-        return Err(changed(&page));
+    if let Some(save) = &save {
+        if !still_ours(db, &page, save).await {
+            return Err(changed(&page));
+        }
     }
     let old = db.get_page_history_at(&page.id, entry.old_version).await;
     let Some(old) = old
@@ -831,9 +857,9 @@ async fn put_page_back(
         return Err(changed(&page));
     };
     let version = Some(entry.old_version);
-    let save = uuid::Uuid::new_v4().to_string();
+    let back = uuid::Uuid::new_v4().to_string();
     let text = old.content.clone();
-    if save_page(db, &page, text, version, knowledge_path, &save)
+    if save_page(db, &page, text, version, knowledge_path, &back)
         .await
         .is_none()
     {
@@ -873,7 +899,7 @@ pub async fn undo_source_correction(
         if receipt.pages[at].state == "undone" {
             continue;
         }
-        match put_page_back(db, undo_id, &receipt.pages[at], knowledge_path).await {
+        match put_page_back(db, Some(undo_id), &receipt.pages[at], knowledge_path).await {
             Ok(put_back) => {
                 note(&mut undo, put_back);
                 receipt.pages[at].state = "undone".into();
@@ -899,7 +925,7 @@ pub async fn undo_source_correction(
             let Some((entry, _)) = checked_page(db, &page_id, &undone).await? else {
                 continue;
             };
-            match put_page_back(db, &entry, knowledge_path).await {
+            match put_page_back(db, None, &entry, knowledge_path).await {
                 Ok(put_back) => note(&mut undo, put_back),
                 Err(left) => undo.left.push(left),
             }

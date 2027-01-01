@@ -905,6 +905,96 @@ async fn ux_who_19_undo_knows_its_own_page_save_after_a_stop() {
 }
 
 #[tokio::test]
+async fn ux_who_19_undo_leaves_the_same_words_written_again_later() {
+    let (db, _dir) = test_db().await;
+    page_citing(&db, "base-page", BEFORE, None).await;
+    let report = correct_at_source(&db, request("base-page"), &model(REPLY), None)
+        .await
+        .unwrap();
+    for text in [LATER, AFTER] {
+        let page = db.get_page("base-page").await.unwrap().unwrap();
+        save_text(&db, &page, text.into()).await;
+    }
+    let undo = undo_source_correction(&db, &report.undo_id, None)
+        .await
+        .unwrap();
+    assert!(undo.put_back.is_empty());
+    assert_eq!(undo.left[0].id, "base-page");
+    assert_eq!(undo.left[0].why, LeftReason::ChangedSince);
+    assert_eq!(text_of(&db, "base-page").await, AFTER);
+}
+
+#[tokio::test]
+async fn ux_who_19_undo_works_after_the_page_got_a_new_name() {
+    let (db, _dir) = test_db().await;
+    page_citing(&db, "base-page", BEFORE, None).await;
+    let report = correct_at_source(&db, request("base-page"), &model(REPLY), None)
+        .await
+        .unwrap();
+    let corrected = db.get_page("base-page").await.unwrap().unwrap();
+    crate::post_write::rename_page(
+        &db,
+        "base-page",
+        "Kites of Mira",
+        corrected.version,
+        &crate::read_scope::ReadScope::Global,
+        None,
+    )
+    .await
+    .unwrap();
+    let renamed = db.get_page("base-page").await.unwrap().unwrap();
+    assert!(renamed.version > corrected.version);
+    let undo = undo_source_correction(&db, &report.undo_id, None)
+        .await
+        .unwrap();
+    assert!(undo.left.is_empty(), "{:?}", undo.left);
+    let back = db.get_page("base-page").await.unwrap().unwrap();
+    assert_eq!(back.content, BEFORE);
+    assert_eq!(back.title, "Kites of Mira");
+}
+
+#[tokio::test]
+async fn ux_who_19_undo_names_a_page_whose_file_is_ahead_of_it() {
+    let (db, _dir) = test_db().await;
+    let pages = tempfile::tempdir().unwrap();
+    page_citing(&db, "base-page", BEFORE, None).await;
+    let page = db.get_page("base-page").await.unwrap().unwrap();
+    let mut next = page.clone();
+    next.content = AFTER.into();
+    next.version += 1;
+    {
+        let files = crate::export::knowledge::KnowledgeProjectionWrite::new(
+            pages.path().to_path_buf(),
+            &db,
+        );
+        files.write_page_gated(&db, &page).await.unwrap().unwrap();
+        // The correction stopped here: the file is written, the database not.
+        let first = files.write_page_first(&db, &next).await.unwrap().unwrap();
+        first.keep();
+    }
+    let receipt = super::Receipt {
+        undo_id: "stopped".into(),
+        page_id: "kite-page".into(),
+        pages: vec![super::PageEntry {
+            id: page.id.clone(),
+            old_version: page.version,
+            old_digest: super::digest(BEFORE),
+            new_digest: super::digest(AFTER),
+            state: "started".into(),
+        }],
+        ..Default::default()
+    };
+    db.save_correction_receipt(&receipt).await.unwrap();
+    let undo = undo_source_correction(&db, "stopped", Some(pages.path()))
+        .await
+        .unwrap();
+    assert!(undo.put_back.is_empty());
+    assert_eq!(undo.left[0].id, "base-page");
+    assert_eq!(undo.left[0].why, LeftReason::ChangedSince);
+    assert_eq!(text_of(&db, "base-page").await, AFTER);
+}
+
+#[tokio::test]
 async fn ux_who_19_words_standing_twice_on_a_source_page_are_left() {
     let (db, _dir) = test_db().await;
     let twice = "Mira keeps the blue kite.\nThe blue kite is old.";
