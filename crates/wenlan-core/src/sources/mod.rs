@@ -34,6 +34,42 @@ pub fn truncate_for_title(content: &str) -> String {
     }
 }
 
+/// How long an imported memory's name may be, in characters.
+pub const IMPORTED_TITLE_CHARS: usize = 80;
+
+/// The name of a memory brought in from an AI tool: its first line without
+/// Markdown marks.
+pub fn imported_title(content: &str) -> String {
+    let first = content.lines().next().unwrap_or_default();
+    let plain = crate::page_look::plain_text(first)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if plain.is_empty() { first } else { &plain }
+        .chars()
+        .take(IMPORTED_TITLE_CHARS)
+        .collect()
+}
+
+/// A memory's name once its text went from `was` to `now`. One that got its
+/// name from its text, or from the model (`model_named`), is named after the
+/// new text; a name someone gave it stays.
+pub fn title_after_edit(title: &str, was: &str, now: &str, model_named: bool) -> String {
+    let first_line = |text: &str| {
+        truncate_for_title(&crate::privacy::redact_pii(text.trim_start()))
+            .trim_end()
+            .to_string()
+    };
+    let title_now = title.trim();
+    if model_named || title_now.is_empty() || title_now == first_line(was) {
+        first_line(now)
+    } else if title_now == imported_title(was.trim_start()).trim() {
+        imported_title(&crate::privacy::redact_pii(now.trim_start()))
+    } else {
+        title.to_string()
+    }
+}
+
 /// Return the confidence ceiling for a stability tier.
 pub fn base_confidence(tier: &StabilityTier, cfg: &crate::tuning::ConfidenceConfig) -> f32 {
     match tier {

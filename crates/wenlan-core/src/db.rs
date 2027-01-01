@@ -37401,6 +37401,7 @@ impl MemoryDB {
             created_at: i64,
             version: i64,
             content: String,
+            model_named: bool,
         }
 
         let head = {
@@ -37410,7 +37411,10 @@ impl MemoryDB {
                     "SELECT source, title, structured_fields, source_text, memory_type,
                             space, source_agent, confidence, confirmed, stability,
                             pending_revision, last_modified, supersede_mode,
-                            COALESCE(created_at, last_modified), version, content
+                            COALESCE(created_at, last_modified), version, content,
+                            EXISTS (SELECT 1 FROM enrichment_steps step
+                                    WHERE step.source_id = ?1 AND step.step_name = 'title_enrich'
+                                      AND step.status = 'ok' AND step.input_version IS NOT NULL)
                      FROM memories
                      WHERE source_id = ?1 AND source != 'episode' AND chunk_index = 0
                      LIMIT 1",
@@ -37450,21 +37454,20 @@ impl MemoryDB {
                 created_at: row.get(13).unwrap_or(0),
                 version: row.get(14).unwrap_or(1),
                 content: row.get(15).unwrap_or_default(),
+                model_named: row.get::<i64>(16).unwrap_or(0) != 0,
             }
         };
         let next_version = head.version.saturating_add(1);
         let mutation_timestamp = chrono::Utc::now()
             .timestamp()
             .max(head.last_modified.saturating_add(1));
-        // A memory saved without a name goes by its first line, so an edit of
-        // that line renames it. A name someone gave it stays.
-        let first_line = |text: &str| {
-            crate::sources::truncate_for_title(&crate::privacy::redact_pii(text.trim_start()))
-        };
         let title = match new_content {
-            Some(content) if head.source == "memory" && head.title == first_line(&head.content) => {
-                first_line(content)
-            }
+            Some(content) if head.source == "memory" => crate::sources::title_after_edit(
+                &head.title,
+                &head.content,
+                content,
+                head.model_named,
+            ),
             _ => head.title.clone(),
         };
 
@@ -49203,13 +49206,26 @@ impl MemoryDB {
                     return Err(WenlanError::NotFound(format!("No exact pending revision: {id}")));
                 }
                 Self::guard_pending_revision_body(&conn, id, &target_source_id, &edit.expected_content).await?;
+                let title: String = {
+                    let mut rows = conn.query(
+                        "SELECT title FROM memories
+                         WHERE source='memory' AND source_id=?1 AND chunk_index=0 AND pending_revision=1",
+                        libsql::params![id],
+                    ).await.map_err(|e| WenlanError::VectorDb(format!("accept edited revision title: {e}")))?;
+                    rows.next().await
+                        .map_err(|e| WenlanError::VectorDb(format!("accept edited revision title: {e}")))?
+                        .and_then(|row| row.get(0).ok())
+                        .unwrap_or_default()
+                };
+                // Names are made only for memories already in force, never for a waiting change.
+                let title = crate::sources::title_after_edit(&title, &edit.expected_content, &edit.content, false);
                 conn.execute(
                     "UPDATE memories SET content=?1, embedding=vector32(?2), word_count=?3,
-                        is_open_question=0, authored_content=CASE WHEN authored_content IS NOT NULL
+                        is_open_question=0, title=?5, authored_content=CASE WHEN authored_content IS NOT NULL
                             OR substr(source_id,1,7)='manual_' THEN ?1 ELSE authored_content END
                      WHERE source='memory' AND source_id=?4 AND chunk_index=0 AND pending_revision=1",
                     libsql::params![edit.content.as_str(), embedding.as_deref().unwrap(),
-                        edit.content.split_whitespace().count() as i64, id],
+                        edit.content.split_whitespace().count() as i64, id, title],
                 ).await.map_err(|e| WenlanError::VectorDb(format!("accept edited revision: {e}")))?;
                 conn.execute(
                     "DELETE FROM memories WHERE source='memory' AND source_id=?1 AND chunk_index>0",

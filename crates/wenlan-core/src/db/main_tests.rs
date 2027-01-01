@@ -11043,6 +11043,77 @@ async fn ux_mem_17_an_edited_memory_goes_by_its_new_first_line() {
         let memory = db.get_memory_detail(id).await.unwrap().unwrap();
         assert_eq!(memory.title, title, "{id}");
     }
+
+    // A name the model wrote came from the old text, so it goes too.
+    let version = db
+        .get_memory_detail("mem-unnamed")
+        .await
+        .unwrap()
+        .unwrap()
+        .version;
+    assert!(db
+        .commit_title_at_version(
+            "mem-unnamed",
+            version as i64,
+            "The van was sold.",
+            "Van sale"
+        )
+        .await
+        .unwrap());
+    db.update_memory("mem-unnamed", "The van is back.")
+        .await
+        .unwrap();
+    let memory = db.get_memory_detail("mem-unnamed").await.unwrap().unwrap();
+    assert_eq!(memory.title, "The van is back.");
+}
+
+#[tokio::test]
+async fn ux_mem_17_a_change_edited_while_accepting_goes_by_the_edited_line() {
+    let (db, _dir) = test_db().await;
+    let text = "The van needs its service.";
+    db.upsert_documents(vec![
+        make_memory_doc("mem-van", "The van is new.", "fact", "work", "agent"),
+        RawDocument {
+            title: text.to_string(),
+            supersedes: Some("mem-van".into()),
+            pending_revision: true,
+            ..make_memory_doc("mem-van-change", text, "fact", "work", "agent")
+        },
+    ])
+    .await
+    .unwrap();
+    let edit = wenlan_types::requests::RevisionAcceptEditRequest {
+        expected_content: text.into(),
+        content: "The van was sold.".into(),
+    };
+    db.accept_pending_revision_with_edit("mem-van-change", Some(&edit))
+        .await
+        .unwrap();
+    let memory = db
+        .get_memory_detail("mem-van-change")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(memory.title, "The van was sold.");
+}
+
+#[test]
+fn ux_mem_17_only_a_name_taken_from_the_text_follows_an_edit() {
+    let edit = |title: &str, was: &str| {
+        crate::sources::title_after_edit(title, was, "- **Sold** the van\nIn May.", false)
+    };
+    assert_eq!(edit("Van upkeep", "The van is new."), "Van upkeep");
+    // Saved with blank space around it, or without a name at all.
+    assert_eq!(
+        edit("The van is new.  ", "The van is new."),
+        "- **Sold** the van"
+    );
+    assert_eq!(edit("", "The van is new."), "- **Sold** the van");
+    // Brought in from an AI tool: named without the Markdown marks.
+    assert_eq!(
+        edit("The van is new.", "- **The van** is new."),
+        "Sold the van"
+    );
 }
 
 #[tokio::test]
