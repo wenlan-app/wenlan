@@ -54,7 +54,8 @@ python3 ~/.codex/skills/.system/plugin-creator/scripts/update_plugin_cachebuster
 codex plugin add wenlan@7xuanlu-wenlan
 ```
 
-The plugin runner uses `~/.wenlan/bin/wenlan-mcp` when available and falls back
+The plugin runner uses the installed `wenlan-mcp`, in `~/.wenlan/bin` or else in
+`~/.local/bin`, when available and falls back
 to the pinned `npx` version in
 [`bin/wenlan-mcp-runner.sh`](bin/wenlan-mcp-runner.sh). It passes
 `--agent-name codex` so captures are labeled as Codex writes.

@@ -1807,6 +1807,18 @@ pub async fn handle_search_memory(
     result.map(|Json(value)| PageResponse::Local(value))
 }
 
+/// A memory in no Space is stored under a reserved id. Handed out, a screen
+/// shows it as the Space's name, and an AI tool passes it back as one and its
+/// save is refused.
+pub(crate) fn no_space_has_no_name<'a>(
+    hits: impl IntoIterator<Item = &'a mut wenlan_types::memory::SearchResult>,
+) {
+    for hit in hits {
+        hit.space
+            .take_if(|space| space == wenlan_core::db::UNFILED_SPACE_ID);
+    }
+}
+
 async fn handle_search_memory_inner(
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: HeaderMap,
@@ -2090,16 +2102,9 @@ async fn handle_search_memory_inner(
         }
     }
 
-    // A memory in no Space is stored under a reserved id. Handed out, an AI
-    // tool passes it back as a Space name and its save is refused.
     let mut supplemental_pages = supplemental_pages;
-    for hit in results
-        .iter_mut()
-        .chain(supplemental_pages.iter_mut().flatten())
-    {
-        hit.space
-            .take_if(|space| space == wenlan_core::db::UNFILED_SPACE_ID);
-    }
+    no_space_has_no_name(&mut results);
+    no_space_has_no_name(supplemental_pages.iter_mut().flatten());
 
     // Only a successful response counts as having handed these points out.
     if headers

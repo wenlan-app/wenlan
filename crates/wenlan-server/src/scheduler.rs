@@ -1993,6 +1993,7 @@ pub fn spawn_scheduler(
                 } else {
                     Vec::new()
                 };
+                crate::spaces_routes::meet_late(&shared).await;
                 let runs = wenlan_core::shared_space::sync_shared_spaces(
                     &db,
                     &wenlan_core::shared_space::settings_path(),

@@ -102,6 +102,13 @@ jobs:
           $ortDll = (Resolve-Path (Join-Path $ortDir "onnxruntime.dll")).Path
           "ORT_DYLIB_PATH=$ortDll" | Out-File -FilePath $env:GITHUB_ENV -Append
           (Split-Path -Parent $ortDll) | Out-File -FilePath $env:GITHUB_PATH -Append
+      # Windows keeps temporary files on C:, the slow disk of a hosted machine.
+      # Every test that opens its own library writes there.
+      - name: Keep temporary files on the fast disk
+        shell: bash
+        run: |
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Restore portable FastEmbed model
         continue-on-error: true
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5

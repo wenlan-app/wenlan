@@ -123,7 +123,7 @@ describe("Settings › Account", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled(), { timeout: 4000 });
     press("Continue");
     expect(await screen.findByRole("heading", { name: "Make a place on GitHub" })).toBeVisible();
-    expect(keepLibraryOnGithub).toHaveBeenCalledWith("alex/wenlan");
+    expect(keepLibraryOnGithub).toHaveBeenCalledWith("alex/wenlan", null);
     press("Open GitHub");
     expect(openExternal).toHaveBeenLastCalledWith(PAGES.create);
     press("I made it");
@@ -176,6 +176,36 @@ describe("Settings › Account", () => {
     vi.mocked(keepLibraryOnGithub).mockResolvedValueOnce(KEPT);
     press("Continue");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("UX-ANYWHERE-14: asks once before the library here and the one in GitHub come together", async () => {
+    now({});
+    show();
+    const two = { why: "two_libraries", library: "lib-1", here: { pages: 1, archived: 0, memories: 0, rules: 2, skills: 0, something: true, arriving: false }, there: { pages: 120, archived: 0, memories: 900, rules: 14, skills: 3, something: true, arriving: false } };
+    vi.mocked(keepLibraryOnGithub).mockResolvedValueOnce({ ...NOT_KEPT, problem: two });
+    fireEvent.click(await screen.findByRole("button", { name: "Keep it in GitHub" }));
+    press("Continue");
+    expect(await screen.findByText("Bring two libraries together?")).toBeVisible();
+    expect(screen.getByText("1 page, 2 rules")).toBeVisible();
+    expect(screen.getByText("120 pages, 900 memories, 14 rules, 3 skills")).toBeVisible();
+    // Kept apart, and Settings says why nothing syncs.
+    now({ library: { ...NOT_KEPT, problem: two } });
+    press("Not now");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByText("It holds a library already. Nothing is sent before you say yes.")).toBeVisible();
+    expect(keepLibraryOnGithub).toHaveBeenCalledTimes(1);
+    vi.mocked(keepLibraryOnGithub).mockResolvedValueOnce({ ...NOT_KEPT, problem: { ...two, library: "lib-0" } })
+      .mockResolvedValueOnce({ ...NOT_KEPT, problem: { ...two, there: { ...two.there, pages: 130 } } }).mockResolvedValueOnce(KEPT);
+    press("Keep it in GitHub");
+    press("Continue");
+    await screen.findByText("Bring two libraries together?");
+    press("Bring together");
+    // Another library took its place since: that one is asked about.
+    expect(await screen.findByText("130 pages, 900 memories, 14 rules, 3 skills")).toBeVisible();
+    expect(keepLibraryOnGithub).toHaveBeenLastCalledWith("alex/wenlan", "lib-0");
+    press("Bring together");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(keepLibraryOnGithub).toHaveBeenLastCalledWith("alex/wenlan", "lib-1");
   });
 
   it("UX-SIGN-9: a first time that takes longer than the answer goes on in Settings, and can be stopped", async () => {

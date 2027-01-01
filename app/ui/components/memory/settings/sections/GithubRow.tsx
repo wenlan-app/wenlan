@@ -21,7 +21,7 @@ const start = (said: string) => {
 /** The daemon's reasons (`FolderSyncProblem`) that have words of their own. */
 const REASONS = [
   "no_git", "not_a_repository", "nothing_saved_yet", "points_elsewhere", "not_private", "not_allowed", "moved",
-  "holds_other_files", "holds_library", "merge_open", "no_branch", "staged_changes", "obsidian_git", "other_branch",
+  "holds_other_files", "holds_library", "two_libraries", "merge_open", "no_branch", "staged_changes", "obsidian_git", "other_branch",
   "taken_back_on_github", "not_supported", "both_changed", "same_name", "too_large", "send_refused",
   "keeps_changing", "keeps_failing",
 ] as const;
