@@ -96,7 +96,7 @@ Detect whether the `wenlan` CLI is installed:
 If absent, install and configure local memory:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/wenlan-app/wenlan/v0.24.10/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/wenlan-app/wenlan/v0.24.11/install.sh | bash
 export PATH="$HOME/.wenlan/bin:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$PATH"
 wenlan setup --basic
 wenlan background on
