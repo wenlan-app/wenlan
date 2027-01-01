@@ -311,8 +311,15 @@ async fn going_back_keeps_which_tools_are_on_and_can_be_undone() {
     let error = restore(&places, &kept, NOON + DAY).await.unwrap_err();
     assert!(error.to_string().contains("nothing was changed"), "{error}");
     assert_eq!(read(&kept.dir.join("pages/a-page.md")), "a later edit");
-    restore(&places, &kept, NOON + DAY + 1).await.unwrap();
+    let second = restore(&places, &kept, NOON + DAY + 1).await.unwrap();
     assert_eq!(read(&places.pages.join("a-page.md")), "a later edit");
+
+    // Nor is a folder whose record can't be read taken for a free one.
+    let aside = second.before_restore;
+    put(&aside.join(RECORD_FILE), "cut of");
+    let error = restore(&places, &kept, NOON + DAY + 1).await.unwrap_err();
+    assert!(error.to_string().contains("nothing was changed"), "{error}");
+    assert_eq!(read(&aside.join("pages/a-page.md")), "as it was");
 }
 
 #[tokio::test]
