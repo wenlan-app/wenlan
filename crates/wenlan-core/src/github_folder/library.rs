@@ -170,6 +170,14 @@ pub(super) async fn begin_from(
     if list.exists() || !wanted() {
         return Ok(Done::default());
     }
+    let library = shared_space::Scope::Library;
+    let before = shared_space::share_settings_at(settings_path, &library)?;
+    if before
+        .as_ref()
+        .is_some_and(|now| Path::new(&now.folder) != folder)
+    {
+        return Err(End::Later("the library syncs in another folder".into()));
+    }
     shared_space::begin_library(settings_path, &folder, member_name).await?;
     let send = || {
         let none = MayDelete::default();
@@ -189,7 +197,9 @@ pub(super) async fn begin_from(
         end = send().await;
     }
     if end.is_err() {
-        shared_space::leave_at(settings_path, &shared_space::Scope::Library)?;
+        if before.is_none() {
+            shared_space::leave_at(settings_path, &library)?;
+        }
         // Without its list the copy is made anew the next time.
         let _ = std::fs::remove_file(&list);
     }
