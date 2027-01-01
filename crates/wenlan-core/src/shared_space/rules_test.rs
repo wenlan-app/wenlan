@@ -464,9 +464,14 @@ fn a_change_that_could_not_be_written_here_is_offered_again_and_never_undone() {
 }
 
 #[test]
-fn rules_all_gone_at_once_are_not_removed_elsewhere() {
+fn ux_sign_12_rules_all_gone_at_once_are_not_removed_elsewhere() {
+    for many in ["- A\n", "- A\n- B\n- C\n- D\n- E\n- F\n"] {
+        all_gone_here_stays_elsewhere(many);
+    }
+}
+
+fn all_gone_here_stays_elsewhere(many: &str) {
     let dir = tempfile::tempdir().unwrap();
-    let many = "- A\n- B\n- C\n- D\n- E\n- F\n";
     let mut mac = Computer::new(dir.path(), "mac").with(many);
     let mut pc = Computer::new(dir.path(), "pc");
     settle(&mut mac, &mut pc);
@@ -487,14 +492,17 @@ fn rules_all_gone_at_once_are_not_removed_elsewhere() {
     )
     .unwrap();
     assert_eq!(take[&SHARED], many);
-    // One rule, taken out by the person, goes everywhere.
+}
+
+#[test]
+fn a_rule_taken_out_while_others_stay_goes_everywhere() {
     let dir = tempfile::tempdir().unwrap();
-    let mut mac = Computer::new(dir.path(), "mac").with("- A\n");
+    let mut mac = Computer::new(dir.path(), "mac").with("- A\n- B\n");
     let mut pc = Computer::new(dir.path(), "pc");
     settle(&mut mac, &mut pc);
-    mac.set(SHARED, "");
+    mac.set(SHARED, "- A\n");
     settle(&mut mac, &mut pc);
-    assert_eq!(pc.shared(), "");
+    assert_eq!(pc.shared(), "- A\n");
 }
 
 #[test]

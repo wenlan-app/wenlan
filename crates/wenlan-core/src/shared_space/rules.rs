@@ -48,8 +48,6 @@ use crate::rulesync_personal::{
 pub(super) const MAX_BYTES: usize = 512 * 1024;
 /// More parts than this in the folder are not a person's rules.
 const MAX_PARTS: usize = 500;
-/// A person may take out this many lines and have none left.
-const FEW_LINES: usize = 5;
 
 /// One text of the person's rules that travels.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -745,8 +743,8 @@ fn apart(mine: &str, leaves: &[&RuleVersion], held: Option<&RHeld>) -> Step {
 ///
 /// `mine` is `None` when Wenlan keeps no rules here yet, or its record of
 /// them is lost: then the library's are taken, and nothing counts as removed.
-/// When more than [`FEW_LINES`] rules are all gone at once, nothing moves
-/// either way until there is a rule here again. The parts in `kept` are left
+/// When the last rule here is gone, nothing moves either way until there is
+/// a rule here again: one taken out looks the same as one lost. The parts in `kept` are left
 /// as they are on both sides.
 pub async fn exchange(
     db: &MemoryDB,
@@ -784,7 +782,7 @@ pub async fn exchange(
     take.map(Some)
 }
 
-/// Whether nothing is left here of more than [`FEW_LINES`] rules.
+/// Whether nothing is left here of the rules there were.
 fn emptied(mine: &Texts, held: &AllHeld) -> bool {
     let left = mine
         .iter()
@@ -792,11 +790,8 @@ fn emptied(mine: &Texts, held: &AllHeld) -> bool {
     let undone = Part::Undone.id();
     let had = held
         .iter()
-        .filter(|(id, _)| **id != undone)
-        .flat_map(|(_, held)| held.text.lines())
-        .filter(|line| !line.trim().is_empty())
-        .count();
-    !left && had > FEW_LINES
+        .any(|(id, held)| **id != undone && !held.text.trim().is_empty());
+    !left && had
 }
 
 fn pass(
