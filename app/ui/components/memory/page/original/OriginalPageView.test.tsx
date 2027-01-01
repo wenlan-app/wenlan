@@ -60,6 +60,20 @@ describe("originals", () => {
     expect(await screen.findByRole("button", { name: "From Claude Code · Oct 20 · wenlan" })).toBeInTheDocument();
   });
 
+  it("UX-ART-2 names the conversation that kept it, not one that added a note later", async () => {
+    mocks.getPageOriginal.mockResolvedValue({
+      page_id: "page_1", vendor: claudeSession.tool, conversation_id: claudeSession.external_id,
+      conversation_url: "", artifact_id: "a", kind: "text/html", file_path: "originals/claude-code/s-1/a.html",
+      imported_at: Date.UTC(2026, 10, 8, 18) / 1000,
+    });
+    const later = { ...claudeSession, id: "codex:later", tool: "codex", external_id: "later", first_write_at: Date.UTC(2026, 11, 3, 12) / 1000 };
+    mocks.getPageSessions.mockResolvedValue([{ session: later, via: "wrote" }, { session: claudeSession, via: "wrote" }]);
+    renderView(SAVED);
+    // The day it was saved, also when the conversation began earlier.
+    expect(await screen.findByRole("button", { name: /^From Claude Code · Nov 8(, 2026)? · wenlan$/ })).toBeInTheDocument();
+    expect(screen.queryByText(/Codex/)).toBeNull();
+  });
+
   it("UX-ART-2 names the tool and day of an imported chat and opens it there", async () => {
     mocks.getPageOriginal.mockResolvedValue({
       page_id: "page_1", vendor: "claude", conversation_id: "c1",
