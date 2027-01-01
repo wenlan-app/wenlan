@@ -15,7 +15,7 @@ async fn part_fingerprint(db: &MemoryDB, id: &str) -> Option<String> {
 }
 
 #[tokio::test]
-async fn deleted_forgotten_note_part_stays_forgotten_when_pasted_back() {
+async fn ux_add_7_a_deleted_forgotten_note_part_stays_forgotten_when_pasted_back() {
     let (db, _dir) = test_db().await;
     let doc = |n, text: &str| RawDocument {
         source: "memory".into(),
@@ -77,7 +77,7 @@ async fn deleted_forgotten_note_part_stays_forgotten_when_pasted_back() {
 }
 
 #[tokio::test]
-async fn forgotten_part_is_scoped_to_its_note_and_cleared_while_absent() {
+async fn ux_add_7_a_forgotten_part_is_scoped_to_its_note_and_cleared_while_absent() {
     for permanent in [false, true] {
         let (db, _dir) = test_db().await;
         let doc = |prefix: &str, n, text: &str| RawDocument {

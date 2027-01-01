@@ -7972,11 +7972,14 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   chat comes in again, until they restore it. A folder note that is edited or
   read again keeps its forgotten part out of search and lists, also when that
   part moved or was partly reworded; restoring it brings back the text the note has
-  now. New text in the same note comes in as usual. A newer export adds nothing
+  now. A forgotten part that was cut out of the note stays forgotten when the
+  same text is pasted back into it. New text in the same note comes in as usual. A newer export adds nothing
   to a forgotten chat, and the import's result says how many chats were left
   out and that restoring them and importing again brings them in. A note file
   that is renamed or moved counts as a new note, so its text comes in again.
-  Proposed by the agents, not yet confirmed by Qi-Xuan.
+  Proposed by the agents, not yet confirmed by Qi-Xuan. Tests
+  `ux_add_7_a_deleted_forgotten_note_part_stays_forgotten_when_pasted_back` and
+  `ux_add_7_a_forgotten_part_is_scoped_to_its_note_and_cleared_while_absent`.
 
 ## Signing in to sync
 
