@@ -101,7 +101,7 @@ Wenlan keeps the last seven. An older one that holds more than twice the pages o
 
 Your saved keys, sign-ins and settings are not in a backup, and a restore leaves them as they are. That includes the copies Wenlan keeps of a tool's own file when it holds something that looks like a key. Which AI tools are on stays too; it goes back only when you undo a restore, or when the library that was there can't be read, and the command says so. Tool settings you share through Wenlan go back together with your rules. A `.git` folder in your pages folder is left alone too. Rules and skills that you or a tool changed since the backup are still in that tool's own files, so Wenlan can bring them in again. In a Space or folder you share, the newer versions that others have come back too.
 
-A team's pages come back only when they are gone from this computer. Otherwise they stay as they are today, so that a page taken back since is not shown to teammates again, and the command says where the older copy is. The list of who is in the team is in no backup.
+What a team has never goes back by itself, so that a page taken back since is not shown to teammates again. The command says where the older copy is, and a page from it is shared again by hand. Each page there names who wrote it. The list of who is in the team is in no backup, and neither are the shared folders of Spaces that an older Wenlan hosted for a team. Your own pages in those Spaces are in it.
 
 The backups are on the same disk as your library: they help against damage and mistakes, not a lost computer. For that, copy the folders yourself:
 

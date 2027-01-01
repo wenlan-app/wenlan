@@ -7896,10 +7896,11 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   back is the person's own: it says what will happen and asks in their terminal,
   and an AI tool is told the command to pass on. What was there is kept, and the
   receipt names the command that undoes it. The pages, rules and skills of a team
-  kept on this computer are in it too. They go back only when they are gone here,
-  so a page taken back since is never shown to teammates again, and the receipt
-  says where the older copy is; who is in the team is in no backup (proposed by the
-  agents, 2027-01-01). Saved keys, sign-ins and settings are
+  kept on this computer are in it too. They never go back by themselves, so a page
+  taken back since is never shown to teammates again. The receipt says where the older
+  copy is, and a page from it is shared again by hand for now. Who is in the team is in
+  no backup, nor are the folders of Spaces an older Wenlan hosted for a team, which name
+  everyone in them (proposed by the agents, 2027-01-01). Saved keys, sign-ins and settings are
   in no backup and stay as they are: rules sync that was turned off stays off,
   and so does a tool that was turned off, or whose notes Wenlan was told not to
   read; memories from those notes that the backup holds come back with it.
@@ -7909,7 +7910,9 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   and says why, and a restore that stopped part way keeps the library closed
   until the same command finishes it. Seven are kept, plus any that hold more
   than twice as much as the newest, so a library that came back empty never
-  pushes out the whole ones, and the newest copy of rules, skills or added files that are gone now. `wenlan status` names the last one, and why the last
+  pushes out the whole ones. When all rules, all skills or all added files are gone, the
+  newest copy that has them stays too. One file deleted among others that stay is kept
+  for the seven backups, no longer. `wenlan status` names the last one, and why the last
   try failed when it did. Tests
   `ux_cli_22_a_damaged_library_comes_back_whole_and_the_restore_can_be_undone`,
   `going_back_keeps_which_tools_are_on_and_can_be_undone`,

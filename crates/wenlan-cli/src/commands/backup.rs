@@ -243,11 +243,11 @@ async fn restore(places: &Places, name: Option<&str>) -> Result<()> {
              that library. Check the tools with `wenlan agents list`."
         );
     }
-    if done.team_left_as_it_is {
+    if let Some(copy) = &done.team_copy {
         println!(
-            "Your team's pages are as they are today, so a page you took back stays away. The \
-             copy from that day is in {}.",
-            chosen.dir.join("data").join("teams").display()
+            "Your team's pages, rules and skills did not go back, so nothing you took back is \
+             shared again. The copy from that day is in {}.",
+            copy.display()
         );
     }
     if let Some(line) = start_by_hand {

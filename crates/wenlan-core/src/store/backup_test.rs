@@ -452,31 +452,35 @@ async fn ux_cli_22_the_backup_holds_the_teams_pages() {
     let library = Library::new().await;
     let places = library.places.clone();
     let pages = places.data.join("teams/acme/library.json");
-    let space = places.data.join("team-spaces/wedding/space.json");
     put(&pages, "with the page");
-    put(&space, "{}");
+    put(&places.data.join("teams/acme/rules/tone.md"), "Short.");
+    let space = "team-spaces/wedding/space.json";
+    put(&places.data.join(space), "who is in it");
     put(&places.data.join("team.json"), "secret");
     let backup = library.take(NOON).await.unwrap();
     no_secret_in(&backup.dir);
     let copy = backup.dir.join("data/teams/acme/library.json");
     assert_eq!(read(&copy), "with the page");
+    assert!(backup.dir.join("data/teams/acme/rules/tone.md").exists());
+    // Who may read is in no backup.
+    assert!(!backup.dir.join("data/team.json").exists());
+    assert!(!backup.dir.join("data").join(space).exists());
 
-    // The page was taken back since: going back does not show it again.
+    // The page was taken back since: going back does not show it again, and
+    // what the team has today is kept too.
     put(&pages, "the page was taken back");
-    std::fs::remove_dir_all(places.data.join("team-spaces")).unwrap();
     let done = restore(&places, &backup, NOON + DAY).await.unwrap();
-    assert!(done.team_left_as_it_is);
+    assert_eq!(done.team_copy, Some(backup.dir.join("data/teams")));
     assert_eq!(read(&pages), "the page was taken back");
-    assert_eq!(read(&space), "{}");
+    let kept = done.before_restore.join("data/teams/acme/library.json");
+    assert_eq!(read(&kept), "the page was taken back");
+    assert_eq!(read(&places.data.join(space)), "who is in it");
 
-    // Gone here: it comes back.
+    // Gone here, where nothing says any more that it was taken back.
     std::fs::remove_dir_all(places.data.join("teams")).unwrap();
     let done = restore(&places, &backup, NOON + 2 * DAY).await.unwrap();
-    assert_eq!(read(&pages), "with the page");
-    // The Space that came back before is today's now.
-    assert!(done.team_left_as_it_is);
-    // Who may read is in no backup.
-    assert_eq!(read(&places.data.join("team.json")), "secret");
+    assert!(done.team_copy.is_some());
+    assert!(!places.data.join("teams").exists());
 }
 
 #[tokio::test]

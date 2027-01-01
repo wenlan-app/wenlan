@@ -64,10 +64,9 @@ struct Part {
     /// Part of a restore, never of a daily copy: what an older database must
     /// not find next to it.
     only_moved_aside: bool,
-    /// What a team on this computer shares. It goes back only when it is gone
-    /// here: an older copy over today's would show teammates a page that was
-    /// taken back since.
-    only_when_gone: bool,
+    /// Kept in every copy and never put back: an older one would show
+    /// teammates a page that was taken back since.
+    never_back: bool,
 }
 
 const fn part(root: Root, path: &'static str) -> Part {
@@ -75,25 +74,24 @@ const fn part(root: Root, path: &'static str) -> Part {
         root,
         path,
         only_moved_aside: false,
-        only_when_gone: false,
+        never_back: false,
     }
 }
 
-const fn team(path: &'static str) -> Part {
-    Part {
-        root: Root::Data,
-        path,
-        only_moved_aside: false,
-        only_when_gone: true,
-    }
-}
+/// What a team on this computer shares.
+const TEAM: Part = Part {
+    root: Root::Data,
+    path: crate::team_library::TEAMS_DIR,
+    only_moved_aside: false,
+    never_back: true,
+};
 
 const fn aside(path: &'static str) -> Part {
     Part {
         root: Root::Data,
         path,
         only_moved_aside: true,
-        only_when_gone: false,
+        never_back: false,
     }
 }
 
@@ -105,7 +103,9 @@ const fn aside(path: &'static str) -> Part {
 /// the person turned off. A backup that still holds them keeps them unused.
 ///
 /// A team's member list is not here either: it says who may read, and an older
-/// one would let in someone who was removed.
+/// one would let in someone who was removed. The folders of Spaces a team shares
+/// the older way name everyone in them, so they are left out too; the person's
+/// own pages in those Spaces are in the library.
 const PARTS: &[Part] = &[
     part(Root::Pages, ""),
     part(Root::Data, "rulesync"),
@@ -120,8 +120,7 @@ const PARTS: &[Part] = &[
     part(Root::Data, DATABASE),
     // After the database, so none it names is missing.
     part(Root::Data, "originals"),
-    team(crate::team_library::TEAMS_DIR),
-    team(crate::team::SPACES_DIR),
+    TEAM,
     // The files a person added in the app: Wenlan's copy may be the only one.
     part(Root::Home, ADDED_FILES),
     aside("memorydb/origin_memory.db-wal"),
@@ -750,9 +749,8 @@ pub struct Restored {
     /// they were before. False when they went back too: undoing a restore, or
     /// a library that could not be read.
     pub settings_kept: bool,
-    /// The backup holds a team's pages, and the team's pages here stayed as
-    /// they are today.
-    pub team_left_as_it_is: bool,
+    /// Where the backup has a team's pages, rules and skills. None go back.
+    pub team_copy: Option<PathBuf>,
 }
 
 /// Puts `backup` in place of what is there. The caller holds the data
@@ -780,20 +778,11 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
     }
     let earlier = unfinished(&places.data).filter(|earlier| !earlier.before_restore.is_empty());
     let resumed = earlier.is_some();
-    let (parts, left): (Vec<&Part>, Vec<&Part>) = PARTS
+    let parts: Vec<&Part> = PARTS
         .iter()
+        .filter(|part| !part.never_back)
         .filter(|part| part.only_moved_aside || record.parts.contains(&part.name()))
-        .partition(|part| {
-            !part.only_when_gone
-                || !exists(&part.live(places))
-                // An earlier try of this restore may have put it back already.
-                || earlier
-                    .as_ref()
-                    .is_some_and(|earlier| earlier.absent.contains(&part.name()))
-        });
-    let team_left_as_it_is = left
-        .iter()
-        .any(|part| exists(&backup.dir.join(part.name())));
+        .collect();
     let started = earlier.unwrap_or_else(|| Unfinished {
         backup: backup.name.clone(),
         before_restore: format!("{BEFORE_RESTORE}{}", stamp(now)),
@@ -899,6 +888,18 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
 
     let marker = places.data.join(UNFINISHED_FILE);
     std::fs::create_dir_all(&before)?;
+    // A shared page can leave the team when its library goes back, so what the
+    // team has today is kept with the rest.
+    let (team, team_kept) = (TEAM.live(places), before.join(TEAM.name()));
+    if exists(&team) && !exists(&team_kept) {
+        let kept = std::fs::create_dir_all(before.join("data"))
+            .and_then(|()| copy(&team, &team_kept, Some(stays_in_place)));
+        if let Err(error) = kept {
+            clear_staged();
+            remove(if resumed { &team_kept } else { &before })?;
+            return Err(error.into());
+        }
+    }
     let started = Unfinished {
         backup: backup.name.clone(),
         ..started
@@ -932,7 +933,7 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
         // Only a first try can be taken back whole: a second one replaced
         // parts the first had already put in place.
         let undone = !resumed
-            && PARTS.iter().all(|part| {
+            && PARTS.iter().filter(|part| !part.never_back).all(|part| {
                 let (live, kept) = (part.live(places), before.join(part.name()));
                 let touched = done.iter().any(|done| std::ptr::eq(*done, part));
                 (!touched || remove(&live).is_ok())
@@ -971,7 +972,7 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
         before_restore: before,
         rules_need_a_new_start,
         settings_kept,
-        team_left_as_it_is,
+        team_copy: Some(backup.dir.join(TEAM.name())).filter(|copy| holds_files(copy)),
     })
 }
 

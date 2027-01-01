@@ -2,7 +2,7 @@
 //! One dated copy of the library, the rules and the skills a day
 //! (`wenlan_core::store::backup`), and only after a change.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use wenlan_core::store::backup::{self, Backup, Places};
@@ -78,14 +78,24 @@ fn due(newest: Option<&Backup>, changed_at: i64, now: i64) -> bool {
     newest.is_none_or(|newest| now - newest.taken_at >= EVERY && changed_at > newest.taken_at)
 }
 
+/// Every file and folder in `folder`, at any depth. A folder counts too: its
+/// time is when something in it was taken out.
+fn within(folder: PathBuf) -> Vec<PathBuf> {
+    let mut found = vec![folder];
+    let mut at = 0;
+    while at < found.len() {
+        if !found[at].is_symlink() {
+            let inside = std::fs::read_dir(&found[at]).into_iter().flatten();
+            found.extend(inside.flatten().map(|entry| entry.path()));
+        }
+        at += 1;
+    }
+    found
+}
+
 /// The latest write to the database, the pages folder's record, the saved
-/// rules or a team's pages kept here.
+/// rules or what a team has here.
 fn changed_at(places: &Places) -> i64 {
-    let teams = std::fs::read_dir(places.data.join(wenlan_core::team_library::TEAMS_DIR))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|team| team.path().join("library.json"));
     [
         places.data.join("memorydb/origin_memory.db"),
         places.data.join("memorydb/origin_memory.db-wal"),
@@ -93,7 +103,9 @@ fn changed_at(places: &Places) -> i64 {
         places.pages.join(".wenlan/state.json"),
     ]
     .into_iter()
-    .chain(teams)
+    .chain(within(
+        places.data.join(wenlan_core::team_library::TEAMS_DIR),
+    ))
     .filter_map(|file| std::fs::metadata(file).ok()?.modified().ok())
     .map(seconds)
     .max()
@@ -180,7 +192,7 @@ mod tests {
     }
 
     #[test]
-    fn a_change_to_a_teams_pages_makes_a_backup_due() {
+    fn a_change_to_what_a_team_has_makes_a_backup_due() {
         let root = tempfile::tempdir().unwrap();
         let places = Places {
             data: root.path().join("wenlan"),
@@ -189,9 +201,13 @@ mod tests {
             backups: root.path().join("backups"),
         };
         assert_eq!(changed_at(&places), 0);
-        let team = places.data.join("teams/acme");
-        std::fs::create_dir_all(&team).unwrap();
-        std::fs::write(team.join("library.json"), "{}").unwrap();
-        assert!(changed_at(&places) > 0);
+        let rules = places.data.join("teams/acme/rules");
+        std::fs::create_dir_all(&rules).unwrap();
+        let rule = rules.join("tone.md");
+        std::fs::write(&rule, "Short.").unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(1_000);
+        let file = std::fs::File::options().write(true).open(&rule).unwrap();
+        file.set_modified(later).unwrap();
+        assert_eq!(changed_at(&places), seconds(later));
     }
 }
