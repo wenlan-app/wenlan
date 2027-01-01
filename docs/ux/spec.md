@@ -6306,7 +6306,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   is one of the person's own that its tools hold the same way: one they
   brought in from their tools with the same files in each, or one Wenlan
   has saved for all tools. A connected tool that does not have the skill
-  does not get it from the edit and is not asked about it; a skill that sits
+  does not get it from the edit and is not asked about it; one whose folder is
+  gone is left out, named, and asked when it comes back (UX-SKILL-50); a skill that sits
   in one tool only is shared to every tool by itself, with Undo, unless a
   stated reason keeps it there (UX-SKILL-42, UX-SKILL-46). An edit stays a question
   (UX-SKILL-42) when it is not plain: the skill came from an author, a tool
@@ -6317,6 +6318,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   blank lines after the front matter: an edit of only those is taken without a
   line, and any other edit that would change no other tool's copy stays a
   question. A sync names the files a send wrote.
+  A returning tool whose copy already reads the same as the saved skill counts
+  as having it, without a question.
   Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),
   2026-12-02.
   Sharing a one-tool skill to every tool follows Qi-Xuan's 2026-12-09 product
