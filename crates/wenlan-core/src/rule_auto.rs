@@ -310,12 +310,18 @@ pub fn may_reword(line: &AutoLine, origin: Option<&PersonalRuleOrigin>) -> bool 
 }
 
 /// Keep active holds and the newest other changes, up to [`KEEP_CHANGES`].
-pub fn trimmed(mut changes: Vec<AutoChange>) -> Vec<AutoChange> {
+pub fn trimmed(mut changes: Vec<AutoChange>, shared: &BTreeSet<String>) -> Vec<AutoChange> {
     let mut drop = changes.len().saturating_sub(KEEP_CHANGES);
     changes.retain(|change| {
-        if drop > 0
-            && !(change.target == AutoTarget::SpaceLines && change.state == AutoState::Applied)
-        {
+        let held = change.state == AutoState::Applied
+            && (change.target == AutoTarget::SpaceLines
+                || (change.op == AutoOp::Remove
+                    && !matches!(change.target, AutoTarget::AiRules { .. })
+                    && change
+                        .lines
+                        .iter()
+                        .any(|line| !shared.contains(&normalized(&line.text)))));
+        if drop > 0 && !held {
             drop -= 1;
             false
         } else {
@@ -349,12 +355,12 @@ mod tests {
             target: AutoTarget::Shared,
             ..hold.clone()
         }));
-        let kept = trimmed(changes);
+        let kept = trimmed(changes, &BTreeSet::new());
         assert_eq!(kept.len(), KEEP_CHANGES);
         assert_eq!(kept[0], hold);
         assert_eq!(kept[1].id, "1");
         assert_eq!(
-            trimmed(vec![hold; KEEP_CHANGES + 1]).len(),
+            trimmed(vec![hold; KEEP_CHANGES + 1], &BTreeSet::new()).len(),
             KEEP_CHANGES + 1
         );
     }

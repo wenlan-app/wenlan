@@ -6635,6 +6635,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   tiles say "Not sent to your tools". No AI tool reads them from that page
   until Undo.
   Tests `ux_skill_51_a_line_wenlan_applies_is_recorded_as_wenlan_not_person`,
+  `ux_skill_51_a_held_back_rule_keeps_its_mark_after_many_newer_changes`,
   `person_written_or_confirmed_line_is_never_removed_or_reworded`,
   `ux_skill_51_lines_from_pages_moved_earlier_are_judged_once_more`,
   `repeat_covered_by_persons_line_adds_nothing`,

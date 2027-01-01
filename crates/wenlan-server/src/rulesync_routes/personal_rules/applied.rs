@@ -84,7 +84,14 @@ impl AutoUpdate {
                 }
             }
         }
-        manifest.auto_changes = rule_auto::trimmed(std::mem::take(&mut manifest.auto_changes));
+        let shared = manifest
+            .master
+            .shared
+            .lines()
+            .map(rule_auto::text_of)
+            .collect();
+        manifest.auto_changes =
+            rule_auto::trimmed(std::mem::take(&mut manifest.auto_changes), &shared);
     }
 }
 

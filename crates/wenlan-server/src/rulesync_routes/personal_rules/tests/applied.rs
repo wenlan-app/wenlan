@@ -1312,6 +1312,60 @@ fn ux_skill_51_rules_still_held_back_after_seven_days_keep_their_undo() {
     assert!(applied::held_back_changes(&manifest(&f)).is_empty());
 }
 
+#[test]
+fn ux_skill_51_a_held_back_rule_keeps_its_mark_after_many_newer_changes() {
+    let f = adopted_fixture();
+    let generated = vec!["Twice said.".to_string()];
+    f.sync_generated(&generated);
+    let tool_lines = crate::skill_grow::ToolFileLines::from_lines(generated);
+    let snapshot = PageRuleSnapshot {
+        rules: vec![page_rule("Twice said.", "page-a", 1)],
+        ..Default::default()
+    };
+    let outcome = f
+        .setup
+        .cleanup_blocking(
+            &tool_lines,
+            snapshot,
+            &[Evidence::default()],
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    assert_eq!(outcome.taken_out, 1);
+    let mut stored = manifest(&f);
+    stored.auto_changes[0].at -= wenlan_core::rule_auto::SHOWN_FOR_SECS;
+    let old = stored.auto_changes[0].clone();
+    f.setup.save(&stored).unwrap();
+    for i in 0..51 {
+        let mut newer = old.clone();
+        newer.id = format!("{i:032x}");
+        newer.op = AutoOp::Add;
+        f.setup
+            .record_auto(applied::AutoUpdate {
+                by_wenlan: true,
+                from_library: false,
+                record: Some(newer),
+                undo: None,
+                undo_kept: BTreeSet::new(),
+            })
+            .unwrap();
+    }
+    let stored = manifest(&f);
+    assert_eq!(
+        stored.auto_changes.len(),
+        wenlan_core::rule_auto::KEEP_CHANGES
+    );
+    let held = applied::held_back_changes(&stored);
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].id, old.id);
+    assert_eq!(held[0].texts, ["Twice said."]);
+    f.setup
+        .undo_applied_blocking(&old.id, &tool_lines, &fixture_rule_renderer)
+        .unwrap();
+    assert!(applied::held_back_changes(&manifest(&f)).is_empty());
+    assert!(shared(&f).contains("Twice said."));
+}
+
 /// Without an adopted setup to hold the record, nothing is claimed as held:
 /// the caller keeps those lines off the page instead of hiding them.
 #[test]
