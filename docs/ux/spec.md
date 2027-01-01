@@ -3064,6 +3064,33 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   has each one. Search shows no saves. With nothing saved it says "No pages yet". No count.
   Approved by the maintainer from a picture of it: "Yes for all" (2026-12-29 07:20Z).
   Test `UX-SPACE-5 a Space with no page yet shows what was saved in it`.
+- **UX-SPACE-7** `planned` When you ask an AI tool to change a Space, it does it there
+  and then, and so does the terminal. You are not sent to the app.
+  - It renames a Space. Its pages, memories, folders, repository and skills follow, and the description stays. An empty
+    name, or one another Space has in any capitals, is refused and nothing changes.
+  - It gives a Space a description, changes or clears it, also while making the Space.
+  - It moves all of one Space into another: every page, drafts too, and every memory, all of them or
+    none. The old Space stays, empty, with its name, description and settings, until you
+    delete it. When both Spaces have pages with the same title, nothing moves and the
+    answer names them.
+  It does only what you asked for. The answer says in one line what changed, with how many pages and
+  memories moved. After a new name or description it gives the old one, so you can ask for it back.
+  After a move it gives the `wenlan undo CODE` line of `UX-CLI-19`, which you run, never an AI
+  tool. That takes back just what the move brought and is still there, as it reads now, never what the
+  other Space had before or got since. It works until the old Space is deleted or renamed, and
+  then says why it can't. Deleting a Space stays your own yes.
+  A Space that is shared with anyone, or waits to be, is left alone by an AI tool, also when it
+  runs the terminal command: no new name or description, and nothing moves into or out of it. The answer says so and that you can do
+  it in Wenlan or type it in your own terminal. An AI tool limited to one Space, or connected from the web, can do none of this.
+  Tests to come: `ux_space_7_a_rename_keeps_the_description`,
+  `ux_space_7_a_move_takes_pages_and_memories`,
+  `ux_space_7_two_pages_with_one_title_stop_the_move`,
+  `ux_space_7_undo_takes_back_only_what_the_move_brought` and
+  `ux_space_7_an_ai_tool_leaves_a_shared_space_alone`.
+  Asked for by the maintainer with an AI tool's answer that it could not turn the Space
+  "twitter" into one for all social accounts: "That we can't rename a space, and more"
+  (2027-01-01 21:27Z). The list, Undo and the limits are proposed by the agents, not yet
+  confirmed by Qi-Xuan.
 
 ## Memories shared across your AI tools
 
@@ -8335,8 +8362,8 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   exact change has an undo today: a page an AI tool or the terminal updated, an
   archived page, a forgotten memory, a removed skill, a rule an AI tool
   changed. New items, waiting changes, page text
-  the person asked for in their own words (UX-WHO-2), a rename, a move to another
-  Space, a waiting change the person accepted, and changes without an undo show no such line
+  the person asked for in their own words (UX-WHO-2), a rename, a page's move to another
+  Space (a whole Space's move will have one, UX-SPACE-7), a waiting change the person accepted, and changes without an undo show no such line
   (a link Wenlan updated after a rename is new text, so it has one). `wenlan undo CODE` runs the undo
   the item already had, with its questions and person-only checks, and prints a
   receipt ("page put back"). The code is made from the item and the change;
