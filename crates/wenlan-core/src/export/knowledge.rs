@@ -20,15 +20,16 @@ use wenlan_types::CodeBasisLocator;
 mod folders;
 pub use folders::{
     add_knowledge_folder, adoption_frontmatter, collision_key, create_knowledge_folder,
-    delete_empty_knowledge_folder, drop_pending_adoption, follow_external_moves,
-    has_origin_version, knowledge_edit_targets, knowledge_folder_contents,
-    knowledge_markdown_paths, list_knowledge_folders, move_projected_page, note_file_taken_in,
-    note_missing_pages, note_person_file, origin_id_line, page_file_still_gone, pending_adoptions,
-    person_page_files, read_knowledge_markdown, reclaim_returned_page, record_person_note,
-    recorded_page_file, release_page_copy, rename_knowledge_folder, restamp_person_note,
-    stamp_person_note, unstamp_person_note, validate_knowledge_folder_path, wenlan_page_digests,
+    delete_empty_knowledge_folder, drop_pending_adoption, folders_beside_spaces,
+    follow_external_moves, has_origin_version, in_whole_library, knowledge_edit_targets,
+    knowledge_folder_contents, knowledge_markdown_paths, list_knowledge_folders, make_space_folder,
+    move_projected_page, note_file_taken_in, note_missing_pages, note_person_file, origin_id_line,
+    page_file_still_gone, pending_adoptions, person_page_files, read_knowledge_markdown,
+    reclaim_returned_page, record_person_note, recorded_page_file, release_page_copy,
+    remove_if_empty, rename_knowledge_folder, restamp_person_note, stamp_person_note,
+    unstamp_person_note, validate_knowledge_folder_path, wenlan_page_digests,
     KnowledgeFolderContents, KnowledgeFolderEntry, MissingPages, PersonPageFile, WrittenPageFile,
-    MASS_MISSING_FLOOR, MISSING_SETTLE_SECS,
+    LAYOUT_FILE, MASS_MISSING_FLOOR, MISSING_SETTLE_SECS,
 };
 
 const KNOWLEDGE_STATE_SCHEMA_V2: u32 = 2;
@@ -1169,9 +1170,11 @@ impl KnowledgeWriter {
     fn projection_file_is_gone(&self, filename: &str) -> bool {
         folders::validate_page_path(filename).is_ok()
             && folders::read_root(&self.path).is_ok_and(|root| {
+                let there = folders::page_parent(&root, filename)
+                    .and_then(|(folder, name)| Ok(folder.symlink_metadata(name)?));
                 matches!(
-                    root.symlink_metadata(filename),
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound
+                    there,
+                    Err(WenlanError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound
                 )
             })
     }
@@ -6806,6 +6809,7 @@ impl MemberSyncProjection {
             spaces,
             settings_path,
             top_folders,
+            folders::names_beside_spaces(&self.capabilities.root)?,
             space,
         )?;
         crate::export::knowledge::validate_knowledge_folder_path(&folder)?;

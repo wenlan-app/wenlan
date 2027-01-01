@@ -40,6 +40,102 @@ fn physical_nested_folders_are_idempotent_and_exclude_controls() {
     assert!(create_knowledge_folder(dir.path(), "", "research").is_err());
 }
 
+/// A whole library, one Markdown file in every kind of folder it has.
+fn whole_library_on_disk() -> tempfile::TempDir {
+    let library = tempfile::tempdir().unwrap();
+    for file in [
+        "USER.md",
+        "memories/one.md",
+        "rules/Write short.md",
+        "skills/recap/SKILL.md",
+        "agents/reader.md",
+        "connectors/mail.md",
+        "pages/Ideas.md",
+        "pages/rules/A note of the vault called rules.md",
+        "spaces/Loose.md",
+        "spaces/Trips/Loose.md",
+        "spaces/Trips/memories/two.md",
+        "spaces/Trips/rules/Ask first.md",
+        "spaces/Trips/skills/pack/SKILL.md",
+        "spaces/Trips/pages/Lisbon.md",
+        "spaces/Trips/pages/2027/Porto.md",
+        "spaces/No pages yet/rules/pages.md",
+        ".wenlan/kept.md",
+    ] {
+        let file = library.path().join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "Words.\n").unwrap();
+    }
+    std::fs::write(library.path().join(".wenlan").join(LAYOUT_FILE), "{}").unwrap();
+    library
+}
+
+#[test]
+fn ux_anywhere_25_memories_rules_and_skills_are_never_taken_for_pages() {
+    let library = whole_library_on_disk();
+    let pages = library.path().join("pages");
+    assert_eq!(
+        knowledge_markdown_paths(&pages).unwrap(),
+        [
+            "Ideas.md",
+            "rules/A note of the vault called rules.md",
+            "Trips/2027/Porto.md",
+            "Trips/Lisbon.md",
+        ]
+    );
+    let folders = list_knowledge_folders(&pages).unwrap();
+    let folders: Vec<_> = folders.iter().map(|entry| entry.path.as_str()).collect();
+    assert_eq!(folders, ["rules", "Trips", "Trips/2027"]);
+    assert_eq!(
+        read_knowledge_markdown(&pages, "Trips/2027/Porto.md")
+            .unwrap()
+            .0,
+        "Words.\n"
+    );
+    // The same folder without the library's own file is a pages folder alone.
+    std::fs::remove_file(library.path().join(".wenlan").join(LAYOUT_FILE)).unwrap();
+    assert_eq!(knowledge_markdown_paths(&pages).unwrap().len(), 2);
+}
+
+#[test]
+fn ux_anywhere_25_a_folder_with_a_spaces_name_never_hides_or_joins_it() {
+    let library = whole_library_on_disk();
+    let pages = library.path().join("pages");
+    std::fs::create_dir(pages.join("trips")).unwrap();
+    std::fs::write(pages.join("trips/Mine.md"), "Words.\n").unwrap();
+    std::fs::create_dir(pages.join("Recipes")).unwrap();
+    let found = knowledge_markdown_paths(&pages).unwrap();
+    assert!(found.contains(&"Trips/Lisbon.md".to_string()), "{found:?}");
+    assert!(!found.iter().any(|path| path.contains("Mine")), "{found:?}");
+    // A new Space can't take the name of a folder that is there.
+    assert!(make_space_folder(&pages, "Recipes").is_err());
+    let mut beside = folders_beside_spaces(&pages).unwrap();
+    beside.sort();
+    assert_eq!(beside, ["Recipes", "rules"]);
+    assert!(pages.join("trips/Mine.md").is_file());
+}
+
+#[test]
+fn ux_anywhere_25_folders_in_a_space_are_made_and_removed_in_its_own_folder() {
+    let library = whole_library_on_disk();
+    let pages = library.path().join("pages");
+    let space = library.path().join("spaces");
+    create_knowledge_folder(&pages, "Trips", "2028").unwrap();
+    assert!(space.join("Trips/pages/2028").is_dir());
+    rename_knowledge_folder(&pages, "Trips/2028", "Later").unwrap();
+    assert!(space.join("Trips/pages/Later").is_dir());
+    delete_empty_knowledge_folder(&pages, "Trips/Later").unwrap();
+    assert!(!space.join("Trips/pages/Later").exists());
+    // The Space's folder is there already, and not made again in `pages`.
+    assert!(add_knowledge_folder(&pages, "", "Trips").unwrap().1);
+    make_space_folder(&pages, "Work").unwrap();
+    assert!(space.join("Work/pages").is_dir());
+    assert!(remove_if_empty(&pages, "Work"));
+    assert!(!space.join("Work").exists());
+    assert!(!remove_if_empty(&pages, "Trips"));
+    assert!(!pages.join("Trips").exists() && !pages.join("Work").exists());
+}
+
 #[test]
 fn portable_paths_fail_closed() {
     for invalid in [

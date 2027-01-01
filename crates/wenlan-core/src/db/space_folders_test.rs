@@ -226,3 +226,100 @@ async fn pages_follow_their_space_and_their_folder_on_disk() {
         PassStats::default()
     );
 }
+
+/// A day's work in a whole library: every page is at its place on disk, and
+/// what the person does there by hand counts.
+#[tokio::test]
+async fn ux_anywhere_25_a_day_of_work_in_a_whole_library() {
+    let (db, _db_dir) = super::tests::test_db().await;
+    let library = tempfile::tempdir().unwrap();
+    let root = &library.path().join("pages");
+    let settings = library.path().join("no-shared-spaces.json");
+    std::fs::create_dir_all(root).unwrap();
+    std::fs::create_dir_all(library.path().join(".wenlan")).unwrap();
+    let layout = library
+        .path()
+        .join(".wenlan")
+        .join(crate::export::knowledge::LAYOUT_FILE);
+    std::fs::write(layout, "{}").unwrap();
+    db.conn
+        .lock()
+        .await
+        .execute_batch(
+            "INSERT INTO spaces (id,name,created_at,updated_at) VALUES
+                 ('s-1','Trips',1,1), ('s-2','Home',1,1);
+             INSERT INTO pages
+                 (id,title,summary,content,space,source_memory_ids,version,status,
+                  created_at,last_compiled,last_modified,workspace,creation_kind,review_status)
+             VALUES
+                 ('p-a','Lisbon','s','A body','Trips','[]',1,'active','2026-01-01T00:00:00Z',
+                  '2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','Trips','authored','confirmed'),
+                 ('p-b','Garden','s','B body','Home','[]',1,'active','2026-01-01T00:00:00Z',
+                  '2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','Home','authored','confirmed'),
+                 ('p-c','Loose','s','C body','00000000-0000-4000-8000-000000000001','[]',1,'active','2026-01-01T00:00:00Z',
+                  '2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','00000000-0000-4000-8000-000000000001','authored','confirmed');",
+        )
+        .await
+        .unwrap();
+    for id in ["p-a", "p-b", "p-c"] {
+        project(&db, root, id).await;
+    }
+    let on_disk = || md_files(library.path());
+    let files = |names: [&str; 3]| BTreeSet::from(names.map(String::from));
+    let stats = arrange(&db, root, &settings, &[]).await.unwrap();
+    assert_eq!(
+        stats,
+        PassStats::default(),
+        "each went to its place at once"
+    );
+    assert_eq!(
+        on_disk(),
+        files([
+            "pages/loose.md",
+            "spaces/Home/pages/garden.md",
+            "spaces/Trips/pages/lisbon.md"
+        ])
+    );
+
+    // Typed in another program.
+    let file = library.path().join("spaces/Trips/pages/lisbon.md");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.replace("A body", "A body, typed by hand")).unwrap();
+    crate::sources::page_watcher::sync_filesystem_edits(&db, root)
+        .await
+        .unwrap();
+    let page = db.get_page("p-a").await.unwrap().unwrap();
+    assert!(page.content.contains("typed by hand"), "{}", page.content);
+
+    // Dragged into another Space's folder, then out to a renamed one.
+    std::fs::rename(&file, library.path().join("spaces/Home/pages/lisbon.md")).unwrap();
+    crate::export::knowledge::follow_external_moves(root).unwrap();
+    arrange(&db, root, &settings, &[]).await.unwrap();
+    assert_eq!(page_space(&db, "p-a").await.as_deref(), Some("Home"));
+    std::fs::rename(
+        library.path().join("spaces/Home"),
+        library.path().join("spaces/House"),
+    )
+    .unwrap();
+    crate::export::knowledge::follow_external_moves(root).unwrap();
+    let stats = arrange(&db, root, &settings, &[]).await.unwrap();
+    assert_eq!(stats.renamed, 1);
+    assert_eq!(page_space(&db, "p-b").await.as_deref(), Some("House"));
+
+    // Taken out of its Space in Wenlan: back among the pages in no Space.
+    let version = db.get_page("p-b").await.unwrap().unwrap().version;
+    db.set_page_space("p-b", None, version, &crate::read_scope::ReadScope::Global)
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        arrange(&db, root, &settings, &[]).await.unwrap();
+    }
+    assert_eq!(
+        on_disk(),
+        files([
+            "pages/garden.md",
+            "pages/loose.md",
+            "spaces/House/pages/lisbon.md"
+        ])
+    );
+}

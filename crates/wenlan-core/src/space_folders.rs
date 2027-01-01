@@ -25,7 +25,11 @@
 //! Which is which is told by where Wenlan last put each page
 //! ([`Record::placed`]): only a file still under that folder is moved.
 //!
-//! Off until the person agrees: the record file in `<pages>/.wenlan/` is
+//! In a whole library (UX-ANYWHERE-25) a Space's folder is
+//! `spaces/<Space>/pages`, beside the pages folder, and it is always on.
+//! `export::knowledge_folders` finds it there by the same names as above.
+//!
+//! In a pages folder alone it is off until the person agrees: the record file in `<pages>/.wenlan/` is
 //! both the switch and the record. The first pass moves every existing page
 //! into its Space's folder, keeping the folders the person made. Notes the
 //! person put in the folder themselves (adopted notes, such as an Obsidian
@@ -63,13 +67,22 @@ fn record_path(root: &Path) -> PathBuf {
 
 /// Whether pages are kept in their Spaces' folders here.
 pub fn is_on(root: &Path) -> bool {
-    record_path(root).is_file()
+    record_path(root).is_file() || always_on(root)
+}
+
+fn always_on(root: &Path) -> bool {
+    crate::export::knowledge::in_whole_library(root).unwrap_or(false)
 }
 
 pub fn read_record(root: &Path) -> Result<Option<Record>, WenlanError> {
     match std::fs::read(record_path(root)) {
         Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(always_on(root).then(|| Record {
+                format: 1,
+                placed: BTreeMap::new(),
+            }))
+        }
         Err(error) => Err(error.into()),
     }
 }
@@ -565,7 +578,11 @@ pub fn plan(
 }
 
 /// Makes `folder` and every folder above it, as the Wiki's New folder does.
-fn make_folders(root: &Path, folder: &str) -> Result<(), WenlanError> {
+/// `of_a_space` is whether it is, or is in, a Space's folder.
+fn make_folders(root: &Path, folder: &str, of_a_space: bool) -> Result<(), WenlanError> {
+    if of_a_space && crate::export::knowledge::in_whole_library(root)? {
+        return crate::export::knowledge::make_space_folder(root, folder);
+    }
     let mut parent = String::new();
     for name in folder.split('/').filter(|part| !part.is_empty()) {
         parent = crate::export::knowledge::create_knowledge_folder(root, &parent, name)?;
@@ -578,7 +595,7 @@ fn make_folders(root: &Path, folder: &str) -> Result<(), WenlanError> {
 fn remove_emptied(root: &Path, dir: &str) {
     let mut dir = dir.to_string();
     while !dir.is_empty() {
-        if std::fs::remove_dir(root.join(&dir)).is_err() {
+        if !crate::export::knowledge::remove_if_empty(root, &dir) {
             return;
         }
         dir = dir_of(&dir).to_string();
@@ -605,20 +622,24 @@ async fn layout_input(
     let spaces = db.space_names().await?;
     let teams = crate::shared_space::team_names_by_space(settings_path)?;
     let root_owned = root.to_path_buf();
-    let top_folders = tokio::task::spawn_blocking(move || {
-        crate::export::knowledge::list_knowledge_folders(&root_owned)
+    let (folders, beside) = tokio::task::spawn_blocking(move || {
+        Ok::<_, WenlanError>((
+            crate::export::knowledge::list_knowledge_folders(&root_owned)?,
+            crate::export::knowledge::folders_beside_spaces(&root_owned)?,
+        ))
     })
     .await
-    .map_err(|e| WenlanError::Io(std::io::Error::other(e.to_string())))??
-    .into_iter()
-    .filter(|folder| folder.parent_path.is_empty())
-    .map(|folder| folder.name)
-    .collect();
+    .map_err(|e| WenlanError::Io(std::io::Error::other(e.to_string())))??;
+    let top_folders = folders
+        .into_iter()
+        .filter(|folder| folder.parent_path.is_empty())
+        .map(|folder| folder.name)
+        .collect();
     Ok(LayoutInput {
         spaces,
         teams,
         top_folders,
-        skip: skip.to_vec(),
+        skip: skip.iter().cloned().chain(beside).collect(),
     })
 }
 
@@ -632,7 +653,7 @@ pub async fn new_page_folder(
     page: &crate::pages::Page,
 ) -> Option<String> {
     let folder = page_folder_hint(db, root, page).await?;
-    make_folders(root, &folder)
+    make_folders(root, &folder, true)
         .map_err(|error| log::warn!("[space-folders] could not make {folder}: {error}"))
         .ok()?;
     Some(folder)
@@ -678,6 +699,7 @@ pub(crate) fn member_sync_space_folder(
     spaces: Vec<String>,
     settings_path: &Path,
     top_folders: Vec<String>,
+    beside: Vec<String>,
     space: &str,
 ) -> Result<String, WenlanError> {
     let teams = crate::shared_space::team_names_by_space(settings_path)?;
@@ -685,7 +707,7 @@ pub(crate) fn member_sync_space_folder(
         spaces,
         teams,
         top_folders,
-        skip: vault_folders(),
+        skip: vault_folders().into_iter().chain(beside).collect(),
     };
     layout(&input)
         .get(space)
@@ -1009,7 +1031,10 @@ pub async fn arrange(
             }
             Step::Move { .. } if moves.len() >= MOVES_PER_PASS => stats.waiting += 1,
             Step::Move { id, .. } if failed_recently(&id) => {}
-            Step::Move { id, from, folder } => moves.push((id, from, folder)),
+            Step::Move { id, from, folder } => {
+                let of_a_space = owner(&folder, &layout).is_some();
+                moves.push((id, from, folder, of_a_space));
+            }
         }
     }
     if !moves.is_empty() {
@@ -1019,16 +1044,17 @@ pub async fn arrange(
             tokio::task::spawn_blocking(move || {
                 moves
                     .into_iter()
-                    .map(|(id, from, folder)| {
-                        let result = make_folders(&root_owned, &folder).and_then(|()| {
-                            crate::export::knowledge::move_projected_page(
-                                &root_owned,
-                                &id,
-                                &from,
-                                &folder,
-                                &format!("space-folder-{id}"),
-                            )
-                        });
+                    .map(|(id, from, folder, of_a_space)| {
+                        let result =
+                            make_folders(&root_owned, &folder, of_a_space).and_then(|()| {
+                                crate::export::knowledge::move_projected_page(
+                                    &root_owned,
+                                    &id,
+                                    &from,
+                                    &folder,
+                                    &format!("space-folder-{id}"),
+                                )
+                            });
                         if result.is_ok() {
                             remove_emptied(&root_owned, dir_of(&from));
                         }

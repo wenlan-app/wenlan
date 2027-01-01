@@ -4,6 +4,11 @@ use super::*;
 use unicode_normalization::UnicodeNormalization as _;
 
 const MOVE_JOURNAL: &str = ".page-move-v1.json";
+/// In the library's own `.wenlan`: pages are in `pages` and in the Spaces'
+/// folders beside it (UX-ANYWHERE-25).
+pub const LAYOUT_FILE: &str = "layout.json";
+const SPACES_DIR: &str = "spaces";
+const SPACE_PAGES_DIR: &str = "pages";
 const TREE_LIMIT: usize = 50_000;
 const DEPTH_LIMIT: usize = 32;
 
@@ -46,6 +51,143 @@ pub struct KnowledgeFolderEntry {
 
 fn invalid_path() -> WenlanError {
     WenlanError::Validation("knowledge_folder_path_invalid".into())
+}
+
+// In a whole library a Space's pages are in `spaces/<Space>/pages`, beside the
+// pages folder. Everything outside this file goes on naming them from the
+// pages folder, `<Space>/<page>.md`, as where Space folders lie in it: page
+// records, the sidebar's order and what computers send each other stay the
+// same in both layouts.
+
+/// The library that the pages folder `root` is in, when it is a whole one.
+/// What can't be told is an error: read as the old layout, every page of a
+/// Space would look deleted.
+fn whole_library(root: &Dir) -> Result<Option<Dir>, WenlanError> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    let library = root.open_parent_dir(cap_std::ambient_authority())?;
+    match library.symlink_metadata(Path::new(".wenlan").join(LAYOUT_FILE)) {
+        Ok(_) => Ok(Some(library)),
+        Err(error) if matches!(error.kind(), NotFound | NotADirectory) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// `name` in `parent` when it is a folder itself, never through a link.
+fn plain_folder(parent: &Dir, name: &str) -> Result<Option<Dir>, WenlanError> {
+    match parent.symlink_metadata(name) {
+        Ok(metadata) if metadata.is_dir() => Ok(Some(parent.open_dir_nofollow(name)?)),
+        Ok(_) => Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// The folder that holds `name`'s own folders in a whole library:
+/// `spaces/<name>`, when pages are kept in it.
+fn space_home(root: &Dir, name: &str) -> Result<Option<Dir>, WenlanError> {
+    let Some(library) = whole_library(root)? else {
+        return Ok(None);
+    };
+    let Some(spaces) = plain_folder(&library, SPACES_DIR)? else {
+        return Ok(None);
+    };
+    ensure_case_available(&spaces, name, true)?;
+    let home = plain_folder(&spaces, name)?;
+    Ok(match home {
+        Some(home) if plain_folder(&home, SPACE_PAGES_DIR)?.is_some() => Some(home),
+        _ => None,
+    })
+}
+
+/// Where the way to `folder` starts, and what is left of it: in the Space's
+/// own folder for a Space of a whole library, in the pages folder otherwise.
+fn way_to<'a>(root: &Dir, folder: &'a str) -> Result<(Dir, &'a str), WenlanError> {
+    let (first, rest) = folder.split_once('/').unwrap_or((folder, ""));
+    if !first.is_empty() {
+        if let Some(home) = space_home(root, first)? {
+            return Ok((home.open_dir_nofollow(SPACE_PAGES_DIR)?, rest));
+        }
+    }
+    Ok((root.try_clone()?, folder))
+}
+
+/// The folder `folder` is in, and its name there.
+fn holder_of<'a>(root: &Dir, folder: &'a str) -> Result<(Dir, &'a str), WenlanError> {
+    match folder.rsplit_once('/') {
+        Some((parent, name)) => Ok((open_existing_folder(root, parent)?, name)),
+        None => Ok(match space_home(root, folder)? {
+            Some(home) => (home, SPACE_PAGES_DIR),
+            None => (root.try_clone()?, folder),
+        }),
+    }
+}
+
+/// The Spaces' page folders of a whole library, by name.
+fn space_page_folders(root: &Dir) -> Result<Vec<(String, Dir)>, WenlanError> {
+    let Some(library) = whole_library(root)? else {
+        return Ok(Vec::new());
+    };
+    let Some(spaces) = plain_folder(&library, SPACES_DIR)? else {
+        return Ok(Vec::new());
+    };
+    let mut found = Vec::new();
+    for entry in spaces.entries()? {
+        let name = entry?.file_name();
+        let Some(name) = name.to_str().filter(|name| !reserved_directory(name)) else {
+            continue;
+        };
+        if validate_existing_component(name).is_err() {
+            continue;
+        }
+        if let Some(home) = plain_folder(&spaces, name)? {
+            if let Some(pages) = plain_folder(&home, SPACE_PAGES_DIR)? {
+                found.push((name.to_string(), pages));
+            }
+        }
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(found)
+}
+
+/// Whether the pages folder `path` is in a whole library, where each Space
+/// has its own folder.
+pub fn in_whole_library(path: &Path) -> Result<bool, WenlanError> {
+    match read_root(path) {
+        Ok(root) => Ok(whole_library(&root)?.is_some()),
+        Err(WenlanError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// In a whole library, the folders in `pages` itself: no Space takes their
+/// names, or two folders would have one name.
+pub fn folders_beside_spaces(path: &Path) -> Result<Vec<String>, WenlanError> {
+    if !in_whole_library(path)? {
+        return Ok(Vec::new());
+    }
+    names_beside_spaces(&read_root(path)?)
+}
+
+/// [`folders_beside_spaces`] from an already-open pages folder.
+pub(super) fn names_beside_spaces(root: &Dir) -> Result<Vec<String>, WenlanError> {
+    if whole_library(root)?.is_none() {
+        return Ok(Vec::new());
+    }
+    let spaces: Vec<String> = space_page_folders(root)?
+        .into_iter()
+        .map(|(name, _)| collision_key(&name))
+        .collect();
+    let mut beside = Vec::new();
+    for entry in root.entries()? {
+        let name = entry?.file_name();
+        let Some(name) = name.to_str().filter(|name| !reserved_directory(name)) else {
+            continue;
+        };
+        if plain_folder(root, name)?.is_some() && !spaces.contains(&collision_key(name)) {
+            beside.push(name.to_string());
+        }
+    }
+    Ok(beside)
 }
 
 fn reserved_directory(name: &str) -> bool {
@@ -163,8 +305,8 @@ pub(super) fn validate_page_path(path: &str) -> Result<(), WenlanError> {
 
 pub(super) fn open_existing_folder(root: &Dir, path: &str) -> Result<Dir, WenlanError> {
     validate_existing_folder_path(path)?;
-    let mut directory = root.try_clone()?;
-    for component in path.split('/').filter(|part| !part.is_empty()) {
+    let (mut directory, left) = way_to(root, path)?;
+    for component in left.split('/').filter(|part| !part.is_empty()) {
         ensure_case_available(&directory, component, true)?;
         directory = directory.open_dir_nofollow(component)?;
     }
@@ -173,8 +315,8 @@ pub(super) fn open_existing_folder(root: &Dir, path: &str) -> Result<Dir, Wenlan
 
 pub(super) fn open_folder(root: &Dir, path: &str) -> Result<Dir, WenlanError> {
     validate_knowledge_folder_path(path)?;
-    let mut directory = root.try_clone()?;
-    for component in path.split('/').filter(|part| !part.is_empty()) {
+    let (mut directory, left) = way_to(root, path)?;
+    for component in left.split('/').filter(|part| !part.is_empty()) {
         // Refuse ambiguous case spellings even on a case-sensitive host.
         ensure_case_available(&directory, component, true)?;
         directory = directory.open_dir_nofollow(component)?;
@@ -216,9 +358,11 @@ pub fn collision_key(name: &str) -> String {
 pub(super) fn scan_tree(
     root: &Dir,
 ) -> Result<(Vec<KnowledgeFolderEntry>, Vec<String>), WenlanError> {
+    #[allow(clippy::too_many_arguments)]
     fn walk(
         directory: &Dir,
         parent: &str,
+        elsewhere: &[String],
         depth: usize,
         count: &mut usize,
         folders: &mut Vec<KnowledgeFolderEntry>,
@@ -254,6 +398,12 @@ pub(super) fn scan_tree(
                 continue;
             }
             validate_existing_component(name)?;
+            if elsewhere.contains(&collision_key(name)) && metadata.is_dir() {
+                log::warn!(
+                    "[knowledge] the folder {name} in pages is left alone: a Space has that name"
+                );
+                continue;
+            }
             if !names.insert(collision_key(name)) {
                 return Err(WenlanError::Conflict("knowledge_path_collision".into()));
             }
@@ -275,6 +425,7 @@ pub(super) fn scan_tree(
                 walk(
                     &directory.open_dir_nofollow(name)?,
                     &path,
+                    &[],
                     depth + 1,
                     count,
                     folders,
@@ -286,8 +437,34 @@ pub(super) fn scan_tree(
         }
         Ok(())
     }
-    let (mut folders, mut pages) = (Vec::new(), Vec::new());
-    walk(root, "", 0, &mut 0, &mut folders, &mut pages)?;
+    let (mut folders, mut pages, mut count) = (Vec::new(), Vec::new(), 0);
+    let spaces = space_page_folders(root)?;
+    let elsewhere: Vec<String> = spaces.iter().map(|(name, _)| collision_key(name)).collect();
+    walk(
+        root,
+        "",
+        &elsewhere,
+        0,
+        &mut count,
+        &mut folders,
+        &mut pages,
+    )?;
+    for (name, directory) in &spaces {
+        folders.push(KnowledgeFolderEntry {
+            path: name.clone(),
+            parent_path: String::new(),
+            name: name.clone(),
+        });
+        walk(
+            directory,
+            name,
+            &[],
+            1,
+            &mut count,
+            &mut folders,
+            &mut pages,
+        )?;
+    }
     Ok((folders, pages))
 }
 
@@ -1315,11 +1492,46 @@ fn ensure_child_folder(parent: &Dir, name: &str) -> Result<Dir, WenlanError> {
 /// The projection writer already holds the lock and has read strict state.
 pub(super) fn ensure_space_folder(root: &Dir, path: &str) -> Result<(), WenlanError> {
     validate_knowledge_folder_path(path)?;
-    let mut parent = root.try_clone()?;
-    for name in path.split('/').filter(|part| !part.is_empty()) {
+    let (first, _) = path.split_once('/').unwrap_or((path, ""));
+    if !first.is_empty() && space_home(root, first)?.is_none() {
+        if let Some(library) = whole_library(root)? {
+            // A folder of that name in `pages` would be hidden by the Space's.
+            ensure_case_available(root, first, false)?;
+            let spaces = ensure_child_folder(&library, SPACES_DIR)?;
+            let home = ensure_child_folder(&spaces, first)?;
+            ensure_child_folder(&home, SPACE_PAGES_DIR)?;
+        }
+    }
+    let (mut parent, left) = way_to(root, path)?;
+    for name in left.split('/').filter(|part| !part.is_empty()) {
         parent = ensure_child_folder(&parent, name)?;
     }
     Ok(())
+}
+
+/// Makes the folder a Space's pages go in, and every folder above it.
+pub fn make_space_folder(path: &Path, folder: &str) -> Result<(), WenlanError> {
+    create_projection_root_nofollow(path)?;
+    KnowledgeProjectionWrite::with_projection_capabilities(path, |capabilities| {
+        ensure_space_folder(&capabilities.root, folder)
+    })
+}
+
+/// Removes `folder` when nothing at all is in it; says whether it did.
+pub fn remove_if_empty(path: &Path, folder: &str) -> bool {
+    let removed = || -> Result<(), WenlanError> {
+        let root = read_root(path)?;
+        let (holder, name) = holder_of(&root, folder)?;
+        holder.remove_dir(name)?;
+        if !folder.contains('/') {
+            if let Some(library) = whole_library(&root)? {
+                // Stays when anything else of the Space is in it.
+                let _ = library.remove_dir(Path::new(SPACES_DIR).join(folder));
+            }
+        }
+        Ok(())
+    };
+    !folder.is_empty() && removed().is_ok()
 }
 
 pub fn create_knowledge_folder(
@@ -1350,6 +1562,9 @@ pub fn add_knowledge_folder(
     create_projection_root_nofollow(path)?;
     KnowledgeProjectionWrite::with_projection_capabilities(path, |capabilities| {
         read_state_strict(&capabilities.wenlan)?;
+        if parent_path.is_empty() && space_home(&capabilities.root, name)?.is_some() {
+            return Ok((created_path, true));
+        }
         let parent = open_folder(&capabilities.root, parent_path)?;
         let existed = parent.symlink_metadata(name).is_ok();
         ensure_child_folder(&parent, name)?;
@@ -1528,8 +1743,7 @@ pub fn delete_empty_knowledge_folder(path: &Path, folder_path: &str) -> Result<(
         drop(folder);
         folders.push(folder_path.to_string());
         for folder in folders {
-            let (parent, name) = folder.rsplit_once('/').unwrap_or(("", &folder));
-            let parent = open_existing_folder(&capabilities.root, parent)?;
+            let (parent, name) = holder_of(&capabilities.root, &folder)?;
             let directory = parent.open_dir_nofollow(name)?;
             for system in SYSTEM_FILES {
                 match directory.remove_file(system) {
