@@ -1322,12 +1322,6 @@ async fn joined_library_for_team(
                     reason: unreachable_library_reason(&error),
                 },
             ),
-            (Err(error), _) if error == remote::LINK_ENDED => (
-                fallback_team.clone(),
-                wenlan_types::team_library::JoinedTeamLibraryState::Unreachable {
-                    reason: wenlan_types::team_library::LINK_ENDED.into(),
-                },
-            ),
             (Err(error), _) => (
                 fallback_team.clone(),
                 wenlan_types::team_library::JoinedTeamLibraryState::Unreachable {
@@ -1459,6 +1453,9 @@ fn team_joined_page_ready(
 }
 
 fn unreachable_library_reason(error: &str) -> String {
+    if error == remote::LINK_ENDED {
+        return wenlan_types::team_library::LINK_ENDED.into();
+    }
     format!("can't reach the team server: {error}")
 }
 

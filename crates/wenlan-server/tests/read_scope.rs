@@ -1,4 +1,4 @@
-use std::sync::Arc;
+mod common;
 
 use wenlan_core::db::MemoryDB;
 use wenlan_core::events::NoopEmitter;
@@ -8,9 +8,7 @@ use wenlan_server::read_scope::effective_read_scope;
 
 async fn test_db() -> (MemoryDB, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("tempdir");
-    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
-        .await
-        .expect("database");
+    let db = common::open_test_db(dir.path()).await;
     for space in ["work", "personal"] {
         db.create_space(space, None, false).await.unwrap();
     }
@@ -70,4 +68,48 @@ async fn registered_uncategorized_collision_is_validation_error() {
         .await
         .expect_err("collision must fail closed");
     assert!(matches!(error, ServerError::ValidationError(_)));
+}
+
+/// Schema version, every schema object, and each table's row count.
+async fn shape(dir: &std::path::Path) -> Vec<String> {
+    let db = libsql::Builder::new_local(dir.join("origin_memory.db"))
+        .build()
+        .await
+        .unwrap();
+    let conn = db.connect().unwrap();
+    let mut rows = conn.query("PRAGMA user_version", ()).await.unwrap();
+    let version: i64 = rows.next().await.unwrap().unwrap().get(0).unwrap();
+    let mut shape = vec![format!("user_version {version}")];
+    let mut rows = conn
+        .query(
+            "SELECT type, name, COALESCE(sql, '') FROM sqlite_master ORDER BY type, name",
+            (),
+        )
+        .await
+        .unwrap();
+    while let Some(row) = rows.next().await.unwrap() {
+        let kind: String = row.get(0).unwrap();
+        let name: String = row.get(1).unwrap();
+        shape.push(format!("{kind} {name} {}", row.get::<String>(2).unwrap()));
+        if kind == "table" {
+            let sql = format!("SELECT COUNT(*) FROM \"{name}\"");
+            let mut count = conn.query(&sql, ()).await.unwrap();
+            let count: i64 = count.next().await.unwrap().unwrap().get(0).unwrap();
+            shape.push(format!("rows {name} {count}"));
+        }
+    }
+    shape
+}
+
+#[tokio::test]
+async fn the_copied_test_database_matches_a_new_one() {
+    let new = tempfile::tempdir().unwrap();
+    let copied = tempfile::tempdir().unwrap();
+    drop(
+        MemoryDB::new(new.path(), std::sync::Arc::new(NoopEmitter))
+            .await
+            .unwrap(),
+    );
+    drop(common::open_test_db(copied.path()).await);
+    assert_eq!(shape(copied.path()).await, shape(new.path()).await);
 }

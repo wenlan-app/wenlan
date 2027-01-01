@@ -27,6 +27,75 @@ async fn edit(db: &MemoryDB, id: &str, content: &str, edited_by: &str) {
         .unwrap();
 }
 
+async fn edit_with_changelog(db: &MemoryDB, id: &str, edited_by: &str) {
+    let page = db.get_page(id).await.unwrap().unwrap();
+    let version = page.version + 1;
+    let entry = serde_json::json!({
+        "version": version,
+        "at": version * 1_000,
+        "edited_by": edited_by,
+    });
+    let existing = db.get_page_changelog(id).await.unwrap();
+    let changelog = crate::db::append_changelog_entry(&existing, entry, 20).unwrap();
+    assert!(db
+        .try_update_page_content_with_changelog(
+            id,
+            &format!("Text at version {version}"),
+            &[],
+            edited_by,
+            false,
+            &changelog,
+            None,
+            Some(page.version),
+            None,
+        )
+        .await
+        .unwrap());
+}
+
+async fn history_from_stored_changelog(db: &MemoryDB, id: &str) -> Vec<PageHistoryItem> {
+    let note = db.get_page(id).await.unwrap().unwrap();
+    let raw = db.get_page_changelog(id).await.unwrap();
+    let mut entries = PageChangelogEntry::parse_changelog(&raw).unwrap();
+    build_page_history(db, &note, &mut entries, &HashSet::new(), true, None)
+        .await
+        .unwrap()
+}
+
+/// The person's own edits never push an AI tool's out of the history, and
+/// neither does what Wenlan notes after it or a save the person makes next.
+#[tokio::test]
+async fn ux_hist_1_an_ai_edit_stays_listed_among_many_person_edits() {
+    let (db, _dir) = test_db().await;
+    page(&db, "many", "Many", "Initial text").await;
+    for _ in 0..25 {
+        edit_with_changelog(&db, "many", "manual_edit").await;
+    }
+    let own = [
+        "manual_edit",
+        "fs_edit",
+        crate::shared_space::OWN_DEVICE_PERSON,
+    ];
+    let edits = ["agent_refresh", "agent_refresh", "citation_backfill"]
+        .into_iter()
+        .chain(own.into_iter().cycle().take(66));
+    for (version, by) in (27..).zip(edits) {
+        edit_with_changelog(&db, "many", by).await;
+        let history = history_from_stored_changelog(&db, "many").await;
+        for ai in [27, 28].into_iter().filter(|ai| *ai <= version) {
+            let text = format!("Text at version {ai}");
+            assert!(
+                history.iter().any(|item| {
+                    item.version == Some(ai)
+                        && item.kind == PageHistoryKind::AiEdit
+                        && item.text.as_deref() == Some(text.as_str())
+                }),
+                "{ai} after {version}: {history:#?}"
+            );
+        }
+    }
+}
+
 async fn exec(db: &MemoryDB, sql: &str) {
     let session = db.test_primary_session().await;
     session.execute(sql, ()).await.unwrap();
@@ -435,6 +504,63 @@ async fn ux_ask_9_only_pages_written_since_the_mark_are_looked_at() {
     assert_eq!(read(1, ReadScope::Global).await, all[..1]);
     assert_eq!(read(9, ReadScope::Space("sp".into())).await.len(), 3);
     assert!(read(9, ReadScope::Space("other".into())).await.is_empty());
+}
+
+/// A full changelog drops its oldest AI entries and keeps the person's. A
+/// dropped AI edit is still listed in its place, with its text and how much
+/// it changed.
+#[tokio::test]
+async fn ux_hist_1_an_ai_edit_the_changelog_dropped_is_still_listed() {
+    let (db, _dir) = test_db().await;
+    page(&db, "n", "Log", "Day 1.").await;
+    for day in 2..=26 {
+        let by = if day % 2 == 0 {
+            "agent_refresh"
+        } else {
+            "manual_edit"
+        };
+        edit(&db, "n", &format!("Day 1. Day {day}."), by).await;
+    }
+    let mut entries = changelog(&db, "n").await;
+    entries.retain(|entry| entry.version > 10 || entry.version % 2 == 1);
+    entries.retain(|entry| entry.version != 1);
+    assert_eq!(entries.len(), crate::db::PAGE_CHANGELOG_CAP);
+
+    let note = db.get_page("n").await.unwrap().unwrap();
+    let history = build_page_history(&db, &note, &mut entries, &HashSet::new(), true, None)
+        .await
+        .unwrap();
+    let versions: Vec<_> = history.iter().filter_map(|item| item.version).collect();
+    assert_eq!(versions, (1..=26).rev().collect::<Vec<_>>(), "{history:#?}");
+    let old = history.iter().find(|item| item.version == Some(4)).unwrap();
+    assert_eq!(old.kind, PageHistoryKind::AiEdit);
+    assert_eq!(old.edited_by.as_deref(), Some("agent_refresh"));
+    assert_eq!(old.text.as_deref(), Some("Day 1. Day 4."));
+    assert_eq!(old.changed_sentences, Some(1));
+    assert_eq!(entries.len(), 20, "the raw log is as it was");
+
+    // A page published from a draft keeps no version 1. Where it began is
+    // the person's, and is not listed as an AI edit.
+    exec(&db, "DELETE FROM page_history WHERE version = 1").await;
+    exec(
+        &db,
+        "UPDATE page_history SET edited_by = 'publish' WHERE version = 2",
+    )
+    .await;
+    let history = build_page_history(&db, &note, &mut entries, &HashSet::new(), false, None)
+        .await
+        .unwrap();
+    let versions: Vec<_> = history.iter().filter_map(|item| item.version).collect();
+    assert_eq!(versions, (3..=26).rev().collect::<Vec<_>>());
+}
+
+/// A rename reaches a team member as a rename, so their screen can leave it
+/// out as the owner's does.
+#[test]
+fn ux_hist_1_a_member_is_told_a_rename_is_a_rename() {
+    for by in ["title_rename", "space_move"] {
+        assert_eq!(crate::member_view::writer(by).as_deref(), Some(by));
+    }
 }
 
 #[tokio::test]

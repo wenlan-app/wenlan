@@ -24,7 +24,8 @@ import { useRemovedNote } from "../skills/SkillsNeedYou";
 import { localSkillsByName, SkillsList } from "../skills/SkillsList";
 import { notHeldSkillEntries, offerSkillEntries, receivedSkillEntries, useHostTeamSkills } from "../skills/TeamSkills";
 import { sameTeamServer } from "../team/TeamPage";
-import { overviewHasRules, RulesStoreList, rulesStoreReadable, rulesTotal, useReceivedTeamRules, useRulesOverview, useShownTeamRules, useTeamRulesSide } from "../skills/RulesStoreList";
+import { CommandText } from "../../../web/CommandText";
+import { overviewHasRules, RulesStoreList, rulesStoreReadable, rulesTotal, TOOL_SYNC_ON_COMMAND, useReceivedTeamRules, useRulesOverview, useShownTeamRules, useTeamRulesSide } from "../skills/RulesStoreList";
 import { reviewItemTools } from "../skills/RulesSetupReviews";
 import { targetAgentId } from "../skills/RulesToolsHeader";
 import { readHealth, useRulesSetup, useRulesSetupOffer, useRulesSetupRead, useRulesSetupReview } from "../skills/useRulesSetup";
@@ -653,7 +654,8 @@ export function SectionListPage({
       {/* The directory is independent of the library pages that follow it. */}
       {teamFailed ? (
         <div role="alert" className="section-list-state">
-          <p>{t(rulesSide ? "rulesSetup.teamRulesFailed" : hostedSide ? "rulesSetup.teamSkillsFailed" : "rulesSetup.teamReceivedSkillsFailed")}</p>
+          {rulesSide && teamRules.syncOff ? <CommandText i18nKey="rulesSetup.teamRulesSyncOff" command={TOOL_SYNC_ON_COMMAND} />
+            : <p>{t(rulesSide ? "rulesSetup.teamRulesFailed" : hostedSide ? "rulesSetup.teamSkillsFailed" : "rulesSetup.teamReceivedSkillsFailed")}</p>}
           <button type="button" onClick={retryTeam}>{t("pageDetail.retry")}</button>
         </div>
       ) : linkEndedTeam ? (
@@ -707,7 +709,7 @@ export function SectionListPage({
                         type="button"
                         className="section-list-page"
                         aria-label={t("pages.overview.openPage", { title: rowTitle })}
-                        title={rowTitle}
+                        title={menu ? undefined : rowTitle}
                         onClick={() => openRow(page)}
                         onContextMenu={(event) => { event.preventDefault(); openMenuAt(page, event.currentTarget, event.clientX, event.clientY); }}
                         onKeyDown={(event) => {

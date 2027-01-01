@@ -9,7 +9,7 @@ use axum::{
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use tower::ServiceExt;
-use wenlan_core::{db::MemoryDB, events::NoopEmitter, sources::RawDocument};
+use wenlan_core::{db::MemoryDB, sources::RawDocument};
 use wenlan_server::{router::build_router, state::ServerState};
 use wenlan_types::{BriefItemState, BriefReadResponse, BriefReadState, BriefUpdateReceipt};
 
@@ -19,11 +19,7 @@ async fn fixture() -> (
     Arc<MemoryDB>,
 ) {
     let temp = tempfile::tempdir().unwrap();
-    let db = Arc::new(
-        MemoryDB::new(&temp.path().join("db"), Arc::new(NoopEmitter))
-            .await
-            .unwrap(),
-    );
+    let db = Arc::new(common::open_test_db(&temp.path().join("db")).await);
     let state = ServerState {
         db: Some(Arc::clone(&db)),
         ..ServerState::default()

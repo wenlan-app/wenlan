@@ -1337,6 +1337,7 @@ pub fn parse_old_skill_suggestions(
                 reason: one_line(&suggestion.reason, 300),
                 source_rule_id: candidate.line.id.clone(),
                 source_page: candidate.line.source_page_title.clone(),
+                applied: false,
             });
         }
     }

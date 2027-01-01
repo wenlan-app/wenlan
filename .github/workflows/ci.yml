@@ -88,6 +88,7 @@ jobs:
       # tree. Only release-proof may produce a main promotion receipt below.
       verified-release-merge: ${{ steps.release-proof.outputs.verified-release-merge == 'true' || steps.queue-proof.outputs.verified-release-merge == 'true' }}
       release-gate-state: ${{ steps.release-proof.outputs.release-gate-state }}
+      turn: ${{ steps.turn.outputs.turn }}
       test-plan: ${{ steps.test-plan.outputs.test-plan }}
       workspace-lib-required: ${{ steps.test-plan.outputs.workspace-lib-required }}
       cli-server-integration-required: ${{ steps.test-plan.outputs.cli-server-integration-required }}
@@ -126,6 +127,9 @@ jobs:
       queue-tested: ${{ steps.queue-tested.outputs.queue-tested }}
       queue-passed-jobs: ${{ steps.queue-tested.outputs.queue-passed-jobs }}
     steps:
+      # The two slowest test jobs have two turns; each run takes the next one.
+      - id: turn
+        run: echo "turn=$((GITHUB_RUN_NUMBER % 2))" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       # This is a semantic proof, not a branch-name shortcut. The shared
       # release validator requires exact same-repository identity, current
@@ -1656,6 +1660,10 @@ jobs:
     needs: [detect-changes]
     if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.clippy-required == 'true'
     runs-on: ubuntu-24.04
+    concurrency: # pull requests and main take turns: "Machines" in docs/test-layers.md
+      group: ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') || github.event_name == 'push' && github.ref == 'refs/heads/main') && 'turn-lint-contract' || format('lint-{0}', github.run_id) }}
+      queue: max
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master 2026-05-13
@@ -1707,6 +1715,9 @@ jobs:
     needs: [detect-changes]
     if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.workspace-lib-required == 'true'
     runs-on: ubuntu-24.04
+    concurrency:
+      group: ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') || github.event_name == 'push' && github.ref == 'refs/heads/main') && 'turn-nextest-build' || format('linux-nextest-build-{0}', github.run_id) }}
+      queue: max
     timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 60 }}
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -1847,6 +1858,9 @@ jobs:
     needs: [detect-changes, linux-nextest-build]
     if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.workspace-lib-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"linux-nextest"')
     runs-on: ubuntu-24.04
+    concurrency:
+      group: ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') || github.event_name == 'push' && github.ref == 'refs/heads/main') && format('turn-nextest-{0}', matrix.partition) || format('linux-nextest-{0}-{1}', github.run_id, matrix.partition) }}
+      queue: max
     timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 60 }}
     strategy:
       fail-fast: true
@@ -2055,6 +2069,9 @@ jobs:
     needs: [detect-changes]
     if: "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.rust-ci-required == 'true' && needs.detect-changes.outputs.test-matrix-has-legs == 'true' && (needs.detect-changes.outputs.windows == 'true' || (github.event_name != 'pull_request' && needs.detect-changes.outputs.macos == 'true') || needs.detect-changes.outputs.m5-platform == 'true' || needs.detect-changes.outputs.nextest-config == 'true' || startsWith(github.head_ref, 'release-please--branches--') || github.event_name == 'workflow_dispatch')"
     runs-on: ${{ matrix.os }}
+    concurrency:
+      group: ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') || github.event_name == 'push' && github.ref == 'refs/heads/main') && format('turn-test-{0}', matrix.os) || format('test-{0}-{1}', github.run_id, matrix.os) }}
+      queue: max
     # Pull requests keep a hard wall-clock budget. Windows needs the full
     # backstop because its Vulkan/native bootstrap plus integration suite can
     # exceed 30 minutes on a cold hosted runner. Windows on main gets 90 minutes so a
@@ -2186,6 +2203,14 @@ jobs:
           $ortDll = (Resolve-Path (Join-Path $ortDir "onnxruntime.dll")).Path
           "ORT_DYLIB_PATH=$ortDll" | Out-File -FilePath $env:GITHUB_ENV -Append
           (Split-Path -Parent $ortDll) | Out-File -FilePath $env:GITHUB_PATH -Append
+      # Windows keeps temporary files on C:, the slow disk of a hosted machine.
+      # Every test that opens its own library writes there.
+      - name: Keep temporary files on the fast disk (Windows)
+        if: matrix.os == 'windows-2022'
+        shell: bash
+        run: |
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       # nextest runs tests as separate processes in parallel; ~2x faster
       # than `cargo test` on multi-core runners. Install on both platforms.
       - name: Install cargo-nextest
@@ -2438,6 +2463,9 @@ jobs:
     needs: [detect-changes]
     if: "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.mcp-platform-os != '[]' && (needs.detect-changes.outputs.workspace-platform == 'true' || needs.detect-changes.outputs.mcp-platform == 'true' || startsWith(github.head_ref, 'release-please--branches--') || github.event_name == 'workflow_dispatch')"
     runs-on: ${{ matrix.os }}
+    concurrency:
+      group: ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') || github.event_name == 'push' && github.ref == 'refs/heads/main') && format('turn-platform-{0}', matrix.os) || format('mcp-platform-{0}-{1}', github.run_id, matrix.os) }}
+      queue: max
     # Windows cache post-job cleanup can exceed the compile time budget.
     timeout-minutes: ${{ matrix.os == 'windows-2022' && 30 || 20 }}
     env:
@@ -2552,6 +2580,9 @@ jobs:
     needs: [detect-changes]
     if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.canonical-smokes-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"canonical-acceptance"')
     runs-on: ubuntu-24.04
+    concurrency:
+      group: ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') || github.event_name == 'push' && github.ref == 'refs/heads/main') && format('turn-canonical-{0}', needs.detect-changes.outputs.turn) || format('canonical-acceptance-{0}', github.run_id) }}
+      queue: max
     timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 60 }}
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -2792,6 +2823,9 @@ jobs:
     needs: [detect-changes]
     if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.linux-integration-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"linux-integration"')
     runs-on: ubuntu-24.04
+    concurrency:
+      group: ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') || github.event_name == 'push' && github.ref == 'refs/heads/main') && format('turn-integration-{0}', needs.detect-changes.outputs.turn) || format('linux-integration-{0}', github.run_id) }}
+      queue: max
     timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 60 }}
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -2868,9 +2902,11 @@ jobs:
         run: python3 scripts/ci_test_plan.py run --suite core-integration --plan-json "$CI_TEST_PLAN"
       - name: Check eval_harness compiles (Linux)
         if: needs.detect-changes.outputs.core-integration-required == 'true'
-        # Check-only: the target is manual-only to run, but it must keep
-        # building or the eval scripts that invoke it rot silently.
-        run: cargo check -p wenlan-core --features eval-harness --test eval_harness
+        # Build-only: the target is manual-only to run, but it must keep
+        # building or the eval scripts that invoke it rot silently. The step
+        # above already built its dependencies, so build it on top of them:
+        # `cargo check` compiles all of them again (about 2 minutes).
+        run: cargo test --no-run -p wenlan-core --features eval-harness --test eval_harness
 
   # Build/smoke preflight for shipped release targets. Release-sensitive
   # ordinary PRs and main pushes prove the event-bounded matrix; CI-only main
@@ -3285,6 +3321,10 @@ jobs:
     needs: [detect-changes]
     if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.contract-integration-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"contract-integration"')
     runs-on: ubuntu-24.04
+    concurrency:
+      group: ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') || github.event_name == 'push' && github.ref == 'refs/heads/main') && 'turn-lint-contract' || format('contract-integration-{0}', github.run_id) }}
+      queue: max
+    timeout-minutes: 30
     env:
       CARGO_PROFILE_TEST_DEBUG: "0"
       SCCACHE_GHA_ENABLED: "true"
@@ -3681,12 +3721,31 @@ jobs:
             title="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq .title)"
             case "${title,,}" in fix:* | fix!* | fix\(*) fix=(--fix) ;; esac
           fi
+          built=()
+          if [ "$PR" -ge 2445 ]; then built=(--built); fi
           # PRs opened before this check (#2007) keep their descriptions.
           older=""
           if [ "$PR" -ge 2007 ]; then
             older="$(python3 scripts/pr_open_overlaps.py --pr "$PR" --numbers)"
           fi
-          python3 scripts/pr_body_check.py "$RUNNER_TEMP/pr-body.md" --must-name "$older" "${fix[@]}"
+          python3 scripts/pr_body_check.py "$RUNNER_TEMP/pr-body.md" --must-name "$older" "${fix[@]}" "${built[@]}"
+      # The CI half of the address check in .githooks/pre-push, for a push that
+      # skipped it. Says which commits, never the address. Forks keep theirs.
+      - name: Commits carry a no-reply address
+        if: github.event_name == 'pull_request' && github.event.pull_request.number >= 2445 && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'release-please--') && !startsWith(github.head_ref, 'dependabot/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          private="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}/commits?per_page=100" --paginate --jq '.[]
+            | select([.commit.author.email, .commit.committer.email]
+              | all(test("@users\\.noreply\\.github\\.com$") or . == "noreply@github.com" or . == "noreply@anthropic.com") | not)
+            | .sha[0:9]')"
+          if [ -n "$private" ]; then
+            echo "::error::These commits carry an address that is not a no-reply one:" $private
+            echo "Set a no-reply address (git config user.email), recommit them on a new branch, and never skip the push check."
+            exit 1
+          fi
       # Cloud project threads do not run .claude/settings.json hooks, so the
       # local release-please guard never fires for them; this is its CI half.
       - name: PR leaves release-please files alone
@@ -3990,6 +4049,9 @@ jobs:
     needs: detect-changes
     if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.app == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"app-frontend"')
     runs-on: ubuntu-24.04
+    concurrency:
+      group: ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') || github.event_name == 'push' && github.ref == 'refs/heads/main') && 'turn-frontend' || format('app-frontend-{0}', github.run_id) }}
+      queue: max
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6

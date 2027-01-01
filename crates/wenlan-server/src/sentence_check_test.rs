@@ -6,8 +6,14 @@ use wenlan_types::ai_memory_import::AiMemoryAnswer;
 const BODY: &str = "The launch is in March.\n\nPages are Markdown files.  They sync  oddly.\n";
 const NOW: &str = "The launch is in April.\n\nPages are Markdown files.  They sync  oddly.\n";
 
-/// The desk and the settings are one per process.
-static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// The desk and the settings are one per process, and the data folder is set
+/// for every test in it.
+async fn one_at_a_time() -> tokio::sync::MutexGuard<'static, ()> {
+    crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await
+}
 
 struct DataDirGuard(Option<std::ffi::OsString>);
 
@@ -78,7 +84,7 @@ fn switch(change: impl FnOnce(&mut wenlan_core::config::Config)) {
 /// says how to take it back, and asks nobody once it is turned off.
 #[tokio::test]
 async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
-    let _one = ONE_AT_A_TIME.lock().await;
+    let _one = one_at_a_time().await;
     let dir = tempfile::tempdir().unwrap();
     let _data = DataDirGuard::new(dir.path());
     switch(|config| config.background_ai_enabled = Some(false));
@@ -294,7 +300,7 @@ async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
 /// save, before anything else that waits, and nothing while it is off.
 #[tokio::test]
 async fn ux_hand_17_a_saved_change_brings_its_page_to_the_same_chat() {
-    let _one = ONE_AT_A_TIME.lock().await;
+    let _one = one_at_a_time().await;
     let dir = tempfile::tempdir().unwrap();
     let _data = DataDirGuard::new(dir.path());
     switch(|config| config.background_ai_enabled = Some(false));

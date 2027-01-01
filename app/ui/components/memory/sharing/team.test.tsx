@@ -13,6 +13,7 @@ import { ShareDialog } from "./ShareDialog";
 import { groupTeamSpaces } from "./sharing";
 import { teamGroups } from "../team/TeamPage";
 import { StartTeamDialog } from "../team/StartTeamDialog";
+import { ScopeProvider } from "../team/scope";
 import { JOINED_TEAM_LIBRARY_QUERY_KEY, JoinedTeamLibraryGroups } from "../team/joinedLibrary";
 import {
   joinTeamSpace,
@@ -202,7 +203,9 @@ describe("JoinSharedDialog code mode", () => {
     const invalidate = vi.spyOn(client, "invalidateQueries");
     render(<QueryClientProvider client={client}>
       <JoinSharedDialog onClose={() => undefined} />
-      <JoinedTeamLibraryGroups />
+      <ScopeProvider value={{ teams: [], team: { key: "team:t1", team: { id: "t1", name: "Acme" }, hosted: false, owner: false, host: "https://team.example.com", shares: [] }, setScope: () => undefined, teamSpaces: new Set(), inScope: () => true, teamWritable: [] }}>
+        <JoinedTeamLibraryGroups />
+      </ScopeProvider>
     </QueryClientProvider>);
     const link = "https://team.example.com/join#wlt_refetch";
     await userEvent.click(screen.getByLabelText("Invite link"));
