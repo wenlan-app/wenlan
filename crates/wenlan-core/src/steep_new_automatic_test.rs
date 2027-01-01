@@ -1218,3 +1218,56 @@ async fn a_model_that_answers_again_ends_the_stall() {
         assert_eq!(pages_stalled(&db, later).await.unwrap(), None, "{reply}");
     }
 }
+
+/// A claim now hands out a long source well past 3,000 characters, with a
+/// line saying it goes on. Wenlan's own writer reads what it always read, so
+/// the prompt it is given is the one it was given before, byte for byte.
+#[test]
+fn ux_mem_13_the_own_writers_prompt_for_a_long_source_is_as_before() {
+    use super::super::NewPageClaim;
+    use wenlan_types::steep::SteepSource;
+
+    let source = |n, text: String| SteepSource {
+        n,
+        memory_id: format!("ux13_auto_{n}"),
+        text,
+    };
+    let claim = NewPageClaim {
+        token: "ux13".into(),
+        held_until: 0,
+        sources: vec![
+            source(
+                1,
+                format!(
+                    "{} [This source goes on. Read the rest with read_memory before you write.]",
+                    "x".repeat(20_000)
+                ),
+            ),
+            source(2, BREAD_2.to_string()),
+        ],
+        skipped: Vec::new(),
+        organize: None,
+        link_targets: vec!["Sourdough".into()],
+        existing_page: None,
+        thin_group: false,
+        joins_only: false,
+        page_stays: false,
+    };
+    assert_eq!(
+        super::write_prompt(&claim, "Bread"),
+        format!(
+            "Topic: Bread\n\nNumbered sources (cite only these numbers):\n\
+             [1] {}\n\n[2] {BREAD_2}\n\n\
+             Existing pages you may link as [[Title]] where relevant:\n- Sourdough\n",
+            "x".repeat(3_000)
+        )
+    );
+    assert_eq!(
+        super::sources_prompt("Planned title", &claim, "Bread"),
+        format!(
+            "Planned title: Bread\n\nNumbered sources (cite only these numbers):\n\
+             [1] {}\n\n[2] {BREAD_2}\n\n",
+            "x".repeat(3_000)
+        )
+    );
+}
