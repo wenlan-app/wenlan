@@ -518,7 +518,8 @@ function allowedRpc(bytes: Uint8Array, space: string, write = false, muse = fals
   try {
     const rpc = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes));
     if (!rpc || Array.isArray(rpc) || rpc.jsonrpc !== '2.0') return false;
-    if (['initialize', 'notifications/initialized', 'ping', 'tools/list', 'resources/list'].includes(rpc.method)) return true;
+    if (['initialize', 'notifications/initialized', 'ping', 'tools/list'].includes(rpc.method)) return true;
+    if (rpc.method === 'resources/list') return !muse;
     // The one resource is the fixed "Wenlan · N things updated" card page: it
     // holds no library data, and the result data comes with the tool call.
     // The card page is another app's widget; Muse reads no resources.

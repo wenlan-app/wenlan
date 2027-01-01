@@ -559,6 +559,8 @@ test('ux_skill_36 only a whole-library write grant names its app, and a client c
 });
 
 test('a Muse grant reads six tools, and writes eight only when the person chose write', async () => {
+  const rpcRequest = (body: unknown) => new Request(`${publicOrigin}/mcp`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   assert.deepEqual([...MUSE_READ_TOOLS].sort(),
     ['brief', 'get_page_sources', 'list_pages', 'read_page', 'read_space_rules', 'recall']);
   assert.deepEqual([...MUSE_WRITE_TOOLS].sort(),
@@ -612,6 +614,9 @@ test('a Muse grant reads six tools, and writes eight only when the person chose 
       const result = await statusOf(as, name, {}, selected);
       assert.deepEqual({ status: result.status, forwarded: result.forwarded }, { status: 403, forwarded: 0 }, name);
     }
+    const listing = setup(selected);
+    assert.equal((await forwardQuery(rpcRequest({ jsonrpc: '2.0', id: 1, method: 'resources/list' }), as, listing.options)).status, 403);
+    assert.equal(listing.calls.length, 0);
   }
   // The person's desktop choice is the whole difference: a query grant
   // cannot write or delete, a write grant changes exactly these eight.
@@ -670,8 +675,6 @@ test('a Muse grant reads six tools, and writes eight only when the person chose 
   assert.equal(museSurface(writing), 'muse-write');
   // The card resource is another app's widget, writes included; the
   // handshake still works.
-  const rpcRequest = (body: unknown) => new Request(`${publicOrigin}/mcp`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   for (const as of [readOnly, writing]) {
     const card = setup(museRoute);
     assert.equal((await forwardQuery(rpcRequest({ jsonrpc: '2.0', id: 1, method: 'resources/read',
