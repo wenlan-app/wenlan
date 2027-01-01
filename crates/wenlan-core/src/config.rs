@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::error::WenlanError;
+use crate::places::Place;
 use crate::sources::{Source, SourceType, SyncStatus};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -434,9 +435,7 @@ pub fn own_folders() -> [PathBuf; 2] {
 
 #[cfg(not(any(test, feature = "scratch-config")))]
 fn real_wenlan_home() -> PathBuf {
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".wenlan")
+    Place::Whole.under(&dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")))
 }
 
 /// A test build never resolves the person's real `~/.wenlan`.
@@ -454,9 +453,7 @@ pub fn may_write_tool_files() -> bool {
 }
 
 fn home_pages_root() -> PathBuf {
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".wenlan/pages")
+    Place::Pages.under(&dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")))
 }
 
 /// What a library keeps in the visible folder `Wenlan` (UX-ANYWHERE-25). Nothing

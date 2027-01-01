@@ -83,7 +83,9 @@ impl SpaceFacts {
     /// The facts on this computer.
     pub fn here() -> Self {
         let home = dirs::home_dir();
-        let spaces_file = home.as_ref().map(|home| home.join(".wenlan/spaces.toml"));
+        let spaces_file = home
+            .as_ref()
+            .map(|home| crate::places::Place::SpacesFile.under(home));
         Self::read(
             &shared_space::settings_path(),
             &crate::repo_wiki::store_path(),

@@ -1977,7 +1977,12 @@ pub(crate) fn wenlan_mcp_candidate_sources_for(
     }
     if let Some(home) = home {
         candidates.push((
-            with_exe_suffix(home.join(".wenlan/bin/wenlan-mcp"), host),
+            with_exe_suffix(
+                wenlan_core::places::Place::Programs
+                    .under(home)
+                    .join("wenlan-mcp"),
+                host,
+            ),
             "installed",
         ));
         candidates.push((

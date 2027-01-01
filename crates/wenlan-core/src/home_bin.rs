@@ -189,7 +189,7 @@ pub fn backup_stamp_now() -> String {
 }
 
 pub fn home_bin_dir(home: &Path) -> PathBuf {
-    home.join(".wenlan").join("bin")
+    crate::places::Place::Programs.under(home)
 }
 
 pub fn executable_name(stem: &str, host: DesktopHost) -> String {

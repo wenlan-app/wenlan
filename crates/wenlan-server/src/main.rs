@@ -55,7 +55,7 @@ fn resolve_brief_status_root(wenlan_root: &std::path::Path) -> std::path::PathBu
     }
 
     dirs::home_dir()
-        .map(|home| home.join(".wenlan/sessions/_status"))
+        .map(|home| wenlan_core::places::Place::BriefStatus.under(&home))
         .unwrap_or_else(|| wenlan_root.join("sessions/_status"))
 }
 

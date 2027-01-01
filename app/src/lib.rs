@@ -304,7 +304,7 @@ fn production_runtime_roots(
             home.join("Library/Logs/com.origin.desktop"),
             home.join(".config/wenlan-mcp"),
             home.join(".config/origin-mcp"),
-            home.join(".wenlan"),
+            wenlan_core::places::Place::Whole.under(&home),
             home.join(".origin"),
             // Not all of ~/Wenlan: on a Mac that is ~/wenlan too, maybe this checkout.
             home.join("Wenlan/pages"),

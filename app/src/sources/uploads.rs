@@ -20,7 +20,7 @@ pub fn sources_dir() -> PathBuf {
     if let Some(state) = crate::identity_paths::isolated_dev_state_dir() {
         return state.join("sources");
     }
-    crate::identity_paths::home_base().join(".wenlan/sources")
+    wenlan_core::places::Place::Sources.under(&crate::identity_paths::home_base())
 }
 
 /// Formats the daemon reads from the uploads folder, with the size it accepts
