@@ -69,6 +69,12 @@ carry a synced folder, and the line merge is our own.
   the same answer as the git program each time and lost no changed line. Not tried: our
   sync tests, and fetching and sending through it so that nobody installs Git. Turned
   down by the maintainer: diffy, too few people use it.
+- **Proposed 2027-01-01, not yet confirmed:** two versions of a page may lie side by side
+  in the storage, and any computer that sees them joins them by the same rules. Turned
+  down: letting a computer send only on top of the newest version, because it writes its
+  version before it sends. The online service, which never joins, does work that way: it
+  saves on top of the newest or the AI tool reads again. No computer is special. Three
+  separate reviews read this (Fable, Astra and Muse) before anything was built.
 - **Later:** session handoffs and the Brief also sync (the maintainer, 2027-01-01).
 - **Not yet shown:** OpenDAL's Google Drive on all three systems and in the web version.
   A try comes before anything is built on it.
@@ -103,7 +109,7 @@ through our own relay" (2026-09-23).
   the person's own GitHub or Google Drive and Wenlan keeps no copy. An encrypted copy
   kept by Wenlan may come later. Upkeep is done by the person's own AI, in chats or on
   a schedule. Not built.
-- **Source:** [UX spec](ux/spec.md#your-library-from-anywhere), UX-ANYWHERE-1 to 18.
+- **Source:** [UX spec](ux/spec.md#your-library-from-anywhere), UX-ANYWHERE-1 to 20.
 
 ## 2026-12-28: About you is one file, not a page of the library
 
