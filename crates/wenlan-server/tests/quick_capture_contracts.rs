@@ -3,7 +3,7 @@
 mod common;
 
 use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::http::StatusCode;
 use serde::de::DeserializeOwned;
 use serde_json::json;
 use tower::ServiceExt;
@@ -15,7 +15,8 @@ async fn request<T: DeserializeOwned>(
     path: &str,
     body: serde_json::Value,
 ) -> T {
-    let builder = Request::builder()
+    // The person's own editor sends these.
+    let builder = common::person_request()
         .method(method)
         .uri(path)
         .header("content-type", "application/json");
@@ -156,7 +157,7 @@ async fn manual_markdown_body_round_trips_exactly_across_chunks_and_edit() {
     let stale = router
         .clone()
         .oneshot(
-            Request::builder()
+            common::person_request()
                 .method("PUT")
                 .uri(format!("/api/memory/{id}/update"))
                 .header("content-type", "application/json")

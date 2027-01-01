@@ -543,8 +543,30 @@ mod tests {
 }
 
 /// The routes that mark an agent seen, and the ones that must not.
+/// Lets a test show that a request started no background write: count the
+/// tasks before it, then wait until none it spawned is left.
+#[cfg(test)]
+pub(crate) mod test_tasks {
+    pub(crate) fn alive_tasks() -> usize {
+        tokio::runtime::Handle::current()
+            .metrics()
+            .num_alive_tasks()
+    }
+
+    pub(crate) async fn background_tasks_done(before: usize) {
+        for _ in 0..1000 {
+            if alive_tasks() <= before {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("a background task is still running after 10 seconds");
+    }
+}
+
 #[cfg(test)]
 mod route_tests {
+    use super::test_tasks::{alive_tasks, background_tasks_done};
     use super::tests::test_db;
     use super::*;
     use crate::{router::AppRouter, state::ServerState};
@@ -638,8 +660,9 @@ mod route_tests {
     }
 
     #[tokio::test]
-    async fn memory_search_with_a_body_source_agent_marks_it_seen() {
+    async fn memory_search_with_a_body_source_agent_marks_nothing_seen() {
         let (app, db, _dir) = app_with_db().await;
+        let before = alive_tasks();
 
         let status = post(
             &app,
@@ -650,7 +673,11 @@ mod route_tests {
         .await;
 
         assert!(status.is_success(), "search should succeed, got {status}");
-        assert!(wait_for_agent(&db, "body-reader").await.is_some());
+        // `source_agent` only filtered whose memories came back; nobody
+        // named themselves as the searcher, so no tool was seen. The
+        // presence write runs on a spawned task, so let that finish first.
+        background_tasks_done(before).await;
+        assert!(db.list_agents().await.unwrap().is_empty());
     }
 
     #[tokio::test]

@@ -101,6 +101,43 @@ fn skill_md(body: &str) -> String {
     format!("---\nname: {NAME}\ndescription: \"Run the tests.\"\n---\n{body}")
 }
 
+#[test]
+fn ux_skill_50_a_yes_in_the_ai_tool_names_the_gone_folder() {
+    let fixture = skill_fixture();
+    let tool = fixture.setup.home.join(".claude");
+    std::fs::rename(&tool, fixture.setup.home.join("claude-away")).unwrap();
+    let proposal = propose(&fixture, &request(BODY, &[]));
+    let waiting = listed(&fixture);
+    let skill = waiting
+        .iter()
+        .find(|skill| skill.id == proposal.id)
+        .unwrap();
+    let SaveSkillResult::Saved {
+        delivery: Some(report),
+        ..
+    } = answer(
+        &fixture,
+        &skill.id,
+        &skill.token,
+        AiToolAnswerSource::HostPrompt,
+    )
+    .unwrap()
+    else {
+        panic!("the answer was not saved")
+    };
+    assert!(report
+        .message
+        .contains("Claude Code was left out, its folder is gone."));
+    assert!(!tool.exists());
+    assert!(fixture
+        .setup
+        .home
+        .join(".agents/skills")
+        .join(NAME)
+        .join("SKILL.md")
+        .is_file());
+}
+
 /// UX-CHAT-20: a new skill whose SKILL.md the question shows whole is
 /// listed with every line and the tools it reaches, and the question box's
 /// yes, bound to its token, accepts it as the person's review would, once.

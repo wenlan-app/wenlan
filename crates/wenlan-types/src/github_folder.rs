@@ -147,6 +147,7 @@ pub struct LibraryOnGithub {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library: Option<FolderSyncStatus>,
     /// Bringing both sides together the first time, which can take minutes.
+    /// With a `problem`, GitHub did not answer and it is tried again by itself.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub starting: bool,
     /// The folder the library syncs through instead, such as one in Google

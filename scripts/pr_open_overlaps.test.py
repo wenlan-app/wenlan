@@ -67,15 +67,28 @@ class OpenOverlaps(unittest.TestCase):
         self.assertEqual(check.same_place(pr([], src_a=here), pr([], src_a=far)), [])
         self.assertEqual(check.same_place(pr([], ui_i18n_x=here), pr([], ui_i18n_x=here)), [])
 
+    def test_the_last_line_that_fits_names_the_owner(self):
+        parts = [('src/*', 'One'), ('src/open.rs', 'shared'), ('UX-A-', 'Two'), ('UX-A-B-', 'One')]
+        for place, lane in [('src/x.rs', 'One'), ('src/open.rs', None), ('UX-A-1', 'Two'), ('UX-A-B-1', 'One'), ('docs/x', None)]:
+            self.assertEqual(check.owner(place, parts), lane, place)
+
+    def test_every_line_of_the_owner_list_names_a_lane(self):
+        # A part that was renamed or a new kind of requirement only loses its owner here: it must not
+        # turn an unrelated PR red, so the weekly review looks for those.
+        parts = check.owned_parts()
+        self.assertTrue(parts)
+        self.assertEqual({lane.strip() for _, lane in parts},
+                         {'Still right', 'Found, for less', 'Your yes', 'Connected', 'Screens', 'Checks and releases', 'shared'})
+
     def test_a_meeting_is_told_once(self):
         sent = []
         with mock.patch.object(check, 'pages', lambda path: [{'body': '<!-- same-place: 7 -->'}]), \
                 mock.patch.object(check, 'run', lambda *args: sent.append(args[-1])):
             check.comment('r', 9, [(7, 't', ['a'])])
             self.assertEqual(sent, [])
-            check.comment('r', 9, [(7, 't', ['a']), (8, 't', ['UX-A-1'])])
+            check.comment('r', 9, [(7, 't', ['a']), (8, 't', ['UX-SAVE-1'])])
         self.assertEqual(len(sent), 1)
-        self.assertIn('- #8: `UX-A-1`', sent[0])
+        self.assertIn('- #8: `UX-SAVE-1` (owner: Screens)', sent[0])
         self.assertNotIn('#7', sent[0])
 
 

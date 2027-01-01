@@ -760,13 +760,17 @@ export const THING_NODE_TYPE = "thing";
 export const NIGHT_EDGE_TYPE = "night";
 
 /** Graph-node id for a thing, prefixed like memories and pages. */
-/** Stored thing names are capped at 40 characters, cut wherever the cap
- *  fell. One that reaches the cap is shown cut at its last whole word, with
- *  an ellipsis, so it never ends in half a word. */
-export const STORED_THING_TITLE_CAP = 40;
+/** Stored thing names were cut at 40 characters until titles were kept whole
+ *  (UX-HOME-6), and are cut at 200 since, wherever the cap fell. One that
+ *  sits exactly on the old cap or reaches the new one is shown cut at its
+ *  last whole word, with an ellipsis, so it never ends in half a word. A
+ *  longer one in between is whole and shown as it is. */
+export const OLD_STORED_THING_TITLE_CAP = 40;
+export const STORED_THING_TITLE_CAP = 200;
 export function thingTitle(title: string): string {
   const text = title.trim();
-  if ([...text].length < STORED_THING_TITLE_CAP) return text;
+  const length = [...text].length;
+  if (length !== OLD_STORED_THING_TITLE_CAP && length < STORED_THING_TITLE_CAP) return text;
   const space = text.lastIndexOf(" ");
   const cut = space >= 12 ? text.slice(0, space) : text;
   return `${cut.replace(/[\s,;:–—\-，、；：]+$/u, "")}…`;

@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
-.context-browser-anchor { position: relative; flex: 0 0 auto; }
+/* Starts past the sidebar's edge, never across it. */
+.context-browser-anchor { position: relative; flex: 0 0 auto; margin-left: max(0px, calc(var(--workspace-sidebar-width, 0px) - var(--workspace-header-tools-end, 0px))); }
+.memory-shell[data-sidebar-layout="overlay"] .context-browser-anchor { margin-left: 0; }
 .context-browser-trigger {
   display: inline-flex;
   min-height: 36px;

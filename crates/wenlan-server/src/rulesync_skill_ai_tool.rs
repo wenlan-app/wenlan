@@ -397,6 +397,23 @@ pub(crate) fn answer_shown(
             )
             .map_err(failed_store)?,
         );
+        if let Some(files) = store
+            .state
+            .kept
+            .get(&prepared.proposal.name)
+            .and_then(|skill| skill.shared.as_ref())
+        {
+            let omitted = sent::left_out(
+                setup,
+                &prepared.proposal.name,
+                files,
+                &prepared.delivery.tools,
+            )
+            .map_err(failed_store)?;
+            if let Some(record) = store.state.flowed.last_mut() {
+                record.left_out = Some(omitted);
+            }
+        }
     }
     let name = prepared.proposal.name.clone();
     let result = accept_skill_review(setup, store, prepared, Some(&request.token))

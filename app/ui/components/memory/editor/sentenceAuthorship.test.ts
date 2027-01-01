@@ -37,6 +37,20 @@ function mount(initial: SentenceAuthorshipSettings | null) {
   return view;
 }
 
+/** The same sentences with nothing to say about their sources. */
+const withoutWeak = (initial: SentenceAuthorshipSettings): SentenceAuthorshipSettings => ({
+  ...initial,
+  sentences: initial.sentences.map((sentence) => ({ ...sentence, weak: [] })),
+});
+
+/** The page as drawn, marks and labels included. */
+function drawn(initial: SentenceAuthorshipSettings) {
+  const v = mount(initial);
+  const html = v.dom.innerHTML;
+  v.destroy();
+  return html;
+}
+
 const texts = (v: EditorView, selector: string) =>
   Array.from(v.dom.querySelectorAll(selector)).map((el) => el.textContent);
 
@@ -56,16 +70,14 @@ describe("sentence authorship", () => {
   });
 
   it("UX-WHO-4: keeps source-check text and actions out of ordinary prose", () => {
-    const v = mount(settings());
-    expect(texts(v, ".cm-sentence-weak, .cm-sentence-weak-label, .cm-sentence-weak-recheck")).toEqual([]);
-    expect(v.dom.textContent).not.toContain("Source check");
-    expect(v.dom.textContent).not.toContain("Ask AI to recheck");
-    expect(v.state.doc.toString()).toBe(DOC);
+    // Drawn exactly as if nothing were weak: no mark, label or button of any name.
+    expect(drawn(settings())).toBe(drawn(withoutWeak(settings())));
+    expect(mount(settings()).state.doc.toString()).toBe(DOC);
   });
 
   it("UX-WHO-4: also leaves a sentence that only lacks a source unmarked in the text", () => {
-    const v = mount(settings({ sentences: [{ hash: "h9", text: "Tram 28 runs all night.", said: "ai", weak: ["no_citation"] }] }));
-    expect(texts(v, ".cm-sentence-weak")).toEqual([]);
+    const lacksSource = settings({ sentences: [{ hash: "h9", text: "Tram 28 runs all night.", said: "ai", weak: ["no_citation"] }] });
+    expect(drawn(lacksSource)).toBe(drawn(withoutWeak(lacksSource)));
   });
 
   it("UX-WHO-4: names the most serious reason first", () => {

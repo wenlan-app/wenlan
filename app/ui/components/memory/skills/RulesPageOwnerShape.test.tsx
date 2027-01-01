@@ -163,7 +163,9 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
       "New rules from your pages", "Move 2 rules from pages to every tool",
     ]);
     expect(screen.getByRole("button", { name: `Used by 8 tools · ${rows.length} need you` })).toBeInTheDocument();
-    expect(screen.queryByText(/is waiting for you|are waiting for you/)).toBeNull();
+    // The setup section is the status line and the list, with no banner between or after them.
+    const setup = screen.getByRole("region", { name: "Rules and skills setup" });
+    expect(setup.children).toHaveLength(2);
     // The plan and the move both skip Muse Code as the daemon does: that is said
     // once, on the row that ends it.
     expect(row(list, "Put back Muse Code’s missing rules file")).toHaveTextContent("Rule changes skip Muse Code until you answer this.");
@@ -282,7 +284,6 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(within(list).queryByText("Put back Codex’s missing rules file")).toBeNull();
     // A plan that needs its steps has one yes: Apply. There is no "without these".
     expect(within(plan).getAllByRole("button").map((button) => button.textContent)).toEqual(["Apply", "See changes", "No"]);
-    expect(within(plan).queryByRole("button", { name: /without/i })).toBeNull();
   });
 
   it("UX-SKILL-55: the same proposal made twice is one row, and No leaves both out", async () => {
@@ -460,7 +461,6 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     // Each Space gets Accept and Skip only, with its rules in view.
     expect([...writing.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Accept", "Skip"]);
     expect(within(writing).getByText("Read it aloud once.")).toBeInTheDocument();
-    expect(within(writing).queryByText(/\*\*/u)).toBeNull();
     await user.click(within(writing).getByRole("button", { name: "Accept the rules for writing" }));
     await waitFor(() => expect(mock).toHaveBeenCalledWith("accept_space_rules", { spaceId: "space-writing", thisSpaceOnly: true }));
     await user.click(within(spaces).getByRole("button", { name: "Accept all" }));

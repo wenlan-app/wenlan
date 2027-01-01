@@ -83,19 +83,30 @@ function ruleDelta(item: Pick<PageHistoryItem, "edited_by" | "delta_summary">): 
   return sign === undefined ? null : sign === "+" ? 1 : -1;
 }
 
+// The versions a rename or a move to another Space makes. They change no text.
+const UNLISTED_WRITERS = new Set(["title_rename", "space_move"]);
+
+/** Whether a page's history lists this version (UX-HIST-1): not a rename or a move. */
+export function isListedVersion(version: { readonly edited_by?: string | null }): boolean {
+  return !UNLISTED_WRITERS.has(version.edited_by ?? "");
+}
+
 /**
- * The rows of the page's one history (UX-HIST-1), newest first. Uses the
- * merged history when the daemon serves it; an older daemon only has the
- * changelog, which becomes edit rows.
+ * The rows of the page's one history (UX-HIST-1), newest first, without
+ * renames and moves, the page's own or a source's. They leave only this list:
+ * comparing, putting back and undoing need every version in the daemon's
+ * answer. Uses the merged history when the daemon serves it; an older daemon
+ * only has the changelog, which becomes edit rows.
  */
 export function historyRows(
   history: readonly PageHistoryItem[] | undefined,
   entries: readonly PageChangelogEntry[],
+  listed: (version: { readonly edited_by?: string | null }) => boolean = isListedVersion,
 ): PageHistoryItem[] {
   if (history && history.length > 0) {
-    return [...history].sort((a, b) => b.at - a.at || (b.version ?? 0) - (a.version ?? 0));
+    return history.filter(listed).sort((a, b) => b.at - a.at || (b.version ?? 0) - (a.version ?? 0));
   }
-  return [...entries]
+  return entries.filter(listed)
     .sort((a, b) => b.version - a.version)
     .map((entry) => ({
       kind: PERSON_WRITERS.has(entry.edited_by) ? "person_edit" as const : "ai_edit" as const,

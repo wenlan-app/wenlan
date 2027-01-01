@@ -1448,6 +1448,8 @@ async fn handle_store_memory_inner(
             .collect();
         if let Err(error) = origin_db.keep_memory_said(&source_id, &kept).await {
             tracing::warn!("[said] failed to keep conversation lines for {source_id}: {error}");
+            warnings
+                .push("The memory was saved, but the conversation lines could not be kept.".into());
         }
     }
     let persisted_space_source = if persisted_space.is_some() {
@@ -1766,7 +1768,10 @@ pub async fn handle_search_memory(
         let s = state.read().await;
         (s.telemetry.clone(), s.db.clone())
     };
-    let agent = extract_agent_name(&headers, req.source_agent.as_deref());
+    // The header alone names who searched. The body's `source_agent` filters
+    // whose memories come back: crediting it would make a person looking at
+    // one tool's memories count as that tool searching.
+    let agent = extract_agent_name(&headers, None);
     let result = handle_search_memory_inner(
         State(state),
         headers,
@@ -1882,12 +1887,8 @@ async fn handle_search_memory_inner(
     }
 
     {
-        // Resolve attribution from x-agent-name header, falling back to the
-        // deprecated body `source_agent` field. Previously this passed `None`
-        // for the body fallback, so requests that sent only body `source_agent`
-        // (no header) were logged to `agent_activity` as "unknown", producing
-        // the `agent_name="unknown"` rows visible in `/api/retrievals/recent`.
-        let agent = extract_agent_name(&headers, req.source_agent.as_deref());
+        // The header alone, as above: with none, the search is "unknown".
+        let agent = extract_agent_name(&headers, None);
         let detail = format!("found {} results", results.len());
         if let Err(e) = db
             .log_agent_activity(
@@ -3291,6 +3292,11 @@ pub async fn handle_update_memory(
     // An AI tool changes nothing on a held memory, not its words either:
     // the person chooses between the two versions as they stand.
     refuse_ai_deciding_hold(&db, &headers, &id).await?;
+    // New words here leave no copy of the old ones, so they are the person's
+    // (UX-WHO-17). An AI tool saves a memory that replaces this one instead.
+    if req.content.is_some() {
+        crate::who_may::only_the_person(&headers)?;
+    }
     if req.confirmed == Some(true) {
         refuse_ai_confirming_working_memory(&db, &headers, &id).await?;
     }
@@ -3449,6 +3455,14 @@ mod update_memory_endpoint_tests {
                 Request::builder()
                     .method("PUT")
                     .uri("/api/memory/invalid-update/update")
+                    .header(
+                        wenlan_types::requests::CALLER_HEADER,
+                        wenlan_types::requests::PERSON_CALLER_VALUE,
+                    )
+                    .header(
+                        wenlan_types::requests::PERSON_KEY_HEADER,
+                        crate::person_key::test_key(),
+                    )
                     .header("Content-Type", "application/json")
                     .body(Body::from(
                         serde_json::json!({
@@ -3503,6 +3517,14 @@ mod update_memory_endpoint_tests {
                 Request::builder()
                     .method("PUT")
                     .uri("/api/memory/stale-expected-content/update")
+                    .header(
+                        wenlan_types::requests::CALLER_HEADER,
+                        wenlan_types::requests::PERSON_CALLER_VALUE,
+                    )
+                    .header(
+                        wenlan_types::requests::PERSON_KEY_HEADER,
+                        crate::person_key::test_key(),
+                    )
                     .header("Content-Type", "application/json")
                     .body(Body::from(
                         serde_json::json!({
@@ -3554,27 +3576,36 @@ mod update_memory_endpoint_tests {
             ..Default::default()
         }));
 
-        let response = crate::router::build_router(state)
-            .oneshot(
-                Request::builder()
-                    .method("PUT")
-                    .uri("/api/memory/legacy-update-memory/update")
-                    .header("Content-Type", "application/json")
-                    .body(Body::from(r#"{"content":"Legacy edit still succeeds."}"#))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
+        let router = crate::router::build_router(state);
+        let edit = |person: bool| {
+            let mut request = Request::builder()
+                .method("PUT")
+                .uri("/api/memory/legacy-update-memory/update")
+                .header("Content-Type", "application/json");
+            if person {
+                request = request
+                    .header(
+                        wenlan_types::requests::CALLER_HEADER,
+                        wenlan_types::requests::PERSON_CALLER_VALUE,
+                    )
+                    .header(
+                        wenlan_types::requests::PERSON_KEY_HEADER,
+                        crate::person_key::test_key(),
+                    );
+            }
+            let body = Body::from(r#"{"content":"An edit with no expected words."}"#);
+            router.clone().oneshot(request.body(body).unwrap())
+        };
+        let words = || async {
+            let memory = db.get_memory_detail("legacy-update-memory").await.unwrap();
+            memory.unwrap().content
+        };
 
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(
-            db.get_memory_detail("legacy-update-memory")
-                .await
-                .unwrap()
-                .unwrap()
-                .content,
-            "Legacy edit still succeeds."
-        );
+        // UX-WHO-17: the old words are not kept, so only the person changes them.
+        assert_eq!(edit(false).await.unwrap().status(), StatusCode::FORBIDDEN);
+        assert_eq!(words().await, "Original content from a legacy caller.");
+        assert_eq!(edit(true).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(words().await, "An edit with no expected words.");
     }
 
     #[tokio::test]
@@ -3595,6 +3626,14 @@ mod update_memory_endpoint_tests {
                 Request::builder()
                     .method("PUT")
                     .uri("/api/memory/missing-update-head/update")
+                    .header(
+                        wenlan_types::requests::CALLER_HEADER,
+                        wenlan_types::requests::PERSON_CALLER_VALUE,
+                    )
+                    .header(
+                        wenlan_types::requests::PERSON_KEY_HEADER,
+                        crate::person_key::test_key(),
+                    )
                     .header("Content-Type", "application/json")
                     .body(Body::from(r#"{"content":"replacement content"}"#))
                     .unwrap(),
@@ -4783,6 +4822,42 @@ mod novelty_store_tests {
             retrieval_cue: None,
             said: None,
         }
+    }
+
+    #[tokio::test]
+    async fn saved_memory_warns_when_conversation_lines_cannot_be_kept() {
+        let (state, db, tmp) = state_with_seed("An unrelated existing fact").await;
+        let database = libsql::Builder::new_local(tmp.path().join("origin_memory.db"))
+            .build()
+            .await
+            .unwrap();
+        let connection = database.connect().unwrap();
+        connection.execute(
+            "CREATE TRIGGER fail_said BEFORE UPDATE OF said_excerpt ON memories BEGIN SELECT RAISE(FAIL, 'cannot keep lines'); END",
+            (),
+        ).await.unwrap();
+        let mut request = store_request("The project uses blue notebooks", None);
+        request.said = Some(vec![wenlan_types::conversations::ConversationLine {
+            speaker: wenlan_types::conversations::ConversationSpeaker::You,
+            text: "The project uses blue notebooks".into(),
+            at: None,
+        }]);
+        let response = handle_store_memory(
+            State(state),
+            HeaderMap::new(),
+            crate::space_header::SpaceHeader(None),
+            Json(request),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert!(db
+            .get_memory_detail(&response.source_id)
+            .await
+            .unwrap()
+            .is_some());
+        assert!(response.warnings.iter().any(|warning| warning
+            == "The memory was saved, but the conversation lines could not be kept."));
     }
 
     /// Only the same whole text, standing in the Space the memory goes to, is
@@ -6563,6 +6638,14 @@ mod missing_memory_correction_tests {
                 Request::builder()
                     .method("POST")
                     .uri("/api/memory/does-not-exist/correct")
+                    .header(
+                        wenlan_types::requests::CALLER_HEADER,
+                        wenlan_types::requests::PERSON_CALLER_VALUE,
+                    )
+                    .header(
+                        wenlan_types::requests::PERSON_KEY_HEADER,
+                        crate::person_key::test_key(),
+                    )
                     .header("content-type", "application/json")
                     .body(Body::from(body.to_string()))
                     .unwrap(),
@@ -6622,12 +6705,8 @@ mod recent_memory_endpoint_tests {
 
 /// Agent attribution regression tests for `/api/memory/search`.
 ///
-/// Locks in that both the `x-agent-name` header path and the deprecated body
-/// `source_agent` fallback correctly write the resolved agent name into
-/// `agent_activity.agent_name`. Previously the search handler passed `None`
-/// for the body fallback, so requests that sent only body `source_agent` (no
-/// header) were logged as `agent_name="unknown"` — producing the "unknown"
-/// rows surfaced by `/api/retrievals/recent` in the home-v2 delta feed.
+/// Only the `x-agent-name` header names who searched; the body's
+/// `source_agent` is a filter and credits nobody.
 #[cfg(test)]
 mod search_agent_attribution_tests {
     use axum::body::Body;
@@ -6710,15 +6789,32 @@ mod search_agent_attribution_tests {
     }
 
     #[tokio::test]
-    async fn search_with_body_source_agent_persists_attribution() {
-        // Regression: before the fix, the search handler resolved attribution
-        // via `extract_agent_name(&headers, None)` — discarding
-        // the body `source_agent` field entirely. Result: requests that sent
-        // body `source_agent` but no `x-agent-name` header were attributed to
-        // "unknown" in `agent_activity`, masking real callers in
-        // `/api/retrievals/recent`.
+    async fn search_filtered_by_body_source_agent_credits_nobody() {
+        // `source_agent` in a search body is a filter, not the caller: with
+        // no `x-agent-name` header the search is "unknown" in
+        // `agent_activity` and no first-recall milestone fires for the tool
+        // whose memories were looked at, while the filter still returns
+        // only that tool's memories.
         let (state, _tmp) = build_state_with_db().await;
+        let db = state.read().await.db.clone().unwrap();
+        let memory = |source_id: &str, agent: &str| wenlan_types::sources::RawDocument {
+            source: "memory".to_string(),
+            source_id: source_id.to_string(),
+            title: format!("memory-{source_id}"),
+            content: format!("The zorblax lantern {agent} kept is in the blue workshop cupboard."),
+            memory_type: Some("fact".to_string()),
+            source_agent: Some(agent.to_string()),
+            confirmed: Some(true),
+            ..Default::default()
+        };
+        db.upsert_documents(vec![
+            memory("m_body_agent", "body-agent"),
+            memory("m_other_agent", "other-agent"),
+        ])
+        .await
+        .unwrap();
         let app = crate::router::build_router(state);
+        let before = crate::agent_presence::test_tasks::alive_tasks();
 
         let resp = app
             .clone()
@@ -6728,29 +6824,53 @@ mod search_agent_attribution_tests {
                     .uri("/api/memory/search")
                     .header("content-type", "application/json")
                     .body(Body::from(
-                        r#"{"query":"hello","source_agent":"body-agent"}"#,
+                        r#"{"query":"zorblax lantern","source_agent":"body-agent"}"#,
                     ))
                     .unwrap(),
             )
             .await
             .unwrap();
+        let status = resp.status();
         assert!(
-            resp.status().is_success(),
-            "search request should succeed, got {}",
-            resp.status()
+            status.is_success(),
+            "search request should succeed, got {status}"
+        );
+        let bytes = axum::body::to_bytes(resp.into_body(), 1_048_576)
+            .await
+            .unwrap();
+        let search: wenlan_types::responses::SearchMemoryResponse =
+            serde_json::from_slice(&bytes).expect("parse SearchMemoryResponse");
+        assert_eq!(
+            search
+                .results
+                .iter()
+                .map(|r| r.source_id.clone())
+                .collect::<Vec<_>>(),
+            vec!["m_body_agent".to_string()],
+            "the filter still returns only body-agent's memories"
         );
 
         let activities = fetch_activities(app).await;
+        let searches: Vec<_> = activities
+            .iter()
+            .filter(|a| a.action == "search")
+            .map(|a| a.agent_name.clone())
+            .collect();
+        assert_eq!(
+            searches,
+            vec!["unknown".to_string()],
+            "a headerless search is credited to nobody by name"
+        );
+
+        // The milestone write runs on a spawned task when one is due.
+        crate::agent_presence::test_tasks::background_tasks_done(before).await;
         assert!(
-            activities
+            db.list_milestones()
+                .await
+                .unwrap()
                 .iter()
-                .any(|a| a.action == "search" && a.agent_name == "body-agent"),
-            "expected a search activity attributed to body-agent (from body `source_agent`), \
-             got: {:?}",
-            activities
-                .iter()
-                .map(|a| (a.action.clone(), a.agent_name.clone()))
-                .collect::<Vec<_>>()
+                .all(|m| m.id != wenlan_core::onboarding::MilestoneId::FirstRecall),
+            "looking at a tool's memories is not that tool's first recall"
         );
     }
 }

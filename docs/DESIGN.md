@@ -8,7 +8,7 @@ desktop app and the browser build, which share the same code. The website has [i
 The next section decides: it holds for every design, new or already shipped. The rest
 describes what is there. Exact values live in [`app/ui/index.css`](../app/ui/index.css)
 and win over this page. What a screen shows and how it behaves is set by the
-[UX spec](ux/spec.md); where a rule there says otherwise, the spec wins.
+[UX spec](ux/spec.md); where a requirement there says otherwise, the spec wins.
 
 ## Person and agent
 

@@ -71,7 +71,7 @@ env -u WENLAN_NO_AUTOSTART \
 JSON
 [ -s "$tmpbase/wenlan-env" ]
 [ -z "$(grep -v '^1$' "$tmpbase/wenlan-env")" ]
-! grep -q 'import-pending' "$tmpbase/wenlan-args"
+if grep -q 'import-pending' "$tmpbase/wenlan-args"; then echo "the hook imported with no Space" >&2; exit 1; fi
 
 env -u WENLAN_NO_AUTOSTART \
     PATH="$tmpbase/bin:$PATH" \
@@ -102,12 +102,12 @@ no_space=$(printf '{"cwd":"%s"}' "$PWD" | env -u WENLAN_SPACE \
     bash "$HOOK")
 printf '%s' "$no_space" | grep -Fq 'call recall for it'
 if printf '%s' "$no_space" | grep -Fq 'Wenlan Brief'; then echo "a Brief was shown with no Space" >&2; exit 1; fi
-! grep -q 'import-pending' "$tmpbase/wenlan-args"
+if grep -q 'import-pending' "$tmpbase/wenlan-args"; then echo "the hook imported with no Space" >&2; exit 1; fi
 
 out=$(printf '{"cwd":"%s"}' "$PWD" | WENLAN_HOST="$host" WENLAN_SPACE=work bash "$HOOK")
 printf '%s' "$out" | grep -Fq 'item-1: Ship S2'
 printf '%s' "$out" | grep -Fq 'item-2: Later work'
-! printf '%s' "$out" | grep -Fq 'SECRET DETAIL'
+if printf '%s' "$out" | grep -Fq 'SECRET DETAIL'; then echo "an item's details were shown" >&2; exit 1; fi
 [ "$(printf '%s' "$out" | wc -c | tr -d ' ')" -le 8000 ]
 codex=$(printf '{"cwd":"%s","model":"gpt-6.2","source":"startup","hook_event_name":"SessionStart"}' "$PWD" | WENLAN_HOOK_HOST=codex WENLAN_HOST="$host" WENLAN_SPACE=work bash "$HOOK")
 # UX-WHO-13: both are told to save what the person settles.

@@ -119,6 +119,11 @@
   overflow-wrap: anywhere;
 }
 
+/* A name without a break, a repository's say, never runs over the button. */
+.settings-page .settings-row-copy {
+  overflow-wrap: break-word;
+}
+
 .settings-page .settings-row > .flex p {
   min-width: 0;
   word-break: normal;

@@ -150,6 +150,8 @@ pub fn build_router_with_shutdown(state: SharedState, shutdown: ShutdownHandle) 
             state.clone(),
             crate::space_header::guard_space_id,
         ))
+        // Only the person may make a request the table gives to them.
+        .route_layer(axum::middleware::from_fn(crate::who_may::gate))
         // After the person gate has said who is asking: a tool the person
         // turned off gets no answer and changes nothing.
         .route_layer(axum::middleware::from_fn_with_state(

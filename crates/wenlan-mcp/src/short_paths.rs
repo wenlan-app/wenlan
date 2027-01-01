@@ -417,6 +417,15 @@ mod tests {
     }
 
     #[test]
+    fn a_single_object_without_indentation_keeps_that_shape() {
+        let object = "version 2 (1 entries)\n{\"entries\":[{\"title\":\"See `~/Films/still.png`.\"}],\"page_id\":\"p\"}";
+        assert_eq!(
+            reply_text("get_page_revisions", object),
+            object.replace("~/Films", "\u{2026}")
+        );
+    }
+
+    #[test]
     fn a_page_goes_out_with_names_and_comes_back_with_paths() {
         let short = short_of(PAGE).unwrap();
         assert_eq!(

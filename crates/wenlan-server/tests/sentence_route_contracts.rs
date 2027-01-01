@@ -813,3 +813,89 @@ async fn a_flag_that_asks_the_ai_with_no_model_is_just_a_flag() {
     );
     assert!(view.proposals.is_empty());
 }
+
+/// UX-WHO-17: the older delete by document id takes any memory for good, so it
+/// is the person's; an AI tool still takes away a saved link.
+#[tokio::test]
+async fn ux_who_17_an_ai_tool_does_not_delete_for_good() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let (router, _tmp, db) = common::test_app_no_gate().await;
+    let harbour = "The harbour opens at nine.";
+    common::insert_memory(
+        &db,
+        "mem_harbour",
+        harbour,
+        "memory",
+        None,
+        None,
+        false,
+        100,
+    )
+    .await;
+    let delete = |uri: &'static str, caller| call(&router, Method::DELETE, uri, None, caller);
+    for caller in [Caller::Agent("codex"), Caller::Unmarked] {
+        let (status, body) = delete("/api/documents/memory/mem_harbour", caller).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert!(body.to_string().contains("needs_the_person"), "{body}");
+        let kept = db.get_memory_detail("mem_harbour").await.unwrap().unwrap();
+        assert_eq!(kept.content, harbour);
+    }
+    let (status, body) = delete("/api/documents/memory/mem_harbour", Caller::Person).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let saved = json!({"url": "https://example.com", "title": "Harbour", "content": "The harbour opens at nine."});
+    let (status, body) = call(
+        &router,
+        Method::POST,
+        "/api/ingest/webpage",
+        Some(saved),
+        Caller::Agent("codex"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let link = "/api/documents/webpage/https%3A%2F%2Fexample.com";
+    for expected in [StatusCode::OK, StatusCode::NOT_FOUND] {
+        let (status, body) = delete(link, Caller::Agent("codex")).await;
+        assert_eq!(status, expected, "{body}");
+    }
+}
+
+/// UX-WHO-17: saving under a memory's id would replace its words for good.
+#[tokio::test]
+async fn ux_who_17_an_ai_tool_does_not_save_over_a_memory() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let (router, _tmp, db) = common::test_app_no_gate().await;
+    let save = |uri: &'static str, content: &'static str, caller| {
+        let body = json!({"source": "memory", "source_id": "mem_harbour", "title": "Harbour", "content": content});
+        call(&router, Method::POST, uri, Some(body), caller)
+    };
+    let first = "The harbour opens at nine.";
+    let (status, body) = save("/api/ingest/memory", first, Caller::Agent("codex")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for uri in ["/api/ingest/memory", "/api/ingest/text"] {
+        let (status, body) = save(uri, "The harbour is closed.", Caller::Agent("codex")).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {body}");
+        let kept = db.get_memory_detail("mem_harbour").await.unwrap().unwrap();
+        assert_eq!(kept.content, first);
+    }
+    let (status, body) = save("/api/ingest/memory", "It opens at ten now.", Caller::Person).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // A document of another kind is kept the same way.
+    let file = |content: &'static str, caller| {
+        let body = json!({"source": "file", "source_id": "doc_tides", "title": "Tides", "content": content});
+        call(
+            &router,
+            Method::POST,
+            "/api/ingest/text",
+            Some(body),
+            caller,
+        )
+    };
+    let (status, body) = file("High tide is at six.", Caller::Agent("codex")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = file("x", Caller::Agent("codex")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = file("High tide is at seven.", Caller::Person).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}

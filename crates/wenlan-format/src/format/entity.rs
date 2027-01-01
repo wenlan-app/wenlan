@@ -3,7 +3,7 @@
 //! section 3). The body is the entity's description byte for byte.
 
 use super::{exact_text, render_exact, require_frontmatter, required, Keys};
-use crate::error::WenlanError;
+use crate::error::FormatError;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct EntityFile {
@@ -37,7 +37,7 @@ impl EntityFile {
     }
 }
 
-pub fn parse(text: &str) -> Result<EntityFile, WenlanError> {
+pub fn parse(text: &str) -> Result<EntityFile, FormatError> {
     let (mut fields, body) = require_frontmatter(text, "entity")?;
     let id = required(fields.text("id"), "entity", "id")?;
     let name = required(fields.text("title"), "entity", "title")?;

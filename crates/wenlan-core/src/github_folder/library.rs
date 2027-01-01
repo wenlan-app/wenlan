@@ -74,9 +74,10 @@ pub async fn sync(
     may_delete: MayDelete,
     which: Which,
     sign_in: &Arc<GithubSignIn>,
+    wanted: Wanted<'_>,
 ) -> Pass {
     let url = format!("https://github.com/{repository}.git");
-    ended(sync_from(root, repository, may_delete, which, sign_in, url).await)
+    ended(sync_from(root, repository, may_delete, which, sign_in, url, wanted).await)
 }
 
 pub(super) async fn sync_from(
@@ -86,6 +87,7 @@ pub(super) async fn sync_from(
     which: Which,
     sign_in: &Arc<GithubSignIn>,
     url: String,
+    wanted: Wanted<'_>,
 ) -> Result<Done, End> {
     let folder = Folder {
         path: prepare_from(root, repository, which, sign_in, url.clone()).await?,
@@ -93,7 +95,7 @@ pub(super) async fn sync_from(
         repository: repository.to_owned(),
         may_delete,
     };
-    let end = match sync_once(&folder, sign_in, url.clone()).await {
+    let end = match sync_once(&folder, sign_in, url.clone(), wanted).await {
         Err(end) => end,
         done => return done,
     };
@@ -107,7 +109,7 @@ pub(super) async fn sync_from(
     };
     log::warn!("[github] the copy of {repository} is broken and is made anew: {end:?}");
     prepare_from(root, repository, Which::New, sign_in, url.clone()).await?;
-    match sync_once(&folder, sign_in, url).await {
+    match sync_once(&folder, sign_in, url, wanted).await {
         // It was no damage after all. A failure is tried again less and less
         // often, so all of it is not brought here every minute.
         Err(End::Stopped(problem)) if only_in_pieces(&problem) => Err(End::Failed(format!(

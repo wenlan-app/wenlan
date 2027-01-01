@@ -8,15 +8,15 @@ description to name each file with one of the allowed reasons. It cannot tell
 whether a reason is true, or whether one line covers all a file adds: the independent reviewer judges that
 (docs/before-a-person-sees-it.md).
 
-It also asks a change a person can see to name the rule in docs/ux/spec.md it
-serves and the check that proves it, or to change that rule in the same PR, so
+It also asks a change a person can see to name the requirement in docs/ux/spec.md it
+serves and the check that proves it, or to change that requirement in the same PR, so
 the spec is written before the build.
-Whether the rule fits the change is the reviewer's to judge too, and so is a
+Whether the requirement fits the change is the reviewer's to judge too, and so is a
 change in the daemon, the core or the native app: most of those nobody sees.
 
 Usage: person_agent_check.py <body.md> <files.json> [docs]
 (files.json: gh api --paginate --slurp .../pulls/N/files. Without the docs
-folder the rule is not asked for: older PRs keep their descriptions.)
+folder the requirement is not asked for: older PRs keep their descriptions.)
 """
 import json
 import re
@@ -119,7 +119,7 @@ def added_lines(files, only=None):
 
 
 def proves(check, ids, known, listed, nightly):
-    """The named check exists: a nightly line, or a test the rule lists, or one in the docs or this PR that is not another rule's."""
+    """The named check exists: a nightly line, or a test the requirement lists, or one in the docs or this PR that is not another requirement's."""
     check = " ".join(check.split())
     for name in [check, *re.findall(r"\w+(?:_\w+){2,}", check)]:
         rule = re.match(r"ux_([a-z_]+)_(\d+)_", name)
@@ -132,18 +132,18 @@ def proves(check, ids, known, listed, nightly):
 
 
 def spec_problems(body, files, spec, product=""):
-    """A visible change names a rule in the spec and a check that proves it."""
+    """A visible change names a requirement in the spec and a check that proves it."""
     copy = {f["filename"] for f in files if COPY.search(f["filename"]) and not NOT_SHIPPED.search(f["filename"])}
     seen = [f for f in files if (f["filename"] in copy or kind(f["filename"]))
             and not (f.get("status") == "renamed" and not f.get("changes"))]
     if not seen:
         return []
-    how = ('Intent served needs "Spec: `UX-AREA-0`, checked by `ux_area_0_what_it_shows`". No rule covers it? Write it in '
+    how = ('Intent served needs "Spec: `UX-AREA-0`, checked by `ux_area_0_what_it_shows`". No requirement covers it? Write it in '
            "docs/ux/spec.md in this PR: what the maintainer said, in their words, or marked as proposed by you. Only if "
            'nobody can see a change: "Spec: none, <why>".')
     lines = [" ".join(line.split()) for line in SPEC_LINE.findall(section(body, "Intent served") or "")]
     if not lines and re.search(r"\bux_[a-z_]+_\d+_\w+|^\+- \*\*UX-", added_lines(files, "docs/ux/spec.md"), re.M):
-        return []  # the PR writes its rule or its check in the spec itself
+        return []  # the PR writes its requirement or its check in the spec itself
     if not lines:
         return [f"No Spec line: this changes what a person or their AI tool sees ({seen[0]['filename']}). {how}"]
     out, rules = [], set(re.findall(r"^- \*\*(UX-[A-Z-]+-\d+)\*\*", spec, re.M))
@@ -159,16 +159,16 @@ def spec_problems(body, files, spec, product=""):
                      if (f["filename"] in copy and (added_lines([f]) or f.get("patch") is None))
                      or (new_asks(f) and not any(f["filename"].rsplit("/", 1)[-1] in m for m in moved))]
             if not re.match(r"none\b\W+\w+\W+\w+", line, re.I):
-                out.append(f"The Spec line names no rule. {how}")
+                out.append(f"The Spec line names no requirement. {how}")
             elif shown:
                 out.append(f"The Spec line says none, but {shown[0]} changes words, looks or controls a person sees. {how}")
             continue
-        out += [f"{i} is not a rule in docs/ux/spec.md. {how}" for i in ids if i not in rules]
+        out += [f"{i} is not a requirement in docs/ux/spec.md. {how}" for i in ids if i not in rules]
         checks = re.findall(r"`([^`]+)`", re.split(r"\bchecked by\b", line + " checked by ", maxsplit=1, flags=re.I)[1])
         own = "".join(part for part in re.split(r"(?=- \*\*UX-)", rule_text) if RULE.search(part) and RULE.search(part)[0] in ids)
         if not any(proves(c, ids, known, own, nightly) for c in checks):
-            out.append(f"The Spec line for {ids[0]} names no check that is there: a test named in that rule or added in this "
-                       f"PR, or a nightly line. An older test? Add its name to the rule. {how}")
+            out.append(f"The Spec line for {ids[0]} names no check that is there: a test named in that requirement or added in this "
+                       f"PR, or a nightly line. An older test? Add its name to the requirement. {how}")
     return out
 
 
@@ -188,7 +188,7 @@ def main(argv):
               "behaves. Change the design, the spec or the PR description, then re-run the failed conclusion job. An "
               "edited description needs no push.")
         return 1
-    print("Each step this leaves to a person has a reason" + (", and a visible change its rule and check." if len(argv) > 3 else "."))
+    print("Each step this leaves to a person has a reason" + (", and a visible change its requirement and check." if len(argv) > 3 else "."))
     return 0
 
 
