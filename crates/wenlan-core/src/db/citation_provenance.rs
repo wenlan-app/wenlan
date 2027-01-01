@@ -163,7 +163,8 @@ async fn capture_kind_on(
     historical: Option<bool>,
     reason: &str,
 ) -> Result<(), WenlanError> {
-    super::page_export::capture_on(conn, page_id, historical == Some(true)).await?;
+    // A damaged export counter must not stop a source from changing or going.
+    super::page_export::capture_on(conn, page_id, true).await?;
     let Some(page) = page_on(conn, page_id).await? else {
         return Ok(());
     };
