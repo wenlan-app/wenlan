@@ -7104,8 +7104,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   the person's Wenlan account, not to the one computer it was connected on, what it
   may see and change stays the same, connections made earlier keep working, and one
   switch on any computer ends it for all. Pages, memories, rules and skills are the
-  same in both places, and session handoffs and the Brief come along before web AI
-  tools move over, so that signing in does not take them away. Still open: team pages
+  same in both places. Session handoffs and the Brief are synced later, on Qi-Xuan's
+  word; until then a web AI tool gets them from the computer while it is on, as today,
+  so that signing in does not take them away. Still open: team pages
   on the web, and what a web AI tool may archive or delete there (UX-CHAT-35). Keys
   never leave the computer; which tool may see what is kept by the service; the search
   index stays on the computer until an encrypted copy with Wenlan is wanted; settings
@@ -7114,7 +7115,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_anywhere_9_signed_in_a_web_tool_reads_the_storage_also_with_a_computer_on`,
   `ux_anywhere_9_not_signed_in_a_web_tool_reaches_the_computer`,
   `ux_anywhere_9_the_switch_off_on_one_computer_ends_it_for_all`.
-  原文：「find by meaning, isn't the priority on github, when they signed in locally, they'll access notes locally and have the added find by meaning」（2027-01-01 00:14Z, to a proposal that a computer that is on answers first）；「what if user not sign-in, they can still open web access with the limitation computer should be on?」；「whether we still let chatgpt.com reach relay the to the computer or cut it, let .com reach the github instead?」（2026-12-31 23:47Z，提問）
+  原文：「find by meaning, isn't the priority on github, when they signed in locally, they'll access notes locally and have the added find by meaning」（2027-01-01 00:14Z, to a proposal that a computer that is on answers first）；「what if user not sign-in, they can still open web access with the limitation computer should be on?」；「whether we still let chatgpt.com reach relay the to the computer or cut it, let .com reach the github instead?」（2026-12-31 23:47Z，提問）；「Handoffs and briefs put them in the todo later」（2027-01-01 02:19Z）
 - **UX-ANYWHERE-10** `planned` A Wenlan phone app can join later as one more of the
   person's devices. Nothing is built for it now. What we do now leaves room: the
   library stays plain files in the person's own storage, the code that reads them
