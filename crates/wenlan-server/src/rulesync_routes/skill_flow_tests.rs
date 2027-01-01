@@ -535,7 +535,7 @@ fn ux_skill_45_undo_of_a_hand_edit_made_while_a_tool_was_gone() {
     move_claude(&f, false);
     f.sync_with("");
     assert!(f.text(HAND_CLAUDE).contains(FIRST));
-    assert!(pending(&f).is_empty());
+    assert!(pending(&f).is_empty(), "{:?}", pending(&f));
 }
 
 #[test]
@@ -551,7 +551,7 @@ fn ux_skill_50_undo_of_a_save_made_while_a_tool_was_gone() {
     assert!(f
         .text(&format!(".claude/skills/{NAME}/SKILL.md"))
         .contains(FIRST));
-    assert!(pending(&f).is_empty());
+    assert!(pending(&f).is_empty(), "{:?}", pending(&f));
 }
 
 #[test]
