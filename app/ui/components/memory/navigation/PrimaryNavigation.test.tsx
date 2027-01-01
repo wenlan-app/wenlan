@@ -206,8 +206,10 @@ describe("PrimaryNavigation", () => {
     />);
     const row = (title: string) => screen.getByRole("button", { name: title }).closest(".notes-pinned-page") as HTMLElement;
     const drag = (from: string, to: string) => {
-      const dataTransfer = { effectAllowed: "" };
+      const dataTransfer = { effectAllowed: "", setData: vi.fn() };
       fireEvent.dragStart(row(from), { dataTransfer });
+      // WebKitGTK, the Linux app's web view, drops only a drag that carries something.
+      expect(dataTransfer.setData).toHaveBeenCalledWith("application/x-wenlan-star", expect.any(String));
       fireEvent.dragOver(row(to), { dataTransfer });
       fireEvent.drop(row(to), { dataTransfer });
     };
