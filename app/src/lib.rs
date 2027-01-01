@@ -306,6 +306,10 @@ fn production_runtime_roots(
             home.join(".config/origin-mcp"),
             home.join(".wenlan"),
             home.join(".origin"),
+            // Not all of ~/Wenlan: on a Mac that is ~/wenlan too, maybe this checkout.
+            home.join("Wenlan/pages"),
+            home.join("Wenlan/spaces"),
+            home.join("Wenlan/.wenlan"),
         ]);
     }
     if let Some(local_app_data) = local_app_data {

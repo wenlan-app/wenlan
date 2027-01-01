@@ -134,6 +134,7 @@ describe("scoped dev runtime", () => {
     ["Library/Application Support/origin"],
     [".origin"],
     [".config/origin-mcp"],
+    ["Wenlan/pages"],
   ])("rejects the production data directory override %s", (suffix) => {
     const home = process.env.HOME;
     expect(home).toBeTruthy();

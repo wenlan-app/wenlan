@@ -459,6 +459,13 @@ fn home_pages_root() -> PathBuf {
         .join(".wenlan/pages")
 }
 
+/// What a library keeps in the visible folder `Wenlan` (UX-ANYWHERE-25). Nothing
+/// is written there yet. Not the whole folder: on a Mac `~/wenlan` is the same
+/// one, and a checkout of this repository may be there.
+fn visible_library_roots(home: &std::path::Path) -> [PathBuf; 3] {
+    ["pages", "spaces", ".wenlan"].map(|part| home.join("Wenlan").join(part))
+}
+
 /// The installed app's own data roots, the ones an isolated run is not.
 fn production_data_roots() -> Vec<PathBuf> {
     dirs::data_local_dir()
@@ -506,6 +513,11 @@ pub fn ensure_isolated_page_root(page_root: &std::path::Path) -> Result<(), Stri
     };
     // Read-only: the real configs are consulted only for a custom pages folder.
     let mut protected = vec![home_pages_root()];
+    protected.extend(
+        dirs::home_dir()
+            .iter()
+            .flat_map(|home| visible_library_roots(home)),
+    );
     for root in production_data_roots() {
         let custom = std::fs::read_to_string(root.join("config.json"))
             .ok()
@@ -1281,6 +1293,24 @@ mod tests {
             &protected
         )
         .is_ok());
+    }
+
+    #[test]
+    fn ux_anywhere_25_an_isolated_run_keeps_out_of_the_visible_library_too() {
+        let home = tempfile::tempdir().unwrap();
+        let scratch = home.path().join("scratch");
+        let protected = visible_library_roots(home.path());
+        let library = home.path().join("Wenlan");
+        for page_root in [
+            library.clone(),
+            library.join("pages"),
+            library.join("spaces/Work/pages"),
+        ] {
+            check_isolated_page_root(&scratch, &page_root, &protected).unwrap_err();
+        }
+        // A checkout of this repository there can still hold its own scratch data.
+        let checkout = library.join("target/tmp/pages");
+        check_isolated_page_root(&scratch, &checkout, &protected).unwrap();
     }
 
     #[test]

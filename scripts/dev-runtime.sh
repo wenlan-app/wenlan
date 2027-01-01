@@ -829,6 +829,10 @@ PRODUCTION_ROOTS=(
   "$HOME/.config/origin-mcp"
   "$HOME/.wenlan"
   "$HOME/.origin"
+  # Not all of ~/Wenlan: on a Mac that is ~/wenlan too, maybe this checkout.
+  "$HOME/Wenlan/pages"
+  "$HOME/Wenlan/spaces"
+  "$HOME/Wenlan/.wenlan"
 )
 # The Windows half of the same list the app enforces in
 # `production_runtime_roots`. Only appended when the variable is actually set:
