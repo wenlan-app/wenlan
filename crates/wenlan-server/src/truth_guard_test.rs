@@ -816,3 +816,120 @@ fn page_readers_use_the_request_view() {
         );
     }
 }
+
+/// UX-CLOUD-12: a connection made through an app directory's listing reads a
+/// Space's own rules with `read_space_rules`, and no rules through the pages
+/// that hold them. Every other AI tool reads those pages as before.
+#[tokio::test]
+async fn ux_cloud_12_a_directory_connection_reads_no_rules_page() {
+    let (state, db, _tmp) = db_state().await;
+    let app = crate::router::build_router(state);
+    db.create_space("Atlas", None, false).await.unwrap();
+    db.register_agent("test-agent").await.unwrap();
+    let mut ids = Vec::new();
+    for (title, words) in [
+        ("Atlas plan", "Atlas ships in May"),
+        ("Rules I saved", "- Atlas zebra rule for every project"),
+        ("Atlas rules", "- Atlas zebra rule of this Space"),
+    ] {
+        let page = wenlan_core::post_write::create_page(
+            &db,
+            wenlan_types::requests::CreateConceptRequest {
+                title: title.into(),
+                content: words.into(),
+                summary: None,
+                entity_id: None,
+                space: Some("Atlas".to_string()).into(),
+                source_memory_ids: vec![],
+                creation_kind: Some("authored".into()),
+                workspace: Some("Atlas".into()),
+            },
+            "test",
+            None,
+        )
+        .await
+        .unwrap();
+        ids.push(page.id);
+    }
+    db.edit_saved_rules_page("", |entry| entry.page_id = ids[1].clone())
+        .await
+        .unwrap();
+    let space = db.get_space("Atlas").await.unwrap().unwrap();
+    db.edit_saved_rules_page(&space.id, |entry| entry.page_id = ids[2].clone())
+        .await
+        .unwrap();
+    let call = |directory: bool, method: &str, path: String, body: &str| {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("content-type", "application/json")
+            .header("x-agent-name", "test-agent");
+        if directory {
+            req = req.header("x-wenlan-surface", "muse-directory");
+        }
+        let req = req.body(Body::from(body.to_owned())).unwrap();
+        let app = app.clone();
+        async move {
+            let response = app.oneshot(req).await.unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                .await
+                .unwrap();
+            (status, String::from_utf8(bytes.to_vec()).unwrap())
+        }
+    };
+    for id in &ids[1..] {
+        for (method, path, body) in [
+            ("GET", "", ""),
+            ("GET", "/sources?links=true", ""),
+            ("GET", "/revisions?include=text&version=1", ""),
+            (
+                "POST",
+                "/rename",
+                r#"{"title":"Changed","expected_version":1}"#,
+            ),
+            ("POST", "/archive", "{}"),
+        ] {
+            let uri = format!("/api/pages/{id}{path}");
+            let (status, text) = call(true, method, uri.clone(), body).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{uri} {text}");
+            assert!(!text.contains("zebra"), "{uri} {text}");
+        }
+        let (status, text) = call(false, "GET", format!("/api/pages/{id}"), "").await;
+        assert!(status.is_success() && text.contains("zebra"), "{text}");
+    }
+    let (status, text) = call(true, "GET", format!("/api/pages/{}", ids[0]), "").await;
+    assert!(status.is_success() && text.contains("May"), "{text}");
+    for (method, path, body) in [
+        ("GET", "/api/pages?limit=5", ""),
+        (
+            "POST",
+            "/api/pages/search",
+            r#"{"query":"Atlas","limit":5}"#,
+        ),
+        (
+            "POST",
+            "/api/memory/search",
+            r#"{"query":"Atlas","limit":5}"#,
+        ),
+    ] {
+        let (status, text) = call(true, method, path.into(), body).await;
+        assert!(status.is_success(), "{path} {text}");
+        assert!(text.contains(&ids[0]), "{path} {text}");
+        assert!(
+            !text.contains("zebra") && !text.contains(&ids[1]) && !text.contains(&ids[2]),
+            "{path} {text}"
+        );
+        let (_, text) = call(false, method, path.into(), body).await;
+        assert!(text.contains(&ids[1]), "{path} {text}");
+    }
+    // A row limit is filled past the pages left out.
+    let (_, text) = call(
+        true,
+        "POST",
+        "/api/pages/search".into(),
+        r#"{"query":"Atlas","limit":1}"#,
+    )
+    .await;
+    assert!(text.contains(&ids[0]), "{text}");
+}

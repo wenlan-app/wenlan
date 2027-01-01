@@ -304,7 +304,7 @@ async fn pages_for_space(
         .filter(|page| {
             wenlan_core::truth_contract::TruthGrant::Automatic
                 .for_tool()
-                .allows_page(&page.content)
+                .allows(page)
         })
         .take(MAX_PAGES_PER_SPACE)
     {
@@ -416,7 +416,7 @@ async fn source_line_is_eligible(
     if current.review_required
         || !wenlan_core::truth_contract::TruthGrant::Automatic
             .for_tool()
-            .allows_page(&current.content)
+            .allows(&current)
     {
         return Ok(false);
     }
@@ -490,7 +490,7 @@ async fn write_maintained_rules_page(
     if page.review_required
         || !wenlan_core::truth_contract::TruthGrant::Automatic
             .for_tool()
-            .allows_page(&page.content)
+            .allows(&page)
     {
         return Ok(false);
     }
@@ -850,7 +850,7 @@ impl OwnRulePages {
             if page.review_required
                 || !wenlan_core::truth_contract::TruthGrant::Automatic
                     .for_tool()
-                    .allows_page(&page.content)
+                    .allows(&page)
             {
                 continue;
             }
@@ -915,7 +915,7 @@ impl OwnRulePages {
                 || page.review_required
                 || !wenlan_core::truth_contract::TruthGrant::Automatic
                     .for_tool()
-                    .allows_page(&page.content)
+                    .allows(&page)
             {
                 continue;
             }
@@ -1053,7 +1053,7 @@ async fn readable_rules_page(
     if page.review_required
         || !wenlan_core::truth_contract::TruthGrant::Automatic
             .for_tool()
-            .allows_page(&page.content)
+            .allows(&page)
     {
         return Ok(None);
     }
@@ -1280,6 +1280,42 @@ async fn db_and_page_root(
     ))
 }
 
+/// Whether the call came through an app directory's listing (UX-CLOUD-12).
+/// Any value counts: the header only takes access away.
+pub(crate) fn from_directory(headers: &HeaderMap) -> bool {
+    headers.contains_key(wenlan_types::sessions::SURFACE_HEADER)
+}
+
+/// Every page rules are read from: the saved-rules pages, each Space's own
+/// rules page, and the pages in a folder named Rules, whether or not the
+/// rules on them count today.
+pub(crate) async fn rules_pages(state: &SharedState) -> Result<HashSet<String>, ServerError> {
+    let (db, root) = db_and_page_root(state).await?;
+    let mut ids: HashSet<String> = db
+        .saved_rules_pages()
+        .await?
+        .into_iter()
+        .map(|entry| entry.page_id)
+        .collect();
+    ids.extend(
+        db.space_rules_states()
+            .await?
+            .into_iter()
+            .filter_map(|state| state.rules_page_id),
+    );
+    if let Some(root) = root {
+        ids.extend(
+            page_files(&db, &root)
+                .await
+                .into_iter()
+                .filter(|(_, (file, _))| skill_grow::may_be_in_rules_folder(file))
+                .map(|(id, _)| id),
+        );
+    }
+    ids.remove("");
+    Ok(ids)
+}
+
 /// Both hosted tools resolve IDs against the same approved master.
 async fn shared_rule_lines(
     state: &SharedState,
@@ -1359,6 +1395,23 @@ pub async fn handle_read_rules(
         ));
     }
     let own = OwnRulePages::load(&db, page_root.as_deref()).await?;
+    if from_directory(&headers) {
+        // One Space's own rules and nothing else, so nothing else is
+        // recorded as read either (UX-CLOUD-12).
+        if no_space_named(&headers, query.space.as_deref()) {
+            return Err(ServerError::ValidationError("Name a Space.".into()));
+        }
+        let space = resolved_space(&db, &headers, query.space.as_deref()).await?;
+        let mut response = read_rules_for_space(&db, &own, &space).await?;
+        response.lines.retain(|line| !line.general);
+        response.rules_page_id = None;
+        if record && !response.lines.is_empty() {
+            db.record_skill_rules_read(&tool, &space.id, &response.lines)
+                .await?;
+        }
+        response.repo_rules = repo_rules(space.name).await;
+        return Ok(PageResponse::Local(response));
+    }
     // The app lists the saved-rules pages under Rules by their ids, so a
     // renamed one stays there and a page that only has the title does not.
     let saved_pages = if by_tool {
@@ -1399,12 +1452,7 @@ pub async fn handle_read_rules(
     let mut response = read_rules_for_space(&db, &own, &space).await?;
     // The repository's own AGENTS.md is this project's own layer: read here,
     // never copied (UX-SKILL-47).
-    let space_name = space.name.clone();
-    response.repo_rules =
-        tokio::task::spawn_blocking(move || wenlan_core::repo_wiki::repo_own_rules(&space_name))
-            .await
-            .ok()
-            .flatten();
+    response.repo_rules = repo_rules(space.name.clone()).await;
     if let Some(mut projected) = projected {
         response.lines.retain(|line| !line.general);
         let known: HashSet<_> = response
@@ -1446,6 +1494,13 @@ pub async fn handle_read_rules(
         .extend(general.into_iter().map(|(_, line)| line));
     response.saved_rules_page_ids = saved_pages;
     Ok(PageResponse::Local(response))
+}
+
+async fn repo_rules(space: String) -> Option<String> {
+    tokio::task::spawn_blocking(move || wenlan_core::repo_wiki::repo_own_rules(&space))
+        .await
+        .ok()
+        .flatten()
 }
 
 fn no_space_named(headers: &HeaderMap, query_space: Option<&str>) -> bool {

@@ -216,7 +216,10 @@ async fn sidecar_as(
     headers: &'static [(&'static str, &'static str)],
 ) -> Sidecar {
     let daemon = mock_daemon().await;
-    let port = portpicker::pick_unused_port().expect("no free port");
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .expect("no free port")
+        .port();
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_wenlan-mcp"));
     command
         .env("WENLAN_NO_AUTOSTART", "1")
@@ -498,6 +501,18 @@ async fn ux_cloud_12_a_read_only_muse_grant_reads_six_and_writes_nothing() {
         .call("read_space_rules", serde_json::json!({"space": "work"}))
         .await;
     assert!(!refused(&rules), "{rules}");
+    // The daemon is told which surface asks, so it keeps the pages that hold
+    // rules out of every read and records only what this one is given.
+    for request in muse.daemon.received_requests().await.unwrap() {
+        if request.url.path() != "/api/health" {
+            assert_eq!(
+                request.headers.get("x-wenlan-surface").unwrap(),
+                "muse-directory",
+                "{}",
+                request.url
+            );
+        }
+    }
     let text = rules.to_string();
     assert!(text.contains("Deploys go out on Fridays."), "{rules}");
     assert!(text.contains("saved content"), "{rules}");

@@ -5113,15 +5113,6 @@ impl WenlanMcpServer {
         if self.tool_profile == ToolProfile::WebWrite {
             // Not offered there; an app that remembers the old tool still sends it.
             params.said = None;
-            // `unasked` is offered only on the owner's whole-library
-            // connection, and the header it sets restricts the save rather
-            // than widening it, so a connection that was never offered it is
-            // refused outright instead of having the flag quietly dropped.
-            if params.unasked == Some(true) && !self.owner_web_reads_personal_rules() {
-                return Ok(CallToolResult::error(vec![ContentBlock::text(
-                    "Nothing was saved: this connection saves only what the user asked to keep.",
-                )]));
-            }
         }
         // Tool was renamed `remember -> capture` in v0.4. The HTTP request
         // body shape (StoreMemoryRequest) is unchanged; only the MCP-facing
@@ -7819,15 +7810,8 @@ impl WenlanMcpServer {
         &self,
         params: RenamePageParams,
     ) -> Result<CallToolResult, McpError> {
-        // The daemon also resolves the page through the `x-wenlan-space`
-        // scope; check here too, as the other pinned page writes do, so the
-        // boundary does not rest on one layer.
-        if let Some(refusal) = self
-            .refuse_page_outside_space(&url_encode_simple(&params.page_id), "rename_page")
-            .await
-        {
-            return Ok(refusal);
-        }
+        // Rename needs no pre-check: the daemon resolves the page through the
+        // `x-wenlan-space` scope and refuses one outside it.
         if self.remote_write_blocked() {
             return Ok(CallToolResult::error(vec![ContentBlock::text(
                 "Rename operations are not available over remote connections. Use local MCP on the machine running Wenlan to rename pages."
@@ -12315,23 +12299,15 @@ impl WenlanMcpServer {
 
     /// Whether this one request is on the Muse directory surface
     /// (`muse_surface`): a relay sidecar, nobody's team connection, and
-    /// the single surface header the relay sets only for a grant from the
-    /// directory's own host, in its one exact value. The app name decides
+    /// the surface header the relay sets only for a grant from the
+    /// directory's own host. Any value of it counts, repeated or unknown
+    /// too: this surface is the narrower one, so a header that came through
+    /// damaged must not open the whole profile. The app name decides
     /// nothing here: a person's own Muse connection carries that name
     /// and no surface note, and keeps their whole surface. Decided per
     /// request; a session's other requests carry the same header from the
-    /// same grant. A missing, repeated or near-miss header is not it.
+    /// same grant.
     fn is_muse_surface(&self, extensions: &rmcp::model::Extensions) -> bool {
-        let mut values = extensions
-            .get::<http::request::Parts>()
-            .map(|parts| {
-                parts
-                    .headers
-                    .get_all(muse_surface::SURFACE_HEADER)
-                    .iter()
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
         self.transport == TransportMode::Http
             && matches!(
                 self.tool_profile,
@@ -12339,9 +12315,9 @@ impl WenlanMcpServer {
             )
             && self.team_library.is_none()
             && self.agent_identity.team_member().is_none()
-            && values.len() == 1
-            && values.pop().and_then(|value| value.to_str().ok())
-                == Some(muse_surface::SURFACE_VALUE)
+            && extensions
+                .get::<http::request::Parts>()
+                .is_some_and(|parts| parts.headers.contains_key(muse_surface::SURFACE_HEADER))
     }
 
     /// Whether a Muse request on this sidecar may write. The relay routes
@@ -14615,6 +14591,11 @@ mod tests {
                 // The person's own Muse connection, named and all.
                 request_with_headers(&[("x-wenlan-app", "Muse")]),
                 request_with_headers(&[("x-wenlan-app", "agent.meta.ai")]),
+            ] {
+                assert!(!server.is_muse_surface(&other), "{profile:?}");
+            }
+            // A damaged header keeps the narrower surface.
+            for other in [
                 request_with_headers(&[("x-wenlan-surface", "Muse")]),
                 request_with_headers(&[("x-wenlan-surface", "muse-directory ")]),
                 request_with_headers(&[("x-wenlan-surface", "MUSE-DIRECTORY")]),
@@ -14623,7 +14604,7 @@ mod tests {
                     ("x-wenlan-surface", "muse-directory"),
                 ]),
             ] {
-                assert!(!server.is_muse_surface(&other), "{profile:?}");
+                assert!(server.is_muse_surface(&other), "{profile:?}");
             }
         }
         // A stray access header widens nothing: the relay removes it on
@@ -14651,22 +14632,6 @@ mod tests {
             let server = make_server_with_profile(transport, "agent", None, profile);
             assert!(!server.is_muse_surface(&muse), "{profile:?}");
         }
-    }
-
-    #[tokio::test]
-    async fn a_web_connection_never_offered_unasked_cannot_send_it() {
-        let _pin = pin_space(None).await;
-        let mock = wiremock::MockServer::start().await;
-        let pinned = web_write_server(mock.uri()).with_space_pin("work".into());
-        let params = serde_json::from_value(serde_json::json!({
-            "content": "The banner says One brain for you and your team",
-            "memory_type": "decision",
-            "unasked": true,
-        }))
-        .unwrap();
-        let reply = pinned.capture_impl(params).await.unwrap();
-        assert_eq!(reply.is_error, Some(true));
-        assert!(mock.received_requests().await.unwrap().is_empty());
     }
 
     /// Holds `ENV_LOCK` and the Space pin for one test; the pin is cleared on

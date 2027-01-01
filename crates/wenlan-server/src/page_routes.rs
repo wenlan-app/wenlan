@@ -1544,7 +1544,7 @@ async fn hosted_page_candidates(
     if page_type.is_none() && (query.chars().any(is_cjk_char) || !db.embedder_ready()) {
         let fetch = limit.saturating_add(db.stopped_page_count(grant).await?);
         let mut pages = db.shared_pages_containing_text(query, fetch, scope).await?;
-        pages.retain(|p| grant.allows_page(&p.content));
+        pages.retain(|p| grant.allows(p));
         pages.truncate(limit);
         if !pages.is_empty() || !db.embedder_ready() {
             return Ok(pages);

@@ -61,6 +61,11 @@ impl TruthView {
         if self.grant.is_tool() && !ids.is_empty() {
             let stopped = db.stopped_pages(&self.grant, ids).await?;
             if ids.iter().any(|id| stopped.contains(id)) {
+                // The person stopped nothing here, and a directory's listing
+                // is not told which pages hold their rules.
+                if self.grant.rules_pages().is_some() {
+                    return Err(crate::error::ServerError::NotFound("page".into()));
+                }
                 return Err(crate::error::ServerError::PageStopped);
             }
         }
@@ -292,7 +297,17 @@ async fn run_with(
     mut view: TruthView,
 ) -> Response {
     if !crate::memory_routes::caller_is_person(req.headers()) {
-        view.grant = view.grant.for_tool();
+        view.grant = if crate::skill_grow::from_directory(req.headers()) {
+            match crate::skill_grow::rules_pages(state).await {
+                Ok(rules_pages) => TruthGrant::Listing {
+                    base: Box::new(view.grant),
+                    rules_pages: std::sync::Arc::new(rules_pages),
+                },
+                Err(error) => return error.into_response(),
+            }
+        } else {
+            view.grant.for_tool()
+        };
         // A named page is checked before the handler can log a read, open an
         // older version or start a write. Use the matched template so a
         // session id is never mistaken for a page id.

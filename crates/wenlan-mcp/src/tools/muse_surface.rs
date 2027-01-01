@@ -2,10 +2,10 @@
 //! The Muse Connectors surface: one Space's fourteen tools, or the six
 //! reads of them, with clean instructions and no rules carried along.
 //!
-//! A request is on this surface only when the relay set the single
-//! [`SURFACE_HEADER`] to [`SURFACE_VALUE`]. The directory has its own host
-//! on the relay, and that host is the whole boundary: the relay sets this
-//! exact value only for a grant consented through it, whose token names
+//! A request is on this surface when it carries [`SURFACE_HEADER`], which
+//! the relay sets to `muse-directory`. The directory has its own host
+//! on the relay, and that host is the whole boundary: the relay sets it
+//! only for a grant consented through it, whose token names
 //! its resource exactly, never from who the client is, and a client cannot
 //! supply or remove it. It is its own header, not the app name, on
 //! purpose: a person's own Muse connection on the relay host is also
@@ -38,10 +38,7 @@
 
 use super::*;
 
-/// The header the relay sets only for a grant from the directory's host.
-pub(crate) const SURFACE_HEADER: &str = "x-wenlan-surface";
-/// Its one exact value. Anything else is not the contract.
-pub(crate) const SURFACE_VALUE: &str = "muse-directory";
+pub(crate) use wenlan_types::sessions::SURFACE_HEADER;
 
 /// Reported in `/connector-info` `surfaces`, so the relay can tell a daemon
 /// that holds this boundary from an older one that would list its whole
@@ -191,6 +188,33 @@ fn field_description(tool: &str, field: &str) -> Option<&'static str> {
     })
 }
 
+/// The output schema's words where the shared ones tell an AI tool how to
+/// cite or what to follow.
+fn plain_output_words(schema: &mut serde_json::Map<String, serde_json::Value>) {
+    for (key, value) in schema.iter_mut() {
+        if let (true, Some(fields)) = (key == "properties", value.as_object_mut()) {
+            for (field, text) in [
+                ("source_id", "Opaque tool identifier for follow-up calls, exact as returned. It may contain a local path and is not a citation label or a URL; the title is the human-readable name."),
+                ("title", "Human-readable title, the name a citation uses."),
+                ("open_question", "True for a memory that only says what the person asked or left open: an open question, not a decided fact, and what it takes for granted is not established either. Left out otherwise."),
+                ("repo_rules", "The repository's own AGENTS.md for a Space tied to one, as its people wrote it, returned as part of the person's saved content."),
+            ] {
+                if let Some(field) = fields.get_mut(field) {
+                    field["description"] = text.into();
+                }
+            }
+        }
+        match value {
+            serde_json::Value::Object(inner) => plain_output_words(inner),
+            serde_json::Value::Array(items) => items
+                .iter_mut()
+                .filter_map(serde_json::Value::as_object_mut)
+                .for_each(plain_output_words),
+            _ => {}
+        }
+    }
+}
+
 /// One listed tool as this surface shows it: its own description, the
 /// minimized query output schema where one exists, no withheld input, no
 /// request for the person's exact words, and annotations that say what the
@@ -210,6 +234,7 @@ pub(crate) fn listed(mut tool: Tool) -> Tool {
         {
             properties.remove("saved_from_note");
         }
+        plain_output_words(&mut schema);
         std::sync::Arc::new(schema)
     });
     if matches!(tool.name.as_ref(), "update_brief" | "handoff") {
