@@ -30,6 +30,7 @@ export function refusalKey(error: unknown): CopyKey {
   if (text.includes("pages_folder_not_empty")) return "sourceContainer.pagesNotEmpty";
   if (text.includes("pages_folder_nested") || text.includes("pages_folder_unchanged")) return "sourceContainer.pagesNested";
   if (text.includes("pages_folder_in_app_folder")) return "sourceContainer.pagesAppFolder";
+  if (text.includes("pages_folder_in_whole_library")) return "sourceContainer.pagesWholeLibrary";
   return "sourceContainer.pagesBadFolder";
 }
 

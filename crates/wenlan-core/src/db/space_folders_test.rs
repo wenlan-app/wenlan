@@ -323,4 +323,7 @@ async fn ux_anywhere_25_a_day_of_work_in_a_whole_library() {
             "spaces/House/pages/lisbon.md"
         ])
     );
+    let given = crate::space_names::read(library.path()).unwrap().spaces;
+    assert_eq!(given.get("House").map(String::as_str), Some("House"));
+    assert!(!given.contains_key("Home"), "{given:?}");
 }

@@ -170,12 +170,12 @@ pub fn folder_name(name: &str) -> String {
     out
 }
 
-fn key(name: &str) -> String {
+pub(crate) fn key(name: &str) -> String {
     crate::export::knowledge::collision_key(name)
 }
 
 /// `name`, or `name 2`, `name 3`… whichever is not in `taken`.
-fn unique(name: String, taken: &BTreeSet<String>) -> String {
+pub(crate) fn unique(name: String, taken: &BTreeSet<String>) -> String {
     if !taken.contains(&key(&name)) {
         return name;
     }
@@ -197,12 +197,14 @@ pub struct LayoutInput {
     pub top_folders: Vec<String>,
     /// Folders never used for a Space (linked vaults).
     pub skip: Vec<String>,
+    /// The folders a whole library has given out already.
+    pub given: crate::space_names::Given,
 }
 
 /// Every Space's folder, by Space name. No two Spaces share a folder (in
 /// any letter case or Unicode form); a folder already on disk keeps its
 /// spelling; a team's folder never takes a personal Space's or a linked
-/// vault's folder.
+/// vault's folder. What a whole library has given out stays as it is.
 pub fn layout(input: &LayoutInput) -> BTreeMap<String, String> {
     let on_disk: BTreeMap<String, String> = input
         .top_folders
@@ -214,17 +216,28 @@ pub fn layout(input: &LayoutInput) -> BTreeMap<String, String> {
     let mut spaces = input.spaces.clone();
     spaces.sort();
     let mut out = BTreeMap::new();
+    let given = &input.given;
+    for folder in given.spaces.values().chain(given.teams.values()) {
+        taken.insert(key(folder.split('/').next().unwrap_or_default()));
+    }
     // Personal Spaces first, so a team never takes their folders.
     for space in spaces
         .iter()
         .filter(|space| !input.teams.contains_key(*space))
     {
-        let folder = spelled(unique(folder_name(space), &taken));
+        let folder = match given.own(space) {
+            Some(folder) => spelled(folder.clone()),
+            None => spelled(unique(folder_name(space), &taken)),
+        };
         taken.insert(key(&folder));
         out.insert(space.clone(), folder);
     }
-    let mut team_folders: BTreeMap<String, String> = BTreeMap::new();
+    let mut team_folders = given.teams.clone();
     let mut inside: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (team_folder, name) in given.spaces.values().filter_map(|at| at.split_once('/')) {
+        let used = inside.entry(team_folder.to_string()).or_default();
+        used.insert(key(name));
+    }
     for space in &spaces {
         let Some(Some(team)) = input.teams.get(space) else {
             continue;
@@ -238,6 +251,11 @@ pub fn layout(input: &LayoutInput) -> BTreeMap<String, String> {
                 folder
             }
         };
+        let kept = given.spaces.get(space).and_then(|at| at.split_once('/'));
+        if kept.is_some_and(|(folder, _)| folder == team_folder) {
+            out.insert(space.clone(), given.spaces[space].clone());
+            continue;
+        }
         let used = inside.entry(team_folder.clone()).or_default();
         let name = unique(folder_name(space), used);
         used.insert(key(&name));
@@ -624,10 +642,11 @@ async fn layout_input(
     let spaces = db.space_names().await?;
     let teams = crate::shared_space::team_names_by_space(settings_path)?;
     let root_owned = root.to_path_buf();
-    let (folders, beside) = tokio::task::spawn_blocking(move || {
+    let (folders, beside, given) = tokio::task::spawn_blocking(move || {
         Ok::<_, WenlanError>((
             crate::export::knowledge::list_knowledge_folders(&root_owned)?,
             crate::export::knowledge::folders_beside_spaces(&root_owned)?,
+            given(&root_owned)?,
         ))
     })
     .await
@@ -642,7 +661,16 @@ async fn layout_input(
         teams,
         top_folders,
         skip: skip.iter().cloned().chain(beside).collect(),
+        given,
     })
+}
+
+/// The Spaces' folders a whole library has given out, none for pages alone.
+pub(crate) fn given(root: &Path) -> Result<crate::space_names::Given, WenlanError> {
+    match crate::export::knowledge::library_folder(root)? {
+        Some(library) => crate::space_names::read(&library),
+        None => Ok(Default::default()),
+    }
 }
 
 /// Where a new page goes when nothing else says: its Space's folder, made
@@ -702,6 +730,7 @@ pub(crate) fn member_sync_space_folder(
     settings_path: &Path,
     top_folders: Vec<String>,
     beside: Vec<String>,
+    given: crate::space_names::Given,
     space: &str,
 ) -> Result<String, WenlanError> {
     let teams = crate::shared_space::team_names_by_space(settings_path)?;
@@ -710,6 +739,7 @@ pub(crate) fn member_sync_space_folder(
         teams,
         top_folders,
         skip: vault_folders().into_iter().chain(beside).collect(),
+        given,
     };
     layout(&input)
         .get(space)
@@ -891,6 +921,9 @@ pub async fn arrange(
     let mut next = record.clone();
     let input = layout_input(db, root, settings_path, skip).await?;
     let layout = layout(&input);
+    if let Some(library) = crate::export::knowledge::library_folder(root)? {
+        crate::space_names::note(&library, &layout, &input.teams)?;
+    }
     let teams: BTreeSet<String> = input.teams.keys().cloned().collect();
     let spaces = db.active_page_spaces().await?;
     let root_owned = root.to_path_buf();

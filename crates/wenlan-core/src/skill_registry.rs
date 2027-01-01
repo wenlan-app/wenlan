@@ -736,9 +736,29 @@ pub fn skills_dir(root: &Path, scope: &Scope) -> PathBuf {
         Scope::All => root.join("skills"),
         Scope::Space { name } => root
             .join("spaces")
-            .join(crate::space_folders::folder_name(name))
+            .join(space_folder(root, name))
             .join("skills"),
     }
+}
+
+/// The folder of Space `name` in `<root>/spaces`. Where that can't be read,
+/// its plain name: a skill there says itself which Space it is for.
+fn space_folder(root: &Path, name: &str) -> String {
+    crate::space_names::folder_of(root, name).unwrap_or_else(|error| {
+        log::warn!("[skills] the list of Space folders can't be read: {error}");
+        crate::space_folders::folder_name(name)
+    })
+}
+
+/// Settles which folder is the Space's before a skill is put in it.
+fn settle_folder(root: &Path, scope: &Scope) -> Result<(), RegistryError> {
+    let Scope::Space { name } = scope else {
+        return Ok(());
+    };
+    let given = crate::space_names::give(root, name);
+    given.map(drop).map_err(|error| {
+        RegistryError::Refused(format!("the list of Space folders can't be read: {error}"))
+    })
 }
 
 fn skill_dir(root: &Path, scope: &Scope, name: &str) -> PathBuf {
@@ -1132,6 +1152,7 @@ pub struct HeldRegistrySkills {
 /// is an error.
 pub fn held_ready_skills(root: &Path) -> anyhow::Result<HeldRegistrySkills> {
     let mut held = HeldRegistrySkills::default();
+    let at = root;
     let Some(root) = optional_dir(Dir::open_ambient_dir(root, cap_std::ambient_authority()))?
     else {
         return Ok(held);
@@ -1151,7 +1172,7 @@ pub fn held_ready_skills(root: &Path) -> anyhow::Result<HeldRegistrySkills> {
             }
             let space = spaces.open_dir_nofollow(folder)?;
             if let Some(skills) = optional_dir(space.open_dir_nofollow("skills"))? {
-                held_in_space(&skills, folder, &mut held)?;
+                held_in_space(&skills, |name| space_folder(at, name) == folder, &mut held)?;
             }
         }
     }
@@ -1165,11 +1186,15 @@ fn held_in(skills: &Dir, scope: &Scope, held: &mut HeldRegistrySkills) -> anyhow
     held_where(skills, held, |record| &record.scope == scope)
 }
 
-fn held_in_space(skills: &Dir, folder: &str, held: &mut HeldRegistrySkills) -> anyhow::Result<()> {
+fn held_in_space(
+    skills: &Dir,
+    is_its_folder: impl Fn(&str) -> bool,
+    held: &mut HeldRegistrySkills,
+) -> anyhow::Result<()> {
     held_where(
         skills,
         held,
-        |record| matches!(&record.scope, Scope::Space { name } if crate::space_folders::folder_name(name) == folder),
+        |record| matches!(&record.scope, Scope::Space { name } if is_its_folder(name)),
     )
 }
 
@@ -1431,6 +1456,7 @@ fn store_as(
             )));
         }
     }
+    settle_folder(root, &scope)?;
     let dir = skill_dir(root, &scope, &name);
     match &previous {
         Some((old_dir, _)) if *old_dir != dir => {
@@ -1498,6 +1524,7 @@ pub fn set_additions(root: &Path, name: &str, text: &str) -> Result<(), Registry
 /// Move a skill to another scope (all Spaces, or one Space).
 pub fn set_scope(root: &Path, name: &str, scope: Scope) -> Result<InstalledSkill, RegistryError> {
     let (dir, mut record) = find(root, name).ok_or(RegistryError::NotFound)?;
+    settle_folder(root, &scope)?;
     let target = skill_dir(root, &scope, name);
     if target != dir {
         if target.exists() {
@@ -1525,6 +1552,10 @@ pub fn follow_renamed_space(
     to: &str,
 ) -> Result<usize, RegistryError> {
     change_capitals(root, from, to)?;
+    let listed = |done: Result<(), WenlanError>| {
+        done.map_err(|error| RegistryError::Refused(format!("the list of Space folders: {error}")))
+    };
+    listed(crate::space_names::rename(root, from, to))?;
     let mut followed = 0;
     let mut failed = Vec::new();
     for (_, record) in all_records(root) {
@@ -1546,6 +1577,7 @@ pub fn follow_renamed_space(
         let _ = skills.parent().map(std::fs::remove_dir);
     }
     if failed.is_empty() {
+        listed(crate::space_names::forget(root, from))?;
         return Ok(followed);
     }
     Err(RegistryError::Refused(failed.join("; ")))

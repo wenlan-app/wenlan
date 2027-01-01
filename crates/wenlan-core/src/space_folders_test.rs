@@ -395,9 +395,27 @@ fn a_teams_folder_stays_its_teams_while_spaces_keep_no_folders() {
         spaces: vec!["Product".into(), "Work".into()],
         teams: BTreeMap::from([("Product".to_string(), Some("Acme".to_string()))]),
         top_folders: vec!["Acme".into()],
-        skip: vec![],
+        ..Default::default()
     };
     let off = kept_layout(&input, false);
     assert_eq!(off.keys().collect::<Vec<_>>(), ["Product"]);
     assert_eq!(kept_layout(&input, true).len(), 2);
+}
+
+/// A Space made later never takes the folder of one that is there.
+#[test]
+fn ux_anywhere_25_a_space_made_later_leaves_every_folder_where_it_is() {
+    let mut input = input(&["plan", "Plan", "Ops", "Acme"]);
+    input.teams = BTreeMap::from([("Ops".to_string(), Some("acme".to_string()))]);
+    input.given.spaces = BTreeMap::from([
+        ("plan".to_string(), "plan".to_string()),
+        ("Ops".to_string(), "acme/Ops".to_string()),
+    ]);
+    input.given.teams = BTreeMap::from([(key("acme"), "acme".to_string())]);
+    let layout = layout(&input);
+    let at = |space: &str| layout[space].as_str();
+    assert_eq!(
+        [at("plan"), at("Plan"), at("Ops"), at("Acme")],
+        ["plan", "Plan 2", "acme/Ops", "Acme 2"]
+    );
 }

@@ -823,7 +823,7 @@ fn ux_skill_10_a_space_or_team_folder_named_rules_is_not_a_rules_folder() {
             .to_vec(),
         teams,
         top_folders: vec!["work".into()],
-        skip: Vec::new(),
+        ..Default::default()
     });
     let rules_in = |file: &str| {
         let at = placed(file, &layout);

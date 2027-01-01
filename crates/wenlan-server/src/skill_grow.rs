@@ -2628,8 +2628,9 @@ async fn rules_by_layer(
     let mut layers: HashMap<String, (String, Vec<SkillLine>)> = HashMap::new();
     let spaces = db.list_spaces().await?;
     let responses = read_rules_for_spaces(db, &own, &spaces).await?;
+    let home = wenlan_core::config::wenlan_home();
     for (space, response) in spaces.iter().zip(responses) {
-        let folder = wenlan_core::space_folders::folder_name(&space.name);
+        let folder = wenlan_core::space_names::folder_of(&home, &space.name)?;
         let layer = &mut layers
             .entry(folder)
             .or_insert_with(|| (space.name.clone(), Vec::new()))

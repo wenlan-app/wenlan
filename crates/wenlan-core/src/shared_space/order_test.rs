@@ -318,3 +318,30 @@ fn a_row_the_library_lacks_stays_behind_the_nearest_one_that_is_left() {
     let kept = ["folder:D", "folder:A", "folder:Cooking", "folder:E"];
     assert_eq!(taken.shown.unwrap(), kept);
 }
+
+/// One computer gave the Space `plan` the folder `plan 2`, the other `plan`.
+#[test]
+fn ux_anywhere_25_a_folder_in_a_space_keeps_its_order_where_the_space_has_another_folder() {
+    let given = crate::space_names::Given {
+        spaces: [("Plan", "Plan"), ("plan", "plan 2")]
+            .map(|(space, folder)| (space.to_string(), folder.to_string()))
+            .into(),
+        ..Default::default()
+    };
+    let spaces = Spaces::new(std::iter::empty()).in_folders(&given);
+    let order = |path: &str| SidebarOrder {
+        inside: [(path.to_string(), vec!["b".into(), "a".into()])].into(),
+        ..Default::default()
+    };
+    let here = order("plan 2/Drafts");
+    let sent = spaces.as_library(&here, &SidebarOrder::default());
+    assert_eq!(sent, order("plan/Drafts"));
+    assert!(!spaces.has_more(&here, &sent));
+    let moved = |order| Moved {
+        order,
+        at: 1,
+        ..Default::default()
+    };
+    let taken = spaces.as_here(&moved(sent), &Moved::default());
+    assert_eq!(taken.inside, here.inside);
+}

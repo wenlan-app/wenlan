@@ -15,6 +15,7 @@ const MAX_BUNDLE_BYTES: usize = 512 * 1024;
 
 /// Read only the exact Space's installed, hash-checked registry sources.
 pub(crate) fn project_sources(root: &Path, space: &str) -> anyhow::Result<Vec<TeamProjectSkill>> {
+    let folder = crate::space_names::folder_of(root, space)?;
     let Some(root) = optional_dir(Dir::open_ambient_dir(root, cap_std::ambient_authority()))?
     else {
         return Ok(Vec::new());
@@ -22,9 +23,7 @@ pub(crate) fn project_sources(root: &Path, space: &str) -> anyhow::Result<Vec<Te
     let Some(spaces) = optional_dir(root.open_dir_nofollow("spaces"))? else {
         return Ok(Vec::new());
     };
-    let Some(dir) =
-        optional_dir(spaces.open_dir_nofollow(crate::space_folders::folder_name(space)))?
-    else {
+    let Some(dir) = optional_dir(spaces.open_dir_nofollow(folder))? else {
         return Ok(Vec::new());
     };
     let Some(registry) = optional_dir(dir.open_dir_nofollow("skills"))? else {

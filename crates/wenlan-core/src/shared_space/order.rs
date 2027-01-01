@@ -8,7 +8,9 @@
 //!
 //! A version is written like one of [`rules`](super::rules), without parents;
 //! its text is a [`Moved`] as JSON. A Space has its own id on each computer,
-//! so the library's order names it instead: `space:<name>`.
+//! so the library's order names it instead: `space:<name>`. A Space's folder
+//! can have another name there too (`space_names`), so a folder in it is
+//! written as `<the Space's own name>/<folder>`.
 //!
 //! The order the person moved last wins, whole, whichever computer reached
 //! the folder first. Only a move counts: a Space or folder that is renamed or
@@ -50,12 +52,15 @@ pub async fn exchange(db: &MemoryDB, settings_path: &Path) -> Result<(), WenlanE
         return Ok(());
     }
     let library = library.unwrap_or_default();
+    let pages = crate::config::load_config().knowledge_path_or_default();
+    let folders = crate::space_folders::given(&pages)?;
     let spaces = Spaces::new(
         db.list_spaces_without_private_counts()
             .await?
             .into_iter()
             .map(|space| (space.id, space.name)),
-    );
+    )
+    .in_folders(&folders);
     if here.mark() > library.mark() {
         let order = spaces.as_library(&here.order, &library.order);
         let text = serde_json::to_string(&Moved { order, ..here })?;
@@ -103,6 +108,9 @@ fn newest(folder: &Path) -> Result<Option<Moved>, WenlanError> {
 struct Spaces {
     names: HashMap<String, String>,
     ids: HashMap<String, String>,
+    /// A Space's folder here and as the library writes it, where they differ.
+    sent: HashMap<String, String>,
+    taken_in: HashMap<String, String>,
 }
 
 impl Spaces {
@@ -112,14 +120,24 @@ impl Spaces {
         Self {
             ids: ids.collect(),
             names,
+            sent: HashMap::new(),
+            taken_in: HashMap::new(),
         }
+    }
+
+    fn in_folders(mut self, given: &crate::space_names::Given) -> Self {
+        for (here, there) in given.own_and_plain() {
+            self.taken_in.insert(there.clone(), here.clone());
+            self.sent.insert(here, there);
+        }
+        self
     }
 
     /// The order here as the library writes it. The library's Spaces that
     /// are not in it keep their place: one may have arrived just now, after
     /// the person's move.
     fn as_library(&self, here: &SidebarOrder, library: &SidebarOrder) -> SidebarOrder {
-        let mut order = looked_up(here, &self.names);
+        let mut order = renamed(looked_up(here, &self.names), &self.sent);
         keep_places(&mut order, library, |key| key.starts_with(SPACE));
         keep_inside(&mut order, library);
         order
@@ -128,7 +146,7 @@ impl Spaces {
     /// Whether the order here has a place the library's lacks: a row that was
     /// not there yet, or the order inside a folder.
     fn has_more(&self, here: &SidebarOrder, library: &SidebarOrder) -> bool {
-        let here = looked_up(here, &self.names);
+        let here = renamed(looked_up(here, &self.names), &self.sent);
         let rows = here.shown.iter().flatten().chain(&here.more);
         rows.into_iter().any(|key| !has_row(library, key))
             || here
@@ -139,7 +157,7 @@ impl Spaces {
 
     /// What the order here becomes with the library's.
     fn as_here(&self, library: &Moved, here: &Moved) -> SidebarOrder {
-        let theirs = looked_up(&library.order, &self.ids);
+        let theirs = renamed(looked_up(&library.order, &self.ids), &self.taken_in);
         if library.mark() == here.mark() {
             // The same move. Only a Space that arrived since is new, or what
             // `as_library` kept.
@@ -182,6 +200,22 @@ fn looked_up(order: &SidebarOrder, known: &HashMap<String, String>) -> SidebarOr
         more: rows(&order.more),
         inside: order.inside.clone(),
     }
+}
+
+/// `order` with the folder each path starts in called as `names` says.
+fn renamed(mut order: SidebarOrder, names: &HashMap<String, String>) -> SidebarOrder {
+    if names.is_empty() {
+        return order;
+    }
+    let inside = std::mem::take(&mut order.inside).into_iter();
+    order.inside = inside
+        .map(|(path, inside)| {
+            let (first, rest) = path.split_at(path.find('/').unwrap_or(path.len()));
+            let path = names.get(first).map(|name| format!("{name}{rest}"));
+            (path.unwrap_or_else(|| format!("{first}{rest}")), inside)
+        })
+        .collect();
+    order
 }
 
 fn has_row(order: &SidebarOrder, key: &String) -> bool {

@@ -49,6 +49,7 @@ describe("VaultPagesFolder", () => {
   it("turns refusal codes into words", () => {
     expect(refusalKey("HTTP POST /api/knowledge/path returned 400: pages_folder_not_empty")).toBe("sourceContainer.pagesNotEmpty");
     expect(refusalKey("pages_folder_in_app_folder")).toBe("sourceContainer.pagesAppFolder");
+    expect(refusalKey("pages_folder_in_whole_library")).toBe("sourceContainer.pagesWholeLibrary");
     expect(refusalKey("something else")).toBe("sourceContainer.pagesBadFolder");
   });
 

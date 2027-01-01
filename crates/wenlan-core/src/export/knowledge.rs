@@ -6813,6 +6813,7 @@ impl MemberSyncProjection {
             settings_path,
             top_folders,
             folders::names_beside_spaces(&self.capabilities.root)?,
+            crate::space_folders::given(&self.writer.path)?,
             space,
         )?;
         crate::export::knowledge::validate_knowledge_folder_path(&folder)?;

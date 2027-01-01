@@ -1790,3 +1790,32 @@ fn ux_space_6_skills_kept_for_a_renamed_space_follow_it() {
     let moved = skills.filter(|skill| skill.scope == kept_for("journeys"));
     assert_eq!(moved.count(), 2);
 }
+
+/// In a whole library two Spaces never share a folder, and a renamed one
+/// takes its skills along.
+#[test]
+fn ux_anywhere_25_each_spaces_skills_lie_in_the_folder_it_was_given() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("library");
+    std::fs::create_dir_all(root.join(".wenlan")).unwrap();
+    let layout = crate::export::knowledge::LAYOUT_FILE;
+    std::fs::write(root.join(".wenlan").join(layout), "{}").unwrap();
+    for (name, space) in [("pack", "plan"), ("cook", "Plan")] {
+        let source = scratch.path().join(name);
+        std::fs::create_dir(&source).unwrap();
+        let text = format!("---\nname: {name}\ndescription: Words.\n---\n\nDo it.\n");
+        std::fs::write(source.join("SKILL.md"), text).unwrap();
+        import_local_fully_shown(&root, &source, 1).unwrap();
+        let space = Scope::Space { name: space.into() };
+        set_scope(&root, name, space).unwrap();
+    }
+    let there = |path: &str| root.join("spaces").join(path).join("SKILL.md").is_file();
+    assert!(there("plan/skills/pack") && there("Plan 2/skills/cook"));
+    assert_eq!(held_ready_skills(&root).unwrap().ready.len(), 2);
+
+    follow_renamed_space(&root, &[], "Plan", "Kitchen").unwrap();
+    assert!(there("Kitchen/skills/cook") && there("plan/skills/pack"));
+    assert!(!root.join("spaces/Plan 2").exists());
+    assert_eq!(held_ready_skills(&root).unwrap().ready.len(), 2);
+    assert_eq!(project_sources(&root, "Kitchen").unwrap().len(), 1);
+}

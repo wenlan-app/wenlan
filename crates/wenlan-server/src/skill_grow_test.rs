@@ -3193,6 +3193,16 @@ async fn ux_skill_10_ai_text_the_person_accepted_as_one_sentence_is_not_hand_wri
 
 #[tokio::test]
 async fn ux_skill_10_a_note_put_in_a_spaces_folder_gives_rules_for_that_space_only() {
+    a_note_gives_rules_for_its_folders_space("pages/work", false).await;
+}
+
+#[tokio::test]
+async fn ux_anywhere_25_a_note_in_a_spaces_own_folder_gives_rules_for_that_space_only() {
+    a_note_gives_rules_for_its_folders_space("spaces/Work/pages", true).await;
+}
+
+/// The note lies in `folder` beside the pages folder, in a whole library or not.
+async fn a_note_gives_rules_for_its_folders_space(folder: &str, whole: bool) {
     let _lock = crate::TEST_DATA_DIR_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
@@ -3204,13 +3214,26 @@ async fn ux_skill_10_a_note_put_in_a_spaces_folder_gives_rules_for_that_space_on
     scratch.db.register_trusted_agent("codex").await.unwrap();
     let codex_file = scratch.home.join(".codex/AGENTS.md");
     std::fs::create_dir_all(codex_file.parent().unwrap()).unwrap();
-    wenlan_core::space_folders::turn_on(&scratch.pages).unwrap();
+    let library = scratch.pages.parent().unwrap();
+    if whole {
+        let hidden = library.join(".wenlan");
+        std::fs::create_dir_all(&hidden).unwrap();
+        std::fs::write(hidden.join("layout.json"), "{}").unwrap();
+    } else {
+        wenlan_core::space_folders::turn_on(&scratch.pages).unwrap();
+    }
     // The Space's folder as the person spelled it on disk.
     for (file, body) in [
-        ("work/Rules/standup.md", "- Stand-up is at ten\n"),
-        ("Rules/everywhere.md", "- Answer in plain words\n"),
+        (
+            format!("{folder}/Rules/standup.md"),
+            "- Stand-up is at ten\n",
+        ),
+        (
+            "pages/Rules/everywhere.md".into(),
+            "- Answer in plain words\n",
+        ),
     ] {
-        let path = scratch.pages.join(file);
+        let path = library.join(file);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, body).unwrap();
         std::fs::File::options()

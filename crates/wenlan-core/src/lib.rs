@@ -144,6 +144,7 @@ pub mod source_check;
 pub mod sources;
 pub mod space_context;
 pub mod space_folders;
+pub mod space_names;
 pub mod steep;
 pub mod steep_new;
 pub mod steep_organize;
