@@ -943,6 +943,8 @@ crates/wenlan-core/src/retrieval/hard_filters.rs|crate::retrieval::hard_filters:
 crates/wenlan-core/src/retrieval/hard_filters.rs|crate::retrieval::hard_filters::tests::hard_filters_apply_supersession_and_temporal_cue|TestDbSession::query|1
 crates/wenlan-core/src/retrieval/hard_filters.rs|crate::retrieval::hard_filters::tests::hard_filters_apply_supersession_and_temporal_cue|test_primary_session|1
 crates/wenlan-core/src/retrieval/hard_filters.rs|crate::retrieval::hard_filters::tests::hard_filters_apply_supersession_and_temporal_cue|test_primary_session|2
+crates/wenlan-core/src/source_correction_test.rs|crate::source_correction::tests::ux_who_19_a_corrected_memory_keeps_its_pin_and_tags_and_undo_too|TestDbSession::execute|1
+crates/wenlan-core/src/source_correction_test.rs|crate::source_correction::tests::ux_who_19_a_corrected_memory_keeps_its_pin_and_tags_and_undo_too|test_primary_session|1
 crates/wenlan-core/src/synthesis/detect.rs|crate::synthesis::detect::tests::detect_link_count|TestDbRow::get|1
 crates/wenlan-core/src/synthesis/detect.rs|crate::synthesis::detect::tests::detect_link_count|TestDbRows::next|1
 crates/wenlan-core/src/synthesis/detect.rs|crate::synthesis::detect::tests::detect_link_count|TestDbSession::query|1

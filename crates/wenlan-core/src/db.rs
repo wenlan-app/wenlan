@@ -150,6 +150,7 @@ pub mod sessions;
 pub mod settled_decisions;
 pub mod skill_grow;
 pub mod source_annotations;
+mod source_correction;
 pub(crate) mod source_lines;
 mod source_sync;
 mod space_context;
@@ -35029,7 +35030,7 @@ impl MemoryDB {
         Self::mark_pages_depending_on_memory_sources_except(
             conn,
             &[(source.to_string(), source_id.to_string())],
-            None,
+            &[],
         )
         .await
         .map(|_| ())
@@ -35043,18 +35044,18 @@ impl MemoryDB {
         conn: &libsql::Connection,
         sources: &[(String, String)],
     ) -> Result<(), WenlanError> {
-        Self::mark_pages_depending_on_memory_sources_except(conn, sources, None)
+        Self::mark_pages_depending_on_memory_sources_except(conn, sources, &[])
             .await
             .map(|_| ())
     }
 
-    /// `excluded_page_id` is the SOURCE Page of a renamed document, whose own
+    /// `excluded_pages` holds the SOURCE Page of a renamed document, whose own
     /// identity moves in the same transaction and whose compiled state stays
     /// current. Returns the pages it invalidated.
     async fn mark_pages_depending_on_memory_sources_except(
         conn: &libsql::Connection,
         sources: &[(String, String)],
-        excluded_page_id: Option<&str>,
+        excluded_pages: &[String],
     ) -> Result<Vec<String>, WenlanError> {
         let mut unique_sources: Vec<_> = sources
             .iter()
@@ -35120,7 +35121,7 @@ impl MemoryDB {
                         "inventory page id for memory source {source_id}: {e}"
                     ))
                 })?;
-                if excluded_page_id == Some(page_id.as_str()) {
+                if excluded_pages.contains(&page_id) {
                     continue;
                 }
                 *affected_pages.entry(page_id).or_default() += 1;
@@ -35270,7 +35271,9 @@ impl MemoryDB {
                 let citing_pages = Self::mark_pages_depending_on_memory_sources_except(
                     &conn,
                     &[(source.to_string(), old_source_id.to_string())],
-                    source_page_ids.map(|(old_page_id, _)| old_page_id),
+                    source_page_ids
+                        .map(|(old_page_id, _)| old_page_id.to_string())
+                        .as_slice(),
                 )
                 .await?;
                 for page_id in &citing_pages {
@@ -36823,6 +36826,15 @@ impl MemoryDB {
         old_source_id: &str,
         new_source_id: &str,
     ) -> Result<(), WenlanError> {
+        Self::replace_memory_page_dependency_except(conn, old_source_id, new_source_id, &[]).await
+    }
+
+    async fn replace_memory_page_dependency_except(
+        conn: &libsql::Connection,
+        old_source_id: &str,
+        new_source_id: &str,
+        excluded_pages: &[String],
+    ) -> Result<(), WenlanError> {
         // A page cites a memory through a live `cites` edge or, in pages
         // written before edges, only through the `source_memory_ids` JSON
         // mirror. Both move.
@@ -36858,7 +36870,12 @@ impl MemoryDB {
             return Ok(());
         }
 
-        Self::mark_pages_depending_on_memory_source(conn, "memory", old_source_id).await?;
+        Self::mark_pages_depending_on_memory_sources_except(
+            conn,
+            &[("memory".to_string(), old_source_id.to_string())],
+            excluded_pages,
+        )
+        .await?;
 
         // G6 Stage 2 PR 2b: the page_sources/page_evidence insert-under-new-id
         // + delete-old-id rebind stops here -- `edges` is the sole live
@@ -37465,6 +37482,7 @@ impl MemoryDB {
             created_at: i64,
             version: i64,
             content: String,
+            model_named: bool,
         }
 
         let head = {
@@ -37474,7 +37492,10 @@ impl MemoryDB {
                     "SELECT source, title, structured_fields, source_text, memory_type,
                             space, source_agent, confidence, confirmed, stability,
                             pending_revision, last_modified, supersede_mode,
-                            COALESCE(created_at, last_modified), version, content
+                            COALESCE(created_at, last_modified), version, content,
+                            EXISTS (SELECT 1 FROM enrichment_steps step
+                                    WHERE step.source_id = ?1 AND step.step_name = 'title_enrich'
+                                      AND step.status = 'ok' AND step.input_version IS NOT NULL)
                      FROM memories
                      WHERE source_id = ?1 AND source != 'episode' AND chunk_index = 0
                      LIMIT 1",
@@ -37514,12 +37535,22 @@ impl MemoryDB {
                 created_at: row.get(13).unwrap_or(0),
                 version: row.get(14).unwrap_or(1),
                 content: row.get(15).unwrap_or_default(),
+                model_named: row.get::<i64>(16).unwrap_or(0) != 0,
             }
         };
         let next_version = head.version.saturating_add(1);
         let mutation_timestamp = chrono::Utc::now()
             .timestamp()
             .max(head.last_modified.saturating_add(1));
+        let title = match new_content {
+            Some(content) if head.source == "memory" => crate::sources::title_after_edit(
+                &head.title,
+                &head.content,
+                content,
+                head.model_named,
+            ),
+            _ => head.title.clone(),
+        };
 
         let content_embedding = new_content
             .map(|content| {
@@ -37718,7 +37749,7 @@ impl MemoryDB {
                     .execute(
                         "UPDATE memories
                          SET content = ?1, embedding = vector32(?2), word_count = ?3,
-                             is_open_question = 0,
+                             is_open_question = 0, title = ?5,
                              authored_content = CASE
                                WHEN authored_content IS NOT NULL
                                  OR (source = 'memory' AND substr(source_id, 1, 7) = 'manual_')
@@ -37728,7 +37759,8 @@ impl MemoryDB {
                             content,
                             embedding,
                             content.split_whitespace().count() as i64,
-                            source_id
+                            source_id,
+                            title.as_str()
                         ],
                     )
                     .await
@@ -37795,7 +37827,7 @@ impl MemoryDB {
                                     derivation.episode_id,
                                     derivation.verbatim,
                                     source_id,
-                                    head.title,
+                                    title,
                                     head.last_modified,
                                     effective_memory_type,
                                     effective_space,
@@ -49323,13 +49355,26 @@ impl MemoryDB {
                     return Err(WenlanError::NotFound(format!("No exact pending revision: {id}")));
                 }
                 Self::guard_pending_revision_body(&conn, id, &target_source_id, &edit.expected_content).await?;
+                let title: String = {
+                    let mut rows = conn.query(
+                        "SELECT title FROM memories
+                         WHERE source='memory' AND source_id=?1 AND chunk_index=0 AND pending_revision=1",
+                        libsql::params![id],
+                    ).await.map_err(|e| WenlanError::VectorDb(format!("accept edited revision title: {e}")))?;
+                    rows.next().await
+                        .map_err(|e| WenlanError::VectorDb(format!("accept edited revision title: {e}")))?
+                        .and_then(|row| row.get(0).ok())
+                        .unwrap_or_default()
+                };
+                // Names are made only for memories already in force, never for a waiting change.
+                let title = crate::sources::title_after_edit(&title, &edit.expected_content, &edit.content, false);
                 conn.execute(
                     "UPDATE memories SET content=?1, embedding=vector32(?2), word_count=?3,
-                        is_open_question=0, authored_content=CASE WHEN authored_content IS NOT NULL
+                        is_open_question=0, title=?5, authored_content=CASE WHEN authored_content IS NOT NULL
                             OR substr(source_id,1,7)='manual_' THEN ?1 ELSE authored_content END
                      WHERE source='memory' AND source_id=?4 AND chunk_index=0 AND pending_revision=1",
                     libsql::params![edit.content.as_str(), embedding.as_deref().unwrap(),
-                        edit.content.split_whitespace().count() as i64, id],
+                        edit.content.split_whitespace().count() as i64, id, title],
                 ).await.map_err(|e| WenlanError::VectorDb(format!("accept edited revision: {e}")))?;
                 conn.execute(
                     "DELETE FROM memories WHERE source='memory' AND source_id=?1 AND chunk_index>0",
@@ -58790,6 +58835,12 @@ impl MemoryDB {
             let _ = conn.execute("ROLLBACK", ()).await;
             return Err(error);
         }
+        if let Some(memory_id) = basis.decision.as_deref() {
+            if let Err(error) = settled_decisions::refuse_if_fallen(&conn, memory_id).await {
+                let _ = conn.execute("ROLLBACK", ()).await;
+                return Err(error);
+            }
+        }
 
         let reviewed_source_update = match (
             consume_revision_id,
@@ -59986,7 +60037,9 @@ impl MemoryDB {
                     // Compare unix epoch to RFC3339 last_compiled
                     if let Ok(compiled) = chrono::DateTime::parse_from_rfc3339(&page.last_compiled)
                     {
-                        if modified > compiled.timestamp() {
+                        if modified > compiled.timestamp()
+                            && !source_correction::seen(&conn, &page.id, sid).await?
+                        {
                             return Ok(true);
                         }
                     }
@@ -62414,7 +62467,7 @@ impl MemoryDB {
                                 }
                                 Err(_) => 1.0,
                             };
-                            if !grant.allows_page(&page.content) {
+                            if !grant.allows(&page) {
                                 continue;
                             }
                             let id = page.id.clone();
@@ -62457,7 +62510,7 @@ impl MemoryDB {
                 &mut vector_results,
                 chunk_hits
                     .into_iter()
-                    .filter(|(_, _, page)| grant.allows_page(&page.content))
+                    .filter(|(_, _, page)| grant.allows(page))
                     .collect(),
                 fetch_limit as usize,
             );
@@ -62512,7 +62565,7 @@ impl MemoryDB {
                     };
                     match Self::row_to_page(&row) {
                         Ok(page) => {
-                            if !grant.allows_page(&page.content) {
+                            if !grant.allows(&page) {
                                 continue;
                             }
                             let id = page.id.clone();
@@ -65063,7 +65116,7 @@ impl MemoryDB {
             .map_err(|e| WenlanError::VectorDb(e.to_string()))?
         {
             let page = Self::row_to_page(&row)?;
-            if grant.allows_page(&page.content) {
+            if grant.allows(&page) {
                 result.push(page);
             }
         }

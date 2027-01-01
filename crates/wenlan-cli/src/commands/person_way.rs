@@ -70,7 +70,7 @@ fn folder_hint() -> Result<FolderSpaceHint> {
     Ok(wenlan_types::folder_space::folder_space_hint(
         &std::env::current_dir()?,
         home.as_ref()
-            .map(|home| home.join(".wenlan/spaces.toml"))
+            .map(|home| wenlan_types::places::Place::SpacesFile.under(home))
             .as_deref(),
         home.as_deref(),
     ))

@@ -269,8 +269,13 @@ async fn sync_pass(
     }
     // A page the person moved or renamed in the folder keeps its identity:
     // its record follows the file before edits are looked for, so an edit
-    // made together with the move is read back too.
-    match crate::export::knowledge::follow_external_moves(knowledge_path) {
+    // made together with the move is read back too. No record follows a move
+    // before the folder it leaves is noted, because the record forgets that.
+    let noted = crate::export::knowledge::remember_rules_folder_pages(db, knowledge_path).await;
+    let may_move = noted.is_ok();
+    let followed =
+        noted.and_then(|_| crate::export::knowledge::follow_external_moves(knowledge_path));
+    match followed {
         Ok(0) => {}
         Ok(followed) => {
             log::info!("[page-watcher] followed {followed} page(s) moved in the folder")
@@ -294,7 +299,10 @@ async fn sync_pass(
                 log::warn!("[space-folders] could not turn off: {error}");
             }
         }
-        if config.space_folders == Some(true) && crate::space_folders::is_on(knowledge_path) {
+        if may_move
+            && config.space_folders == Some(true)
+            && crate::space_folders::is_on(knowledge_path)
+        {
             let skip: Vec<String> = config
                 .linked_vaults
                 .into_iter()
@@ -315,7 +323,9 @@ async fn sync_pass(
                 Err(error) => log::warn!("[space-folders] pass failed: {error}"),
             }
         }
-        finish_pending_adoptions(db, knowledge_path).await;
+        if may_move {
+            finish_pending_adoptions(db, knowledge_path).await;
+        }
         // The folder was deleted and a save made a new one with only its own
         // page: the other pages get their files back.
         if crate::export::knowledge::pages_may_lack_files(knowledge_path) {
@@ -2090,6 +2100,52 @@ mod tests {
         // fs_edit must flip user_edited so refinery escalates instead of
         // overwriting on the next re-distill.
         assert!(p.user_edited);
+    }
+
+    /// UX-CLOUD-12: a file moved by hand leaves the folder, not the list.
+    #[tokio::test]
+    async fn ux_cloud_12_a_page_moved_by_hand_out_of_a_rules_folder_stays_on_the_list() {
+        let (db, _ddir) = fresh_db().await;
+        let dir = TempDir::new().unwrap();
+        let page = sample_page("page_rules", "Greeting", "say hello first");
+        db.insert_page(
+            &page.id,
+            &page.title,
+            None,
+            &page.content,
+            None,
+            None,
+            &["mem_seed"],
+            "2026-05-09T00:00:00Z",
+        )
+        .await
+        .unwrap();
+        let writer = tracked_writer(&db, dir.path());
+        project_page(&db, &writer, &page);
+        let file = writer.page_filename(&page.id).unwrap();
+        for folder in ["Rules", "Notes"] {
+            std::fs::create_dir(dir.path().join(folder)).unwrap();
+        }
+        let mut at = file.clone();
+        let listed = db.pages_kept_from_a_directory().await.unwrap().0;
+        assert!(!listed.contains(&page.id));
+        for folder in ["Rules", "Notes"] {
+            let to = format!("{folder}/{file}");
+            std::fs::rename(dir.path().join(&at), dir.path().join(&to)).unwrap();
+            sync_filesystem_edits(&db, dir.path()).await.unwrap();
+            assert_eq!(writer.page_filename(&page.id).unwrap(), to);
+            at = to;
+        }
+        let listed = db.pages_kept_from_a_directory().await.unwrap().0;
+        assert!(listed.contains(&page.id));
+        // A list that cannot be read is an error, and no record follows a move.
+        db.upsert_sync_state("skills", "held-rules", 0, "damaged")
+            .await
+            .unwrap();
+        assert!(db.pages_kept_from_a_directory().await.is_err());
+        std::fs::rename(dir.path().join(&at), dir.path().join(&file)).unwrap();
+        sync_filesystem_edits(&db, dir.path()).await.unwrap();
+        assert_eq!(writer.page_filename(&page.id).unwrap(), at);
     }
 
     #[tokio::test]

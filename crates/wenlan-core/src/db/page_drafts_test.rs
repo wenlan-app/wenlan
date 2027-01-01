@@ -1785,6 +1785,11 @@ async fn drafts_follow_a_renamed_folder_and_its_neighbours_stay() {
             "Work_10",
             "Work_10",
         ),
+        (
+            "page_00000000-0000-4000-8000-000000000fb5",
+            "Work_1/Rules/Now",
+            "Job/Rules/Now",
+        ),
     ];
     for (id, folder, _) in cases {
         db.create_page_draft_with_id_in_registered_space_and_folder(
@@ -1797,12 +1802,14 @@ async fn drafts_follow_a_renamed_folder_and_its_neighbours_stay() {
         db.rename_initial_folder_paths("Work_1", "Job")
             .await
             .unwrap(),
-        2
+        3
     );
     for (id, _, after) in cases {
         assert_eq!(db.page_initial_folder_path(id).await.unwrap(), after);
     }
-    assert_eq!(db.clear_initial_folder_paths("Job").await.unwrap(), 2);
+    assert_eq!(db.clear_initial_folder_paths("Job").await.unwrap(), 3);
+    // UX-CLOUD-12: what was started in a Rules folder stays on the list.
+    assert_eq!(db.held_rules_pages().await.unwrap(), [cases[4].0]);
     for (id, _, after) in cases {
         let kept = if after.starts_with("Job") { "" } else { after };
         assert_eq!(db.page_initial_folder_path(id).await.unwrap(), kept);

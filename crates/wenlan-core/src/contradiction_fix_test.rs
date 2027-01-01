@@ -2511,6 +2511,9 @@ async fn change_theirs(how: Try) -> Came {
         )
         .await
         .unwrap();
+        // Only the pass over new decisions finds such a page, and it starts
+        // with the second it is first asked in.
+        super::decision_cursor(&db).await.unwrap();
     }
     save_in(
         &db,
