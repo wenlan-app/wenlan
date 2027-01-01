@@ -88,23 +88,29 @@ pub(super) fn travels(account: Option<AccountState>, on_github: bool) -> bool {
     on_github || account.is_some_and(|state| state != AccountState::Off)
 }
 
-/// How many rules and skills of this computer go along with the library,
-/// `None` while they do not travel. An error when they cannot be counted:
-/// that is not the same as none.
-pub(crate) async fn how_many_here(state: &SharedState) -> Result<Option<(usize, usize)>> {
-    if !travels_now(state).await {
-        return Ok(None);
-    }
+/// How many rules and skills this computer has of its own. An error when they
+/// cannot be counted: that is not the same as none.
+pub(crate) async fn how_many_here() -> Result<(usize, usize)> {
     let counted = tokio::task::spawn_blocking(|| {
-        let setup = pages_setup()?;
-        let rules = rules_here(&setup)?.and_then(|(texts, _)| texts);
+        // A daemon with no folder of AI tools still has the rules Wenlan keeps.
+        let data = wenlan_core::config::data_root().join("rulesync");
+        let home = Setup::tool_home().unwrap_or_else(|_| data.join("no-tools"));
         let registry = wenlan_core::skill_registry::default_wenlan_root();
-        let skills = crate::rulesync_routes::held_skills::skills_for_library(&setup, &registry)?;
-        let rules = rules.as_ref().map_or(0, shared::how_many);
-        anyhow::Ok((rules, skills.travel.len()))
+        count(&Setup::new(home, data), &registry)
     })
     .await;
-    counted?.map(Some)
+    counted?
+}
+
+pub(super) fn count(setup: &Setup, registry: &Path) -> Result<(usize, usize)> {
+    let Some((rules, _)) = rules_here(setup)? else {
+        anyhow::bail!("a change to them is not finished");
+    };
+    let skills = crate::rulesync_routes::held_skills::skills_for_library(setup, registry)?;
+    Ok((
+        rules.as_ref().map_or(0, shared::how_many),
+        skills.travel.len(),
+    ))
 }
 
 async fn pass(state: &SharedState, db: &wenlan_core::db::MemoryDB) -> Result<()> {

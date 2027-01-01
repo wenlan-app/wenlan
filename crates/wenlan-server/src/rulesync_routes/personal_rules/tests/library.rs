@@ -2,7 +2,7 @@
 //! The person's rules from their other computers reach the tools here.
 
 use super::super::super::tests::{fixture_rule_renderer, Fixture, CLAUDE, CODEX};
-use super::super::library::{rules_here, sidebar_order_tick, travels, RulesHere};
+use super::super::library::{count, rules_here, sidebar_order_tick, travels, RulesHere};
 use super::{adopted_fixture, origin_lines};
 use std::collections::BTreeSet;
 use wenlan_core::shared_space::rules::{Part, Texts};
@@ -125,6 +125,23 @@ fn a_computer_with_no_rules_yet_says_so_and_keeps_what_arrives() {
     assert_eq!(here(&f)[&SHARED], "- From the other computer.\n");
     // The tools here were never brought in, so their files are the person's.
     assert_eq!(f.text(CLAUDE), claude);
+}
+
+/// Before people can sign in nothing of this travels, and it counts all the
+/// same. What can't be counted is not none.
+#[test]
+fn ux_anywhere_14_a_computer_with_only_rules_is_not_an_empty_one() {
+    let (none, f) = (Fixture::new(), adopted_fixture());
+    let registry = tempfile::tempdir().unwrap();
+    assert_eq!(count(&none.setup, registry.path()).unwrap(), (0, 0));
+    assert!(count(&f.setup, registry.path()).unwrap().0 > 0);
+
+    let mut manifest = f.setup.load().unwrap().unwrap();
+    manifest
+        .recovery_issues
+        .insert("CLAUDE.md".into(), "not finished".into());
+    f.setup.save(&manifest).unwrap();
+    assert!(count(&f.setup, registry.path()).is_err());
 }
 
 #[test]

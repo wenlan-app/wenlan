@@ -139,6 +139,9 @@ impl Computer<'_> {
     }
 
     async fn library(&self) {
+        let settings = self.data.join(shared_space::SETTINGS_FILE);
+        let met = shared_space::meet(&self.db, &settings, &self.folder(), (0, 0)).await;
+        met.unwrap();
         Box::pin(shared_space::sync_space(
             &self.db,
             SyncTarget {
@@ -161,7 +164,7 @@ impl Computer<'_> {
         let pass = self.pass().await;
         assert!(matches!(pass, Pass::Same { .. }), "{pass:?}");
         let (settings, folder) = (self.data.join(shared_space::SETTINGS_FILE), self.folder());
-        let two = shared_space::two_libraries(&self.db, &settings, &folder, None).await;
+        let two = shared_space::two_libraries(&self.db, &settings, &folder, (0, 0)).await;
         let library = two.unwrap().expect("they never met").library;
         shared_space::agree_to_library(&settings, &folder, &library)
             .await
@@ -949,7 +952,7 @@ async fn ux_anywhere_14_github_takes_the_name_of_one_before_any_page_is_sent() {
     // The laptop goes offline before it sent a page: its name is enough.
     let pass = phone.pass_over(Which::New).await;
     assert!(matches!(pass, Pass::Same { .. }), "{pass:?}");
-    let two = shared_space::two_libraries(&phone.db, &settings, &phone.folder(), None).await;
+    let two = shared_space::two_libraries(&phone.db, &settings, &phone.folder(), (0, 0)).await;
     let two = two.unwrap().expect("another computer is in the list");
     assert!(two.there.arriving && two.there.pages == 0, "{two:?}");
     assert_eq!(world.on_github(), there);

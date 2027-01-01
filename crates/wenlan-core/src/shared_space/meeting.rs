@@ -226,6 +226,12 @@ pub async fn knows_library(settings_path: &Path, chosen: &Path) -> bool {
     there.is_ok_and(|(any, strangers)| any && strangers.is_empty())
 }
 
+/// Whether `chosen` holds anything of a library this computer never met.
+/// Without that there is nothing to count or to ask.
+pub async fn has_strangers(settings_path: &Path, chosen: &Path) -> Result<bool, WenlanError> {
+    Ok(!there_at(settings_path, chosen).await?.1.is_empty())
+}
+
 /// The person said yes to [`TwoLibraries::library`]. Counts only for what
 /// they were asked about, and only while it is in `chosen`.
 pub async fn agree_to_library(
@@ -243,13 +249,13 @@ pub async fn agree_to_library(
 
 /// The library in `chosen` and the one here, when they never were one and
 /// both hold something. `None` when there is nothing to ask. `rules_here` is
-/// how many rules and skills this computer has, `None` while they do not
-/// travel with the library.
+/// how many rules and skills this computer has, also while they do not travel
+/// yet: they will once the person signs in, and nobody asks then.
 pub async fn two_libraries(
     db: &MemoryDB,
     settings_path: &Path,
     chosen: &Path,
-    rules_here: Option<(usize, usize)>,
+    rules_here: (usize, usize),
 ) -> Result<Option<TwoLibraries>, WenlanError> {
     Ok(compare(db, settings_path, chosen, rules_here).await?.1)
 }
@@ -261,7 +267,7 @@ pub async fn meet(
     db: &MemoryDB,
     settings_path: &Path,
     chosen: &Path,
-    rules_here: Option<(usize, usize)>,
+    rules_here: (usize, usize),
 ) -> Result<Option<TwoLibraries>, WenlanError> {
     let (strangers, question) = compare(db, settings_path, chosen, rules_here).await?;
     if question.is_none() && !strangers.is_empty() {
@@ -274,7 +280,7 @@ async fn compare(
     db: &MemoryDB,
     settings_path: &Path,
     chosen: &Path,
-    rules_here: Option<(usize, usize)>,
+    rules_here: (usize, usize),
 ) -> Result<(BTreeSet<String>, Option<TwoLibraries>), WenlanError> {
     let (_, strangers) = there_at(settings_path, chosen).await?;
     if strangers.is_empty() {
@@ -304,11 +310,11 @@ async fn compare(
         *count = travels.count();
     }
     here.memories = memories::how_many_here(db, &own_spaces).await?;
-    (here.rules, here.skills) = rules_here.unwrap_or_default();
+    (here.rules, here.skills) = rules_here;
     if here == LibraryHolds::default() {
         return Ok((strangers, None));
     }
-    let mut there = blocking(move || holds(&folder, rules_here.is_some())).await?;
+    let mut there = blocking(move || holds(&folder)).await?;
     if there == LibraryHolds::default() {
         // The list names a computer. Its pages can still come: the cloud drive
         // brings them later, or that computer has not sent them yet.
@@ -323,11 +329,13 @@ async fn compare(
     Ok((strangers, Some(question)))
 }
 
-fn holds(folder: &Path, with_rules: bool) -> Result<LibraryHolds, WenlanError> {
+fn holds(folder: &Path) -> Result<LibraryHolds, WenlanError> {
     let read = version::read_folder(folder);
     let mut holds = LibraryHolds {
         arriving: read.skipped > 0,
         memories: memories::how_many_in(folder),
+        rules: rules::how_many_in(folder)?,
+        skills: skills::how_many_in(folder)?,
         ..LibraryHolds::default()
     };
     for head in read.pages.values().filter_map(|all| version::head(all)) {
@@ -337,10 +345,6 @@ fn holds(folder: &Path, with_rules: bool) -> Result<LibraryHolds, WenlanError> {
         } else if !winner.is_delete_marker() {
             holds.archived += 1;
         }
-    }
-    if with_rules {
-        holds.rules = rules::how_many_in(folder)?;
-        holds.skills = skills::how_many_in(folder)?;
     }
     Ok(holds)
 }

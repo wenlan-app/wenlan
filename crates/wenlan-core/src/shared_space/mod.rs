@@ -104,7 +104,9 @@ pub mod rules;
 pub mod skills;
 mod team_offer;
 mod team_skill_offer;
-pub use meeting::{agree_to_library, meet, two_libraries, ASKS_FIRST, STILL_ARRIVING};
+pub use meeting::{
+    agree_to_library, has_strangers, meet, two_libraries, ASKS_FIRST, STILL_ARRIVING,
+};
 pub(crate) use meeting::{begin_library, knows_library};
 #[cfg(any(test, feature = "scratch-config"))]
 pub use received_rules::keep_received_for_test;
@@ -2158,7 +2160,10 @@ pub async fn sync_space(
     }
     let mut member_id = target.member_id;
     if matches!(scope, Scope::Library) {
-        ask_first(db, target.settings_path, target.folder).await?;
+        // Who starts it has counted what is here and asked ([`meet`]). What
+        // came since waits for that again.
+        let folder = library::engine_folder(target.folder);
+        meeting::still_no_strangers(target.settings_path, &folder).await?;
         // A library that syncs already takes the id of the one in this folder
         // in its pass, now that the person was asked.
         if share_settings_at(target.settings_path, &scope)?.is_some() {
@@ -2222,15 +2227,6 @@ pub async fn sync_space(
             finish(&run, &key, Outcome::Failed(error.to_string()));
             Err(error)
         }
-    }
-}
-
-/// Refuses to bring two libraries together that the person was not asked
-/// about.
-async fn ask_first(db: &MemoryDB, settings_path: &Path, chosen: &Path) -> Result<(), WenlanError> {
-    match meet(db, settings_path, chosen, None).await? {
-        Some(_) => Err(WenlanError::Conflict(meeting::ASKS_FIRST.into())),
-        None => Ok(()),
     }
 }
 

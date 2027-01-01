@@ -384,12 +384,20 @@ pub(crate) async fn meet(
     state: &SharedState,
     folder: &std::path::Path,
 ) -> Result<Option<wenlan_types::shared_space::TwoLibraries>, ServerError> {
+    let settings = wenlan_core::shared_space::settings_path();
+    if !wenlan_core::shared_space::has_strangers(&settings, folder).await? {
+        return Ok(None);
+    }
     let db = state.read().await.db.clone();
     let db = db.ok_or(ServerError::DbNotInitialized)?;
-    let rules = crate::rulesync_routes::rules_and_skills_here(state).await;
-    let rules = rules.map_err(|error| ServerError::Internal(format!("your rules: {error:#}")))?;
-    let settings = wenlan_core::shared_space::settings_path();
+    let rules = rules_and_skills_here().await?;
     Ok(wenlan_core::shared_space::meet(&db, &settings, folder, rules).await?)
+}
+
+/// Not counted is an error, never none: nobody would be asked.
+async fn rules_and_skills_here() -> Result<(usize, usize), ServerError> {
+    let counted = crate::rulesync_routes::rules_and_skills_here().await;
+    counted.map_err(|error| ServerError::Internal(format!("your rules: {error:#}")))
 }
 
 /// Before each pass: a computer with nothing of its own joins the library
@@ -938,11 +946,12 @@ pub async fn handle_shared_folder(
     if let Some(library) = library.filter(|_| crate::memory_routes::caller_is_person(&headers)) {
         let db = state.read().await.db.clone();
         let db = db.ok_or(ServerError::DbNotInitialized)?;
-        let rules = crate::rulesync_routes::rules_and_skills_here(&state).await;
-        let rules = rules.unwrap_or_default();
         let settings = wenlan_core::shared_space::settings_path();
-        library.two_libraries =
-            wenlan_core::shared_space::two_libraries(&db, &settings, &chosen, rules).await?;
+        if wenlan_core::shared_space::has_strangers(&settings, &chosen).await? {
+            let rules = rules_and_skills_here().await?;
+            library.two_libraries =
+                wenlan_core::shared_space::two_libraries(&db, &settings, &chosen, rules).await?;
+        }
     }
     if view.grant.is_tool() {
         if let Some(id) = shared.as_ref().and_then(|folder| folder.page_id.as_ref()) {
