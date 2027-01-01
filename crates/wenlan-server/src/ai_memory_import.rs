@@ -47,8 +47,6 @@ use wenlan_types::personal_rules::AiToolAnswerSource;
 /// Pages and points shown with each memory.
 const CANDIDATE_PAGES: usize = 3;
 const CANDIDATE_POINTS: usize = 2;
-/// Title kept for a new point.
-const TITLE_CHARS: usize = 80;
 /// How the import marks what it wrote, next to the tool's name.
 pub const SOURCE_SUFFIX: &str = "-memory";
 /// A background pass runs at most this often.
@@ -1207,15 +1205,7 @@ fn point_request(memory: &FoundMemory, space: WriteSpaceTarget) -> StoreMemoryRe
     // The title is shown as plain text (the memory's detail, its history,
     // Recent memories): the first line's Markdown markers go, its words
     // stay. The content keeps them.
-    let first = memory.text.lines().next().unwrap_or_default();
-    let plain = wenlan_core::page_look::plain_text(first)
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    let title: String = if plain.is_empty() { first } else { &plain }
-        .chars()
-        .take(TITLE_CHARS)
-        .collect();
+    let title = wenlan_core::sources::imported_title(&memory.text);
     StoreMemoryRequest {
         content: memory.text.clone(),
         memory_type: Some("fact".into()),

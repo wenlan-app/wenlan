@@ -15,7 +15,9 @@
 #           then Wenlan.app/Contents/MacOS/wenlan-mcp under /Applications or
 #           ~/Applications (WENLAN_APP_DIRS, colon-separated, overrides both),
 #           then wenlan-mcp.exe in the Windows installer's folders.
-#        b. ~/.wenlan/bin/wenlan-mcp, installed by install.sh.
+#        b. ~/.wenlan/bin/wenlan-mcp, where install.sh places it today, then
+#           ~/.local/bin/wenlan-mcp, where a later one does. A leftover there
+#           never stands in for what was just installed.
 #        c. ~/.cargo/bin/wenlan-mcp — `cargo install`.
 #        d. `wenlan-mcp` on PATH, for example from a package manager.
 #      Preferred over npx: already on disk (instant MCP handshake) and it
@@ -83,16 +85,27 @@ candidates=()
 # from anywhere (outside /Applications, a custom Windows install folder) is
 # found. One line, read as data and never sourced; a stale path (the app was
 # moved or removed) fails the checks below like any other candidate.
-recorded_path_file="${HOME}/.wenlan/bin/wenlan-mcp.path"
-if [ -f "${recorded_path_file}" ]; then
-  recorded=""
-  IFS= read -r recorded < "${recorded_path_file}" || true
-  recorded="${recorded%$'\r'}"
-  recorded="${recorded//\\//}"
-  if [ -n "${recorded}" ]; then
-    candidates+=("${recorded}")
+# A later app writes it in Wenlan's data folder, so that is read first.
+for recorded_path_file in \
+  "${LOCALAPPDATA:+${LOCALAPPDATA//\\//}/wenlan/wenlan-mcp.path}" \
+  "${HOME}/Library/Application Support/wenlan/wenlan-mcp.path" \
+  "${XDG_DATA_HOME:-${HOME}/.local/share}/wenlan/wenlan-mcp.path" \
+  "${HOME}/.wenlan/bin/wenlan-mcp.path"; do
+  # A relative folder (XDG_DATA_HOME=tmp) would be one in the project.
+  case "${recorded_path_file}" in
+    /* | [A-Za-z]:/*) ;;
+    *) continue ;;
+  esac
+  if [ -f "${recorded_path_file}" ]; then
+    recorded=""
+    IFS= read -r recorded < "${recorded_path_file}" || true
+    recorded="${recorded%$'\r'}"
+    recorded="${recorded//\\//}"
+    if [ -n "${recorded}" ]; then
+      candidates+=("${recorded}")
+    fi
   fi
-fi
+done
 
 app_dirs="${WENLAN_APP_DIRS:-/Applications:${HOME}/Applications}"
 IFS=":" read -r -a app_dir_list <<< "${app_dirs}"
@@ -112,6 +125,10 @@ for win_dir in "${LOCALAPPDATA:+${LOCALAPPDATA}/Programs}" "${LOCALAPPDATA:-}" \
   fi
 done
 candidates+=("${HOME}/.wenlan/bin/wenlan-mcp" "${HOME}/.wenlan/bin/wenlan-mcp.exe")
+candidates+=("${HOME}/.local/bin/wenlan-mcp")
+if [ -n "${LOCALAPPDATA:-}" ]; then
+  candidates+=("${LOCALAPPDATA//\\//}/Programs/Wenlan/bin/wenlan-mcp.exe")
+fi
 candidates+=("${HOME}/.cargo/bin/wenlan-mcp" "${HOME}/.cargo/bin/wenlan-mcp.exe")
 for candidate in "${candidates[@]}"; do
   if [ -f "${candidate}" ] && [ -x "${candidate}" ]; then

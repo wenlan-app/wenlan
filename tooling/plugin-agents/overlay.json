@@ -135,7 +135,7 @@
           "Run ONE shell block:",
           "",
           "```bash",
-          "W=\"$(command -v wenlan || echo \"$HOME/.wenlan/bin/wenlan\")\"",
+          "W=\"$(PATH=\"$PATH:$HOME/.wenlan/bin:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin\"; command -v wenlan || echo \"$HOME/.wenlan/bin/wenlan\")\"",
           "\"$W\" pages \"<query>\"",
           "```",
           "",
@@ -388,14 +388,6 @@
         },
         {
           "from": [
-            "command -v wenlan >/dev/null 2>&1 && echo present || echo absent"
-          ],
-          "to": [
-            "{ command -v wenlan >/dev/null 2>&1 || [ -x \"$HOME/.wenlan/bin/wenlan\" ]; } && echo present || echo absent"
-          ]
-        },
-        {
-          "from": [
             "If absent, install and configure local memory with the `wenlan` npm package,",
             "pinned to this plugin's exact version. It installs the runtime into",
             "`~/.wenlan/bin`, writes the settings, starts Wenlan, connects the AI tools it",
@@ -403,7 +395,7 @@
             "",
             "```bash",
             "npx -y wenlan@{{plugin_version}} setup",
-            "export PATH=\"$HOME/.wenlan/bin:$PATH\"",
+            "export PATH=\"$HOME/.wenlan/bin:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$PATH\"",
             "```",
             "",
             "The package supports macOS Apple Silicon, Linux x64 or ARM64, and Windows x64,",
@@ -418,19 +410,6 @@
             "yourself. Stop and tell the user to install the runtime by following",
             "<https://github.com/wenlan-app/wenlan/blob/main/docs/setup-with-ai.md#install-the-runtime>,",
             "then run `/wenlan` again."
-          ]
-        },
-        {
-          "from": [
-            "```bash",
-            "wenlan background on",
-            "```"
-          ],
-          "to": [
-            "```bash",
-            "export PATH=\"$HOME/.wenlan/bin:$PATH\"",
-            "wenlan background on",
-            "```"
           ]
         },
         {

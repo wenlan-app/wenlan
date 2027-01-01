@@ -80,7 +80,7 @@ pub(super) async fn prepare_startup_state(
         if let Some(home) = dirs::home_dir() {
             wenlan_core::migrate_rename::migrate_and_log(
                 &home.join(".origin"),
-                &home.join(".wenlan"),
+                &wenlan_types::places::Place::Whole.under(&home),
             );
         }
     }
@@ -262,10 +262,11 @@ pub(super) async fn prepare_startup_state(
     //   manually after verifying.
     if default_home_writes {
         if let Some(home) = dirs::home_dir() {
-            let wenlan_dot = home.join(".wenlan");
-            for sub in ["pages", "sessions", "sessions/_status"] {
-                if let Err(e) = std::fs::create_dir_all(wenlan_dot.join(sub)) {
-                    tracing::warn!("[wenlan-dir] create {} failed: {}", sub, e);
+            use wenlan_types::places::Place;
+            let wenlan_dot = Place::Whole.under(&home);
+            for place in [Place::Pages, Place::Sessions, Place::BriefStatus] {
+                if let Err(e) = std::fs::create_dir_all(place.under(&home)) {
+                    tracing::warn!("[wenlan-dir] create {place:?} failed: {e}");
                 }
             }
 
@@ -293,7 +294,7 @@ pub(super) async fn prepare_startup_state(
             }
 
             let legacy_pages = home.join("Origin/knowledge");
-            let new_pages = wenlan_dot.join("pages");
+            let new_pages = Place::Pages.under(&home);
             let legacy_has_md = std::fs::read_dir(&legacy_pages)
                 .map(|entries| {
                     entries
@@ -766,7 +767,7 @@ pub(super) async fn prepare_startup_state(
     // from resurrecting it after this first check.
     if !repair_recovery_pending {
         if let Some(home) = dirs::home_dir() {
-            let legacy_default_path = home.join(".wenlan/spaces.toml");
+            let legacy_default_path = wenlan_types::places::Place::SpacesFile.under(&home);
             match db_arc
                 .import_legacy_default_once(&legacy_default_path)
                 .await

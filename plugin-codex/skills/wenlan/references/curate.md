@@ -44,7 +44,7 @@ Revisions go through the **CLI**, not MCP, because revision actions must key on
 the exact `revision_source_id`. Resolve the binary once, then list:
 
 ```
-W="$(command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
+W="$(PATH="$PATH:$HOME/.wenlan/bin:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin"; command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
 "$W" --format json curate
 ```
 

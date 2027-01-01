@@ -3,6 +3,9 @@ set -eu
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOK="$SCRIPT_DIR/brief-context.sh"
 tmpbase="$(mktemp -d)"
+# Never the home of whoever runs this: the hook looks there for the program.
+export HOME="$tmpbase/home"
+mkdir -p "$HOME"
 server_pid=""
 cleanup() {
     if [ -n "$server_pid" ]; then
@@ -85,6 +88,25 @@ env -u WENLAN_NO_AUTOSTART \
 JSON
 [ -z "$(grep -v '^1$' "$tmpbase/wenlan-env")" ]
 grep -Eq '^--space .+ handoff import-pending$' "$tmpbase/wenlan-args"
+
+# A program off PATH imports too: the new folder, the Windows one, the old one.
+bare_path=""
+old_ifs="$IFS"; IFS=:
+for dir in $PATH; do
+    [ -x "$dir/wenlan" ] || bare_path="$bare_path${bare_path:+:}$dir"
+done
+IFS="$old_ifs"
+for bin_dir in .local/bin AppData/Local/Programs/Wenlan/bin .wenlan/bin; do
+    mkdir -p "$tmpbase/homes/$bin_dir/$bin_dir"
+    cp "$tmpbase/bin/wenlan" "$tmpbase/homes/$bin_dir/$bin_dir/wenlan"
+    : >"$tmpbase/wenlan-args"
+    printf '{"cwd":"%s"}' "$PWD" | HOME="$tmpbase/homes/$bin_dir" PATH="$bare_path" \
+        WENLAN_SPACE=work CLAUDE_PLUGIN_ROOT="$SCRIPT_DIR/.." \
+        WENLAN_STUB_RECORD="$tmpbase/wenlan-env" WENLAN_STUB_ARGS="$tmpbase/wenlan-args" \
+        WENLAN_HOST="$host" bash "$HOOK" >/dev/null
+    grep -Eq '^--space .+ handoff import-pending$' "$tmpbase/wenlan-args" ||
+        { echo "a program only in ~/$bin_dir did not import" >&2; exit 1; }
+done
 
 mkdir -p "$tmpbase/no-space-plugin/scripts"
 cat >"$tmpbase/no-space-plugin/scripts/resolve-space.sh" <<'SH'
@@ -215,4 +237,4 @@ printf '%s' "$slow" | grep -Fq 'call recall for it'
 : >"$tmpbase/refuse"
 refused=$(printf '{"cwd":"%s"}' "$nowhere" | env -u WENLAN_SPACE HOME="$nowhere" WENLAN_HOOK_HOST=codex WENLAN_HOST="$host" bash "$HOOK")
 [ -z "$refused" ] || { echo "a tool the person turned off was told something" >&2; exit 1; }
-printf '15 passed, 0 failed\n'
+printf '16 passed, 0 failed\n'

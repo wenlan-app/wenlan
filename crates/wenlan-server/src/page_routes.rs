@@ -1544,7 +1544,7 @@ async fn hosted_page_candidates(
     if page_type.is_none() && (query.chars().any(is_cjk_char) || !db.embedder_ready()) {
         let fetch = limit.saturating_add(db.stopped_page_count(grant).await?);
         let mut pages = db.shared_pages_containing_text(query, fetch, scope).await?;
-        pages.retain(|p| grant.allows_page(&p.content));
+        pages.retain(|p| grant.allows(p));
         pages.truncate(limit);
         if !pages.is_empty() || !db.embedder_ready() {
             return Ok(pages);
@@ -2084,6 +2084,7 @@ pub async fn handle_move_page(
             member_view.file_path(&id, &req.expected_storage_path, &current)?;
         req.folder_path = member_view.folder_path(&req.folder_path)?;
     }
+    wenlan_core::export::knowledge::remember_rules_folder_pages(&db, &root).await?;
     let projection_write = db.begin_page_projection_write();
     if !private {
         member_page_in_pinned_space(&db, &id, header_space.as_deref()).await?;
@@ -3016,6 +3017,7 @@ pub async fn handle_update_page(
                 member_projected_body: !private,
                 person_asked: None,
                 restored_from,
+                decision: None,
                 follows: false,
                 person_fix: false,
                 summary: None,
@@ -3778,6 +3780,7 @@ async fn handle_refresh_page_inner(
                 space_guard: space_guard.clone(),
                 person_asked: person_asked.clone(),
                 restored_from,
+                decision: None,
                 follows: false,
                 person_fix: person_fix.is_some(),
                 // A member's summary lands with the body, under its check.

@@ -7425,6 +7425,8 @@ export interface RemoteGrant {
   endReason?: RemoteGrantEndReason | 'other' | null;
   /** A relay that predates the choice sends nothing, which means "query". */
   access?: RemoteAccess;
+  /** Came through the Muse directory, so it never reaches personal rules or skills. */
+  directory?: boolean;
 }
 
 export interface RemoteGrantPage { items: RemoteGrant[]; cursor: string | null }

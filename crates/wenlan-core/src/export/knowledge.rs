@@ -5254,6 +5254,46 @@ pub(crate) fn pages_may_lack_files(path: &Path) -> bool {
 /// Files written in one go, so a big library holds nothing else up for long.
 const FIRST_FILES_AT_ONCE: usize = 500;
 
+/// Puts every page that sits in a folder named Rules, or sat there when it was
+/// archived, or was started there as a draft, on the database's list of pages
+/// that held rules, and returns them. Called before anything moves pages, so leaving the folder takes none
+/// off the list. `None` when the pages folder has no record.
+pub async fn remember_rules_folder_pages(
+    database: &crate::db::MemoryDB,
+    path: &Path,
+) -> Result<Option<Vec<String>>, WenlanError> {
+    let path = path.to_path_buf();
+    let drafts = database.initial_folder_paths().await?;
+    let pages = tokio::task::spawn_blocking(move || {
+        let read = || {
+            let control = folders::read_root(&path)?.open_dir_nofollow(".wenlan")?;
+            folders::read_recorded_state(&control)
+        };
+        let state = match read() {
+            Err(WenlanError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => None,
+            state => state?,
+        };
+        Ok::<_, WenlanError>(state.map(|state| {
+            let files = state.pages.into_iter().map(|(id, page)| (id, page.file));
+            files
+                .chain(state.archived_from)
+                .chain(state.pending_adoptions)
+                .chain(drafts.into_iter().map(|(id, dir)| (id, dir + "/")))
+                .filter(|(_, file)| crate::skill_grow::may_be_in_rules_folder(file))
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>()
+        }))
+    })
+    .await
+    .map_err(|error| WenlanError::Generic(format!("rules folder pages: {error}")))??;
+    if let Some(pages) = &pages {
+        database
+            .remember_rules_pages(pages.iter().map(String::as_str))
+            .await?;
+    }
+    Ok(pages)
+}
+
 /// Writes the file of every page that has none and no record of one, as after
 /// the pages folder was deleted and one page was saved into a new one. A page
 /// whose recorded file is gone was deleted by the person and is left alone.
