@@ -4779,8 +4779,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   skill goes to every tool by itself, with Undo (UX-SKILL-42); one that cannot be shared
   safely stays in its tool, and its tile says why; a different skill under a name already
   in use waits for the person. A plain edit goes to the other tools with Undo
-  (UX-SKILL-45); any other edit waits for the person, for the current tool or all
-  supported tools. The person's terminal shows the complete proposal and
+  (UX-SKILL-45); any other edit waits for the person too. What waits is offered for
+  the current tool or all supported tools. The person's terminal shows the complete proposal and
   asks for typed `y` or `yes` before accepting it. The review for an edited skill
   shows the changed files and lists the removed files. A changed adopted
   file that is too large to preview shows its size and SHA-256 before and
