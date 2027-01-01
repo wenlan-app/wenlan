@@ -368,6 +368,36 @@ fn ux_home_5_scan_finds_only_conversations_whose_last_line_is_in_the_window() {
 }
 
 #[test]
+fn ux_thing_1_one_request_that_changed_a_file_is_kept() {
+    let mut asked_and_built = conv(&["Add a dark theme to the settings screen"]);
+    asked_and_built.touched = vec!["app/settings.tsx".into()];
+    let mut only_named_a_rule = conv(&["what does UX-HOME-4 say"]);
+    only_named_a_rule.touched = vec!["UX-HOME-4".into()];
+    // A file named after a rule is still a file.
+    let mut edited_a_rule_file = conv(&["Rewrite the page for that rule"]);
+    edited_a_rule_file.touched = vec!["docs/UX-HOME-4.md".into()];
+    let mut a_file_and_a_rule = conv(&["Make the cards smaller as the rule says"]);
+    a_file_and_a_rule.touched = vec!["UX-HOME-4".into(), "app/home.tsx".into()];
+    let (kept, dropped) = keep_work(vec![
+        asked_and_built,
+        only_named_a_rule,
+        conv(&["what time is it in Tokyo"]),
+        edited_a_rule_file,
+        a_file_and_a_rule,
+    ]);
+    let kept: Vec<_> = kept.iter().map(|c| c.said[0].as_str()).collect();
+    assert_eq!(
+        kept,
+        [
+            "Add a dark theme to the settings screen",
+            "Rewrite the page for that rule",
+            "Make the cards smaller as the rule says"
+        ]
+    );
+    assert_eq!(dropped.one_message, 2);
+}
+
+#[test]
 fn ux_thing_1_rules_drop_programs_single_questions_and_pasted_fixed_prompts() {
     let template = "You are reviewing this repository for release blockers today";
     let mut automated = conv(&["a", "b"]);
@@ -881,6 +911,26 @@ fn ux_home_6_a_title_is_cut_to_plain_words() {
     .unwrap();
     assert_eq!(label.title, "Ship");
     assert!(label.work && label.about.is_empty() && label.status.is_empty());
+}
+
+/// UX-HOME-6: a title of the length the prompts ask for is kept whole, both a
+/// conversation's own and a new piece's.
+#[test]
+fn ux_home_6_a_title_is_kept_whole() {
+    let title = "International conference registration, accommodation and reimbursement planning";
+    let label = parse_label(&format!(r#"{{"work": true, "title": "{title}"}}"#), &[]).unwrap();
+    assert_eq!(label.title, title);
+    let pending = [Pending {
+        session_id: "s0".into(),
+        title: "Travel".into(),
+        about: String::new(),
+        space: String::new(),
+        status: String::new(),
+        touched: Vec::new(),
+    }];
+    let answer = format!(r#"{{"new": [{{"title": "{title}", "conversations": ["C0"]}}]}}"#);
+    let grouping = parse_grouping(&answer, &pending, 0).unwrap();
+    assert_eq!(grouping.new, vec![(title.to_string(), vec![0])]);
 }
 
 /// UX-WHO-6: the night's prompt numbers what the person typed, and each

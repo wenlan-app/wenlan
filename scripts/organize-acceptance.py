@@ -133,13 +133,20 @@ def seed(mcp, root, origin, maintenance=False):
     if maintenance:
         # Exercise the real editor update boundary so both related and unrelated
         # pages enter the queue. This HTTP setup is fixture-only, not agent access.
+        # New words for a memory are the person's, so it sends the scratch
+        # library's own key.
+        with urllib.request.urlopen(origin + "/api/health", timeout=5) as response:
+            library = Path(json.load(response)["data_root"]).resolve(strict=True)
+        assert library.is_relative_to(root), "the library is not inside the scratch folder"
+        key = (library / "person.key").read_text().strip()
         for memory_id, content in (
             (source_id, "跨平台寫作先展示真實產品與工作流程，保留限制，不虛構成效。每篇案例都必須標明驗證日期。"),
             (unrelated_source_id, "公司現金流筆記：改為每月檢查現金。"),
         ):
             request = urllib.request.Request(origin + f"/api/memory/{memory_id}/update",
                 data=json.dumps({"content": content}).encode(), method="PUT",
-                headers={"Content-Type": "application/json"})
+                headers={"Content-Type": "application/json", "x-wenlan-caller": "person",
+                         "x-wenlan-person-key": key})
             with urllib.request.urlopen(request, timeout=10) as response:
                 assert json.load(response)["ok"]
         worklist = mcp.call("steep", action="list", limit=100)

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
 import fixtures from "./briefText.fixtures.json";
-import { readableBriefText as r, withoutMetadataLines } from "./briefText";
+import { readableBriefSummary, readableBriefText as r, withoutMetadataLines } from "./briefText";
 
 describe("readableBriefText", () => {
   it.each([
@@ -49,6 +49,11 @@ describe("readableBriefText", () => {
     expect(r("Opened ~/Repos/wenlan today.")).toBe("Opened wenlan today.");
     expect(r("Opened C:\\Users\\me\\wenlan and C:/Users/me/app.")).toBe("Opened wenlan and app.");
     expect(r("(/Users/me/wenlan)")).toBe("(wenlan)");
+  });
+
+  it("UX-SPACE-1 keeps the first two sentences of a summary", () => {
+    expect(readableBriefSummary("Trust fixes merged (#1236). Signing, e.g. on Windows, waits. Next is the docs.")).toBe("Trust fixes merged. Signing, e.g. on Windows, waits.");
+    expect(readableBriefSummary("修正都合併了。Windows 簽章還沒好！接下來寫文件。")).toBe("修正都合併了。Windows 簽章還沒好！");
   });
 
   it("does not split the first sentence at e.g. or i.e.", () => {

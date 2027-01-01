@@ -144,7 +144,14 @@ async fn request_bytes(
     marked: bool,
     space: Option<&str>,
 ) -> (StatusCode, Vec<u8>) {
-    let mut request = Request::builder().method(case.method.clone()).uri(case.uri);
+    // Replacing a memory's words is the person's own.
+    let mut request = if case.uri.ends_with("/correct") || case.uri.ends_with("/update") {
+        common::person_request()
+    } else {
+        Request::builder()
+    }
+    .method(case.method.clone())
+    .uri(case.uri);
     if case.body.is_some() {
         request = request.header("content-type", "application/json");
     }
@@ -523,7 +530,13 @@ async fn memory_core_routes_preserve_typed_contracts() {
             case.uri
         );
         let refusal: ErrorEnvelope = serde_json::from_slice(&bytes).unwrap();
-        assert!(refusal.error.contains("reader-intent marker"));
+        // A person's row is refused to a named tool before its marker is read.
+        let expected = if case.uri.ends_with("/correct") {
+            "needs_the_person"
+        } else {
+            "reader-intent marker"
+        };
+        assert!(refusal.error.contains(expected), "{}", refusal.error);
     }
 
     let no_db = build_router(Arc::new(RwLock::new(ServerState::default())));

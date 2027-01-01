@@ -352,6 +352,28 @@ fn show_layer_text(
 #[derive(Debug)]
 struct PlanOutOfDate(&'static str);
 
+/// The saved item is not what it was made as; it leaves, unlike [`PlanOutOfDate`].
+#[derive(Debug)]
+struct InvalidPlan;
+
+impl std::fmt::Display for InvalidPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("The plan changed after it was shown. Propose the change again.")
+    }
+}
+impl std::error::Error for InvalidPlan {}
+
+/// Waiting changes whose yes was refused as out of date since this started:
+/// the same text suggested again is made new and takes their place.
+static REFUSED_AS_OUT_OF_DATE: std::sync::Mutex<BTreeSet<String>> =
+    std::sync::Mutex::new(BTreeSet::new());
+
+pub(super) fn refused_as_out_of_date(id: &str) -> bool {
+    REFUSED_AS_OUT_OF_DATE
+        .lock()
+        .is_ok_and(|refused| refused.contains(id))
+}
+
 const PAGE_CHANGED_AFTER_PREVIEW: &str =
     "A page changed after the preview. Propose the change again.";
 
@@ -1561,6 +1583,9 @@ pub(super) async fn propose(
                 } else {
                     drop_older(&setup, &plan.id)?;
                 }
+                if let Err(error) = drop_refused(&setup, &plan) {
+                    tracing::warn!(%error, "[rules] could not withdraw a refused change made again");
+                }
                 Ok((plan, shared))
             })
             .map_err(preview_error);
@@ -2598,6 +2623,7 @@ fn remember_plan(
     if !confirmed && pages.is_none() {
         if let Some(plan) = plans.values().find(|plan| {
             plan.pages.is_none()
+                && !refused_as_out_of_date(&plan.response.id)
                 && same_signature(&plan.signature, &prepared.signature)
                 && same_restore(&plan.restore)
         }) {
@@ -2676,6 +2702,32 @@ pub(super) fn drop_older(setup: &Setup, id: &str) -> Result<bool> {
         save_plans(setup, &plans, &seen)?;
     }
     Ok(dropped)
+}
+
+/// The same change made again takes the place of one whose yes was refused,
+/// also when the new one went on by itself.
+fn drop_refused(setup: &Setup, newer: &PersonalRulePlan) -> Result<()> {
+    let texts = |plan: &PersonalRulePlan| {
+        plan.changes
+            .iter()
+            .map(|change| (change.layer.clone(), change.after.clone()))
+            .collect::<Vec<_>>()
+    };
+    let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let (mut plans, seen) = load_plans(setup)?;
+    let before = plans.len();
+    plans.retain(|id, held| {
+        *id == newer.id
+            || !refused_as_out_of_date(id)
+            || held.pages.is_some()
+            || held.restore.is_some()
+            || held.response.proposer != newer.proposer
+            || texts(&held.response) != texts(newer)
+    });
+    if plans.len() != before {
+        save_plans(setup, &plans, &seen)?;
+    }
+    Ok(())
 }
 
 /// Puts how an AI tool's change ended on its reply. Only one that waits
@@ -4008,6 +4060,41 @@ impl Setup {
                 current_merge.context("Preview the page rules again.")?,
             ));
         }
+        let person_change = held.pages.is_none() && held.restore.is_none() && held.auto.is_none();
+        // Looked at first, so an altered item never stays on the list.
+        if person_change
+            && held.response.changes.iter().any(|change| {
+                let label = match &change.layer {
+                    PersonalRuleLayer::Shared => "shared rules".to_owned(),
+                    PersonalRuleLayer::Tool { tool } => format!("{tool} rules"),
+                    PersonalRuleLayer::ReadWhenNeeded { name } => {
+                        format!("read-when-needed rule {name}")
+                    }
+                };
+                let (_, _, diff) = wenlan_core::rulesync_personal::describe_change(
+                    &label,
+                    &change.before,
+                    &change.after,
+                );
+                let edited = held.edits.iter().any(|edit| {
+                    edit.layer == change.layer
+                        && match &edit.layer {
+                            PersonalRuleLayer::ReadWhenNeeded { .. } if !edit.remove => {
+                                wenlan_core::rulesync_personal::ReadWhenNeeded::parse_document(
+                                    &edit.text,
+                                )
+                                .is_ok_and(|item| item.document() == change.after)
+                            }
+                            _ => edit.text == change.after,
+                        }
+                });
+                !edited
+                    || wenlan_core::skill_registry::printable(&diff).replace('\t', "<U+0009>")
+                        != change.diff
+            })
+        {
+            return self.settle_plan(id, true, Err(InvalidPlan.into()));
+        }
         // Another change approved since this one was shown does not void it.
         let mut held = self.carried_over(held, generated, render)?;
         if held.auto.is_none() {
@@ -4016,10 +4103,21 @@ impl Setup {
             held.auto = applied::approved_change(&held, &answer, hosts_a_team);
         }
         let result = self.commit_rule_plan(&held, generated, answer, render);
+        if person_change
+            && result
+                .as_ref()
+                .is_err_and(|error| error.downcast_ref::<PlanOutOfDate>().is_some())
+        {
+            tracing::warn!(plan_id = %id, "waiting rule change is out of date");
+            if let Ok(mut refused) = REFUSED_AS_OUT_OF_DATE.lock() {
+                refused.insert(held.response.id.clone());
+            }
+            return Err(anyhow::anyhow!(refusal::WAITING_PLAN_OUT_OF_DATE));
+        }
         self.settle_plan(id, true, result)
     }
 
-    /// How every plan ends: it leaves once applied, or with a refusal that
+    /// How other plans end: they leave once applied, or with a refusal that
     /// means it can never apply as shown (`PlanOutOfDate`). A waiting card
     /// held back by a tool or a write stays for another try; a plan that was
     /// never a waiting card (a change the person already confirmed) leaves on
@@ -4031,7 +4129,10 @@ impl Setup {
                 Ok(value)
             }
             Err(error) => {
-                if !waiting || error.downcast_ref::<PlanOutOfDate>().is_some() {
+                if !waiting
+                    || error.downcast_ref::<PlanOutOfDate>().is_some()
+                    || error.is::<InvalidPlan>()
+                {
                     find_plan(self, id, true)?;
                 }
                 Err(error)
@@ -4094,6 +4195,18 @@ impl Setup {
         };
         let now_skipped = skipped_ids(&prepared.plan.skipped_tools);
         let shown_skipped = skipped_ids(&held.response.skipped_tools);
+        let signed_the_same = same_signature(&prepared.signature, &held.signature);
+        // The signature covers all of these, so a difference under the same
+        // one means the saved item itself was altered.
+        let saved_item_differs = prepared.plan.changes != held.response.changes
+            || prepared.plan.proposer != held.response.proposer
+            || prepared.plan.page_merge != held.response.page_merge
+            || prepared.plan.blocked_tools != held.response.blocked_tools
+            || prepared.plan.unmanaged_tools != held.response.unmanaged_tools
+            || now_skipped != shown_skipped;
+        if saved_item_differs && signed_the_same {
+            return Err(InvalidPlan.into());
+        }
         // A plan shown before steps existed listed such a tool as skipped;
         // nobody reviewed it, so that reason is not given for it.
         let reviewed = |tool: &&String| {
@@ -4120,21 +4233,16 @@ impl Setup {
         let from_before_an_update = held.pages.is_none()
             && held.restore.is_none()
             && !held.signature.starts_with(SIGNED_BY);
-        if !same_signature(&prepared.signature, &held.signature) && !from_before_an_update {
+        if !signed_the_same && !from_before_an_update {
             return Err(PlanOutOfDate(
                 "The rules or tool files changed after the preview. Propose the change again.",
             )
             .into());
         }
-        if prepared.plan.changes != held.response.changes
-            || prepared.plan.proposer != held.response.proposer
-            || prepared.plan.blocked_tools != held.response.blocked_tools
-            || prepared.plan.unmanaged_tools != held.response.unmanaged_tools
-            || prepared.plan.page_merge != held.response.page_merge
-            || prepared.plan.also_does != held.response.also_does
-        {
+        // The signature leaves out the steps for a removed tool file.
+        if saved_item_differs || prepared.plan.also_does != held.response.also_does {
             return Err(PlanOutOfDate(
-                "The plan changed after it was shown. Propose the change again.",
+                "The rules or tool files changed after the preview. Propose the change again.",
             )
             .into());
         }

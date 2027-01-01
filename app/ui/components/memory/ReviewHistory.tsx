@@ -13,6 +13,7 @@ import {
 } from "../../lib/tauri";
 import { truncateReviewText } from "./ReviewDialog";
 import { relativeMs, revisionSummary, revisionWriterLabel } from "./page/format";
+import { isListedVersion } from "./page/historyItems";
 
 const secondaryTextStyle: React.CSSProperties = {
   fontFamily: "var(--mem-font-body)",
@@ -409,7 +410,7 @@ export function PageRevisionChain({ pageId }: { pageId: string | null }) {
     );
   }
 
-  const entries = [...(query.data?.entries ?? [])].sort(
+  const entries = (query.data?.entries ?? []).filter(isListedVersion).sort(
     (a, b) => b.version - a.version,
   );
   if (entries.length === 0) return null;

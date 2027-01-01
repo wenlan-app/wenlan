@@ -84,6 +84,7 @@ WORKSPACE_LOCK_PACKAGES = frozenset(
         "wenlan",
         "wenlan-app",
         "wenlan-core",
+        "wenlan-format",
         "wenlan-mcp",
         "wenlan-remote-link",
         "wenlan-server",

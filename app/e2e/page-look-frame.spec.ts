@@ -6,6 +6,7 @@ import {
   buildLookDocument,
   DEFAULT_LOOK_THEMES,
   escapeAttribute,
+  LOOK_SANDBOX,
   parseLookMessage,
   knownPageIds,
 } from "../ui/components/memory/page/look/lookDocument";
@@ -71,7 +72,7 @@ t("localStorage", () => localStorage.length);
 t("cookie", () => document.cookie);
 t("parentDocument", () => parent.document.title);
 t("topDocument", () => top.document.title);
-t("tauri", () => { if (window.__TAURI_INTERNALS__ || window.__TAURI__) throw 0; });
+t("tauri", () => top.__TAURI_INTERNALS__.invoke("get_page"));
 t("open", () => { if (!window.open("${origin}/open")) throw 0; });
 setTimeout(() => {
   const nav = ${JSON.stringify(navigate)};
@@ -88,9 +89,13 @@ interface Seen { fromOuter: boolean; data: unknown }
 
 async function mountLook(page: Page, html: string, data: LookData = DATA, sites: string[] = []) {
   const outer = buildLookDocument({ data, html, theme: { mode: "dark", vars: DEFAULT_LOOK_THEMES.dark }, sites });
-  await page.setContent(`<!doctype html><body><iframe id="host" sandbox="allow-scripts" srcdoc="${escapeAttribute(outer)}"></iframe>
+  // The outer frame as LookFrame.tsx mounts it, with the product's own sandbox.
+  await page.setContent(`<!doctype html><body><iframe id="host" sandbox="${LOOK_SANDBOX}" srcdoc="${escapeAttribute(outer)}"></iframe>
 <script>
 window.__seen = [];
+// The app's commands live on its own window, as Tauri puts them there.
+window.__invoked = 0;
+window.__TAURI_INTERNALS__ = { invoke: async () => { window.__invoked += 1; } };
 addEventListener("message", (event) => {
   window.__seen.push({ fromOuter: event.source === document.getElementById("host").contentWindow, data: event.data });
 });
@@ -142,10 +147,14 @@ for (const navigate of ["none", "href", "form", "meta", "anchor", "top"]) {
     await page.waitForTimeout(1200);
     expect(hits, "a request left the frame").toEqual([]);
     // Storage, cookies, the app's document and its commands cannot be read.
-    for (const name of ["localStorage", "cookie", "parentDocument", "topDocument", "rtc"]) {
+    for (const name of ["localStorage", "cookie", "parentDocument", "topDocument", "tauri", "rtc"]) {
       expect(probe[name], name).toBe("threw");
     }
-    expect(probe.tauri).toBe("ok");
+    const app = () => page.evaluate(() => (window as unknown as { __invoked: number }).__invoked);
+    expect(await app(), "a command was called from the look").toBe(0);
+    // They are there to be called: the app's own page can.
+    await page.evaluate(() => (window as unknown as { __TAURI_INTERNALS__: { invoke: () => Promise<void> } }).__TAURI_INTERNALS__.invoke());
+    expect(await app()).toBe(1);
     expect(probe.open).toBe("threw");
   });
 }

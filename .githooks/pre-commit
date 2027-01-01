@@ -44,6 +44,7 @@ if [ "$HAS_RUST_INPUT" = "yes" ]; then
     TOUCHED_CRATES=""
     if echo "$STAGED_FILES" | grep -q '^crates/wenlan-types/'; then TOUCHED_CRATES="$TOUCHED_CRATES -p wenlan-types"; fi
     if echo "$STAGED_FILES" | grep -q '^crates/wenlan-core/'; then TOUCHED_CRATES="$TOUCHED_CRATES -p wenlan-core"; fi
+    if echo "$STAGED_FILES" | grep -q '^crates/wenlan-format/'; then TOUCHED_CRATES="$TOUCHED_CRATES -p wenlan-format"; fi
     if echo "$STAGED_FILES" | grep -q '^crates/wenlan-server/'; then TOUCHED_CRATES="$TOUCHED_CRATES -p wenlan-server"; fi
     if echo "$STAGED_FILES" | grep -q '^crates/wenlan-cli/'; then TOUCHED_CRATES="$TOUCHED_CRATES -p wenlan"; fi
     if echo "$STAGED_FILES" | grep -q '^crates/wenlan-mcp/'; then TOUCHED_CRATES="$TOUCHED_CRATES -p wenlan-mcp"; fi

@@ -15,7 +15,7 @@ tool is there in the next, and an idea you dropped is not. **Promises:**
 6. A project's facts stay in that project, and nothing private reaches a team.
 7. When nothing is found, the answer says so, and says where else to look.
 
-Rules in full: [UX-MEM, UX-FIND, UX-CHAT and UX-WHO-6 and 7](../ux/spec.md).
+Requirements in full: [UX-MEM, UX-FIND, UX-CHAT and UX-WHO-6 and 7](../ux/spec.md).
 
 ## Examples
 

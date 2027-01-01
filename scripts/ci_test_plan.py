@@ -871,6 +871,7 @@ def build_platform_plan(
     }:
         behavioral_packages = {
             "wenlan-core",
+            "wenlan-format",
             "wenlan-server",
             "wenlan-remote-link",
             "wenlan",
