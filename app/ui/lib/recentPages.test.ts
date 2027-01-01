@@ -90,21 +90,19 @@ describe("recent page ranking", () => {
 });
 
 describe("recent page persistence", () => {
-  it("UX-FIND-4: limits ordinary and each team's visits separately", () => {
-    const entries = Array.from({ length: 51 }, (_, i) => [
-      { id: `page-${i}`, title: `Page ${i}`, visitedAt: NOW - i * 3 },
-      { id: `team-page:one:${i}`, title: `One ${i}`, visitedAt: NOW - i * 3 - 1 },
-      { id: `team-page:two:${i}`, title: `Two ${i}`, visitedAt: NOW - i * 3 - 2 },
-    ]).flat();
-    const cache = memoryStorage(JSON.stringify(history(entries)));
-    const expected = entries.slice(0, 150);
+  it("UX-FIND-4: sixty newer pages of one side push no page of the other side out", () => {
+    const newer = Array.from({ length: 60 }, (_, i) => ({ id: `page-${i}`, title: `Page ${i}`, visitedAt: NOW - i }));
+    // One published to a team, one of this library in a Space the team shares.
+    const older = [
+      { id: "team-page:one:p", title: "Published", visitedAt: NOW - 100 },
+      { id: "shared-space-page", title: "Shared", visitedAt: NOW - 101 },
+    ];
+    const cache = memoryStorage(JSON.stringify(history([...newer, ...older])));
 
-    expect(readRecentPageHistory({ storage: cache.storage, now: NOW }).entries).toEqual(expected);
-    recordRecentPageVisit(page("new", "New"), { storage: cache.storage, now: NOW });
-    expect(JSON.parse(cache.value() ?? "")).toEqual(history([
-      { id: "new", title: "New", visitedAt: NOW },
-      ...expected.filter(entry => entry.id !== "page-49"),
-    ].sort((a, b) => b.visitedAt - a.visitedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))));
+    recordRecentPageVisit(page("new", "New"), { storage: cache.storage, now: NOW + 1 });
+    const kept = readRecentPageHistory({ storage: cache.storage, now: NOW + 1 }).entries;
+    expect(kept).toHaveLength(63);
+    expect(kept.slice(-2)).toEqual(older);
   });
 
   it("records a real visit by stable id and refreshes its title", () => {

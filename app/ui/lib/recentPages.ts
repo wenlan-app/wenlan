@@ -8,7 +8,6 @@ export const RECENT_PAGES_STORAGE_KEY = "wenlan:recent-pages:v1";
 export const RECENT_PAGES_CHANGED_EVENT = "wenlan:recent-pages-changed";
 
 const HISTORY_VERSION = 1 as const;
-const HISTORY_LIMIT = 50;
 const RANKED_LIMIT = 4;
 const TEAM_PAGE = "team-page:";
 const VISIT_TTL_MS = 30 * 86_400_000;
@@ -114,17 +113,12 @@ function normalizeEntries(
     }
   }
 
-  const counts = new Map<string | null, number>();
+  // No count limit: this does not know which side a page is listed on, so one
+  // side's visits would push the other's out. Age alone drops a visit.
   return [...newestById.values()]
     .sort((left, right) => {
       if (left.visitedAt !== right.visitedAt) return right.visitedAt - left.visitedAt;
       return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
-    })
-    .filter(({ id }) => {
-      const team = id.startsWith(TEAM_PAGE) ? id.slice(TEAM_PAGE.length).split(":", 1)[0] : null;
-      const count = counts.get(team) ?? 0;
-      counts.set(team, count + 1);
-      return count < HISTORY_LIMIT;
     });
 }
 
