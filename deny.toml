@@ -12,9 +12,11 @@ wildcards = "allow"
 deny = [
     # wenlan-core stays framework-agnostic (AGENTS.md, "Repository invariants"): only
     # the HTTP daemon and the MCP server may use Axum, only the desktop app Tauri.
-    # A wrapper is who may depend on the crate directly, so each Tauri plugin has its
-    # own line: without it any crate could bring Tauri in through the plugin.
+    # A wrapper is who may depend on the crate directly, so wenlan-mcp and each Tauri
+    # plugin have a line too: without it any crate could bring Axum or Tauri in
+    # through them.
     { crate = "axum", wrappers = ["wenlan-server", "wenlan-mcp"] },
+    { crate = "wenlan-mcp", wrappers = ["wenlan-server"] },
     { crate = "tauri", wrappers = [
         "wenlan-app",
         "tauri-plugin-clipboard-x",
