@@ -70,7 +70,7 @@ fn folder_hint() -> Result<FolderSpaceHint> {
     Ok(wenlan_types::folder_space::folder_space_hint(
         &std::env::current_dir()?,
         home.as_ref()
-            .map(|home| home.join(".wenlan/spaces.toml"))
+            .map(|home| wenlan_types::places::Place::SpacesFile.under(home))
             .as_deref(),
         home.as_deref(),
     ))
@@ -508,7 +508,7 @@ fn written(id: &str, done: &PageWriteResponse) -> String {
         };
         let state = match &edit.proposal_id {
             Some(id) => format!("waits for the person as proposal {id}"),
-            None => "dropped: a rewording is never proposed".to_string(),
+            None => wenlan_types::responses::EDIT_DROPPED.to_string(),
         };
         said.push_str(&format!(
             "\n- kept \"{}\"; you wanted {wanted}; {state}",

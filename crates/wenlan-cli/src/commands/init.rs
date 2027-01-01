@@ -26,7 +26,9 @@ use crate::output::{print_json, ResolvedFormat};
 /// mapping and the repository's folder name, the chain every command uses.
 fn folder_hint(cwd: &Path) -> FolderSpaceHint {
     let home = dirs::home_dir();
-    let spaces_file = home.as_ref().map(|home| home.join(".wenlan/spaces.toml"));
+    let spaces_file = home
+        .as_ref()
+        .map(|home| wenlan_types::places::Place::SpacesFile.under(home));
     folder_space::folder_space_hint(cwd, spaces_file.as_deref(), home.as_deref())
 }
 

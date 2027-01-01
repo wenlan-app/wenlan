@@ -38,6 +38,10 @@ pub struct IndexStatus {
     pub reranker: wenlan_types::responses::RerankerStatus,
     pub reranker_light: wenlan_types::responses::RerankerStatus,
     pub reranker_mode: String,
+    /// The daemon's daily backup, only when the last try failed (UX-CLI-22).
+    /// The daemon owns it; a local status never invents one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daily_backup: Option<wenlan_types::responses::DailyBackupStatus>,
 }
 
 pub struct AppState {
@@ -74,6 +78,7 @@ impl Default for AppState {
                 reranker: wenlan_types::responses::RerankerStatus::Disabled,
                 reranker_light: wenlan_types::responses::RerankerStatus::Disabled,
                 reranker_mode: "off".to_string(),
+                daily_backup: None,
             },
             sources: HashMap::new(),
             watch_paths: vec![],

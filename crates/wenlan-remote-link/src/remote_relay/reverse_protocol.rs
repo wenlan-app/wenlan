@@ -498,6 +498,7 @@ fn validate_headers(headers: &HeaderMap, request: bool) -> Result<(), ReversePro
                     | "authorization"
                     | "x-wenlan-access"
                     | "x-wenlan-app"
+                    | "x-wenlan-surface"
             )
         } else {
             matches!(
@@ -519,6 +520,11 @@ fn validate_headers(headers: &HeaderMap, request: bool) -> Result<(), ReversePro
         // The relay's note of which local server a request is for. It carries
         // no credential, and anything but these two words is not the contract.
         if request && name == "x-wenlan-access" && !matches!(value.as_str(), "query" | "write") {
+            return Err(ReverseProtocolError);
+        }
+        // The relay's note that a grant came through the Muse directory's
+        // host, in its one exact value.
+        if request && name == "x-wenlan-surface" && value != "muse-directory" {
             return Err(ReverseProtocolError);
         }
         if request
@@ -880,6 +886,23 @@ mod tests {
                 .into_iter()
                 .collect();
             assert_eq!(validate_headers(&headers, true).is_ok(), valid);
+            assert!(validate_headers(&headers, false).is_err());
+        }
+    }
+
+    #[test]
+    fn surface_header_is_one_exact_request_only_value() {
+        for (value, valid) in [
+            ("muse-directory", true),
+            ("", false),
+            ("owner", false),
+            ("Muse", false),
+            ("muse-directory ", false),
+        ] {
+            let headers = [("x-wenlan-surface".into(), value.into())]
+                .into_iter()
+                .collect();
+            assert_eq!(validate_headers(&headers, true).is_ok(), valid, "{value:?}");
             assert!(validate_headers(&headers, false).is_err());
         }
     }

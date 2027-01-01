@@ -145,6 +145,15 @@ export interface IndexStatus {
   reranker: RerankerStatus;
   reranker_light: RerankerStatus;
   reranker_mode: string;
+  /** Only when the last daily backup failed; missing otherwise. */
+  daily_backup?: DailyBackupStatus | null;
+}
+
+export interface DailyBackupStatus {
+  /** Unix seconds of the newest daily backup, when there is one. */
+  last_taken_at?: number | null;
+  /** Why the last try made no backup, as the daemon kept it. */
+  failure: string;
 }
 
 export type RerankerStatus =
@@ -7425,6 +7434,8 @@ export interface RemoteGrant {
   endReason?: RemoteGrantEndReason | 'other' | null;
   /** A relay that predates the choice sends nothing, which means "query". */
   access?: RemoteAccess;
+  /** Came through the Muse directory, so it never reaches personal rules or skills. */
+  directory?: boolean;
 }
 
 export interface RemoteGrantPage { items: RemoteGrant[]; cursor: string | null }

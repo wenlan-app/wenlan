@@ -194,7 +194,7 @@ pub async fn filter_pages(
     let (visibility, axes) = verdicts(db, grant, &ids).await?;
     Ok(pages
         .into_iter()
-        .filter(|page| grant.allows_page(&page.content))
+        .filter(|page| grant.allows(page))
         .filter_map(|page| match visibility.get(&page.id) {
             // Present in `axes` means this call owes the page its state --
             // which for a `Full` page is exactly "the call named it, after the

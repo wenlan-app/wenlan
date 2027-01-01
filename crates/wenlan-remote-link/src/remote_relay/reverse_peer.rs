@@ -53,17 +53,20 @@ impl WriteRoute {
 
 /// Pick the local port for one request and remove the routing header. Only the
 /// exact value `write` reaches the write server, and only while it runs. A
-/// request without the header always goes to the search-only server.
+/// request without the header always goes to the search-only server. The
+/// relay's verified `x-wenlan-app` and `x-wenlan-surface` ride to either
+/// server: a surface narrower than both profiles (the Muse directory's
+/// six reads, or its fourteen when the grant may write) is decided by the
+/// server that answers, so the search-only one needs the note too. Both
+/// headers are the relay's own, set from the grant; a client cannot send
+/// either through the relay, and this one connection serves both hosts.
 fn route(headers: &mut HeaderMap, query_port: u16, write_port: Option<u16>) -> u16 {
     let wants_write = headers
         .remove(ACCESS_HEADER)
         .is_some_and(|value| value == "write");
     match (wants_write, write_port) {
         (true, Some(port)) => port,
-        _ => {
-            headers.remove("x-wenlan-app");
-            query_port
-        }
+        _ => query_port,
     }
 }
 
@@ -955,7 +958,9 @@ mod tests {
             let mut map = headers(value);
             assert_eq!(route(&mut map, 18080, write_port), expected, "{value:?}");
             assert!(!map.contains_key(ACCESS_HEADER), "{value:?}");
-            assert_eq!(map.contains_key("x-wenlan-app"), expected == 18081);
+            // The verified app name reaches either server; only the
+            // routing header is this module's to remove.
+            assert_eq!(map.get("x-wenlan-app").map(String::as_str), Some("Muse"));
             assert_eq!(
                 map.get("accept").map(String::as_str),
                 Some("application/json")

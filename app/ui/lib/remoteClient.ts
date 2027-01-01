@@ -18,7 +18,17 @@ const KNOWN_HOSTS: Record<string, KnownClientName> = {
   "chat.openai.com": "ChatGPT",
   // Meta's Muse custom connectors return to this host.
   "agent.meta.ai": "Muse",
+  // Its directory connectors return to these, as the relay's own list has it.
+  "muse.ai": "Muse",
+  "platform.muse.ai": "Muse",
 };
+
+const DIRECTORY_RESOURCE = "https://muse.wenlan.app/mcp";
+
+/** Whether a request came through the Muse directory, whose connections get fewer tools. */
+export function fromDirectory(request: { resource: string }): boolean {
+  return request.resource === DIRECTORY_RESOURCE;
+}
 
 export type ClientIdentity =
   | { kind: "known"; name: KnownClientName }

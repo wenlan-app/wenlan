@@ -5,7 +5,7 @@
 //   ?remoteScenario=  connecting | no-apps | apps | expiring | ended |
 //                     error-offline | error-rate | error-other |
 //                     disconnect-unconfirmed | shutdown-unconfirmed | delayed-grant
-//   ?pair=            known | chatgpt | unknown | expired | toomany | offline | long
+//   ?pair=            known | chatgpt | directory | unknown | expired | toomany | offline | long
 //                     (the request the approval dialog finds; tooling/preview/main.tsx
 //                     also opens the dialog with a code when this is present;
 //                     ?pairKind= picks the same request without opening it, for
@@ -61,6 +61,8 @@ function seedApps() {
   grants.push(
     grant("g-claude", { redirectHost: "claude.ai", knownClient: true, lastUsedAt: Date.now() - 5 * MINUTE, access: "write" }),
     grant("g-chatgpt", { redirectHost: "chatgpt.com", knownClient: true, lastUsedAt: null, createdAt: Date.now() - 20 * MINUTE }),
+    grant("g-muse", { redirectHost: "agent.meta.ai", knownClient: true, lastUsedAt: Date.now() - 2 * DAY, access: "write" }),
+    grant("g-muse-directory", { redirectHost: "muse.ai", knownClient: true, lastUsedAt: Date.now() - 1 * DAY, directory: true }),
     grant("g-unknown", { redirectHost: "notes.example.org", knownClient: false, lastUsedAt: Date.now() - 3 * DAY }),
     grant("g-old-claude", { redirectHost: "claude.com", knownClient: true, status: "inactive", endReason: "revoked", lastUsedAt: Date.now() - 9 * DAY }),
     grant("g-old-chatgpt", { redirectHost: "chat.openai.com", knownClient: true, status: "inactive", endReason: "reset", lastUsedAt: null }),
@@ -135,6 +137,8 @@ function pairingFor(kind: string): RemotePairing {
     case "offline": throw new Error("Remote connection unavailable; retry later");
     case "unknown":
       return { ...request, clientName: "Claude", redirectHost: "notes.example.org", knownClient: false };
+    case "directory":
+      return { ...request, resource: "https://muse.wenlan.app/mcp", clientName: "Muse", redirectHost: "muse.ai", knownClient: true };
     case "chatgpt":
       return { ...request, clientName: "ChatGPT", redirectHost: "chatgpt.com", knownClient: true };
     default:

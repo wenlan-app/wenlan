@@ -816,3 +816,217 @@ fn page_readers_use_the_request_view() {
         );
     }
 }
+
+/// UX-CLOUD-12: a connection made through an app directory's listing reads a
+/// Space's own rules with `read_space_rules`, and no rules through the pages
+/// that hold them. Every other AI tool reads those pages as before.
+#[tokio::test]
+async fn ux_cloud_12_a_directory_connection_reads_no_rules_page() {
+    let (state, db, tmp) = db_state().await;
+    let pages = tmp.path().join("pages");
+    let control = pages.join(".wenlan");
+    std::fs::create_dir_all(&control).unwrap();
+    let plain = serde_json::json!({"schema_version": 2, "pages": {}}).to_string();
+    std::fs::write(control.join("state.json"), &plain).unwrap();
+    state.write().await.lint_config =
+        crate::state::LintServerConfig::new(vec![], Some(pages.clone()));
+    let app = crate::router::build_router(state);
+    db.create_space("Atlas", None, false).await.unwrap();
+    db.register_agent("test-agent").await.unwrap();
+    let mut ids = Vec::new();
+    for (title, words) in [
+        ("Atlas plan", "Atlas ships in May"),
+        ("Rules I saved", "- Atlas zebra rule for every project"),
+        ("Atlas rules", "- Atlas zebra rule of this Space"),
+        ("Atlas rules now", "- Atlas zebra rule saved later"),
+        ("Atlas once", "Atlas shipped in March"),
+    ] {
+        let page = wenlan_core::post_write::create_page(
+            &db,
+            wenlan_types::requests::CreateConceptRequest {
+                title: title.into(),
+                content: words.into(),
+                summary: None,
+                entity_id: None,
+                space: Some("Atlas".to_string()).into(),
+                source_memory_ids: vec![],
+                creation_kind: Some("authored".into()),
+                workspace: Some("Atlas".into()),
+            },
+            "test",
+            None,
+        )
+        .await
+        .unwrap();
+        ids.push(page.id);
+    }
+    let archived = ids.pop().unwrap();
+    db.edit_saved_rules_page("", |entry| entry.page_id = ids[1].clone())
+        .await
+        .unwrap();
+    let space = db.get_space("Atlas").await.unwrap().unwrap();
+    // The Space's page was replaced by a new one and still holds its rules.
+    for id in &ids[2..] {
+        db.edit_saved_rules_page(&space.id, |entry| entry.page_id = id.clone())
+            .await
+            .unwrap();
+    }
+    let call = |directory: bool, method: &str, path: String, body: &str| {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("content-type", "application/json")
+            .header("x-agent-name", "test-agent");
+        if directory {
+            req = req.header("x-wenlan-surface", "muse-directory");
+        }
+        let req = req.body(Body::from(body.to_owned())).unwrap();
+        let app = app.clone();
+        async move {
+            let response = app.oneshot(req).await.unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                .await
+                .unwrap();
+            (status, String::from_utf8(bytes.to_vec()).unwrap())
+        }
+    };
+    for id in &ids[1..] {
+        for (method, path, body) in [
+            ("GET", "", ""),
+            ("GET", "/sources?links=true", ""),
+            ("GET", "/revisions?include=text&version=1", ""),
+            (
+                "POST",
+                "/rename",
+                r#"{"title":"Changed","expected_version":1}"#,
+            ),
+            ("POST", "/archive", "{}"),
+            ("PUT", "", r#"{"content":"Changed","expected_version":1}"#),
+            ("DELETE", "", ""),
+        ] {
+            let uri = format!("/api/pages/{id}{path}");
+            let (status, text) = call(true, method, uri.clone(), body).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{uri} {text}");
+            assert!(!text.contains("zebra"), "{uri} {text}");
+        }
+        let (status, text) = call(false, "GET", format!("/api/pages/{id}"), "").await;
+        assert!(status.is_success() && text.contains("zebra"), "{text}");
+    }
+    let (status, text) = call(true, "GET", format!("/api/pages/{}", ids[0]), "").await;
+    assert!(status.is_success() && text.contains("May"), "{text}");
+    for (method, path, body) in [
+        ("GET", "/api/pages?limit=5", ""),
+        (
+            "POST",
+            "/api/pages/search",
+            r#"{"query":"Atlas","limit":5}"#,
+        ),
+        (
+            "POST",
+            "/api/memory/search",
+            r#"{"query":"Atlas","limit":5}"#,
+        ),
+    ] {
+        let (status, text) = call(true, method, path.into(), body).await;
+        assert!(status.is_success(), "{path} {text}");
+        assert!(text.contains(&ids[0]), "{path} {text}");
+        assert!(
+            !text.contains("zebra") && !ids[1..].iter().any(|id| text.contains(id)),
+            "{path} {text}"
+        );
+        // Which of them a search ranks first is the model's to say.
+        let (_, text) = call(false, method, path.into(), body).await;
+        assert!(ids[1..].iter().any(|id| text.contains(id)), "{path} {text}");
+    }
+    // An archived page is left out, whatever it held.
+    db.archive_page(&archived).await.unwrap();
+    let (status, text) = call(true, "GET", format!("/api/pages/{archived}"), "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{text}");
+    // A row limit is filled past the pages left out.
+    let (_, text) = call(
+        true,
+        "POST",
+        "/api/pages/search".into(),
+        r#"{"query":"Atlas","limit":1}"#,
+    )
+    .await;
+    assert!(text.contains(&ids[0]), "{text}");
+    // A folder record that is missing or damaged leaves the directory no pages.
+    for damaged in [true, false] {
+        if damaged {
+            std::fs::write(control.join("state.json"), "damaged").unwrap();
+        } else {
+            std::fs::remove_file(control.join("state.json")).unwrap();
+        }
+        let (status, text) = call(true, "GET", format!("/api/pages/{}", ids[0]), "").await;
+        assert!(!status.is_success() && !text.contains("May"), "{text}");
+        let (status, _) = call(false, "GET", format!("/api/pages/{}", ids[0]), "").await;
+        assert!(status.is_success());
+    }
+    // A page that was in a folder named Rules is left out after anyone moves
+    // it on, also once the folder's record was lost and written anew.
+    std::fs::write(control.join("state.json"), &plain).unwrap();
+    for folder in ["Rules", "Notes"] {
+        std::fs::create_dir(pages.join(folder)).unwrap();
+    }
+    let page = db.get_page(&ids[0]).await.unwrap().unwrap();
+    wenlan_core::export::knowledge::KnowledgeProjectionWrite::new(pages.clone(), &db)
+        .write_page_gated(&db, &page)
+        .await
+        .unwrap();
+    let uri = format!("/api/pages/{}", ids[0]);
+    let (status, text) = call(true, "GET", uri.clone(), "").await;
+    assert!(status.is_success(), "{text}");
+    for (from, to) in [("", "Rules"), ("Rules/", "Notes")] {
+        let body = serde_json::json!({
+            "expected_storage_path": format!("{from}atlas-plan.md"),
+            "folder_path": to,
+            "operation_id": format!("to-{to}"),
+        });
+        let (status, text) = call(false, "POST", format!("{uri}/move"), &body.to_string()).await;
+        assert!(status.is_success(), "{text}");
+    }
+    // A draft is left out too, and one started in such a folder stays out once
+    // the folder is deleted and the page published outside it.
+    std::fs::create_dir_all(pages.join("Rules/Temporary")).unwrap();
+    let id = "page_00000000-0000-4000-8000-00000000c012";
+    let draft = db
+        .create_page_draft_with_id_in_registered_space_and_folder(
+            id,
+            "Atlas habit",
+            "Atlas zebra habit",
+            None,
+            "Rules/Temporary",
+        )
+        .await
+        .unwrap();
+    let uri_draft = format!("/api/pages/{id}");
+    let (status, text) = call(true, "GET", uri_draft.clone(), "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{text}");
+    let by_the_person = Request::post("/api/knowledge/folders/delete")
+        .header("content-type", "application/json")
+        .header(wenlan_types::requests::CALLER_HEADER, "person")
+        .header(
+            wenlan_types::requests::PERSON_KEY_HEADER,
+            crate::person_key::test_key(),
+        )
+        .body(Body::from(
+            r#"{"path":"Rules/Temporary","archive_pages":true}"#,
+        ))
+        .unwrap();
+    let status = app.clone().oneshot(by_the_person).await.unwrap().status();
+    assert!(status.is_success(), "{status}");
+    db.publish_page_draft(id, draft.version).await.unwrap();
+    let (status, text) = call(false, "GET", uri_draft.clone(), "").await;
+    assert!(status.is_success(), "{text}");
+    let (status, text) = call(true, "GET", uri_draft, "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{text}");
+    for lost in [false, true] {
+        if lost {
+            std::fs::write(control.join("state.json"), &plain).unwrap();
+        }
+        let (status, text) = call(true, "GET", uri.clone(), "").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "lost: {lost} {text}");
+    }
+}

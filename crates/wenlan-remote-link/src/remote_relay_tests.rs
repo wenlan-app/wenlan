@@ -349,6 +349,16 @@ async fn pairing_view_must_match_the_fixed_resource_and_requested_transaction() 
         ),
         (
             id.clone(),
+            "https://muse.wenlan.app.evil.example/mcp".into(),
+            vec![QUERY_SCOPE],
+        ),
+        (
+            id.clone(),
+            "https://muse.wenlan.app/other".into(),
+            vec![QUERY_SCOPE],
+        ),
+        (
+            id.clone(),
             format!("{RELAY_ORIGIN}/mcp"),
             vec!["wenlan:write"],
         ),
@@ -366,6 +376,30 @@ async fn pairing_view_must_match_the_fixed_resource_and_requested_transaction() 
         );
         capture.await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn a_directory_pairing_is_recognized_and_approved_through_the_relay_host() {
+    // The app never talks to the directory host; its pairing arrives here,
+    // naming that host's resource, and approval sends it back unchanged so
+    // the relay can cap the grant there.
+    let id = "p".repeat(64);
+    let resource = format!("{MUSE_ORIGIN}/mcp");
+    let body = serde_json::json!({ "pairingId": id, "clientId": "synthetic",
+        "resource": resource, "scopes": [QUERY_SCOPE], "expiresAt": now_ms() + 60_000 })
+    .to_string();
+    let (client, capture) = server(200, body, JSON).await;
+    let view = client.inspect_pairing(&credential(), &id).await.unwrap();
+    assert_eq!(view.resource, resource);
+    capture.await.unwrap();
+
+    let (client, capture) = server(200, r#"{"approved":true}"#.into(), JSON).await;
+    client
+        .approve_pairing(&credential(), &view, "*", GrantAccess::Write)
+        .await
+        .unwrap();
+    let sent = capture.await.unwrap();
+    assert!(sent.contains(&resource), "{sent}");
 }
 
 #[tokio::test]
@@ -1223,7 +1257,7 @@ async fn grants_carry_optional_use_and_end_fields_and_tolerate_unknown_reasons()
     let new = serde_json::json!({ "id": "h".repeat(16), "clientId": "c", "space": "review",
         "createdAt": 1, "expiresAt": 2, "status": "inactive", "cleanupPending": false,
         "clientName": "Claude", "redirectHost": "claude.ai", "knownClient": true,
-        "lastUsedAt": 1_700_000_000_000u64, "endReason": "reset" });
+        "lastUsedAt": 1_700_000_000_000u64, "endReason": "reset", "directory": true });
     let future = serde_json::json!({ "id": "i".repeat(16), "clientId": "c", "space": "review",
         "createdAt": 1, "expiresAt": 2, "status": "inactive", "cleanupPending": false,
         "lastUsedAt": null, "endReason": "something-newer" });
@@ -1250,6 +1284,8 @@ async fn grants_carry_optional_use_and_end_fields_and_tolerate_unknown_reasons()
     assert_eq!(page.items[0].end_reason, None);
     assert_eq!(page.items[0].last_used_at, None);
     assert!(!page.items[0].known_client);
+    assert!(!page.items[0].directory);
+    assert!(page.items[1].directory);
     assert_eq!(page.items[1].end_reason, Some(GrantEndReason::Reset));
     assert_eq!(page.items[1].last_used_at, Some(1_700_000_000_000));
     assert_eq!(page.items[1].redirect_host.as_deref(), Some("claude.ai"));

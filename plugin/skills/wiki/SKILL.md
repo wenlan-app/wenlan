@@ -333,7 +333,7 @@ the repository and offer them as a pull request. Skip this step when
 publishes after it. Otherwise check whether the Space is bound:
 
 ```bash
-W="$(command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
+W="$(PATH="$PATH:$HOME/.wenlan/bin:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin"; command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
 "$W" wiki status --space "$space" --format json
 ```
 
