@@ -2805,7 +2805,8 @@ Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問
   original.
   原文：存進來的 HTML 在文瀾打開，跟原本一樣。
 - **UX-ART-2** `shipped` It is a page with its source: which conversation, and
-  when.
+  when. That is the conversation that saved it and the day it did, also after
+  another conversation added a note.
   原文：它是一頁，帶出處：哪段對話、什麼時候。
 - **UX-ART-3** `shipped` The AI never rewrites it. If the facts change later, it
   only adds a note.
