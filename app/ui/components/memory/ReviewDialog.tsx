@@ -692,6 +692,9 @@ interface ReviewDialogProps {
   onOpenPage?: (pageId: string) => void;
   /** Source updates the list's header counts but this dialog does not walk: decided on their note. */
   decidedOnNote?: number;
+  /** What finishing this list does not finish, already translated by the
+   * panel: decisions still waiting, or a count nobody could load yet. */
+  doneNotice?: string;
 }
 
 export default function ReviewDialog({
@@ -703,6 +706,7 @@ export default function ReviewDialog({
   onOpenMemory,
   onOpenPage,
   decidedOnNote = 0,
+  doneNotice,
 }: ReviewDialogProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -1139,8 +1143,9 @@ export default function ReviewDialog({
 
   if (!open) return null;
 
+  const doneHeading = doneNotice ?? t("review.reviewComplete");
   const heading = done
-    ? t("review.reviewComplete")
+    ? doneHeading
     : item?.kind === "revision"
       ? (beforeTitle?.trim() || truncateReviewText(item.content, 72))
       : item?.kind === "capture"
@@ -1300,43 +1305,47 @@ export default function ReviewDialog({
 
         {done ? (
           <div style={{ textAlign: "center", padding: "40px 24px 44px" }}>
-            <div
-              style={{
-                width: 52,
-                height: 52,
-                borderRadius: "50%",
-                margin: "0 auto 16px",
-                backgroundColor: "var(--mem-status-success-bg)",
-                color: "var(--mem-status-success-text)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                fontSize: 24,
-              }}
-            >
-              ✓
-            </div>
+            {doneNotice === undefined && (
+              <div
+                style={{
+                  width: 52,
+                  height: 52,
+                  borderRadius: "50%",
+                  margin: "0 auto 16px",
+                  backgroundColor: "var(--mem-status-success-bg)",
+                  color: "var(--mem-status-success-text)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  fontSize: 24,
+                }}
+              >
+                ✓
+              </div>
+            )}
             <h3
               style={{
                 fontFamily: "var(--mem-font-heading)",
                 fontWeight: 500,
                 fontSize: 20,
-                margin: "0 0 6px",
+                margin: doneNotice === undefined ? "0 0 6px" : "0 0 20px",
                 color: "var(--mem-text)",
               }}
             >
-              {t("review.reviewComplete")}
+              {doneHeading}
             </h3>
-            <p
-              style={{
-                fontFamily: "var(--mem-font-body)",
-                color: "var(--mem-text-secondary)",
-                fontSize: "var(--mem-text-control)",
-                margin: "0 0 20px",
-              }}
-            >
-              {t("review.reviewCompleteHint")}
-            </p>
+            {doneNotice === undefined && (
+              <p
+                style={{
+                  fontFamily: "var(--mem-font-body)",
+                  color: "var(--mem-text-secondary)",
+                  fontSize: "var(--mem-text-control)",
+                  margin: "0 0 20px",
+                }}
+              >
+                {t("review.reviewCompleteHint")}
+              </p>
+            )}
             <button
               type="button"
               onClick={close}

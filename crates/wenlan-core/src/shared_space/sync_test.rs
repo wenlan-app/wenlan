@@ -15,9 +15,9 @@ use crate::events::NoopEmitter;
 const SPACE: &str = "Wedding";
 
 pub(super) struct Member {
-    name: &'static str,
+    pub(super) name: &'static str,
     pub(super) db: MemoryDB,
-    dir: tempfile::TempDir,
+    pub(super) dir: tempfile::TempDir,
 }
 
 impl Member {
@@ -27,7 +27,7 @@ impl Member {
         Self { name, db, dir }
     }
 
-    async fn open(dir: &Path, file: &str) -> MemoryDB {
+    pub(super) async fn open(dir: &Path, file: &str) -> MemoryDB {
         let db = MemoryDB::new(&dir.join(file), Arc::new(NoopEmitter))
             .await
             .unwrap();
@@ -141,7 +141,7 @@ impl Member {
     }
 
     /// An edit by the person's AI tool.
-    async fn ai_edit(&self, id: &str, content: &str) {
+    pub(super) async fn ai_edit(&self, id: &str, content: &str) {
         let page = self.page(id).await.unwrap();
         let result = crate::post_write::update_page(
             &self.db,
@@ -196,7 +196,7 @@ impl Member {
         self.db.get_page(id).await.unwrap()
     }
 
-    async fn rename(&self, id: &str, title: &str) {
+    pub(super) async fn rename(&self, id: &str, title: &str) {
         let page = self.page(id).await.unwrap();
         self.db
             .rename_page(id, title, page.version, &ReadScope::Global, None)
@@ -204,7 +204,7 @@ impl Member {
             .unwrap();
     }
 
-    async fn restore(&self, id: &str) {
+    pub(super) async fn restore(&self, id: &str) {
         let page = self.page(id).await.unwrap();
         self.db
             .restore_page(id, None, page.version, &ReadScope::Global)
@@ -216,7 +216,7 @@ impl Member {
         self.db.get_page(id).await.unwrap().unwrap().content
     }
 
-    async fn history(&self, id: &str) -> Vec<crate::db::PageHistoryEntry> {
+    pub(super) async fn history(&self, id: &str) -> Vec<crate::db::PageHistoryEntry> {
         self.db.list_page_history(id, 100).await.unwrap()
     }
 }
@@ -241,7 +241,7 @@ fn zero() -> SharedSyncCounts {
 }
 
 /// Every file in the folder, path and bytes.
-fn folder_files(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+pub(super) fn folder_files(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let mut out = Vec::new();
     let mut stack = vec![folder.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -1663,6 +1663,11 @@ impl Member {
         folder: &Path,
         member_id: Option<&str>,
     ) -> Result<SharedSyncCounts, WenlanError> {
+        if let Some(id) = member_id {
+            agree_to_library(&self.settings(), folder, id).await?;
+        }
+        // Like the daemon, on a computer with no rules.
+        super::meet(&self.db, &self.settings(), folder, Default::default()).await?;
         Box::pin(sync_space(
             &self.db,
             SyncTarget {
@@ -1700,7 +1705,7 @@ impl Member {
             .unwrap();
     }
 
-    async fn archive(&self, id: &str) {
+    pub(super) async fn archive(&self, id: &str) {
         let page = self.page(id).await.unwrap();
         self.db
             .archive_page_at_version(id, page.version)
@@ -1758,6 +1763,55 @@ pub(super) async fn lib_settle(a: &Member, b: &Member, folder: &Path) {
         }
     }
     panic!("the two computers did not settle");
+}
+
+/// An AI tool edited the page after the person typed in it, so nobody can say
+/// whose the whole text is. It stays in the page's history here, the page says
+/// so once, and no copy is made that others could read.
+#[tokio::test]
+async fn ux_sign_9_a_line_typed_before_an_ai_edit_stays_in_the_history_and_is_told() {
+    for theirs in ["Rice with herbs.\nCake.", "Rice.\nCake.\nCoffee."] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, b) = library_pair(folder.path()).await;
+        let id = a
+            .write("Menu", "Rice.\nCake.", SPACE.to_string().into())
+            .await;
+        b.db.create_space("Open", None, false).await.unwrap();
+        lib_settle(&a, &b, folder.path()).await;
+
+        a.edit(&id, "Rice.\nCake.\nPerson line.").await;
+        a.ai_edit(&id, "Rice.\nCake.\nPerson line.\nAI line.").await;
+        let lost = a.page(&id).await.unwrap().version;
+        b.edit(&id, theirs).await;
+        b.move_to(&id, Some("Open")).await;
+        let me = a.library_member_id();
+        b.lib_sync(folder.path(), Some(&me)).await.unwrap();
+        a.lib_sync(folder.path(), None).await.unwrap();
+
+        lib_settle(&a, &b, folder.path()).await;
+
+        let told = a.db.get_page_changelog(&id).await.unwrap();
+        let told: Vec<serde_json::Value> = serde_json::from_str(&told).unwrap();
+        assert_eq!(
+            told.last().unwrap()["concurrent_with"],
+            serde_json::json!(lost)
+        );
+        // The page names the person's other computer by this.
+        let of = |version: i64| told.iter().find(|entry| entry["version"] == version);
+        assert_eq!(of(lost + 1).unwrap()["edited_by"], "own_device", "{told:?}");
+        let history = a.history(&id).await;
+        let kept = history.iter().find(|row| row.version == lost).unwrap();
+        assert!(kept.content.contains("Person line."));
+        for member in [&a, &b] {
+            assert_eq!(member.content(&id).await, theirs);
+            let pages = member
+                .db
+                .list_pages_by_space("active", None, 1_000_000, 0)
+                .await
+                .unwrap();
+            assert_eq!(pages.len(), 1, "{pages:?}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -3609,7 +3663,15 @@ async fn two_libraries_started_in_one_folder_come_together() {
         chosen.path().join(format!("{} (1)", library::ENGINE_DIR)),
     )
     .unwrap();
-    b.lib_sync(chosen.path(), None).await.unwrap();
+    let other = a.library_member_id().min(b.library_member_id());
+    for member in [&a, &b] {
+        if member.library_member_id() != other {
+            // It waits for the person, also when it runs by itself.
+            let waits = member.lib_sync(chosen.path(), None).await;
+            assert!(matches!(waits, Err(WenlanError::Conflict(_))), "{waits:?}");
+            member.lib_sync(chosen.path(), Some(&other)).await.unwrap();
+        }
+    }
     for _ in 0..3 {
         a.lib_sync(chosen.path(), None).await.unwrap();
         b.lib_sync(chosen.path(), None).await.unwrap();
@@ -4279,4 +4341,337 @@ async fn edits_on_three_computers_keep_one_page_and_every_memory_text() {
         texts.sort();
         assert_eq!(texts, ["TUESDAY", "WEDNESDAY"]);
     }
+}
+
+// ===== Two libraries that never met =====
+
+async fn asked(one: &Member, folder: &Path) -> Option<wenlan_types::shared_space::TwoLibraries> {
+    let rules = super::RulesHere {
+        rules: 3,
+        skills: 1,
+        any: true,
+    };
+    super::two_libraries(&one.db, &one.settings(), folder, rules)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn ux_anywhere_14_two_libraries_come_together_only_after_a_yes() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    let a = Member::new("Lucian").await;
+    let b = Member::new("h1646").await;
+    let space = || WriteSpaceTarget::Uncategorized;
+    for title in ["Bread", "Ovens"] {
+        a.write(title, "Rye on Mondays.", space()).await;
+    }
+    let old = a.write("Old list", "Flour.", space()).await;
+    a.archive(&old).await;
+    a.lib_sync(folder, None).await.unwrap();
+    let only_here = b.write("Trip", "Two days in Lisbon.", space()).await;
+
+    let two = asked(&b, folder).await.expect("both have pages");
+    assert_eq!((two.here.pages, two.there.pages), (1, 2), "{two:?}");
+    assert_eq!((two.here.archived, two.there.archived), (0, 1), "{two:?}");
+    assert_eq!((two.here.rules, two.here.skills), (3, 1));
+    assert_eq!((two.there.rules, two.there.skills), (0, 0));
+    assert_eq!(two.library, a.library_member_id());
+    let waits = b.lib_sync(folder, None).await;
+    assert!(matches!(waits, Err(WenlanError::Conflict(_))), "{waits:?}");
+    a.lib_sync(folder, None).await.unwrap();
+    assert!(a.page(&only_here).await.is_none());
+
+    // After the yes both are one, and a computer that leaves and comes back
+    // is asked nothing, also with a page written meanwhile.
+    b.lib_sync(folder, Some(&two.library)).await.unwrap();
+    assert_eq!(asked(&b, folder).await, None, "it syncs there already");
+    a.lib_sync(folder, None).await.unwrap();
+    assert!(a.page(&only_here).await.is_some());
+
+    // Another folder holds another library. After a while with that one, the
+    // first is still known.
+    let elsewhere = tempfile::tempdir().unwrap();
+    let c = Member::new("Ana").await;
+    c.write("Chess", "Openings.", space()).await;
+    c.lib_sync(elsewhere.path(), None).await.unwrap();
+    let other = asked(&b, elsewhere.path()).await.expect("they never met");
+    b.lib_sync(elsewhere.path(), Some(&other.library))
+        .await
+        .unwrap();
+    b.write("Packing", "Boots.", space()).await;
+    assert_eq!(asked(&b, folder).await, None, "it was there before");
+    leave_at(&b.settings(), &library()).unwrap();
+    assert_eq!(asked(&b, folder).await, None, "it was there before");
+}
+
+/// What a library looks like says nothing about which one it is.
+#[tokio::test]
+async fn ux_anywhere_14_a_library_is_known_by_its_own_id_and_not_by_its_pages() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    let a = Member::new("Lucian").await;
+    let b = Member::new("h1646").await;
+    let space = || WriteSpaceTarget::Uncategorized;
+    a.write("Bread", "Rye on Mondays.", space()).await;
+    let page = b.write("Trip", "Two days in Lisbon.", space()).await;
+    b.archive(&page).await;
+    a.lib_sync(folder, None).await.unwrap();
+
+    // Only an archived page here: its text would travel too.
+    let two = asked(&b, folder).await.expect("an archived page counts");
+    assert_eq!((two.here.pages, two.here.archived), (0, 1));
+
+    // The cloud drive has not brought the pages yet, or not even the list of
+    // members: that is no empty library.
+    let engine = library::engine_folder(folder);
+    let member = engine.join(version::MEMBERS_DIR).join(&two.library);
+    let mut folders = vec![member];
+    while let Some(here) = folders.pop() {
+        for entry in std::fs::read_dir(here).unwrap().flatten() {
+            let (path, name) = (entry.path(), entry.file_name());
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                let online = format!(".{}.icloud", name.to_str().unwrap());
+                std::fs::rename(&path, path.with_file_name(online)).unwrap();
+            }
+        }
+    }
+    let arriving = asked(&b, folder).await.expect("it still arrives");
+    assert!(arriving.there.arriving, "{arriving:?}");
+    assert_eq!(arriving.there.pages, 0);
+    let list = engine.join(SPACE_FILE);
+    let aside = folder.join("aside.json");
+    std::fs::rename(&list, &aside).unwrap();
+    let files_first = super::two_libraries(&b.db, &b.settings(), folder, Default::default()).await;
+    let said = format!("{files_first:?} {:?}", peek_folder(folder));
+    assert_eq!(said.matches("still arriving").count(), 2, "{said}");
+    std::fs::rename(&aside, &list).unwrap();
+
+    // A yes is for the library it was about, and no other.
+    agree_to_library(&b.settings(), folder, "another-one")
+        .await
+        .unwrap();
+    assert!(asked(&b, folder).await.is_some());
+
+    // Syncing was set up while the drive was away. What comes back is another
+    // library: a pass that runs by itself waits as well.
+    let chosen = folder.to_string_lossy().into_owned();
+    join_as(&b.settings(), &library(), folder, "h1646", None).unwrap();
+    assert_eq!(
+        share_settings_at(&b.settings(), &library())
+            .unwrap()
+            .unwrap()
+            .folder,
+        chosen
+    );
+    let passes = sync_shared_spaces(&b.db, &b.settings(), None, None, &[], None).await;
+    let said = format!("{passes:?}");
+    assert!(said.contains("another library"), "{said}");
+    assert!(!engine
+        .join(version::MEMBERS_DIR)
+        .join(b.library_member_id())
+        .exists());
+}
+
+/// A cloud drive puts the files of two libraries in one folder and keeps the
+/// list of one. Nothing goes in or out by any way before the yes, and only
+/// one computer is asked.
+#[tokio::test]
+async fn ux_anywhere_14_files_beside_a_list_that_does_not_name_them_wait_for_a_yes() {
+    let (first, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (first, folder) = (first.path(), folder.path());
+    let a = Member::new("Lucian").await;
+    let b = Member::new("h1646").await;
+    let space = || WriteSpaceTarget::Uncategorized;
+    a.write("Bread", "Rye on Mondays.", space()).await;
+    b.write("Trip", "Two days in Lisbon.", space()).await;
+    a.lib_sync(first, None).await.unwrap();
+    b.lib_sync(folder, None).await.unwrap();
+    let engine = library::engine_folder(folder);
+    let (theirs, settings) = (a.library_member_id(), b.settings());
+    let from = library::engine_folder(first).join(version::MEMBERS_DIR);
+    let to = engine.join(version::MEMBERS_DIR);
+    std::fs::rename(from.join(&theirs), to.join(&theirs)).unwrap();
+
+    let before = std::fs::read(engine.join(SPACE_FILE)).unwrap();
+    let passes = sync_shared_spaces(&b.db, &settings, None, Some("Ben"), &[], None).await;
+    assert!(format!("{passes:?}").contains("another library"));
+    assert!(titled(&b, "Bread").await.is_none());
+    let kept = Default::default();
+    let rules = super::rules::exchange(&b.db, &settings, None, &kept).await;
+    assert_eq!(rules.unwrap(), None);
+    assert!(meeting::open_library(&settings).unwrap().is_none());
+    let me = SpaceMember {
+        id: b.library_member_id(),
+        name: "Ben".into(),
+    };
+    // Also when it came after the first look and before the list is written.
+    let late = meeting::ensure_library_file(&settings, &engine, &me);
+    assert!(matches!(late, Err(WenlanError::Conflict(_))), "{late:?}");
+    assert_eq!(std::fs::read(engine.join(SPACE_FILE)).unwrap(), before);
+
+    let two = asked(&b, folder).await.expect("both hold something");
+    b.lib_sync(folder, Some(&two.library)).await.unwrap();
+    assert!(titled(&b, "Bread").await.is_some());
+    assert_eq!(asked(&a, folder).await, None, "the person was asked once");
+    a.lib_sync(folder, None).await.unwrap();
+    assert!(titled(&a, "Trip").await.is_some());
+}
+
+/// A computer can't know of a library its cloud drive has not brought any of.
+/// It begins one of its own, and once the other one is there neither takes
+/// anything of the other before the yes.
+#[tokio::test]
+async fn ux_anywhere_14_a_library_that_arrives_late_is_mixed_with_nothing_before_a_yes() {
+    let (first, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (first, folder) = (first.path(), folder.path());
+    let a = Member::new("Lucian").await;
+    let b = Member::new("h1646").await;
+    let space = || WriteSpaceTarget::Uncategorized;
+    a.write("Bread", "Rye on Mondays.", space()).await;
+    b.write("Trip", "Two days in Lisbon.", space()).await;
+    a.lib_sync(first, None).await.unwrap();
+    b.lib_sync(folder, None).await.unwrap();
+    // The drive brings a's files, and its list in the place of b's.
+    let (from, to) = (
+        library::engine_folder(first),
+        library::engine_folder(folder),
+    );
+    let members = Path::new(version::MEMBERS_DIR).join(a.library_member_id());
+    std::fs::rename(from.join(&members), to.join(&members)).unwrap();
+    std::fs::copy(from.join(SPACE_FILE), to.join(SPACE_FILE)).unwrap();
+
+    b.write("Packing", "Boots.", space()).await;
+    let before = folder_files(&to);
+    for one in [&a, &b] {
+        join_at(&one.settings(), &library(), folder, one.name).unwrap();
+        let passes = sync_shared_spaces(&one.db, &one.settings(), None, None, &[], None).await;
+        assert!(
+            format!("{passes:?}").contains("another library"),
+            "{passes:?}"
+        );
+    }
+    assert_eq!(folder_files(&to), before);
+    assert!(titled(&b, "Bread").await.is_none() && titled(&a, "Trip").await.is_none());
+
+    let two = asked(&b, folder).await.expect("both hold something");
+    b.lib_sync(folder, Some(&b.library_member_id()))
+        .await
+        .unwrap_err();
+    agree_to_library(&b.settings(), folder, &two.library)
+        .await
+        .unwrap();
+    b.lib_sync(folder, None).await.unwrap();
+    for title in ["Bread", "Packing", "Trip"] {
+        assert!(titled(&b, title).await.is_some(), "{title}");
+    }
+}
+
+/// What can't be looked at is not an empty place.
+#[tokio::test]
+async fn ux_anywhere_14_computers_that_can_t_be_listed_are_not_none() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    let b = Member::new("h1646").await;
+    b.write("Trip", "Lisbon.", WriteSpaceTarget::Uncategorized)
+        .await;
+    let engine = library::engine_folder(folder);
+    std::fs::create_dir_all(&engine).unwrap();
+    // Listing a file fails for everyone, also for root.
+    std::fs::write(engine.join(version::MEMBERS_DIR), "").unwrap();
+    let met = super::meet(&b.db, &b.settings(), folder, Default::default()).await;
+    assert!(matches!(met, Err(WenlanError::Io(_))), "{met:?}");
+    assert!(peek_folder(folder).is_err());
+    join_as(&b.settings(), &library(), folder, "h1646", None).unwrap();
+    sync_shared_spaces(&b.db, &b.settings(), None, None, &[], None).await;
+    assert!(!engine.join(SPACE_FILE).exists());
+}
+
+/// A list that changed since it was looked at can be another library's.
+#[tokio::test]
+async fn ux_anywhere_14_a_new_name_puts_this_computer_into_no_list() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    let a = Member::new("Lucian").await;
+    a.write("Bread", "Rye.", WriteSpaceTarget::Uncategorized)
+        .await;
+    a.lib_sync(folder, None).await.unwrap();
+    let engine = library::engine_folder(folder);
+    let list = || std::fs::read_to_string(engine.join(SPACE_FILE)).unwrap();
+    let before = list();
+    let named = |id: &str| SpaceMember {
+        id: id.to_owned(),
+        name: "Ben".into(),
+    };
+    rename_space_member(&engine, &named("someone-else")).unwrap();
+    assert_eq!(list(), before);
+    rename_space_member(&engine, &named(&a.library_member_id())).unwrap();
+    assert!(list().contains("Ben"));
+}
+
+/// Libraries that came together before Wenlan asked go on without a question.
+#[tokio::test]
+async fn ux_anywhere_14_an_update_asks_nothing_about_what_is_one_already() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    let (a, b) = library_pair(folder).await;
+    a.write("Bread", "Rye.", WriteSpaceTarget::Uncategorized)
+        .await;
+    lib_settle(&a, &b, folder).await;
+    let members = library::engine_folder(folder).join(version::MEMBERS_DIR);
+    std::fs::create_dir_all(members.join("from-before")).unwrap();
+    assert!(asked(&b, folder).await.is_some());
+
+    let text = std::fs::read_to_string(b.settings()).unwrap();
+    let mut settings: serde_json::Value = serde_json::from_str(&text).unwrap();
+    settings.as_object_mut().unwrap().remove("met").unwrap();
+    std::fs::write(b.settings(), settings.to_string()).unwrap();
+    // Files the list does not name can be from another library.
+    let two = asked(&b, folder).await.expect("only the list counts");
+    assert_eq!(two.library, "from-before");
+    std::fs::remove_dir_all(members.join("from-before")).unwrap();
+    assert_eq!(asked(&b, folder).await, None);
+}
+
+#[tokio::test]
+async fn ux_anywhere_14_an_empty_computer_is_asked_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let a = Member::new("Lucian").await;
+    let b = Member::new("h1646").await;
+    let space = || WriteSpaceTarget::Uncategorized;
+    a.write("Bread", "Rye on Mondays.", space()).await;
+    a.lib_sync(folder.path(), None).await.unwrap();
+    let (db, settings) = (&b.db, b.settings());
+    let with = |rules| super::two_libraries(db, &settings, folder.path(), rules);
+    assert_eq!(with(Default::default()).await.unwrap(), None);
+    // A rule or skill no number counts is something to ask about, and a start that was not
+    // told how many there are takes nobody in.
+    let only_a_heading = super::RulesHere {
+        any: true,
+        ..Default::default()
+    };
+    let met = super::meet(db, &settings, folder.path(), only_a_heading).await;
+    assert!(met.unwrap().unwrap().here.something);
+    let uncounted = b.share(&library(), folder.path()).await;
+    assert!(uncounted
+        .unwrap_err()
+        .to_string()
+        .contains("another library"));
+    assert!(share_settings_at(&settings, &library()).unwrap().is_none());
+
+    // It started while the cloud drive had not brought the library yet.
+    join_as(&settings, &library(), folder.path(), "h1646", None).unwrap();
+    let pass = || sync_shared_spaces(db, &settings, None, None, &[], None);
+    assert!(format!("{:?}", pass().await).contains("another library"));
+    let met = super::meet(db, &settings, folder.path(), Default::default()).await;
+    assert_eq!(met.unwrap(), None);
+    pass().await;
+    assert_eq!(b.library_member_id(), a.library_member_id());
+    assert!(titled(&b, "Bread").await.is_some());
+
+    // Nor one that starts a library in a folder with none.
+    let empty = tempfile::tempdir().unwrap();
+    assert_eq!(asked(&a, empty.path()).await, None);
 }

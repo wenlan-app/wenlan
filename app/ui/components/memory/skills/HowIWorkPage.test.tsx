@@ -534,6 +534,16 @@ describe("How-I-work page", () => {
     await waitFor(() => expect(api.undoSuggestion).toHaveBeenCalledExactlyOnceWith(suggestion.id));
     await waitFor(() => expect(screen.queryByText(title.textContent ?? "")).not.toBeInTheDocument());
   });
+
+  it("UX-SKILL-3 still offers Undo for a change made before the page was opened", async () => {
+    api.suggestions.mockResolvedValue([{ ...suggestion, applied: true }]);
+    renderPage();
+    const card = (await screen.findByText("Your skill “release” has a line that differs from a newer decision")).closest("article")!;
+    expect(within(card).queryByRole("button", { name: "Change it" })).not.toBeInTheDocument();
+    fireEvent.click(within(card).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(api.undoSuggestion).toHaveBeenCalledExactlyOnceWith(suggestion.id));
+    await waitFor(() => expect(card).not.toBeInTheDocument());
+  });
 });
 
 describe("a page kept in a Rules folder", () => {

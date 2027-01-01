@@ -2,9 +2,10 @@
 //! The person's rules from their other computers reach the tools here.
 
 use super::super::super::tests::{fixture_rule_renderer, Fixture, CLAUDE, CODEX};
-use super::super::library::{rules_here, sidebar_order_tick, travels, RulesHere};
+use super::super::library::{count, rules_here, sidebar_order_tick, travels, RulesHere};
 use super::{adopted_fixture, origin_lines};
 use std::collections::BTreeSet;
+use wenlan_core::rulesync_adopt::AdoptedSkill;
 use wenlan_core::shared_space::rules::{Part, Texts};
 use wenlan_types::account::AccountState;
 use wenlan_types::personal_rules::PersonalRuleLayer;
@@ -125,6 +126,62 @@ fn a_computer_with_no_rules_yet_says_so_and_keeps_what_arrives() {
     assert_eq!(here(&f)[&SHARED], "- From the other computer.\n");
     // The tools here were never brought in, so their files are the person's.
     assert_eq!(f.text(CLAUDE), claude);
+}
+
+/// Before people can sign in nothing of this travels, and it counts all the
+/// same. What can't be counted is not none.
+#[test]
+fn ux_anywhere_14_a_computer_with_only_rules_or_skills_is_not_an_empty_one() {
+    let (none, f) = (Fixture::new(), adopted_fixture());
+    let registry = tempfile::tempdir().unwrap();
+    let here = |f: &Fixture| count(&f.setup, registry.path()).unwrap();
+    assert!(!here(&none).any);
+    assert!(here(&f).any && here(&f).rules > 0);
+
+    let only = |text: &str, skills: Vec<AdoptedSkill>| {
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        manifest.master.shared = text.into();
+        manifest.master.skills = skills;
+        manifest.master.read_when_needed.clear();
+        manifest.master.overlays.clear();
+        f.setup.save(&manifest).unwrap();
+        here(&f)
+    };
+    assert!(!only("", Vec::new()).any, "nothing but the setup itself");
+    // A heading counts as no rule, and a skill with a picture stays here.
+    let heading = only("# Always reply in French\n", Vec::new());
+    assert!(heading.any && heading.rules == 0);
+    let skill = AdoptedSkill {
+        name: "draw".into(),
+        shared: true,
+        targets: BTreeSet::from(["claudecode".into()]),
+        locations: Default::default(),
+        files: [
+            (
+                "SKILL.md".into(),
+                b"---\nname: draw\ndescription: Draws.\n---\n".to_vec(),
+            ),
+            ("how.png".into(), vec![0x89, 0xff, 0xd8]),
+        ]
+        .into(),
+        upstream: None,
+    };
+    let picture = only("", vec![skill]);
+    assert!(picture.any && picture.skills == 0);
+    // Nor is one whose own record can't be read.
+    let record = registry.path().join("skills/broken/.wenlan");
+    std::fs::create_dir_all(&record).unwrap();
+    std::fs::write(record.join("skill.json"), "{").unwrap();
+    let broken = only("", Vec::new());
+    assert!(broken.any && broken.skills == 0);
+    std::fs::remove_dir_all(registry.path().join("skills/broken")).unwrap();
+
+    let mut manifest = f.setup.load().unwrap().unwrap();
+    manifest
+        .recovery_issues
+        .insert("CLAUDE.md".into(), "not finished".into());
+    f.setup.save(&manifest).unwrap();
+    assert!(count(&f.setup, registry.path()).is_err());
 }
 
 #[test]

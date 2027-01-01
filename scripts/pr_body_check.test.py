@@ -18,7 +18,7 @@ TEMPLATE = (ROOT / ".github/pull_request_template.md").read_text()
 
 def filled(intent, verified):
     return TEMPLATE.replace("## Intent served\n", "## Intent served\n" + intent + "\n").replace(
-        "## How verified\n", "## How verified\n" + verified + "\n")
+        "## How verified\n", "## How verified\n" + verified + "\n").replace("Built by: <!--", "Built by: Terra <!--")
 
 
 class PrBodyCheck(unittest.TestCase):
@@ -27,7 +27,7 @@ class PrBodyCheck(unittest.TestCase):
         self.assertIn("asks-rarely", IDS)
 
     def test_untouched_template_fails_both(self):
-        self.assertEqual(len(check.problems(TEMPLATE, IDS)), 2)
+        self.assertEqual(len(check.problems(TEMPLATE, IDS, built=True)), 3)
 
     def test_filled_template_passes(self):
         self.assertEqual(check.problems(filled("asks-rarely, spreads", "Ran product-check.sh --fresh: asks true."), IDS), [])
@@ -48,7 +48,22 @@ class PrBodyCheck(unittest.TestCase):
         self.assertEqual(check.problems(body, IDS), [])
 
     def test_missing_sections_fail(self):
-        self.assertEqual(len(check.problems("## What this PR does\nstuff\n", IDS)), 2)
+        self.assertEqual(len(check.problems("## What this PR does\nstuff\n", IDS, built=True)), 3)
+
+    def test_the_builder_is_named(self):
+        for line, ok in (("Built by: Muse", True), ("- Built by Terra, from a brief", True), ("**Built by:** Claude, it could not wait", True),
+                         ("Built by: Claude", False), ("Built by: Claude, too slow", False),
+                         ("Built by: Claude, <why neither of them>", False), ("Built by: Claude, neither was available", True),
+                         ("Built by: Luna", True), ("Built by: Sonnet", False), ("Built by: Opus", False),
+                         ("Built by: Haiku", False), ("Built by: Fable", False), ("Built by: a person", True), ("Built by: automation", True),
+                         ("Built by: ", False), ("Built by: me", False), ("Built by: Terra or Muse", False),
+                         ("Built by: **Terra** or Muse", False), ("Built by: Terra/Muse", False), ("```\nBuilt by: Muse\n```", False), ("<!-- Built by: Muse -->", False)):
+            with self.subTest(line=line):
+                body = filled("none", "ran it").replace("Built by: Terra", line)
+                self.assertEqual(check.problems(body, IDS, built=True) == [], ok)
+        elsewhere = filled("none", "ran it\nBuilt by: Muse").replace("Built by: Terra", "")
+        self.assertEqual(len(check.problems(elsewhere, IDS, built=True)), 1)
+        self.assertIn("Sonnet, Opus, Haiku and Fable count as Claude", check.problems(elsewhere, IDS, built=True)[0])
 
     def test_must_name(self):
         body = filled("none", "ran it")

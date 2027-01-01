@@ -318,3 +318,26 @@ test("ux_chat_30 what waits stands beside what was made, and Undo leaves it out"
   await expect(waits.getByText("Shared rules")).toBeVisible();
   await expect(waits.getByText(words)).toHaveCount(0);
 });
+
+test("ux_chat_17 Turn on shows all that Wenlan says came of it, and only Wenlan's own words count", async ({ page }) => {
+  const turnedOn = "Turned on. Your rules now go to your tools and stay in sync.";
+  const notice = "Codex keeps its own key for the server deploys.";
+  for (const [reply, shown] of [
+    [`${turnedOn}\n${notice}`, `${turnedOn}\n${notice}`],
+    [turnedOn, turnedOn],
+    [`Not yet. ${turnedOn}`, "Still waiting. Please answer it in Wenlan."],
+  ]) {
+    await page.goto("about:blank");
+    await page.evaluate((text) => {
+      Object.assign(window, {
+        openai: {
+          toolResponseMetadata: { "wenlan/updated": { waiting_plan: { question: "Send your rules?", answer_tool: "answer_rule_plan", plan_id: "p", fingerprint: "f" } } },
+          callTool: async () => ({ content: [{ type: "text", text }] }),
+        },
+      });
+    }, reply);
+    await page.setContent(CARD);
+    await page.getByRole("button", { name: "Turn on" }).click();
+    await expect(page.locator(".outcome")).toHaveText(shown!, { useInnerText: true });
+  }
+});

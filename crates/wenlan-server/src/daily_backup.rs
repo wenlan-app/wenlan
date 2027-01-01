@@ -78,8 +78,8 @@ fn due(newest: Option<&Backup>, changed_at: i64, now: i64) -> bool {
     newest.is_none_or(|newest| now - newest.taken_at >= EVERY && changed_at > newest.taken_at)
 }
 
-/// The latest write to the database, the pages folder's record or the saved
-/// rules.
+/// The latest write to the database, the pages folder's record, the saved
+/// rules or what a team has here.
 fn changed_at(places: &Places) -> i64 {
     [
         places.data.join("memorydb/origin_memory.db"),
@@ -87,7 +87,8 @@ fn changed_at(places: &Places) -> i64 {
         places.data.join("rulesync/personal.json"),
         places.pages.join(".wenlan/state.json"),
     ]
-    .iter()
+    .into_iter()
+    .chain(backup::team_files(places))
     .filter_map(|file| std::fs::metadata(file).ok()?.modified().ok())
     .map(seconds)
     .max()
@@ -119,6 +120,26 @@ fn plain(error: &anyhow::Error) -> String {
     }
 }
 
+fn finish_backup(
+    backups: &Path,
+    result: anyhow::Result<Backup>,
+    clean_up: impl FnOnce() -> anyhow::Result<usize>,
+) -> anyhow::Result<()> {
+    backup::note_failure(backups, result.as_ref().err().map(plain));
+    let taken = result?;
+    tracing::info!(
+        "[daily_backup] {} pages, {} memories, {} bytes in {}",
+        taken.pages,
+        taken.memories,
+        taken.bytes,
+        taken.dir.display()
+    );
+    // After the note: an old copy that stays is no failed backup.
+    let removed = clean_up()?;
+    tracing::info!("[daily_backup] {removed} older removed");
+    Ok(())
+}
+
 async fn tick(shared: &SharedState) -> anyhow::Result<()> {
     let Some(db) = ({ shared.read().await.db.clone() }) else {
         return Ok(());
@@ -134,20 +155,11 @@ async fn tick(shared: &SharedState) -> anyhow::Result<()> {
         if !due(daily.as_ref(), changed_at(&places), now) {
             return Ok(());
         }
-        let result = room_for(&places).and_then(|()| {
-            let taken = handle.block_on(backup::take(&db, &places, now))?;
-            let removed = backup::prune(&places.backups)?;
-            tracing::info!(
-                "[daily_backup] {} pages, {} memories, {} bytes in {}; {removed} older removed",
-                taken.pages,
-                taken.memories,
-                taken.bytes,
-                taken.dir.display()
-            );
-            Ok(())
-        });
-        backup::note_failure(&places.backups, result.as_ref().err().map(plain));
-        result
+        let result =
+            room_for(&places).and_then(|()| Ok(handle.block_on(backup::take(&db, &places, now))?));
+        finish_backup(&places.backups, result, || {
+            Ok(backup::prune(&places.backups)?)
+        })
     })
     .await?
 }
@@ -155,6 +167,29 @@ async fn tick(shared: &SharedState) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cleanup_failure_does_not_note_a_failed_backup() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("newest");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(
+            dir.join(backup::RECORD_FILE),
+            r#"{"format":1,"taken_at":1000,"schema":1,"pages":1,"memories":1,"bytes":1,"parts":[]}"#,
+        )
+        .unwrap();
+        let newest = backup::list(root.path()).into_iter().next().unwrap();
+        backup::note_failure(root.path(), Some("earlier failure".into()));
+
+        let result = finish_backup(root.path(), Ok(newest.clone()), || {
+            assert_eq!(backup::last_failure(root.path()), None);
+            Err(anyhow::anyhow!("cleanup failed"))
+        });
+
+        assert_eq!(result.unwrap_err().to_string(), "cleanup failed");
+        assert_eq!(backup::last_failure(root.path()), None);
+        assert_eq!(backup::list(root.path()), vec![newest]);
+    }
 
     #[test]
     fn a_backup_is_due_a_day_after_the_last_and_only_after_a_change() {
@@ -171,5 +206,25 @@ mod tests {
         assert!(!due(Some(&newest), 2_000, 1_000 + EVERY - 1));
         assert!(due(Some(&newest), 2_000, 1_000 + EVERY));
         assert!(!due(Some(&newest), 1_000, 1_000 + 2 * EVERY));
+    }
+
+    #[test]
+    fn a_change_to_what_a_team_has_makes_a_backup_due() {
+        let root = tempfile::tempdir().unwrap();
+        let places = Places {
+            data: root.path().join("wenlan"),
+            home: root.path().join("home"),
+            pages: root.path().join("home/pages"),
+            backups: root.path().join("backups"),
+        };
+        assert_eq!(changed_at(&places), 0);
+        let rules = places.data.join("teams/acme/rules");
+        std::fs::create_dir_all(&rules).unwrap();
+        let rule = rules.join("tone.md");
+        std::fs::write(&rule, "Short.").unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(1_000);
+        let file = std::fs::File::options().write(true).open(&rule).unwrap();
+        file.set_modified(later).unwrap();
+        assert_eq!(changed_at(&places), seconds(later));
     }
 }

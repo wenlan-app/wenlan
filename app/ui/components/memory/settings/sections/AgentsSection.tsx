@@ -522,6 +522,16 @@ function ConnectionStatus({ row, locale }: { row: FamilyRow; locale: string }) {
       </span>
     );
   }
+  // The switch beside it is off, so the tool can't reach Wenlan, however
+  // recently it did.
+  if (!row.enabled) {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1.5 text-[length:var(--mem-text-xs)] text-[var(--mem-text-tertiary)]">
+        <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full border border-[var(--mem-text-tertiary)]" />
+        {t("connectMatrix.turnedOff")}
+      </span>
+    );
+  }
   const timestamp = row.latestLastSeen ?? 0;
   const time = formatTimeAgo(timestamp, locale.startsWith("en") ? undefined : locale);
   return (

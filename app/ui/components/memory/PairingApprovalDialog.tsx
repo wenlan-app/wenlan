@@ -10,7 +10,7 @@ import {
   clearPendingPairingCode, holdPendingPairingCode, markPairingApproved, usePendingPairingCode,
 } from "../../lib/pairingLink";
 import { classifyPairingCode } from "../../lib/pairingCode";
-import { clientIdentity } from "../../lib/remoteClient";
+import { clientIdentity, fromDirectory } from "../../lib/remoteClient";
 import { describeRemoteError } from "../../lib/remoteErrors";
 import { Button } from "./settings/primitives";
 import { RemoteErrorMessage } from "./remoteAccessParts";
@@ -267,6 +267,7 @@ function ApprovalDialog({ code, currentSpace }: { code: string; currentSpace?: s
           : t("remoteAccess.approveBody", { space: profile?.space ?? "" })}
       </p>
       <AccessChoice value={access} disabled={working} onChange={setAccess} />
+      {fromDirectory(step.request) && <p className="pairing-approval-sends">{t("remoteAccess.directoryLimit")}</p>}
       {host && <p className="pairing-approval-sends">{t("remoteAccess.sendsTo", { host })}</p>}
       {unknown && <p role="note" className="pairing-approval-warning">{t("remoteAccess.unknownWarning")}</p>}
     </>;

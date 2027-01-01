@@ -366,6 +366,7 @@ async fn a_member_save_guarded_to_a_space_the_page_left_writes_nothing() {
                 space_guard: member_space_guard(true, Some("Alpha")),
                 person_asked: None,
                 restored_from: None,
+                decision: None,
                 follows: false,
                 person_fix: false,
                 summary: None,

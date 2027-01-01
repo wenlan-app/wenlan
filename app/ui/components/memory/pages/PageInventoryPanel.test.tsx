@@ -135,7 +135,7 @@ describe("folder tree",()=>{
 });
 describe("page deletion",()=>{
  const openDirect=async()=>{const user=userEvent.setup();await user.click(await screen.findByRole("button",{name:"Work"}));return {user,row:screen.getByRole("button",{name:"Open Direct"})};};
- it("right-clicking a page opens the page menu instead of the folder menu",async()=>{setup({fileTree:true});const {user,row}=await openDirect();await user.pointer({keys:"[MouseRight]",target:row});const menu=await screen.findByRole("menu");expect(within(menu).getAllByRole("menuitem").map(item=>item.textContent)).toEqual(["Open","Open in new tab","Star","Archive page","Delete page"]);expect(within(menu).queryByRole("menuitem",{name:/New folder in/})).not.toBeInTheDocument();expect(within(menu).getByRole("menuitem",{name:"Open"})).toHaveFocus();});
+ it("right-clicking a page opens the page menu instead of the folder menu",async()=>{setup({fileTree:true});const {user,row}=await openDirect();expect(row).toHaveAttribute("title");await user.pointer({keys:"[MouseRight]",target:row});const menu=await screen.findByRole("menu");expect(row).not.toHaveAttribute("title");expect(within(menu).getAllByRole("menuitem").map(item=>item.textContent)).toEqual(["Open","Open in new tab","Star","Archive page","Delete page"]);expect(within(menu).queryByRole("menuitem",{name:/New folder in/})).not.toBeInTheDocument();expect(within(menu).getByRole("menuitem",{name:"Open"})).toHaveFocus();});
  it("archive takes an active page out of the directory without deleting it",async()=>{
   const confirmSpy=vi.spyOn(window,"confirm").mockReturnValue(true);
   const onDeletePage=vi.fn();setup({fileTree:true,onDeletePage});const {user,row}=await openDirect();
