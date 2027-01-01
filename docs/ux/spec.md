@@ -7203,9 +7203,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   one switch on any computer ends it for all. Pages, memories, rules and skills are the
   same in both places. Session handoffs and the Brief are synced later, on Qi-Xuan's word;
   until then a web AI tool gets them from the computer while it is on, as today, so that
-  signing in does not take them away. About you stays on its computer on purpose
-  (UX-YOU-5): a web AI tool gets it from a computer that is on, as today (UX-YOU-1), and
-  says it has none when all are off. Setting up a second computer says that it stays.
+  signing in does not take them away. A web AI tool gets About you from a computer that is on, as
+  today (UX-YOU-1), and says it has none when all are off. Once the page travels (UX-ANYWHERE-28) the agents
+  suggest that it reads it from the person's storage too, no answer yet. Until the page travels, setting up a second
+  computer says that it stays.
   "Exact words" finds part of a word, in any letter case, in titles and text, also in
   languages without spaces such as Chinese, and never what was archived or forgotten
   (`ux_anywhere_9_a_chinese_word_is_found_with_every_computer_off`). An answer comes
@@ -7403,9 +7404,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   - **Suggested by the agents, no answer yet:** a command goes with the skills, because it is a skill
     the person starts by name. Permissions stay with each tool. There is no `SOUL.md`. How every AI tool talks
     is a rule, and the character of one agent stands in its own file.
-  - **Open:** About you. Today it stays on its computer on purpose (UX-YOU-5, UX-ANYWHERE-9). The
-    agents suggest that it travels to the person's own computers and never further. Until there is an
-    answer it does not.
+  - **Will be added** (decided by Qi-Xuan, 2027-01-01 08:04Z): About you, to the person's own
+    computers and never to a team (UX-ANYWHERE-28).
   - **Found missing on 2027-01-01** (「What sth in locally ow haven't find their way home here?」,
     07:53Z), suggested by the agents, no answer yet: files the person added to Wenlan as a source are
     copied to `~/.wenlan/sources`, and nothing else holds that copy. Their text is in the library, and
@@ -7458,8 +7458,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     never meets them (UX-YOU-5).
   - **`.wenlan` inside it** holds what the library needs and a person leaves alone. The search
     index, sign-ins and settings of this one computer stay in Wenlan's data folder.
-  - **In GitHub or Drive** the folders have the same names, without `USER.md` while that stays on its
-    computer (UX-ANYWHERE-24). There `.wenlan` holds every saved version, which the computers need to
+  - **In GitHub or Drive** the folders have the same names, and `USER.md` is there once it travels
+    (UX-ANYWHERE-28). There `.wenlan` holds every saved version, which the computers need to
     sync. It takes the place of `Sync data`, and of `同步資料（請勿打開）` in a Google Drive or iCloud
     folder. The folders to read take the place of `Pages`, and of `給 AI 讀的頁面`. Proposed by the agents, not yet
     confirmed by Qi-Xuan: a newer Wenlan knows both names. It starts a new library with the new ones
@@ -7542,6 +7542,21 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_anywhere_27_an_edit_in_the_folder_changes_no_memory`.
   原文：「Why memory still in database? Isn't that already in the markdown? Or is something undone? It's the gaps too close.」（2027-01-01 06:55Z, the last part read as "it's the gap to close"）
 
+- **UX-ANYWHERE-28** `planned` About you is the same on each of the person's own computers, so every
+  AI tool knows them everywhere. Decided by Qi-Xuan, 2027-01-01 08:04Z. Not built: today it stays on
+  the computer where it was written (UX-YOU-5).
+  - It goes through the person's own GitHub or Drive, in the private shared copy, and nowhere else. A team, a shared
+    page, search and export never hold it.
+  - `docs/PRIVACY.md` says so before a version that does it is released.
+  - Proposed by the agents, not yet confirmed by Qi-Xuan: when two computers each have one of their own, the lines
+    of both stay and the same line is there once. A line taken off on one computer goes on the
+    others and does not come back. The one question of UX-ANYWHERE-14 names the page when both sides have one.
+  Tests to write:
+  `ux_anywhere_28_about_you_reaches_the_persons_other_computer`,
+  `ux_anywhere_28_a_teams_place_never_holds_about_you`,
+  `ux_anywhere_28_a_line_taken_off_does_not_come_back`.
+  原文：「Yes」（2027-01-01 08:04Z, to「should About you (`USER.md`) also go to your other computers?」, with the privacy page updated first）
+
 ### How a build is checked against this section
 
 A requirement marked `planned` here becomes `shipped` only when its row has passed on the
@@ -7560,6 +7575,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
 |24 what travels|First|the tests named there|two computers and the shared copy opened side by side, on a made-up library with every kind|
 |25 one folder, a folder per Space|First: the version that moves nothing. Later, in a release after it: the question and the move|the tests named there|a copy of a real library moved, and moved back, on a Mac and on Windows, the folder open in Obsidian, and an installed plugin of 0.24.10 still finding Wenlan|
 |27 memories readable on the computer|Later, with the move of 25, so that no folder appears before the question|the tests named there|the folder opened in a file manager on a made-up library with two Spaces|
+|28 About you on the person's other computers|First|the tests named there|one line added to a made-up About you on one computer, read by an AI tool on the other|
 |26 a person and a team|First: the backup. Later: the rest|the tests named there|the computer that keeps the team gone back to a backup; two people on two computers, one page sent and one not|
 |21 an edit made on GitHub|Later|the test named there|a file changed in the browser|
 |1, 5, 9 reach with computers off|First|the tests named there, on a made-up library of 5,000 pages|two real AI tools on the web, all computers off: save in one, read in the other, one of them in Chinese|
@@ -8422,6 +8438,8 @@ written by AI.
   原文：「I feel like about you page is a bit different? maybe in the avatar one of the places just like how Claude & ChatGPT? still keep the about you page in the left sidebar though」（2026-12-30 19:44Z）
 - **UX-YOU-5** `shipped` The page is never shared. It is not in the library, so
   a team Space, a shared page, search, export and library sync do not hold it.
+  Going to the person's own other computers is decided and not built (UX-ANYWHERE-28). That changes
+  only what is said here about library sync.
   A teammate, a teammate's AI tool, a web connection limited to one Space and
   the search-only connection are refused, and a night reading that writes to a
   Space other people see is not shown it.
