@@ -696,6 +696,21 @@ export default function DistillReviewPanel({
     actionableItems.length === 0 &&
     basisPending.entries.length === 0 &&
     codeBasisPending.entries.length === 0;
+  // Finishing a dialog's list finishes Review only when the panel knows that
+  // nothing else waits: a count nobody could load is never zero. The
+  // out-of-date list is not the decisions, so it also names those.
+  const loadFailedNotice = loadError ? t("review.loadFailed") : undefined;
+  const doneNotice = !dialogIsStale
+    ? loadFailedNotice
+    : allCaughtUp
+      ? undefined
+      : allCount > 0
+        ? t("review.pendingCount", { count: allCountLabel })
+        : loadFailedNotice ?? (review.error
+          ? t("review.loadFailed")
+          : queue.decisionsTruncated
+            ? t("noteReview.incomplete")
+            : t("review.refreshing"));
 
   const refresh = () => {
     review.mutate();
@@ -1118,7 +1133,7 @@ export default function DistillReviewPanel({
         onOpenMemory={onMemoryClick}
         onOpenPage={onPageClick}
         decidedOnNote={dialogIsStale ? 0 : basisPending.entries.length + codeBasisPending.entries.length}
-        stillToDecide={dialogIsStale && allCount > 0 ? allCountLabel : undefined}
+        doneNotice={doneNotice}
       />
     </div>
   );

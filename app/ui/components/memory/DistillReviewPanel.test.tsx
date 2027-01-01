@@ -50,6 +50,7 @@ vi.mock("../../lib/tauri", async () => {
 });
 
 import {
+  listBasisPending,
   listAgents,
   distillReview,
   listPendingRevisions,
@@ -178,6 +179,7 @@ beforeEach(async () => {
   vi.mocked(listAgents).mockResolvedValue([]);
   vi.mocked(distillReview).mockResolvedValue(reviewPayload);
   vi.mocked(listRecentChanges).mockResolvedValue([]);
+  vi.mocked(listBasisPending).mockResolvedValue([]);
   vi.mocked(listPendingRevisions).mockResolvedValue([]);
   vi.mocked(listRefinements).mockResolvedValue({ proposals: [] });
   vi.mocked(listUnconfirmedMemories).mockResolvedValue([]);
@@ -1055,6 +1057,26 @@ describe("DistillReviewPanel out-of-date pages", () => {
     ).toBeInTheDocument();
     expect(within(dialog).queryByText("Review complete")).toBeNull();
     expect(within(dialog).queryByText("You can close this review.")).toBeNull();
+  });
+
+  it("does not say review complete after the last decision when another request failed", async () => {
+    vi.mocked(distillReview).mockResolvedValue(clean);
+    vi.mocked(listBasisPending).mockRejectedValue(new Error("HTTP GET returned 500"));
+    vi.mocked(listPendingRevisions)
+      .mockResolvedValueOnce([
+        revision({ target_source_id: "mem_target", revision_content: "Prefers pnpm for installs" }),
+      ])
+      .mockResolvedValue([]);
+    const { user } = renderPanel();
+
+    await user.click(await screen.findByRole("button", { name: /Review Target memory/ }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+
+    expect(
+      await within(dialog).findByRole("heading", { name: "Couldn't load review items." }),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText("Review complete")).toBeNull();
   });
 
   it("still says review complete when no decision waits, then reads all caught up", async () => {

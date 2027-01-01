@@ -692,9 +692,9 @@ interface ReviewDialogProps {
   onOpenPage?: (pageId: string) => void;
   /** Source updates the list's header counts but this dialog does not walk: decided on their note. */
   decidedOnNote?: number;
-  /** Decisions still waiting outside this dialog's list (the header's count
-   * label), when finishing this list does not finish Review. */
-  stillToDecide?: string;
+  /** What finishing this list does not finish, already translated by the
+   * panel: decisions still waiting, or a count nobody could load yet. */
+  doneNotice?: string;
 }
 
 export default function ReviewDialog({
@@ -706,7 +706,7 @@ export default function ReviewDialog({
   onOpenMemory,
   onOpenPage,
   decidedOnNote = 0,
-  stillToDecide,
+  doneNotice,
 }: ReviewDialogProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -1143,10 +1143,7 @@ export default function ReviewDialog({
 
   if (!open) return null;
 
-  const doneHeading =
-    stillToDecide !== undefined
-      ? t("review.pendingCount", { count: stillToDecide })
-      : t("review.reviewComplete");
+  const doneHeading = doneNotice ?? t("review.reviewComplete");
   const heading = done
     ? doneHeading
     : item?.kind === "revision"
@@ -1308,34 +1305,36 @@ export default function ReviewDialog({
 
         {done ? (
           <div style={{ textAlign: "center", padding: "40px 24px 44px" }}>
-            <div
-              style={{
-                width: 52,
-                height: 52,
-                borderRadius: "50%",
-                margin: "0 auto 16px",
-                backgroundColor: "var(--mem-status-success-bg)",
-                color: "var(--mem-status-success-text)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                fontSize: 24,
-              }}
-            >
-              ✓
-            </div>
+            {doneNotice === undefined && (
+              <div
+                style={{
+                  width: 52,
+                  height: 52,
+                  borderRadius: "50%",
+                  margin: "0 auto 16px",
+                  backgroundColor: "var(--mem-status-success-bg)",
+                  color: "var(--mem-status-success-text)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  fontSize: 24,
+                }}
+              >
+                ✓
+              </div>
+            )}
             <h3
               style={{
                 fontFamily: "var(--mem-font-heading)",
                 fontWeight: 500,
                 fontSize: 20,
-                margin: stillToDecide === undefined ? "0 0 6px" : "0 0 20px",
+                margin: doneNotice === undefined ? "0 0 6px" : "0 0 20px",
                 color: "var(--mem-text)",
               }}
             >
               {doneHeading}
             </h3>
-            {stillToDecide === undefined && (
+            {doneNotice === undefined && (
               <p
                 style={{
                   fontFamily: "var(--mem-font-body)",

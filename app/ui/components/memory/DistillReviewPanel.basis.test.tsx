@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { BasisPendingEntry, CodeBasisPendingEntry, DistillReviewResponse } from "../../lib/tauri";
 
 vi.mock("../../lib/tauri", async (importOriginal) => ({
@@ -220,5 +220,32 @@ describe("DistillReviewPanel source updates", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "All caught up" })).toBeNull();
+  });
+
+  it("does not say review complete in the dialog when the count could not load", async () => {
+    vi.mocked(listBasisPending).mockRejectedValue(new Error("HTTP GET returned 500"));
+    vi.mocked(distillReview).mockResolvedValue({
+      ...empty,
+      stale_pages: [{
+        page_id: "stale-0", title: "Old page", summary: null, source_memory_ids: [],
+        sources_updated_count: 1, stale_reason: "source_updated", user_edited: false,
+      }],
+    });
+    renderPanel();
+
+    // The panel already says the count is unknown; hiding the one page it
+    // could list must not turn that unknown into zero in the dialog.
+    expect(
+      await screen.findByRole("heading", { name: "Couldn't load review items." }),
+    ).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Show" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review Old page" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hide" }));
+
+    expect(
+      await within(dialog).findByRole("heading", { name: "Couldn't load review items." }),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText("Review complete")).toBeNull();
   });
 });
