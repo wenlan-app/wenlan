@@ -62467,7 +62467,7 @@ impl MemoryDB {
                                 }
                                 Err(_) => 1.0,
                             };
-                            if !grant.allows_page(&page.content) {
+                            if !grant.allows(&page) {
                                 continue;
                             }
                             let id = page.id.clone();
@@ -62510,7 +62510,7 @@ impl MemoryDB {
                 &mut vector_results,
                 chunk_hits
                     .into_iter()
-                    .filter(|(_, _, page)| grant.allows_page(&page.content))
+                    .filter(|(_, _, page)| grant.allows(page))
                     .collect(),
                 fetch_limit as usize,
             );
@@ -62565,7 +62565,7 @@ impl MemoryDB {
                     };
                     match Self::row_to_page(&row) {
                         Ok(page) => {
-                            if !grant.allows_page(&page.content) {
+                            if !grant.allows(&page) {
                                 continue;
                             }
                             let id = page.id.clone();
@@ -65116,7 +65116,7 @@ impl MemoryDB {
             .map_err(|e| WenlanError::VectorDb(e.to_string()))?
         {
             let page = Self::row_to_page(&row)?;
-            if grant.allows_page(&page.content) {
+            if grant.allows(&page) {
                 result.push(page);
             }
         }

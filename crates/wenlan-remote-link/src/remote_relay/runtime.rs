@@ -227,6 +227,27 @@ struct ConnectorInfo {
     tool_profile: String,
     space: String,
     authentication: String,
+    /// The build and the narrower surfaces it can hold, for the relay's
+    /// version gate. A sidecar from before them reports neither, and this
+    /// probe only bounds their shape: refusing the fields outright would
+    /// refuse every newer sidecar this process starts.
+    #[serde(default)]
+    version: Option<String>,
+    #[serde(default)]
+    surfaces: Vec<String>,
+}
+
+impl ConnectorInfo {
+    fn surfaces_are_bounded(&self) -> bool {
+        let bounded = |value: &str| {
+            !value.is_empty()
+                && value.len() <= 64
+                && value.bytes().all(|b| (0x20..=0x7e).contains(&b))
+        };
+        self.version.as_deref().is_none_or(bounded)
+            && self.surfaces.len() <= 8
+            && self.surfaces.iter().all(|surface| bounded(surface))
+    }
 }
 
 /// Probe the protected contract, not only a public /health response. Never
@@ -275,6 +296,7 @@ pub async fn verify_backend_as(
         || info.tool_profile != kind.tool_profile()
         || info.space != profile.space()
         || info.authentication != "bearer"
+        || !info.surfaces_are_bounded()
     {
         return Err(RelayError::InvalidResponse);
     }

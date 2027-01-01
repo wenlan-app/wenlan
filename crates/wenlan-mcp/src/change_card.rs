@@ -91,10 +91,11 @@ const OLDER_SAVE_TOO: &str =
 pub(super) const CARD_READ_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl WenlanMcpServer {
-    /// Team connections write through their own paths and return no card, and
-    /// a terminal draws none.
+    /// Team connections write through their own paths and return no card, a
+    /// terminal draws none, and the Muse connector answers plain.
     pub(super) fn draws_cards(&self) -> bool {
-        !self.in_terminal
+        !super::muse_surface::plain_reply()
+            && !self.in_terminal
             && self.team_library.is_none()
             && self.agent_identity.team_member().is_none()
     }
@@ -183,7 +184,9 @@ impl WenlanMcpServer {
         result: &mut CallToolResult,
         items: Vec<UpdatedItem>,
     ) -> Result<(), McpError> {
-        if items.is_empty() {
+        if items.is_empty() || super::muse_surface::plain_reply() {
+            // The plain reply is the tool's own receipt; a card's words
+            // beside it would say the change twice, with its Undo.
             return Ok(());
         }
         // The reply already says what is not known to have happened.

@@ -201,22 +201,32 @@ pub async fn run_serve_with_profile_and_parent_shutdown(
 
     if let Some(space) = connector_space {
         let profile_name = tool_profile.wire_name();
+        let mut info = serde_json::json!({
+            "contract_version": 1,
+            "server": "wenlan-mcp",
+            "tool_profile": profile_name,
+            "space": space,
+            "authentication": "bearer",
+        });
+        // For the relay, which connects the directory only to a build that
+        // names its narrower surface. Only a daemon that holds the surface
+        // sets the variable: an older one, still running after an update,
+        // would answer a directory connection in full and refuses a reply
+        // with fields it does not know.
+        if std::env::var_os(wenlan_types::sessions::DIRECTORY_SURFACE_ENV).is_some() {
+            info["version"] = env!("CARGO_PKG_VERSION").into();
+            info["surfaces"] = crate::tools::muse_surface::CAPABILITIES.into();
+        }
         // Enrollment reads this only through the same bearer gate as MCP.
         // Never put the Space pin in the public health response.
         router = router.route(
             "/connector-info",
             get(move || {
-                let space = space.clone();
+                let info = info.clone();
                 async move {
                     (
                         [(http::header::CACHE_CONTROL, "no-store")],
-                        axum::Json(serde_json::json!({
-                            "contract_version": 1,
-                            "server": "wenlan-mcp",
-                            "tool_profile": profile_name,
-                            "space": space,
-                            "authentication": "bearer",
-                        })),
+                        axum::Json(info),
                     )
                 }
             }),

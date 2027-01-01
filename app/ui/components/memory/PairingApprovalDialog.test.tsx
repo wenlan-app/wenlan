@@ -120,6 +120,23 @@ describe("PairingApprovalDialog", () => {
     expect(screen.queryByText(/wenlan doesn't recognize/i)).not.toBeInTheDocument();
   });
 
+  it("UX-CLOUD-12: says a request came from the directory and never gets rules or skills", async () => {
+    const limit = "This connection comes from the Muse directory. It can read saved memories, your preferences included, but never your personal rules or skills.";
+    const muse = { ...claude, clientName: "Muse", redirectHost: "muse.ai" };
+    mocks.lookupRemotePairing.mockResolvedValue({ ...muse, resource: "https://muse.wenlan.app/mcp" });
+    setPendingPairingCode(SHORT);
+    const first = mount();
+    expect(await screen.findByRole("heading", { name: "Allow Muse to use your library?" })).toBeInTheDocument();
+    expect(screen.getByText(limit)).toBeInTheDocument();
+    first.unmount();
+    // The person's own Muse connection is not limited, so it does not say so.
+    mocks.lookupRemotePairing.mockResolvedValue(muse);
+    setPendingPairingCode(SHORT);
+    mount();
+    expect(await screen.findByRole("heading", { name: "Allow Muse to use your library?" })).toBeInTheDocument();
+    expect(screen.queryByText(limit)).not.toBeInTheDocument();
+  });
+
   it("does not trust a known flag when the host is not the app's own", async () => {
     mocks.lookupRemotePairing.mockResolvedValue({ ...claude, redirectHost: "claude.ai.evil.example", knownClient: true });
     setPendingPairingCode(SHORT);

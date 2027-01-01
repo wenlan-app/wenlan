@@ -2159,7 +2159,7 @@ async fn pages_citing_top_memories(
     };
     citing
         .into_iter()
-        .filter(|page| !shown.contains(&page.id) && grant.allows_page(&page.content))
+        .filter(|page| !shown.contains(&page.id) && grant.allows(page))
         .map(|mut page| {
             page.relevance_score = wenlan_core::pages::PAGE_RELEVANCE_FLOOR;
             page
