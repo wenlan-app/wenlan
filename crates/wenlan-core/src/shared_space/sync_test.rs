@@ -1791,6 +1791,9 @@ async fn ux_sign_9_a_line_typed_before_an_ai_edit_stays_in_the_history_and_is_to
             told.last().unwrap()["concurrent_with"],
             serde_json::json!(lost)
         );
+        // The page names the person's other computer by this.
+        let of = |version: i64| told.iter().find(|entry| entry["version"] == version);
+        assert_eq!(of(lost + 1).unwrap()["edited_by"], "own_device", "{told:?}");
         let history = a.history(&id).await;
         let kept = history.iter().find(|row| row.version == lost).unwrap();
         assert!(kept.content.contains("Person line."));

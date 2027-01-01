@@ -9,6 +9,9 @@ import "./sharing.css";
 
 const SEEN_KEY = "wenlan-shared-conflict-seen";
 
+/** What Wenlan writes for a version from another of the person's computers. */
+const OWN_COMPUTER: ReadonlySet<string> = new Set(["own_device", "own_device_ai", "own_device_unknown"]);
+
 function seenVersions(): Record<string, number> {
   try {
     const raw = globalThis.localStorage?.getItem(SEEN_KEY);
@@ -29,6 +32,14 @@ export function unseenConcurrentEdit(
   const entry = entries?.find((candidate) => candidate.version === pageVersion);
   if (entry?.concurrent_with == null) return undefined;
   return seenVersions()[pageId] === pageVersion ? undefined : entry;
+}
+
+/** Whether the edit that was kept came from another of the person's own
+ * computers. A move or an archive can come after it as an entry of its own. */
+export function keptFromOwnComputer(entry: PageChangelogEntry, entries: readonly PageChangelogEntry[]): boolean {
+  const since = entries.filter(({ version }) => version > (entry.concurrent_with ?? version) && version <= entry.version);
+  return since.some(({ edited_by }) => OWN_COMPUTER.has(edited_by ?? ""))
+    && !since.some(({ edited_by }) => edited_by?.startsWith("shared_"));
 }
 
 export function markConcurrentEditSeen(pageId: string, version: number) {
