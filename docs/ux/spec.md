@@ -5415,10 +5415,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Wenlan translates and checks each reference for the destination tool.
   Each surface shows one line per refused server:
   "<server> has a value in <tool> that may be a key, so it isn't shared. Put that
-  value in an environment variable and refer to it as ${NAME}. Then the server can
-  be shared with the tools that read environment variables." How to refer to it is
-  said in the way that tool itself takes, because Codex, Cursor and OpenCode don't
-  read ${NAME} (`ux_skill_27_the_advice_is_a_form_the_tool_itself_takes`).
+  value in an environment variable and write ${NAME} in its place. Then Wenlan looks
+  again." What to write is said in the way that tool itself takes, because Codex,
+  Cursor and OpenCode don't read ${NAME}
+  (`ux_skill_27_the_advice_is_a_form_the_tool_itself_takes`). For a tool whose
+  references Wenlan doesn't read, the line ends after its first sentence.
   Wenlan can't tell a key from another value there, so it never says there is
   one. Use "A server" when the
   name is unsafe to display. Wenlan's own entry never gets this line, also

@@ -1163,7 +1163,7 @@ fn rules_confirmed_adoption_refuses_changed_plan_in_session() {
     assert!(!state.path().join("unused-data-root/personal.json").exists());
 }
 
-const KEY_NOTICE: &str = "billing has a value in Claude Code that may be a key, so it isn't shared. Put that value in an environment variable and refer to it as ${NAME}. Then the server can be shared with the tools that read environment variables.";
+const KEY_NOTICE: &str = "billing has a value in Claude Code that may be a key, so it isn't shared. Put that value in an environment variable and write ${NAME} in its place. Then Wenlan looks again.";
 
 /// A stub daemon whose share preview returns `plan`, then accepts a share.
 fn share_fixture(state: &Path) -> (Command, std::sync::mpsc::Receiver<(String, String)>) {

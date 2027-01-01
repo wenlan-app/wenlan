@@ -716,13 +716,15 @@ pub(super) struct SettingShares {
 }
 
 fn key_notice(tool: &str, name: Option<&str>) -> String {
+    let advice = reference_form(tool).map_or_else(String::new, |form| {
+        format!(" Put that value in an environment variable and {form}. Then Wenlan looks again.")
+    });
     format!(
-        "{} has a value in {} that may be a key, so it isn't shared. Put that value in an environment variable and {}. {}",
+        "{} has a value in {} {}{advice}",
         name.filter(|s| !s.is_empty() && !s.contains(char::is_control))
             .unwrap_or("A server"),
         tool_name(tool),
-        reference_form(tool),
-        SharingStay::KEY_GUIDANCE,
+        SharingStay::MAY_BE_A_KEY,
     )
 }
 
