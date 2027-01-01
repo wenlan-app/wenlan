@@ -547,7 +547,7 @@ async fn write_maintained_rules_page(
             before_deleted_fingerprints: state.deleted_fingerprints.clone(),
             applied_version: page.version,
             applied_at: now,
-            added: Default::default(),
+            shared_changes: Vec::new(),
         }
     };
     state.undo = Some(RulesPageUndo {
@@ -586,17 +586,13 @@ async fn write_maintained_rules_page(
             .write_page_gated(db, &written)
             .await?;
     }
-    let mut undo = RulesPageUndo {
+    state.lines = reconciled.lines;
+    state.deleted_fingerprints = reconciled.deleted_fingerprints;
+    state.undo = Some(RulesPageUndo {
         applied_version: written.version,
         applied_at: now,
         ..undo
-    };
-    // What an earlier refresh of the day added, then what this one did.
-    undo.note_added(&state.lines);
-    state.lines = reconciled.lines;
-    state.deleted_fingerprints = reconciled.deleted_fingerprints;
-    undo.note_added(&state.lines);
-    state.undo = Some(undo);
+    });
     Ok(true)
 }
 
@@ -3973,10 +3969,11 @@ async fn keep_general_to_own_pages(
 /// Space reaches the person's tools through shared rules. Wenlan adds it by
 /// itself when it passes the evidence bar and tells the person after, with
 /// Undo (UX-SKILL-51). A refusal here only means it waits for the next night.
+/// `state` keeps which change that was; the caller stores it.
 async fn apply_space_lines_by_wenlan(
     db: &MemoryDB,
     page_root: Option<&Path>,
-    state: &SpaceRulesState,
+    state: &mut SpaceRulesState,
 ) {
     use crate::rulesync_routes::personal_rules::applied;
     let Some(page_id) = state.rules_page_id.as_deref() else {
@@ -3984,8 +3981,10 @@ async fn apply_space_lines_by_wenlan(
     };
     let result = async {
         if !crate::rulesync_routes::personal_rules::page_rules_merged()? {
-            return Ok(());
+            return Ok(applied::AutoOutcome::Nothing);
         }
+        // The lines are read from what is stored.
+        db.set_space_rules_state(&*state).await?;
         let snapshot = page_rules::snapshot(db, page_root, Some(page_id)).await?;
         let evidence = applied::rule_evidence(db, &snapshot).await?;
         let lines: Vec<_> = snapshot
@@ -3996,7 +3995,7 @@ async fn apply_space_lines_by_wenlan(
             .map(|(rule, evidence)| applied::auto_line(rule, evidence))
             .collect();
         if lines.is_empty() {
-            return Ok(());
+            return Ok(applied::AutoOutcome::Nothing);
         }
         let generated = crate::rulesync_routes::personal_rules::library_within(
             crate::rulesync_routes::personal_rules::LIBRARY_WAIT,
@@ -4015,11 +4014,18 @@ async fn apply_space_lines_by_wenlan(
             },
         )
         .await
-        .map(|_| ())
     }
     .await;
-    if let Err(error) = result {
-        tracing::debug!(%error, "[rules] Space lines wait for the next night");
+    match result {
+        Ok(applied::AutoOutcome::Applied { id, .. } | applied::AutoOutcome::Waiting { id }) => {
+            if let Some(undo) = &mut state.undo {
+                undo.shared_changes.push(id);
+            }
+        }
+        Ok(applied::AutoOutcome::Nothing) => {}
+        Err(error) => {
+            tracing::debug!(%error, "[rules] Space lines wait for the next night");
+        }
     }
 }
 
@@ -4167,7 +4173,7 @@ async fn process_space(
                 .collect();
             updated = write_maintained_rules_page(db, page_root, &mut state, &lines).await?;
             if updated || !passing.is_empty() {
-                apply_space_lines_by_wenlan(db, page_root, &state).await;
+                apply_space_lines_by_wenlan(db, page_root, &mut state).await;
             }
         }
         SpaceRulesStatus::ExcludedPrivate
@@ -4988,7 +4994,7 @@ pub async fn handle_undo_space_rules(
         )
     };
     let (rules, _) = state_and_space(&db, &id).await?;
-    let mut undo = rules
+    let undo = rules
         .undo
         .clone()
         .ok_or_else(|| ServerError::Conflict("no nightly rules update can be undone".into()))?;
@@ -5017,18 +5023,14 @@ pub async fn handle_undo_space_rules(
         }
         crate::rulesync_routes::personal_rules::page_change_ready()?;
     }
-    // A night only adds to the shared rules, so its Undo only takes those
-    // lines out. That comes first, as doing it twice does no harm.
-    undo.note_added(&rules.lines);
-    let added = std::mem::take(&mut undo.added);
+    // The night's changes to the shared rules go back first: pressed again
+    // after a failure, the ones already undone are passed over.
     let undone = async {
         if merged {
-            use crate::rulesync_routes::personal_rules::{
-                library_within, page_change, LIBRARY_WAIT,
-            };
+            use crate::rulesync_routes::personal_rules::{applied, library_within, LIBRARY_WAIT};
             let lines = ToolFileLines::read(&db, page_root.as_deref());
             let generated = library_within(LIBRARY_WAIT, lines).await?;
-            page_change(&headers, generated, Default::default(), added, None).await?;
+            applied::undo_all(undo.shared_changes, generated).await?;
         }
         if !page_is_back {
             let result = wenlan_core::post_write::update_page_preserving_sources(

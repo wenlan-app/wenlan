@@ -1815,6 +1815,36 @@ pub(in crate::rulesync_routes) async fn undo(
     .map_err(server_error)
 }
 
+/// Undo each of `ids` that is not undone yet. The caller holds
+/// [`crate::skill_grow::SKILLS_MUTATION_LOCK`] and checked that the person
+/// asked.
+pub(crate) async fn undo_all(
+    ids: Vec<String>,
+    generated: crate::skill_grow::ToolFileLines,
+) -> Result<(), ServerError> {
+    tokio::task::spawn_blocking(move || {
+        let setup = rendering_setup()?;
+        let session = RenderSession::new(&setup.binary);
+        for id in ids {
+            let stands = {
+                let _lock = setup.lock()?;
+                let manifest = setup.load_if_present()?.unwrap_or_else(empty_manifest);
+                let mut changes = manifest.auto_changes.iter();
+                changes.any(|change| change.id == id && change.state != AutoState::Undone)
+            };
+            if stands {
+                setup.undo_applied_blocking(&id, &generated, &|tool, text| {
+                    setup.render_member_rule(&session, tool, text)
+                })?;
+            }
+        }
+        anyhow::Ok(())
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map_err(server_error)
+}
+
 /// Apply `request` by Wenlan once the library is read. The caller holds
 /// [`crate::skill_grow::SKILLS_MUTATION_LOCK`].
 pub(crate) async fn apply_by_wenlan_with(

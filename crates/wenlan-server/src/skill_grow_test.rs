@@ -20,6 +20,8 @@ struct GrowModel {
     fail_on: Option<String>,
     /// Pages of this Space answer with GENERAL_QUOTE marked general.
     general_in: Option<String>,
+    /// Further quotes those pages answer with, general as well.
+    more: Vec<&'static str>,
 }
 
 impl GrowModel {
@@ -28,6 +30,7 @@ impl GrowModel {
             prompts: Mutex::new(Vec::new()),
             fail_on: None,
             general_in: None,
+            more: Vec::new(),
         }
     }
 
@@ -36,6 +39,7 @@ impl GrowModel {
             prompts: Mutex::new(Vec::new()),
             fail_on: Some(space.to_string()),
             general_in: None,
+            more: Vec::new(),
         }
     }
 
@@ -63,9 +67,13 @@ impl LlmProvider for GrowModel {
                     .as_deref()
                     .is_some_and(|space| prompt.contains(&format!("{space:?}"))) =>
             {
-                Ok(format!(
-                    r#"{{"lines":[{{"kind":"rule","page":"P0","quote":{GENERAL_QUOTE:?},"general":true}}]}}"#
-                ))
+                let quotes = std::iter::once(&GENERAL_QUOTE).chain(&self.more);
+                let lines: Vec<_> = quotes
+                    .map(|quote| {
+                        format!(r#"{{"kind":"rule","page":"P0","quote":{quote:?},"general":true}}"#)
+                    })
+                    .collect();
+                Ok(format!(r#"{{"lines":[{}]}}"#, lines.join(",")))
             }
             Some("skills_from_library") => Ok(format!(
                 r#"{{"lines":[{{"kind":"rule","text":{RULE_TEXT:?},"page":"P0","quote":{SOURCE_QUOTE:?}}}]}}"#
@@ -5394,8 +5402,8 @@ async fn night_adds_a_line(scratch: &Scratch, space: &str, keep_first: bool) {
             .await
             .unwrap()
     );
+    apply_space_lines_by_wenlan(&scratch.db, Some(&scratch.pages), &mut rules).await;
     scratch.db.set_space_rules_state(&rules).await.unwrap();
-    apply_space_lines_by_wenlan(&scratch.db, Some(&scratch.pages), &rules).await;
     let shared = shared_rules(scratch).await;
     assert!(shared.contains(NIGHT), "{shared}");
 }
@@ -5452,8 +5460,6 @@ async fn ux_skill_6_undo_of_a_night_finds_a_line_a_second_refresh_changed() {
         night_adds_a_line(&scratch, &space, true).await;
 
         let mut rules = rules_of(&scratch, &space).await;
-        // As saved by a version that did not keep the ids.
-        rules.undo.as_mut().unwrap().added.clear();
         let mut lines = rules.lines.clone();
         let night = lines.iter().position(|line| line.text == NIGHT).unwrap();
         if stays_on_the_page {
@@ -5465,8 +5471,8 @@ async fn ux_skill_6_undo_of_a_night_finds_a_line_a_second_refresh_changed() {
             .await
             .unwrap();
         assert!(!rules.lines.iter().any(|line| line.id == "nightly-addition"));
+        apply_space_lines_by_wenlan(&scratch.db, Some(&scratch.pages), &mut rules).await;
         scratch.db.set_space_rules_state(&rules).await.unwrap();
-        apply_space_lines_by_wenlan(&scratch.db, Some(&scratch.pages), &rules).await;
         assert!(shared_rules(&scratch).await.contains(NIGHT));
 
         let (status, undone) = undo_night(&scratch, &space).await;
@@ -5477,10 +5483,10 @@ async fn ux_skill_6_undo_of_a_night_finds_a_line_a_second_refresh_changed() {
     }
 }
 
-/// A line that was for this Space only, and that the night made one for every
-/// Space, goes back to this Space only.
+/// A whole night, as the background runs it: the line reaches the shared rules
+/// the same night it reaches the page, and its Undo takes it off both.
 #[tokio::test]
-async fn ux_skill_6_undo_of_a_night_takes_back_a_line_it_made_general() {
+async fn ux_skill_6_undo_of_a_whole_night_takes_its_line_out_of_the_shared_rules() {
     let _lock = crate::TEST_DATA_DIR_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
@@ -5489,14 +5495,16 @@ async fn ux_skill_6_undo_of_a_night_takes_back_a_line_it_made_general() {
     let _env = isolate_page_rule_store(&scratch);
     let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
     let space = space_with_one_shared_line(&scratch).await;
-    night_adds_a_line(&scratch, &space, true).await;
     let mut rules = rules_of(&scratch, &space).await;
-    let undo = rules.undo.as_mut().unwrap();
-    undo.added.clear();
-    let mut own = rules.lines.iter().find(|line| line.text == NIGHT).cloned();
-    own.as_mut().unwrap().general = false;
-    undo.before_lines.extend(own);
+    rules.input_hash.clear();
     scratch.db.set_space_rules_state(&rules).await.unwrap();
+    let mut model = GrowModel::new();
+    model.general_in = Some("Habits".into());
+    model.more = vec![NIGHT];
+    refresh(&scratch, &model).await;
+    let rules = rules_of(&scratch, &space).await;
+    assert!(rules.lines.iter().any(|line| line.text == NIGHT));
+    assert!(shared_rules(&scratch).await.contains(NIGHT));
 
     let (status, undone) = undo_night(&scratch, &space).await;
     assert_eq!(status, axum::http::StatusCode::OK, "{undone}");
