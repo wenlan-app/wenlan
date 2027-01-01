@@ -285,7 +285,7 @@ impl MemoryDB {
         Ok((ids, has_files))
     }
 
-    async fn held_rules_pages(&self) -> Result<Vec<String>, WenlanError> {
+    pub(super) async fn held_rules_pages(&self) -> Result<Vec<String>, WenlanError> {
         let row = self.get_sync_state(LEDGER, HELD_RULES_KEY).await?;
         // Unlike the other rows, one that cannot be read is an error: taken for
         // an empty list, it would show the pages it names.

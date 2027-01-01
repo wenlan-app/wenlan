@@ -323,7 +323,9 @@ async fn sync_pass(
                 Err(error) => log::warn!("[space-folders] pass failed: {error}"),
             }
         }
-        finish_pending_adoptions(db, knowledge_path).await;
+        if may_move {
+            finish_pending_adoptions(db, knowledge_path).await;
+        }
         // The folder was deleted and a save made a new one with only its own
         // page: the other pages get their files back.
         if crate::export::knowledge::pages_may_lack_files(knowledge_path) {
