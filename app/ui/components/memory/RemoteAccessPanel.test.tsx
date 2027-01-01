@@ -674,7 +674,9 @@ describe("connected apps", () => {
     ], cursor: null });
     await connectedPanel();
     expect(await screen.findAllByText("Muse")).toHaveLength(2);
-    expect(screen.getAllByText("From the Muse directory")).toHaveLength(1);
+    const marked = screen.getAllByText("Muse").map((name) => name.closest("li")!)
+      .map((row) => within(row).queryByText("From the Muse directory") !== null);
+    expect(marked).toEqual([false, true]);
   });
 
   it("tags the apps in Traditional Chinese", async () => {

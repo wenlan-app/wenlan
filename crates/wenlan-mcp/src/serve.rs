@@ -201,38 +201,32 @@ pub async fn run_serve_with_profile_and_parent_shutdown(
 
     if let Some(space) = connector_space {
         let profile_name = tool_profile.wire_name();
-        // An older daemon would answer a directory connection in full.
-        let surfaces: &[&str] =
-            if std::env::var_os(wenlan_types::sessions::DIRECTORY_SURFACE_ENV).is_some() {
-                crate::tools::muse_surface::CAPABILITIES
-            } else {
-                &[]
-            };
+        let mut info = serde_json::json!({
+            "contract_version": 1,
+            "server": "wenlan-mcp",
+            "tool_profile": profile_name,
+            "space": space,
+            "authentication": "bearer",
+        });
+        // For the relay, which connects the directory only to a build that
+        // names its narrower surface. Only a daemon that holds the surface
+        // sets the variable: an older one, still running after an update,
+        // would answer a directory connection in full and refuses a reply
+        // with fields it does not know.
+        if std::env::var_os(wenlan_types::sessions::DIRECTORY_SURFACE_ENV).is_some() {
+            info["version"] = env!("CARGO_PKG_VERSION").into();
+            info["surfaces"] = crate::tools::muse_surface::CAPABILITIES.into();
+        }
         // Enrollment reads this only through the same bearer gate as MCP.
         // Never put the Space pin in the public health response.
         router = router.route(
             "/connector-info",
             get(move || {
-                let space = space.clone();
+                let info = info.clone();
                 async move {
                     (
                         [(http::header::CACHE_CONTROL, "no-store")],
-                        axum::Json(serde_json::json!({
-                            "contract_version": 1,
-                            "server": "wenlan-mcp",
-                            "tool_profile": profile_name,
-                            "space": space,
-                            "authentication": "bearer",
-                            // Additive, for the relay's version gate: which
-                            // build this is, and which narrower surfaces it
-                            // can hold. A daemon from before this field
-                            // reports neither, which is how the relay knows
-                            // it would list its whole profile to Muse and
-                            // refuses the connection with an upgrade prompt
-                            // instead. Older relays ignore both fields.
-                            "version": env!("CARGO_PKG_VERSION"),
-                            "surfaces": surfaces,
-                        })),
+                        axum::Json(info),
                     )
                 }
             }),

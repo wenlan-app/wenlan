@@ -6936,13 +6936,15 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   and no rules ride in the connection's instructions or tell the model to follow
   them; rules read with a tool come back labelled as the person's saved content.
   The pages that hold rules are not among the pages it lists, finds, reads or
-  changes, so a rule for every Space is not read that way either. What stays
+  changes, nor one that held rules before or that the person archived, so a rule
+  for every Space is not read that way either. What stays
   readable is the library itself: a saved memory is a memory, a saved preference
   too, also when Wenlan makes a rule of it, and a count, a title already taken or
   the name of the page a Space's own rule is on can show that such a page exists.
   A Wenlan too old to hold this is not connected. The question
   that allows it, and the list of connected apps, say it came from the directory,
-  and the question says it never gets the person's rules or skills.
+  and the question says it can read saved memories, preferences included, and
+  never gets the person's rules or skills.
   Nothing is saved unasked, and a connection limited to one Space cannot name or
   reach another, by name or by id. The directory has its own host, and that host
   is the whole boundary: a Muse connection a person set up themselves on the

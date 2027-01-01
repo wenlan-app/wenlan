@@ -1286,24 +1286,13 @@ pub(crate) fn from_directory(headers: &HeaderMap) -> bool {
     headers.contains_key(wenlan_types::sessions::SURFACE_HEADER)
 }
 
-/// Every page rules are read from: the saved-rules pages, each Space's own
-/// rules page, and the pages in a folder named Rules, whether or not the
-/// rules on them count today and whether or not the page is archived.
+/// Every page a directory connection gets nothing of: the pages that hold
+/// rules or ever held them, every archived page, and the pages in a folder
+/// named Rules. A folder record that is gone or unreadable refuses the call.
 pub(crate) async fn rules_pages(state: &SharedState) -> Result<HashSet<String>, ServerError> {
     let (db, root) = db_and_page_root(state).await?;
-    let mut ids: HashSet<String> = db
-        .saved_rules_pages()
-        .await?
-        .into_iter()
-        .map(|entry| entry.page_id)
-        .collect();
-    ids.extend(
-        db.space_rules_states()
-            .await?
-            .into_iter()
-            .filter_map(|state| state.rules_page_id),
-    );
-    if let Some(root) = root {
+    let (mut ids, has_files) = db.pages_kept_from_a_directory().await?;
+    if let Some(root) = root.filter(|_| has_files) {
         let writer = wenlan_core::export::knowledge::KnowledgeWriter::new(root, &db);
         let files = tokio::task::spawn_blocking(move || writer.recorded_files())
             .await
@@ -1315,7 +1304,6 @@ pub(crate) async fn rules_pages(state: &SharedState) -> Result<HashSet<String>, 
                 .map(|(id, _)| id),
         );
     }
-    ids.remove("");
     Ok(ids)
 }
 

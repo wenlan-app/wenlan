@@ -1296,9 +1296,6 @@ async fn connector_info_is_authenticated_and_query_only() {
                 "tool_profile": "query-only",
                 "space": "synthetic-review",
                 "authentication": "bearer",
-                "version": env!("CARGO_PKG_VERSION"),
-                // The daemon that started it did not say it holds them.
-                "surfaces": [],
             })
         );
         let health = client

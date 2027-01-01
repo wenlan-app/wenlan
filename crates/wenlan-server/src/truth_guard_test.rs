@@ -824,7 +824,10 @@ fn page_readers_use_the_request_view() {
 async fn ux_cloud_12_a_directory_connection_reads_no_rules_page() {
     let (state, db, tmp) = db_state().await;
     let pages = tmp.path().join("pages");
-    std::fs::create_dir(&pages).unwrap();
+    let control = pages.join(".wenlan");
+    std::fs::create_dir_all(&control).unwrap();
+    let plain = serde_json::json!({"schema_version": 2, "pages": {}}).to_string();
+    std::fs::write(control.join("state.json"), &plain).unwrap();
     state.write().await.lint_config =
         crate::state::LintServerConfig::new(vec![], Some(pages.clone()));
     let app = crate::router::build_router(state);
@@ -835,6 +838,7 @@ async fn ux_cloud_12_a_directory_connection_reads_no_rules_page() {
         ("Atlas plan", "Atlas ships in May"),
         ("Rules I saved", "- Atlas zebra rule for every project"),
         ("Atlas rules", "- Atlas zebra rule of this Space"),
+        ("Atlas rules now", "- Atlas zebra rule saved later"),
     ] {
         let page = wenlan_core::post_write::create_page(
             &db,
@@ -859,9 +863,12 @@ async fn ux_cloud_12_a_directory_connection_reads_no_rules_page() {
         .await
         .unwrap();
     let space = db.get_space("Atlas").await.unwrap().unwrap();
-    db.edit_saved_rules_page(&space.id, |entry| entry.page_id = ids[2].clone())
-        .await
-        .unwrap();
+    // The Space's page was replaced by a new one and still holds its rules.
+    for id in &ids[2..] {
+        db.edit_saved_rules_page(&space.id, |entry| entry.page_id = id.clone())
+            .await
+            .unwrap();
+    }
     let call = |directory: bool, method: &str, path: String, body: &str| {
         let mut req = Request::builder()
             .method(method)
@@ -921,7 +928,7 @@ async fn ux_cloud_12_a_directory_connection_reads_no_rules_page() {
         assert!(status.is_success(), "{path} {text}");
         assert!(text.contains(&ids[0]), "{path} {text}");
         assert!(
-            !text.contains("zebra") && !text.contains(&ids[1]) && !text.contains(&ids[2]),
+            !text.contains("zebra") && !ids[1..].iter().any(|id| text.contains(id)),
             "{path} {text}"
         );
         let (_, text) = call(false, method, path.into(), body).await;
@@ -929,8 +936,6 @@ async fn ux_cloud_12_a_directory_connection_reads_no_rules_page() {
     }
     // A page in a folder named Rules stays left out once it is archived, and
     // a folder record that cannot be read leaves the directory no pages.
-    let control = pages.join(".wenlan");
-    std::fs::create_dir_all(&control).unwrap();
     for state in [
         serde_json::json!({"schema_version": 2, "pages": {ids[0].as_str(): {"file": "Rules/plan.md", "version": 1, "last_written": ""}}}),
         serde_json::json!({"schema_version": 2, "pages": {}, "archived_from": {ids[0].as_str(): "Rules/plan.md"}}),
@@ -939,12 +944,18 @@ async fn ux_cloud_12_a_directory_connection_reads_no_rules_page() {
         let (status, text) = call(true, "GET", format!("/api/pages/{}", ids[0]), "").await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{state} {text}");
     }
-    std::fs::write(control.join("state.json"), "damaged").unwrap();
-    let (status, text) = call(true, "GET", format!("/api/pages/{}", ids[0]), "").await;
-    assert!(!status.is_success() && !text.contains("May"), "{text}");
-    let (status, _) = call(false, "GET", format!("/api/pages/{}", ids[0]), "").await;
-    assert!(status.is_success());
-    std::fs::remove_file(control.join("state.json")).unwrap();
+    for damaged in [true, false] {
+        if damaged {
+            std::fs::write(control.join("state.json"), "damaged").unwrap();
+        } else {
+            std::fs::remove_file(control.join("state.json")).unwrap();
+        }
+        let (status, text) = call(true, "GET", format!("/api/pages/{}", ids[0]), "").await;
+        assert!(!status.is_success() && !text.contains("May"), "{text}");
+        let (status, _) = call(false, "GET", format!("/api/pages/{}", ids[0]), "").await;
+        assert!(status.is_success());
+    }
+    std::fs::write(control.join("state.json"), &plain).unwrap();
     // A row limit is filled past the pages left out.
     let (_, text) = call(
         true,
@@ -954,4 +965,8 @@ async fn ux_cloud_12_a_directory_connection_reads_no_rules_page() {
     )
     .await;
     assert!(text.contains(&ids[0]), "{text}");
+    // An archived page is left out, whatever it held.
+    db.archive_page(&ids[0]).await.unwrap();
+    let (status, text) = call(true, "GET", format!("/api/pages/{}", ids[0]), "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{text}");
 }

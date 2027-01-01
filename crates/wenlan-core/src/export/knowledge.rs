@@ -1398,12 +1398,12 @@ impl KnowledgeWriter {
             .collect()
     }
 
-    /// Every page id with the file it has, or had before it was archived. An
-    /// unreadable state is an error, for a caller that leaves pages out.
+    /// Every page id with the file it has, or had before it was archived. A
+    /// missing or unreadable state is an error, for a caller that leaves
+    /// pages out.
     pub fn recorded_files(&self) -> Result<Vec<(String, String)>, WenlanError> {
-        if !self.path.join(".wenlan/state.json").try_exists()? {
-            return Ok(Vec::new());
-        }
+        // `read_state_strict` takes a missing file for a folder with no pages.
+        std::fs::metadata(self.path.join(".wenlan/state.json"))?;
         let root = folders::read_root(&self.path)?;
         let state = folders::read_state_strict(&root.open_dir_nofollow(".wenlan")?)?;
         Ok(state

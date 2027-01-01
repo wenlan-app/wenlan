@@ -121,7 +121,7 @@ describe("PairingApprovalDialog", () => {
   });
 
   it("UX-CLOUD-12: says a request came from the directory and never gets rules or skills", async () => {
-    const limit = "This connection comes from the Muse directory. It never gets your personal rules or skills.";
+    const limit = "This connection comes from the Muse directory. It can read saved memories, your preferences included, but never your personal rules or skills.";
     const muse = { ...claude, clientName: "Muse", redirectHost: "muse.ai" };
     mocks.lookupRemotePairing.mockResolvedValue({ ...muse, resource: "https://muse.wenlan.app/mcp" });
     setPendingPairingCode(SHORT);
