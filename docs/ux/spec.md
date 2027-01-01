@@ -8302,9 +8302,12 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   AI tool for shows your words.
   An earlier version comes back with its source links, so its numbers point to
   the sources they had then. A source deleted or forgotten since stays gone,
-  and no source the page has now is taken off. Tests:
+  and no source the page has now is taken off. However many edits of
+  your own a page has, they never push what an AI changed out of the list
+  (proposed by the agents, not yet confirmed by Qi-Xuan). Tests:
   `restoring_in_the_app_brings_back_links_and_numbers_point_where_they_did`,
-  `restoring_from_an_ai_tool_brings_back_links_but_not_a_forgotten_source`.
+  `restoring_from_an_ai_tool_brings_back_links_but_not_a_forgotten_source`,
+  `ux_hist_1_an_ai_edit_stays_listed_among_many_person_edits`.
   原文：一頁一本歷史，三種變動在同一個列表。選擇卡「你改的、AI 改的、来源变了」（2026-10-31 17:34）
 - **UX-HIST-2** `shipped` Every entry opens to show what changed.
   原文：每筆都能打開看改了什麼。
