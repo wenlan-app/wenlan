@@ -348,6 +348,14 @@ pub fn trim_page_read(read: &mut serde_json::Value) {
     }
     let page = &mut read["page"];
     for citation in page["citations"].as_array_mut().into_iter().flatten() {
+        // "verified" also covers a source that only shares the words. The name
+        // of the model goes, but that no model has read the source stays said.
+        let read_by_model = citation["checked_by"]
+            .as_str()
+            .is_some_and(|by| !by.starts_with("unread/"));
+        if citation["status"] == "verified" && !read_by_model {
+            citation["checked"] = serde_json::json!(false);
+        }
         drop_keys(
             citation,
             &[
@@ -1036,7 +1044,7 @@ mod page_read_tests {
                 "citations": [{
                     "occurrence": 1, "marker": 1, "locator": "mem_1", "status": "verified",
                     "score": 1.0, "scope": "sentence", "cited_version": 1, "cited_digest": "ab",
-                    "words": true, "checked_by": { "model": "on-device", "prompt": "v3" }
+                    "words": true, "checked_by": "on-device/source-quotes-v2"
                 }]
             },
             "sources": [
@@ -1072,6 +1080,27 @@ mod page_read_tests {
                     { "source": { "memory_source_id": "mem_gone" }, "memory": null }
                 ]
             })
+        );
+    }
+
+    #[test]
+    fn ux_find_14_a_page_read_says_which_sources_no_model_has_read() {
+        let citation = |status: &str, checked_by: serde_json::Value| serde_json::json!({ "marker": 1, "status": status, "checked_by": checked_by });
+        let mut read = serde_json::json!({ "page": { "citations": [
+            citation("verified", serde_json::json!("on-device/source-quotes-v2")),
+            citation("verified", serde_json::Value::Null),
+            citation("verified", serde_json::json!("unread/source-quotes-v2")),
+            citation("unverified", serde_json::Value::Null),
+        ] }, "sources": [] });
+        super::trim_page_read(&mut read);
+        assert_eq!(
+            read["page"]["citations"],
+            serde_json::json!([
+                { "marker": 1, "status": "verified" },
+                { "marker": 1, "status": "verified", "checked": false },
+                { "marker": 1, "status": "verified", "checked": false },
+                { "marker": 1, "status": "unverified" },
+            ])
         );
     }
 }
