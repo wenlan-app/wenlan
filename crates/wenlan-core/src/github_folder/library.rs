@@ -147,35 +147,27 @@ fn is_broken(folder: &Path, end: &End) -> bool {
         End::Stopped(problem) => only_in_pieces(problem),
         // GitHub did not answer, before anything here was read.
         End::Failed(said) if said.starts_with("git ls-remote") => false,
-        // A lock in the way is no damage, and one that was left goes by itself
-        // a minute later. Newer Git calls an empty one damage when it looks at
-        // the names, so only what they hold is read.
-        End::Failed(said) if said.contains(".lock': File exists") => {
-            let look = ["rev-list", "--quiet", "--verify-objects", "--all"];
-            plain_git_output(folder, &look).is_ok_and(|output| {
-                let failed = output.status.code().is_some_and(|code| code != 0);
-                failed || output.status.success() && complains(&output.stderr)
-            })
-        }
         // Git reads all it has here, which takes a moment.
-        End::Failed(_) => finds_damage(folder, &["fsck", "--no-dangling", "--no-progress"]),
+        End::Failed(_) => finds_damage(folder, &[&FSCK[..], &[NO_REFERENCES]].concat()),
         End::Later(_) | End::Busy(_) => false,
     }
 }
 
-/// Git only complains of an object that is cut off, and ends well. Anything else
-/// it prints, as with `GIT_TRACE` set, is no damage.
-fn complains(printed: &[u8]) -> bool {
-    String::from_utf8_lossy(printed)
-        .lines()
-        .any(|line| line.starts_with("error:") || line.starts_with("fatal:"))
-}
+const FSCK: [&str; 3] = ["fsck", "--no-dangling", "--no-progress"];
+/// Newer Git also reads the files that hold the names, and calls a lock left
+/// beside one damage. Older Git reads none, and does not know this option.
+const NO_REFERENCES: &str = "--no-references";
 
 /// Whether Git ends this look with an error. A full disk is no damage, nor is
 /// a look that was cut off itself.
 fn finds_damage(folder: &Path, look: &[&str]) -> bool {
-    plain_git_output(folder, look)
-        .is_ok_and(|output| output.status.code().is_some_and(|code| code != 0))
+    /// How Git ends when it does not know an option.
+    const UNKNOWN_OPTION: i32 = 129;
+    match plain_git_output(folder, look).map(|output| output.status.code()) {
+        Ok(Some(UNKNOWN_OPTION)) if look.contains(&NO_REFERENCES) => finds_damage(folder, &FSCK),
+        Ok(Some(code)) => code != 0,
+        Ok(None) | Err(_) => false,
+    }
 }
 
 /// Sends nothing.
