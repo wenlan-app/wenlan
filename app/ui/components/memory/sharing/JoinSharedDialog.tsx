@@ -140,13 +140,21 @@ export function JoinSharedDialog({ onClose, onJoined, only, code: given }: JoinS
     setPending(true);
     setError(null);
     const joined: string[] = [];
+    let alsoHere = 0;
+    let notRead = 0;
+    const sayWhatIsMissing = () => {
+      if (alsoHere > 0) toast(t("team.join.alsoHere", { count: alsoHere }));
+      if (notRead > 0) toast(t("team.join.notRead", { count: notRead }));
+    };
     try {
       // Kept even when nothing is open yet: Spaces follow as the team opens
       // them, and the team's owner manages it from here.
       await teamRememberMembership(checked.code);
       for (const entry of checked.response.me.spaces) {
         const local = teamLocalName(entry.space);
-        await joinTeamSpace(local, checked.code, entry.space);
+        const counts = await joinTeamSpace(local, checked.code, entry.space);
+        alsoHere += counts.conflicts;
+        notRead += counts.skipped;
         joined.push(local);
       }
       const liveLibrary = await teamJoinedLibrary().catch(() => null);
@@ -167,9 +175,11 @@ export function JoinSharedDialog({ onClose, onJoined, only, code: given }: JoinS
       toast(summary
         ? t("team.join.success", { team: joiningTeam, spaces: summary })
         : t("team.join.successUnavailable", { team: joiningTeam }));
+      sayWhatIsMissing();
       onClose();
       onJoined?.("team", checked.response.me.team?.id ?? checked.response.url);
     } catch (caught) {
+      sayWhatIsMissing();
       if (joined.length > 0) await refreshAfterJoin();
       setError(failureText(caught));
     } finally {

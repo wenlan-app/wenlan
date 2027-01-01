@@ -1152,10 +1152,7 @@ async fn join_all(
                 TeamAccess::Read => " (read only)",
                 TeamAccess::Write => "",
             };
-            let pages = match space.counts.applied {
-                1 => "1 page taken".to_string(),
-                count => format!("{count} pages taken"),
-            };
+            let pages = pages_taken(&space.counts);
             if space.local == space.space {
                 println!("  {}{access}: {pages}", space.space);
             } else {
@@ -1168,6 +1165,25 @@ async fn join_all(
         print_library_spaces(&joined.me.library_spaces, "");
         print_joined_library_summary(&joined, library.as_ref());
     })
+}
+
+/// What came in from a team's Space, and what did not.
+fn pages_taken(counts: &wenlan_types::shared_space::SharedSyncCounts) -> String {
+    let pages = |count: u32| format!("{count} page{}", if count == 1 { "" } else { "s" });
+    let mut line = format!("{} taken", pages(counts.applied));
+    if counts.conflicts > 0 {
+        let both = counts.conflicts;
+        let yours = if both == 1 {
+            "yours is in the page's history"
+        } else {
+            "yours are in each page's history"
+        };
+        line += &format!(", {both} also edited here (the team's version was taken, {yours})");
+    }
+    if counts.skipped > 0 {
+        line += &format!(", {} could not be read yet", pages(counts.skipped));
+    }
+    line
 }
 
 fn print_joined_library_summary(
@@ -1342,6 +1358,22 @@ fn page_count(count: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ux_add_8_joining_a_team_says_what_did_not_come_in() {
+        let mut counts = wenlan_types::shared_space::SharedSyncCounts {
+            applied: 1,
+            ..Default::default()
+        };
+        assert_eq!(pages_taken(&counts), "1 page taken");
+        counts.conflicts = 1;
+        counts.skipped = 2;
+        assert_eq!(
+            pages_taken(&counts),
+            "1 page taken, 1 also edited here (the team's version was taken, yours is in the \
+             page's history), 2 pages could not be read yet"
+        );
+    }
 
     #[test]
     fn space_access_suffix() {
