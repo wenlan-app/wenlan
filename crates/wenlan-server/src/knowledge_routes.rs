@@ -866,6 +866,7 @@ pub async fn handle_rename_knowledge_folder(
         view.require_pages(&db, &db.draft_ids_in_folder(&folder).await?)
             .await?;
     }
+    wenlan_core::export::knowledge::remember_rules_folder_pages(&db, &root).await?;
     let projection_write = db.begin_page_projection_write();
     let from = folder.clone();
     let wanted = name.clone();

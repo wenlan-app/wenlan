@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Durable consent, checkpoint, undo, and suggestion state for Space rules.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use super::{not_hidden_by_superseder, not_self_archived, MemoryDB, UNFILED_SPACE_ID};
 use crate::error::WenlanError;
@@ -294,26 +294,35 @@ impl MemoryDB {
             .collect())
     }
 
-    async fn remember_rules_page(&self, page_id: &str) -> Result<(), WenlanError> {
-        if page_id.is_empty() {
-            return Ok(());
-        }
+    /// Writes only when a page is new to the list.
+    pub async fn remember_rules_pages(
+        &self,
+        pages: impl IntoIterator<Item = &str>,
+    ) -> Result<(), WenlanError> {
         let _one_writer = HELD_RULES_EDIT.lock().await;
-        let mut ids = self.held_rules_pages().await?;
-        if ids.iter().any(|id| id == page_id) {
+        let mut ids: BTreeSet<String> = self.held_rules_pages().await?.into_iter().collect();
+        let before = ids.len();
+        ids.extend(
+            pages
+                .into_iter()
+                .filter(|id| !id.is_empty())
+                .map(str::to_string),
+        );
+        if ids.len() == before {
             return Ok(());
         }
-        ids.push(page_id.to_string());
         self.set_skill_ledger(HELD_RULES_KEY, &ids).await
     }
 
     pub async fn set_space_rules_state(&self, state: &SpaceRulesState) -> Result<(), WenlanError> {
         // The page in use until now may predate the list, so both go on it.
         let before = self.space_rules_state(&state.space_id).await?;
-        for page in [before.as_ref(), Some(state)].into_iter().flatten() {
-            self.remember_rules_page(page.rules_page_id.as_deref().unwrap_or_default())
-                .await?;
-        }
+        self.remember_rules_pages(
+            [before.as_ref(), Some(state)]
+                .into_iter()
+                .filter_map(|state| state?.rules_page_id.as_deref()),
+        )
+        .await?;
         self.set_skill_ledger(&format!("{SPACE_PREFIX}{}", state.space_id), state)
             .await
     }
@@ -351,8 +360,8 @@ impl MemoryDB {
         let before = page.clone();
         let out = change(&mut page);
         if page != before {
-            self.remember_rules_page(&before.page_id).await?;
-            self.remember_rules_page(&page.page_id).await?;
+            self.remember_rules_pages([before.page_id.as_str(), &page.page_id])
+                .await?;
             self.set_skill_ledger(&format!("{SAVED_RULES_PREFIX}{}", page.space_id), &page)
                 .await?;
         }

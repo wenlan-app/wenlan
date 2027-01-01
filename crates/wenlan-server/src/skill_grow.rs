@@ -1291,13 +1291,17 @@ pub(crate) fn from_directory(headers: &HeaderMap) -> bool {
 /// was in a folder named Rules. A folder record that is gone or unreadable refuses the call.
 pub(crate) async fn rules_pages(state: &SharedState) -> Result<HashSet<String>, ServerError> {
     let (db, root) = db_and_page_root(state).await?;
+    // The folder first: a page moved out after this is in the answer, and one
+    // moved out before it is on the list read next.
+    let folder = match &root {
+        Some(root) => wenlan_core::export::knowledge::remember_rules_folder_pages(&db, root).await,
+        None => Ok(Some(Vec::new())),
+    };
     let (mut ids, has_files) = db.pages_kept_from_a_directory().await?;
-    if let Some(root) = root.filter(|_| has_files) {
-        let writer = wenlan_core::export::knowledge::KnowledgeWriter::new(root, &db);
-        let held = tokio::task::spawn_blocking(move || writer.rules_folder_pages())
-            .await
-            .map_err(|error| ServerError::Internal(error.to_string()))??;
-        ids.extend(held);
+    if has_files {
+        ids.extend(folder?.ok_or_else(|| {
+            wenlan_core::WenlanError::Conflict("page_projection_state_missing".into())
+        })?);
     }
     Ok(ids)
 }

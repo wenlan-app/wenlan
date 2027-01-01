@@ -267,6 +267,11 @@ async fn sync_pass(
     if !knowledge_path.exists() {
         return Ok(stats);
     }
+    if let Err(error) =
+        crate::export::knowledge::remember_rules_folder_pages(db, knowledge_path).await
+    {
+        log::warn!("[page-watcher] could not note the pages in a Rules folder: {error}");
+    }
     // A page the person moved or renamed in the folder keeps its identity:
     // its record follows the file before edits are looked for, so an edit
     // made together with the move is read back too.
@@ -2090,6 +2095,44 @@ mod tests {
         // fs_edit must flip user_edited so refinery escalates instead of
         // overwriting on the next re-distill.
         assert!(p.user_edited);
+    }
+
+    /// UX-CLOUD-12: a file moved by hand leaves the folder, not the list.
+    #[tokio::test]
+    async fn ux_cloud_12_a_page_moved_by_hand_out_of_a_rules_folder_stays_on_the_list() {
+        let (db, _ddir) = fresh_db().await;
+        let dir = TempDir::new().unwrap();
+        let page = sample_page("page_rules", "Greeting", "say hello first");
+        db.insert_page(
+            &page.id,
+            &page.title,
+            None,
+            &page.content,
+            None,
+            None,
+            &["mem_seed"],
+            "2026-05-09T00:00:00Z",
+        )
+        .await
+        .unwrap();
+        let writer = tracked_writer(&db, dir.path());
+        project_page(&db, &writer, &page);
+        let file = writer.page_filename(&page.id).unwrap();
+        for folder in ["Rules", "Notes"] {
+            std::fs::create_dir(dir.path().join(folder)).unwrap();
+        }
+        let mut at = file.clone();
+        let listed = db.pages_kept_from_a_directory().await.unwrap().0;
+        assert!(!listed.contains(&page.id));
+        for folder in ["Rules", "Notes"] {
+            let to = format!("{folder}/{file}");
+            std::fs::rename(dir.path().join(&at), dir.path().join(&to)).unwrap();
+            sync_filesystem_edits(&db, dir.path()).await.unwrap();
+            assert_eq!(writer.page_filename(&page.id).unwrap(), to);
+            at = to;
+        }
+        let listed = db.pages_kept_from_a_directory().await.unwrap().0;
+        assert!(listed.contains(&page.id));
     }
 
     #[tokio::test]

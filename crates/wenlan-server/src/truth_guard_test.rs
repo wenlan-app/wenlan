@@ -839,6 +839,7 @@ async fn ux_cloud_12_a_directory_connection_reads_no_rules_page() {
         ("Rules I saved", "- Atlas zebra rule for every project"),
         ("Atlas rules", "- Atlas zebra rule of this Space"),
         ("Atlas rules now", "- Atlas zebra rule saved later"),
+        ("Atlas once", "Atlas shipped in March"),
     ] {
         let page = wenlan_core::post_write::create_page(
             &db,
@@ -859,6 +860,7 @@ async fn ux_cloud_12_a_directory_connection_reads_no_rules_page() {
         .unwrap();
         ids.push(page.id);
     }
+    let archived = ids.pop().unwrap();
     db.edit_saved_rules_page("", |entry| entry.page_id = ids[1].clone())
         .await
         .unwrap();
@@ -936,17 +938,20 @@ async fn ux_cloud_12_a_directory_connection_reads_no_rules_page() {
         let (_, text) = call(false, method, path.into(), body).await;
         assert!(text.contains(&ids[1]), "{path} {text}");
     }
-    // A page in a folder named Rules stays left out once archived or moved, and
-    // a folder record that cannot be read leaves the directory no pages.
-    for state in [
-        serde_json::json!({"schema_version": 2, "pages": {ids[0].as_str(): {"file": "Rules/plan.md", "version": 1, "last_written": ""}}}),
-        serde_json::json!({"schema_version": 2, "pages": {}, "archived_from": {ids[0].as_str(): "Rules/plan.md"}}),
-        serde_json::json!({"schema_version": 2, "pages": {ids[0].as_str(): {"file": "Notes/plan.md", "version": 1, "last_written": ""}}, "rules_folder_pages": [ids[0].as_str()]}),
-    ] {
-        std::fs::write(control.join("state.json"), state.to_string()).unwrap();
-        let (status, text) = call(true, "GET", format!("/api/pages/{}", ids[0]), "").await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{state} {text}");
-    }
+    // An archived page is left out, whatever it held.
+    db.archive_page(&archived).await.unwrap();
+    let (status, text) = call(true, "GET", format!("/api/pages/{archived}"), "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{text}");
+    // A row limit is filled past the pages left out.
+    let (_, text) = call(
+        true,
+        "POST",
+        "/api/pages/search".into(),
+        r#"{"query":"Atlas","limit":1}"#,
+    )
+    .await;
+    assert!(text.contains(&ids[0]), "{text}");
+    // A folder record that is missing or damaged leaves the directory no pages.
     for damaged in [true, false] {
         if damaged {
             std::fs::write(control.join("state.json"), "damaged").unwrap();
@@ -958,18 +963,34 @@ async fn ux_cloud_12_a_directory_connection_reads_no_rules_page() {
         let (status, _) = call(false, "GET", format!("/api/pages/{}", ids[0]), "").await;
         assert!(status.is_success());
     }
+    // A page that was in a folder named Rules is left out after anyone moves
+    // it on, also once the folder's record was lost and written anew.
     std::fs::write(control.join("state.json"), &plain).unwrap();
-    // A row limit is filled past the pages left out.
-    let (_, text) = call(
-        true,
-        "POST",
-        "/api/pages/search".into(),
-        r#"{"query":"Atlas","limit":1}"#,
-    )
-    .await;
-    assert!(text.contains(&ids[0]), "{text}");
-    // An archived page is left out, whatever it held.
-    db.archive_page(&ids[0]).await.unwrap();
-    let (status, text) = call(true, "GET", format!("/api/pages/{}", ids[0]), "").await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "{text}");
+    for folder in ["Rules", "Notes"] {
+        std::fs::create_dir(pages.join(folder)).unwrap();
+    }
+    let page = db.get_page(&ids[0]).await.unwrap().unwrap();
+    wenlan_core::export::knowledge::KnowledgeProjectionWrite::new(pages.clone(), &db)
+        .write_page_gated(&db, &page)
+        .await
+        .unwrap();
+    let uri = format!("/api/pages/{}", ids[0]);
+    let (status, text) = call(true, "GET", uri.clone(), "").await;
+    assert!(status.is_success(), "{text}");
+    for (from, to) in [("", "Rules"), ("Rules/", "Notes")] {
+        let body = serde_json::json!({
+            "expected_storage_path": format!("{from}atlas-plan.md"),
+            "folder_path": to,
+            "operation_id": format!("to-{to}"),
+        });
+        let (status, text) = call(false, "POST", format!("{uri}/move"), &body.to_string()).await;
+        assert!(status.is_success(), "{text}");
+    }
+    for lost in [false, true] {
+        if lost {
+            std::fs::write(control.join("state.json"), &plain).unwrap();
+        }
+        let (status, text) = call(true, "GET", uri.clone(), "").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "lost: {lost} {text}");
+    }
 }

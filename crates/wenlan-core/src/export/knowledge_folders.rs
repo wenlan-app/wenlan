@@ -350,7 +350,6 @@ pub(super) fn read_recorded_state(control: &Dir) -> Result<Option<KnowledgeState
             ));
         }
     }
-    state.remember_rules_folder_pages();
     Ok(Some(state))
 }
 

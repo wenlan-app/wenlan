@@ -2084,6 +2084,7 @@ pub async fn handle_move_page(
             member_view.file_path(&id, &req.expected_storage_path, &current)?;
         req.folder_path = member_view.folder_path(&req.folder_path)?;
     }
+    wenlan_core::export::knowledge::remember_rules_folder_pages(&db, &root).await?;
     let projection_write = db.begin_page_projection_write();
     if !private {
         member_page_in_pinned_space(&db, &id, header_space.as_deref()).await?;
