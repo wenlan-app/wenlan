@@ -1889,7 +1889,7 @@ carrying the authority of agreement.
 | `core/kg_quality.rs::entity_self_retrieval` | `pub` | no | no | — | `core/db.rs::search_entities_by_vector` |
 | `core/kg_quality.rs::run_rethink` | `pub` | no | no | — | `core/kg_quality.rs::find_merge_candidates`, `core/kg_quality.rs::refresh_stale_entity_embeddings`, `core/kg_quality.rs::scan_contradictions` |
 | `core/lint/tests.rs::missing_default_pages_root_with_active_pages_stays_incomplete` | `private` | no | no | — | `core/db.rs::insert_page_with_kind` |
-| `core/maintenance.rs::cleanup_reason_on` | `pub(crate)` | no | no | — | `core/db/maintenance_duplicate_reads.rs::read_pair` |
+| `core/maintenance.rs::page_pair_still_matches` | `pub(crate)` | no | no | — | `core/db/maintenance_duplicate_reads.rs::read_pair` |
 | `core/onboarding.rs::check_after_refinery_pass` | `pub` | no | no | — | `core/onboarding.rs::check_first_page` |
 | `core/page_history.rs::build_member_page_history` | `pub` | no | **yes** | `server/page_routes.rs::handle_get_page_revisions` | `core/page_history.rs::build_page_history_inner` |
 | `core/page_history.rs::build_page_history` | `pub` | no | **yes** | `server/page_routes.rs::handle_get_page_revisions`, `server/untold_routes.rs::handle_untold` | `core/page_history.rs::build_page_history_inner` |
@@ -2098,8 +2098,7 @@ carrying the authority of agreement.
 | `core/db.rs::upsert_memory_in_place` | `pub` | no | no | — | `core/db.rs::mark_pages_depending_on_memory_sources` |
 | `core/db.rs::upsert_note_parts` | `pub` | no | **yes** | `server/source_routes/obsidian_sync.rs::sync_obsidian_source_locked` | `core/db.rs::upsert_documents_at_optional_page_fence` |
 | `core/db.rs::upsert_whole_file` | `pub(crate)` | no | no | — | `core/db.rs::upsert_documents_at_optional_page_fence` |
-| `core/db/maintenance_queue.rs::cleanup_card_outdated_on` | `pub(super)` | no | no | — | `core/maintenance.rs::cleanup_reason_on` |
-| `core/db/maintenance_queue.rs::recheck_cleanup_card` | `pub(crate)` | no | no | — | `core/maintenance.rs::cleanup_reason_on` |
+| `core/db/maintenance_queue.rs::cleanup_reason_on` | `private` | no | no | — | `core/maintenance.rs::page_pair_still_matches` |
 | `core/db/okf_concepts.rs::refresh_okf_concept_linkers` | `pub` | no | **yes** | `server/source_routes/okf_sync.rs::sync_okf_source_in_batches` | `core/db.rs::get_page`, `core/db.rs::refresh_page_wikilinks` |
 | `core/db/page_basis.rs::carry_bases_into_survivor` | `pub(super)` | no | no | — | `core/db/page_basis.rs::refresh_basis_state` |
 | `core/db/page_basis.rs::mark_page_bases` | `pub` | no | no | — | `core/db/page_basis.rs::mark_page_bases_for` |

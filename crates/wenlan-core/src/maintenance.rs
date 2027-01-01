@@ -27,75 +27,27 @@ const AUTOMATIC_NEAR_DUPLICATE_CURSOR_KEY: &str = "automatic_maintenance_near_du
 const AUTOMATIC_CROSS_SPACE_CURSOR_KEY: &str = "automatic_maintenance_cross_space_cursor_v1";
 const AUTOMATIC_DISCOVERY_SEED_BUDGET: usize = 8;
 const AUTOMATIC_DISCOVERY_NEIGHBOR_BUDGET: usize = 64;
-const STUB_PAGE_SOURCE_FLOOR: usize = 3;
+pub(crate) const STUB_PAGE_SOURCE_FLOOR: usize = 3;
 
-pub(crate) async fn cleanup_reason_on(
-    conn: &libsql::Connection,
-    action: &str,
-    ids: &[String],
+/// Whether one pair still matches by the rule that first found it. `None` when it can't tell.
+pub(crate) async fn page_pair_still_matches(
+    reader: &crate::db::NearDuplicateSliceReader<'_>,
+    left: &str,
+    right: &str,
     threshold: f64,
 ) -> Result<Option<bool>, WenlanError> {
-    if action == "page_merge" {
-        let (Some(left), Some(right)) = (ids.first(), ids.get(1)) else {
-            return Ok(None);
-        };
-        let reader = crate::db::NearDuplicateSliceReader::on_connection(conn);
-        let pairs = reader.read_pair(left, right).await?;
-        if pairs.is_empty() || !pairs[0].eligible {
-            return Ok(Some(false));
-        }
-        let result = duplicates::evaluate_near_duplicate_slice(&reader, pairs, threshold).await?;
-        return Ok(if result.candidate.is_some() {
-            Some(true)
-        } else if result.undecidable {
-            None
-        } else {
-            Some(false)
-        });
-    }
-    let Some(id) = ids.first() else {
-        return Ok(None);
-    };
-    let mut rows = conn.query(
-        "SELECT status, COALESCE(creation_kind, 'distilled'), COALESCE(user_edited, 0), source_memory_ids FROM pages WHERE id = ?1",
-        libsql::params![id.as_str()],
-    ).await.map_err(|e| WenlanError::VectorDb(format!("cleanup page: {e}")))?;
-    let Some(row) = rows
-        .next()
-        .await
-        .map_err(|e| WenlanError::VectorDb(e.to_string()))?
-    else {
-        return Ok(Some(false));
-    };
-    let status: String = row
-        .get(0)
-        .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
-    let kind: String = row
-        .get(1)
-        .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
-    let edited: i64 = row
-        .get(2)
-        .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
-    let fallback: Option<String> = row
-        .get(3)
-        .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
-    drop(rows);
-    if status != "active" || kind == "authored" || edited != 0 {
+    let pairs = reader.read_pair(left, right).await?;
+    if pairs.is_empty() || !pairs[0].eligible {
         return Ok(Some(false));
     }
-    let reader = crate::db::NearDuplicateSliceReader::on_connection(conn);
-    let sources = reader
-        .load_bounded_page_source_ids(id, STUB_PAGE_SOURCE_FLOOR)
-        .await?;
-    let count = if sources.is_empty() {
-        match fallback.and_then(|json| serde_json::from_str::<Vec<String>>(&json).ok()) {
-            Some(ids) => ids.len(),
-            None => return Ok(None),
-        }
+    let result = duplicates::evaluate_near_duplicate_slice(reader, pairs, threshold).await?;
+    Ok(if result.candidate.is_some() {
+        Some(true)
+    } else if result.undecidable {
+        None
     } else {
-        sources.len()
-    };
-    Ok(Some(count < STUB_PAGE_SOURCE_FLOOR))
+        Some(false)
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

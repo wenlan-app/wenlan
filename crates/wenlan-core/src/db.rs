@@ -61008,7 +61008,7 @@ impl MemoryDB {
             }
             Err(e) => {
                 let _ = conn.execute("ROLLBACK", ()).await;
-                return Err(e);
+                Err(e)
             }
         }
     }

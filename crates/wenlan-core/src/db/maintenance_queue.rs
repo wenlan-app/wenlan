@@ -4,6 +4,64 @@
 use super::MemoryDB;
 use crate::error::WenlanError;
 
+async fn cleanup_reason_on(
+    conn: &libsql::Connection,
+    action: &str,
+    ids: &[String],
+    threshold: f64,
+) -> Result<Option<bool>, WenlanError> {
+    if action == "page_merge" {
+        let (Some(left), Some(right)) = (ids.first(), ids.get(1)) else {
+            return Ok(None);
+        };
+        let reader = super::NearDuplicateSliceReader::on_connection(conn);
+        return crate::maintenance::page_pair_still_matches(&reader, left, right, threshold).await;
+    }
+    let Some(id) = ids.first() else {
+        return Ok(None);
+    };
+    let mut rows = conn.query(
+        "SELECT status, COALESCE(creation_kind, 'distilled'), COALESCE(user_edited, 0), source_memory_ids FROM pages WHERE id = ?1",
+        libsql::params![id.as_str()],
+    ).await.map_err(|e| WenlanError::VectorDb(format!("cleanup page: {e}")))?;
+    let Some(row) = rows
+        .next()
+        .await
+        .map_err(|e| WenlanError::VectorDb(e.to_string()))?
+    else {
+        return Ok(Some(false));
+    };
+    let status: String = row
+        .get(0)
+        .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+    let creation_kind: String = row
+        .get(1)
+        .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+    let edited: i64 = row
+        .get(2)
+        .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+    let fallback: Option<String> = row
+        .get(3)
+        .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+    drop(rows);
+    if status != "active" || creation_kind == "authored" || edited != 0 {
+        return Ok(Some(false));
+    }
+    let reader = super::NearDuplicateSliceReader::on_connection(conn);
+    let sources = reader
+        .load_bounded_page_source_ids(id, crate::maintenance::STUB_PAGE_SOURCE_FLOOR)
+        .await?;
+    let count = if sources.is_empty() {
+        match fallback.and_then(|json| serde_json::from_str::<Vec<String>>(&json).ok()) {
+            Some(ids) => ids.len(),
+            None => return Ok(None),
+        }
+    } else {
+        sources.len()
+    };
+    Ok(Some(count < crate::maintenance::STUB_PAGE_SOURCE_FLOOR))
+}
+
 impl MemoryDB {
     pub(super) async fn cleanup_card_outdated_on(
         conn: &libsql::Connection,
@@ -59,7 +117,7 @@ impl MemoryDB {
         };
         drop(rows);
         Ok(matches!(
-            crate::maintenance::cleanup_reason_on(conn, action, ids, threshold).await,
+            cleanup_reason_on(conn, action, ids, threshold).await,
             Ok(Some(false))
         ))
     }
@@ -111,7 +169,7 @@ impl MemoryDB {
         let result: Result<(), WenlanError> = async {
             conn.execute("INSERT INTO app_metadata (key, value) VALUES ('cleanup_review_cursor', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value", libsql::params![cursor.to_string()]).await.map_err(|e| WenlanError::VectorDb(e.to_string()))?;
             if let Ok(ids) = serde_json::from_str::<Vec<String>>(&source_ids) {
-                if matches!(crate::maintenance::cleanup_reason_on(&conn, &action, &ids, threshold).await, Ok(Some(false))) {
+                if matches!(cleanup_reason_on(&conn, &action, &ids, threshold).await, Ok(Some(false))) {
                     conn.execute("UPDATE refinement_queue SET status = 'superseded', resolved_at = datetime('now') WHERE id = ?1 AND action = ?2 AND source_ids = ?3 AND status IN ('pending', 'awaiting_review')", libsql::params![id, action, source_ids]).await.map_err(|e| WenlanError::VectorDb(e.to_string()))?;
                 }
             }

@@ -25,9 +25,8 @@ enum DuplicateConnection<'a> {
     Borrowed(&'a libsql::Connection),
 }
 
-impl std::ops::Deref for DuplicateConnection<'_> {
-    type Target = libsql::Connection;
-    fn deref(&self) -> &Self::Target {
+impl DuplicateConnection<'_> {
+    fn get(&self) -> &libsql::Connection {
         match self {
             Self::Locked(conn) => conn,
             Self::Borrowed(conn) => conn,
@@ -44,7 +43,7 @@ impl MemoryDB {
 }
 
 impl NearDuplicateSliceReader<'_> {
-    pub(crate) fn on_connection(conn: &libsql::Connection) -> NearDuplicateSliceReader<'_> {
+    pub(super) fn on_connection(conn: &libsql::Connection) -> NearDuplicateSliceReader<'_> {
         NearDuplicateSliceReader {
             conn: DuplicateConnection::Borrowed(conn),
         }
@@ -111,6 +110,7 @@ impl NearDuplicateSliceReader<'_> {
 
         let mut rows = self
             .conn
+            .get()
             .query(&sql, libsql::params_from_iter(bind))
             .await
             .map_err(|error| WenlanError::VectorDb(format!("bounded Page pair scan: {error}")))?;
@@ -167,6 +167,7 @@ impl NearDuplicateSliceReader<'_> {
     ) -> Result<Vec<String>, WenlanError> {
         let mut source_rows = self
             .conn
+            .get()
             .query(
                 "SELECT dst_id FROM edges \
                  WHERE edge_type = 'cites' AND valid_until IS NULL AND dst_kind = 'memory' \

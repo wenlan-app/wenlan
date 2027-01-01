@@ -26992,7 +26992,7 @@ async fn accepted_page_merge_advances_survivor_source_revision() {
         "Survivor body",
         None,
         None,
-        &["source-survivor"],
+        &["source-both-a", "source-both-b"],
         &now,
     )
     .await
@@ -27004,7 +27004,7 @@ async fn accepted_page_merge_advances_survivor_source_revision() {
         "Absorbed body",
         None,
         None,
-        &["source-absorbed"],
+        &["source-both-a", "source-both-b", "source-absorbed"],
         &now,
     )
     .await
@@ -57832,12 +57832,13 @@ async fn a_stale_cursor_past_the_tail_falls_back_to_the_head() {
 async fn accept_page_merge_reconciles_links_and_evidence_edges() {
     let (db, _dir) = test_db().await;
     let now = chrono::Utc::now().to_rfc3339();
-    for (id, title) in [
-        ("page_g6_survivor", "Merge Survivor"),
-        ("page_g6_absorbed", "Merge Absorbed"),
-        ("page_g6_linker", "Merge Linker"),
+    let both: &[&str] = &["mem_g6_both_a", "mem_g6_both_b"];
+    for (id, title, sources) in [
+        ("page_g6_survivor", "Merge Survivor", both),
+        ("page_g6_absorbed", "Merge Absorbed", both),
+        ("page_g6_linker", "Merge Linker", &[]),
     ] {
-        db.insert_page(id, title, None, "content", None, None, &[], &now)
+        db.insert_page(id, title, None, "content", None, None, sources, &now)
             .await
             .unwrap();
     }

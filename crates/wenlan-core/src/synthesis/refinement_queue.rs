@@ -1350,7 +1350,7 @@ mod tests {
             "Survivor prose.",
             None,
             None,
-            &["mem_keep"],
+            &["mem_keep", "mem_both_a", "mem_both_b", "mem_both_c"],
             &now,
         )
         .await
@@ -1362,7 +1362,13 @@ mod tests {
             "Absorbed prose.",
             None,
             None,
-            &["mem_absorbed", "mem_extra"],
+            &[
+                "mem_absorbed",
+                "mem_both_a",
+                "mem_both_b",
+                "mem_both_c",
+                "mem_extra",
+            ],
             &now,
         )
         .await
@@ -1387,7 +1393,7 @@ mod tests {
             "page_merge",
             &["page_survivor".to_string(), "page_absorbed".to_string()],
             Some(
-                r#"{"action":"page_merge","left_page_id":"page_survivor","right_page_id":"page_absorbed","source_overlap":1,"source_overlap_ratio":0.5}"#,
+                r#"{"action":"page_merge","left_page_id":"page_survivor","right_page_id":"page_absorbed","source_overlap":3,"source_overlap_ratio":0.75}"#,
             ),
             0.95,
         )
