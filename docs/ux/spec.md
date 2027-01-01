@@ -3034,11 +3034,12 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   Test `UX-SPACE-5 a Space with no page yet shows what was saved in it`.
 
 - **UX-SPACE-6** `shipped` A renamed Space takes along what names it: its pages and memories, the
-  folders on this computer that are tied to it in `spaces.toml`, the sources that file into it, and the
-  skills kept for it. So nothing has to be set up again. It is the same when the person renames it in Wenlan,
+  folders and repositories on this computer that are tied to it (`spaces.toml`, `wenlan init`), the
+  sources that file into it, and the skills kept for it, in the AI tools too. So nothing has to be set up again. It is the same when the person renames it in Wenlan,
   renames its folder, or a teammate renames a Space they share.
   Tests: `ux_space_6_skills_kept_for_a_renamed_space_follow_it`,
-  `ux_space_6_folders_tied_to_a_renamed_space_follow_it`.
+  `ux_space_6_folders_tied_to_a_renamed_space_follow_it`,
+  `ux_space_6_a_repository_tied_to_a_renamed_space_follows_it`.
 
 ## Memories shared across your AI tools
 

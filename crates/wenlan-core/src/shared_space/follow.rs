@@ -227,7 +227,9 @@ pub(super) async fn follow_renames(
         db.update_space(&local, &new_local, description.as_deref())
             .await?;
         super::rename_share(settings_path, &local, &new_local)?;
-        crate::config::follow_renamed_space(&local, &new_local)?;
+        if let Err(error) = crate::config::follow_renamed_space(&local, &new_local) {
+            log::warn!("[shared_space] what names {local} did not follow its new name {new_local}: {error}");
+        }
     }
     Ok(())
 }

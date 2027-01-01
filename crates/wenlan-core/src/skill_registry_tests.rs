@@ -1753,8 +1753,19 @@ fn ux_space_6_skills_kept_for_a_renamed_space_follow_it() {
         set_scope(&root, name, kept_for(space)).unwrap();
     }
     set_additions(&root, "pack", "My own line.").unwrap();
+    // One tool has Wenlan's copy, the other a skill of the person's own.
+    let tools = ["ours", "own"].map(|tool| scratch.path().join(tool));
+    deliver(&root, "pack", &tools[..1]).unwrap();
+    std::fs::create_dir_all(tools[1].join("pack")).unwrap();
+    std::fs::write(tools[1].join("pack/SKILL.md"), "Mine.").unwrap();
 
-    assert_eq!(follow_renamed_space(&root, "Trips", "Journeys").unwrap(), 2);
+    let followed = follow_renamed_space(&root, &tools, "Trips", "Journeys").unwrap();
+    assert_eq!(followed, 2);
+    let copy = std::fs::read_to_string(tools[0].join("pack/SKILL.md")).unwrap();
+    assert!(copy.contains("Space \"Journeys\""), "{copy}");
+    let own = std::fs::read_to_string(tools[1].join("pack/SKILL.md")).unwrap();
+    assert_eq!(own, "Mine.");
+    assert!(!tools[0].join("plan").exists(), "it was not there before");
 
     let scopes: Vec<_> = list_installed(&root).into_iter().map(|s| s.scope).collect();
     assert_eq!(
@@ -1766,4 +1777,16 @@ fn ux_space_6_skills_kept_for_a_renamed_space_follow_it() {
     assert!(ready.contains("My own line."), "{ready}");
     assert!(ready.contains("Space \"Journeys\""), "{ready}");
     assert!(!root.join("spaces/Trips").exists());
+
+    // Only the capitals change: one folder on most Macs and on Windows.
+    let followed = follow_renamed_space(&root, &[], "Journeys", "journeys").unwrap();
+    assert_eq!(followed, 2);
+    let folders: Vec<_> = std::fs::read_dir(root.join("spaces"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert!(folders.contains(&"journeys".into()) && !folders.contains(&"Journeys".into()));
+    let skills = list_installed(&root).into_iter();
+    let moved = skills.filter(|skill| skill.scope == kept_for("journeys"));
+    assert_eq!(moved.count(), 2);
 }

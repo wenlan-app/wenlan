@@ -630,23 +630,36 @@ pub fn update_config<R>(
 }
 
 /// What names a Space outside the library follows its new name: the sources
-/// that file into it, the skills kept for it and the folders on this computer
-/// that are tied to it. Each is tried, whatever happens to the others.
+/// that file into it, the skills kept for it, and the folders and repositories
+/// on this computer that are tied to it. Each is tried, whatever happens to
+/// the others.
 pub fn follow_renamed_space(from: &str, to: &str) -> Result<(), WenlanError> {
     if from == to {
         return Ok(());
     }
-    let home = wenlan_home();
-    let in_home = follow_in_home(&home, from, to);
-    rename_source_space(from, to).and(in_home)
+    let tools = if may_write_tool_files() {
+        let (home, config) = (dirs::home_dir(), dirs::config_dir());
+        crate::skill_registry::actions::tool_skill_dirs(home.as_deref(), config.as_deref())
+    } else {
+        Vec::new()
+    };
+    let on_this_computer = follow_in(&wenlan_home(), &data_root(), &tools, from, to);
+    rename_source_space(from, to).and(on_this_computer)
 }
 
-fn follow_in_home(home: &std::path::Path, from: &str, to: &str) -> Result<(), WenlanError> {
-    let skills = crate::skill_registry::follow_renamed_space(home, from, to)
+fn follow_in(
+    home: &std::path::Path,
+    data: &std::path::Path,
+    tools: &[PathBuf],
+    from: &str,
+    to: &str,
+) -> Result<(), WenlanError> {
+    let skills = crate::skill_registry::follow_renamed_space(home, tools, from, to)
         .map(|_| ())
         .map_err(|error| WenlanError::Validation(format!("skills: {error}")));
     let folders = rename_in_spaces_file(&home.join("spaces.toml"), from, to);
-    skills.and(folders)
+    let repositories = crate::repo_wiki::follow_renamed_space_in(data, from, to);
+    skills.and(folders).and(repositories)
 }
 
 /// The person's own `spaces.toml`, written in one step where it really is.

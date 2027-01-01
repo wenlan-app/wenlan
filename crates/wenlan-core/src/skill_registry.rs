@@ -1516,19 +1516,28 @@ pub fn set_scope(root: &Path, name: &str, scope: Scope) -> Result<InstalledSkill
 }
 
 /// Every skill kept for the Space `from` is kept for `to` from now on, its new
-/// name. One that can't move stays where it is, and the error names it.
-pub fn follow_renamed_space(root: &Path, from: &str, to: &str) -> Result<usize, RegistryError> {
-    let kept_for = |scope: &Scope| matches!(scope, Scope::Space { name } if name == from);
+/// name, also in the copies Wenlan put into `tool_dirs`. One that can't move
+/// stays where it is, and the error says why.
+pub fn follow_renamed_space(
+    root: &Path,
+    tool_dirs: &[PathBuf],
+    from: &str,
+    to: &str,
+) -> Result<usize, RegistryError> {
+    change_capitals(root, from, to)?;
     let mut followed = 0;
-    let mut failed = None;
+    let mut failed = Vec::new();
     for (_, record) in all_records(root) {
-        if !kept_for(&record.scope) {
+        if !matches!(&record.scope, Scope::Space { name } if name == from) {
             continue;
         }
-        let scope = Scope::Space { name: to.into() };
-        match set_scope(root, &record.name, scope) {
+        let name = &record.name;
+        let is_ours = |tool: &&PathBuf| tool.join(name).join(MANAGED_MARKER).is_file();
+        let copies: Vec<PathBuf> = tool_dirs.iter().filter(is_ours).cloned().collect();
+        let moved = set_scope(root, name, Scope::Space { name: to.into() });
+        match moved.and_then(|_| deliver(root, name, &copies)) {
             Ok(_) => followed += 1,
-            Err(error) => failed = Some(error),
+            Err(error) => failed.push(format!("{name}: {error}")),
         }
     }
     // The old folder goes once nothing is left in it.
@@ -1536,7 +1545,23 @@ pub fn follow_renamed_space(root: &Path, from: &str, to: &str) -> Result<usize, 
     if followed > 0 && std::fs::remove_dir(&skills).is_ok() {
         let _ = skills.parent().map(std::fs::remove_dir);
     }
-    failed.map_or(Ok(followed), Err)
+    if failed.is_empty() {
+        return Ok(followed);
+    }
+    Err(RegistryError::Refused(failed.join("; ")))
+}
+
+/// Most Macs and Windows take `trips` and `Trips` for one folder: nothing can
+/// move from one into the other, so the folder itself gets the new capitals.
+fn change_capitals(root: &Path, from: &str, to: &str) -> Result<(), RegistryError> {
+    let spaces = root.join("spaces");
+    let [old, new] = [from, to].map(|name| spaces.join(crate::space_folders::folder_name(name)));
+    let is_new = |entry: std::fs::DirEntry| entry.path() == new;
+    let listed = std::fs::read_dir(&spaces).is_ok_and(|all| all.flatten().any(is_new));
+    if old == new || listed || !new.exists() {
+        return Ok(());
+    }
+    std::fs::rename(&old, &new).map_err(io_err(&old))
 }
 
 /// Copy the ready copy into each tool skills folder. A same-named folder
