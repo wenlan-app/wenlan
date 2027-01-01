@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use wenlan_core::brief_plain::{self, BriefPlain};
+use wenlan_core::brief_plain::{self, BriefPlain, Evidence};
 use wenlan_core::db::MemoryDB;
 use wenlan_core::llm_provider::{LlmError, LlmProvider, LlmRequest};
 use wenlan_core::read_scope::ReadScope;
@@ -40,7 +40,7 @@ async fn save(db: &MemoryDB, space_id: &str, plain: &BriefPlain) -> Result<(), S
 
 /// What was written in the Space since its oldest active item, newest first:
 /// memories, and the lines of things still going on there.
-async fn evidence(db: &MemoryDB, brief: &Brief, now: i64) -> Vec<String> {
+async fn evidence(db: &MemoryDB, brief: &Brief, now: i64) -> Vec<Evidence> {
     let oldest = brief
         .active
         .iter()
@@ -49,7 +49,7 @@ async fn evidence(db: &MemoryDB, brief: &Brief, now: i64) -> Vec<String> {
         .unwrap_or(now)
         .max(now - EVIDENCE_WINDOW_SECS);
     let scope = ReadScope::Space(brief.space.clone());
-    let mut lines: Vec<(i64, String)> = Vec::new();
+    let mut lines: Vec<Evidence> = Vec::new();
     if let Ok(memories) = db
         .list_recent_memories_scoped(
             brief_plain::MAX_EVIDENCE as i64,
@@ -63,7 +63,10 @@ async fn evidence(db: &MemoryDB, brief: &Brief, now: i64) -> Vec<String> {
                 Some(snippet) if !snippet.is_empty() => format!("{}: {snippet}", memory.title),
                 _ => memory.title.clone(),
             };
-            lines.push(((memory.timestamp_ms / 1000) as i64, text));
+            lines.push(Evidence {
+                written_at: (memory.timestamp_ms / 1000) as i64,
+                text,
+            });
         }
     }
     if let Ok(things) = db.list_things(&scope, None).await {
@@ -74,12 +77,15 @@ async fn evidence(db: &MemoryDB, brief: &Brief, now: i64) -> Vec<String> {
             }
             if let Some(line) = thing.status_line.filter(|line| !line.trim().is_empty()) {
                 let title = thing.title.unwrap_or_default();
-                lines.push((thing.last_activity_at, format!("{title}: {line}")));
+                lines.push(Evidence {
+                    written_at: thing.last_activity_at,
+                    text: format!("{title}: {line}"),
+                });
             }
         }
     }
-    lines.sort_by_key(|line| std::cmp::Reverse(line.0));
-    lines.into_iter().map(|(_, text)| text).collect()
+    lines.sort_by_key(|line| std::cmp::Reverse(line.written_at));
+    lines
 }
 
 /// Write the plain lines for one Space's Brief, closing what a newer note
