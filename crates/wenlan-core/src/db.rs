@@ -882,6 +882,19 @@ fn all_ids_match_scope(
         })
 }
 
+fn each_id_matches_a_scope(
+    ids: &[String],
+    owners: &HashMap<String, Option<String>>,
+    scopes: &[ReadScope],
+) -> bool {
+    !ids.is_empty()
+        && ids.iter().all(|id| {
+            owners
+                .get(id)
+                .is_some_and(|space| scopes.iter().any(|scope| scope.matches(space.as_deref())))
+        })
+}
+
 #[derive(Clone, serde::Serialize)]
 pub struct MigrationProgress {
     pub current: usize,
@@ -55936,6 +55949,7 @@ impl MemoryDB {
 
             let batch_start = activities.len();
             let mut kept_in = Vec::new();
+            let across = scopes.len();
             for (mut activity, ids) in raw {
                 if activities.len() >= limit {
                     break;
@@ -55943,10 +55957,11 @@ impl MemoryDB {
                 let Some(at) = scopes
                     .iter()
                     .position(|scope| global || all_ids_match_scope(&ids, &owners, scope))
+                    // One event in several of the asked Spaces, and in no other.
+                    .or_else(|| each_id_matches_a_scope(&ids, &owners, scopes).then_some(across))
                 else {
                     continue;
                 };
-                let scope = &scopes[at];
                 kept_in.push(at);
 
                 if actions.is_some() {
@@ -55954,15 +55969,17 @@ impl MemoryDB {
                     continue;
                 }
                 let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-                let (scope_sql, scope_value) = match scope {
-                    ReadScope::Space(space) => {
+                let (scope_sql, scope_value) = match scopes.get(at) {
+                    Some(ReadScope::Space(space)) => {
                         ("AND space = ?", Some(libsql::Value::Text(space.clone())))
                     }
-                    ReadScope::Uncategorized => (
+                    Some(ReadScope::Uncategorized) => (
                         "AND (space IS NULL OR space = '00000000-0000-4000-8000-000000000001')",
                         None,
                     ),
-                    ReadScope::Global => unreachable!(),
+                    Some(ReadScope::Global) => unreachable!(),
+                    // Every id was just found in one of the asked Spaces.
+                    None => ("", None),
                 };
                 let title_sql = format!(
                     "SELECT DISTINCT title FROM memories
@@ -56006,7 +56023,7 @@ impl MemoryDB {
                     // Opens are read per Space: each event in the Space it matched.
                     let mut slots: Vec<Option<AgentActivityRow>> =
                         activities.drain(batch_start..).map(Some).collect();
-                    for (at, scope) in scopes.iter().enumerate() {
+                    for at in 0..=across {
                         let picked: Vec<usize> = (0..slots.len())
                             .filter(|slot| kept_in[*slot] == at)
                             .collect();
@@ -56017,7 +56034,7 @@ impl MemoryDB {
                             .iter()
                             .filter_map(|slot| slots[*slot].take())
                             .collect();
-                        resolve_activity_opens(&conn, &mut group, Some(scope)).await?;
+                        resolve_activity_opens(&conn, &mut group, scopes.get(at)).await?;
                         for (slot, row) in picked.into_iter().zip(group) {
                             slots[slot] = Some(row);
                         }
@@ -58909,6 +58926,16 @@ impl MemoryDB {
                 return Err(error);
             }
         };
+        // UX-FIND-13, decided once from the page as it was before this
+        // write: a line Wenlan took from the old body follows the new one,
+        // and a generated rewrite (a steep write carries its sources)
+        // fills a page that had no line. A summary somebody wrote stays,
+        // and a hand edit gives a page without one no line it did not ask
+        // for. A summary sent with the body still lands over this below.
+        let refresh_summary = summary_follows == Some(true)
+            || (summary_follows.is_none()
+                && (basis.steep_sources.is_some()
+                    || matches!(link_reason, "distill" | "re_distill" | "page_growth")));
         let affected = if let Some(cl) = changelog {
             // Changelog-aware variant: write changelog atomically with content.
             let mut sql = if user_forced {
@@ -59301,7 +59328,7 @@ impl MemoryDB {
                 "update_page_content embedding: {error}"
             )));
         }
-        if summary_follows {
+        if refresh_summary {
             if let Err(error) =
                 page_summary_backfill::set_summary_from_body(&conn, id, content).await
             {
@@ -65219,31 +65246,6 @@ impl MemoryDB {
                 other
             }
         }
-    }
-
-    /// [`Self::update_page_summary`] for the row generation a fenced refresh
-    /// just wrote: a page deleted and recreated under the same id after that
-    /// write keeps its own summary. Returns whether the summary was written.
-    pub(crate) async fn update_page_summary_at_incarnation(
-        &self,
-        page_id: &str,
-        summary: Option<&str>,
-        expected_incarnation: &str,
-    ) -> Result<bool, WenlanError> {
-        let conn = self.conn.lock().await;
-        Self::reject_page_draft_on_conn(&conn, page_id).await?;
-        let now = chrono::Utc::now().to_rfc3339();
-        let affected = conn
-            .execute(
-                "UPDATE pages SET summary = ?1, last_modified = ?2
-                 WHERE id = ?3 AND incarnation = ?4",
-                libsql::params![summary, now, page_id, expected_incarnation],
-            )
-            .await
-            .map_err(|e| {
-                WenlanError::VectorDb(format!("update_page_summary_at_incarnation: {e}"))
-            })?;
-        Ok(affected == 1)
     }
 
     /// Read the current `stale_reason` for a page without loading the rest

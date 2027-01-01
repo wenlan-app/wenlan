@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { memo, useEffect, useRef } from "react";
+import { createContext, memo, useContext, useEffect, useRef } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import { useTranslation } from "react-i18next";
 import {
@@ -20,6 +20,9 @@ const SLOT_BY_REF_KIND: Record<PageMapRefKind, GraphSlot> = {
   idea: "concept",
   outline: "neutral",
 };
+
+/** True while the map's right-click menu is open: a box's own label would lie over it. */
+export const MapMenuOpen = createContext(false);
 
 export interface CanvasNodeData extends Record<string, unknown> {
   label: string;
@@ -114,6 +117,7 @@ function CanvasNode({
   isConnectable,
 }: NodeProps<CanvasNodeType>) {
   const { t } = useTranslation();
+  const menuOpen = useContext(MapMenuOpen);
   const {
     label,
     refKind,
@@ -209,7 +213,7 @@ function CanvasNode({
         <button
           type="button"
           onClick={data.onOpen}
-          title={dangling ? t("pageCanvas.dangling") : (data.hint ?? label)}
+          title={menuOpen ? undefined : dangling ? t("pageCanvas.dangling") : (data.hint ?? label)}
           aria-label={
             dangling ? t("pageCanvas.danglingNode", { label }) : label
           }

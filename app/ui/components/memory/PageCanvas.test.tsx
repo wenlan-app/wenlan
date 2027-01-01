@@ -1586,6 +1586,17 @@ describe("PageCanvas direct manipulation", () => {
     await waitFor(() => expect(surface()).toHaveFocus());
   });
 
+  it("takes a box's own label away while the map's menu is open, so it can't lie over it", async () => {
+    const { getPageMap } = await tauri();
+    (getPageMap as ReturnType<typeof vi.fn>).mockResolvedValue(makeMap());
+    const { user } = renderCanvas();
+    const box = (await screen.findByText("Page One")).closest("button")!;
+    expect(box).toHaveAttribute("title");
+    await user.click(screen.getByLabelText("pane contextmenu"));
+    await screen.findByRole("menu");
+    expect(box).not.toHaveAttribute("title");
+  });
+
   it("offers page-scoped Generate in an empty-map context menu", async () => {
     const { getPageMap, improvePageMap, updatePage } = await tauri();
     (getPageMap as ReturnType<typeof vi.fn>).mockResolvedValue(

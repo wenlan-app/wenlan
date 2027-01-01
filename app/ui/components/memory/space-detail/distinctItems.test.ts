@@ -9,6 +9,13 @@ describe("distinctItems", () => {
     expect(distinctItems(lines("Tests pass.", "Docs next"), "Rules shipped. Tests pass.")).toEqual(lines("Docs next"));
   });
 
+  it("drops an item that equals a whole line of the summary, listed or not", () => {
+    expect(distinctItems(lines("Rye is dense", "Docs next"), "Wire the oven\nRye is dense")).toEqual(lines("Docs next"));
+    expect(distinctItems(lines("Rye is dense.", "Docs next"), "- Wire the oven\n- Rye is dense")).toEqual(lines("Docs next"));
+    expect(distinctItems(lines("Rye is dense", "Docs next"), "1. Wire the oven\n2. Rye is dense")).toEqual(lines("Docs next"));
+    expect(distinctItems(lines("Compare rye vs. wheat", "他說「停。」"), "Compare rye vs. wheat\n他說「停。」")).toEqual([]);
+  });
+
   it("keeps a short item that is only part of a summary sentence", () => {
     expect(distinctItems(lines("Tests"), "Rules shipped. Tests pass.")).toEqual(lines("Tests"));
   });
