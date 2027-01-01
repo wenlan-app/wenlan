@@ -307,6 +307,10 @@ async fn going_back_keeps_which_tools_are_on_and_can_be_undone() {
         .into_iter()
         .find(|backup| backup.before_restore)
         .unwrap();
+    // In the same second it would write over what the first one set aside.
+    let error = restore(&places, &kept, NOON + DAY).await.unwrap_err();
+    assert!(error.to_string().contains("nothing was changed"), "{error}");
+    assert_eq!(read(&kept.dir.join("pages/a-page.md")), "a later edit");
     restore(&places, &kept, NOON + DAY + 1).await.unwrap();
     assert_eq!(read(&places.pages.join("a-page.md")), "a later edit");
 }
