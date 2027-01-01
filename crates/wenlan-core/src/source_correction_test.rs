@@ -224,25 +224,33 @@ async fn ux_who_19_undo_restores_the_memory() {
 
 #[tokio::test]
 async fn ux_who_19_a_corrected_memory_keeps_its_pin_and_tags_and_undo_too() {
-    let (db, _dir) = test_db().await;
-    save(&db, "memory", "kite", BEFORE).await;
-    db.pin_memory("kite").await.unwrap();
-    db.set_document_tags("memory", "kite", vec!["toys".into()])
-        .await
-        .unwrap();
-    let report = correct_at_source(&db, request("kite"), &model(REPLY), None)
-        .await
-        .unwrap();
-    let new_id = &report.corrected[0].id;
-    let new = db.get_memory_detail(new_id).await.unwrap().unwrap();
-    assert!(new.pinned);
-    let tags = db.list_document_tags().await.unwrap();
-    assert_eq!(tags[&format!("memory::{new_id}")], ["toys"]);
-    undo_source_correction(&db, &report.undo_id, None)
-        .await
-        .unwrap();
-    let old = db.get_memory_detail("kite").await.unwrap().unwrap();
-    assert!(old.confirmed && old.pinned);
+    for confirmed in [true, false] {
+        let (db, _dir) = test_db().await;
+        save(&db, "memory", "kite", BEFORE).await;
+        if !confirmed {
+            let conn = db.test_primary_session().await;
+            conn.execute("UPDATE memories SET confirmed = 0", ())
+                .await
+                .unwrap();
+        }
+        db.pin_memory("kite").await.unwrap();
+        db.set_document_tags("memory", "kite", vec!["toys".into()])
+            .await
+            .unwrap();
+        let report = correct_at_source(&db, request("kite"), &model(REPLY), None)
+            .await
+            .unwrap();
+        let new_id = &report.corrected[0].id;
+        let new = db.get_memory_detail(new_id).await.unwrap().unwrap();
+        assert!(new.pinned);
+        let tags = db.list_document_tags().await.unwrap();
+        assert_eq!(tags[&format!("memory::{new_id}")], ["toys"]);
+        undo_source_correction(&db, &report.undo_id, None)
+            .await
+            .unwrap();
+        let old = db.get_memory_detail("kite").await.unwrap().unwrap();
+        assert_eq!((old.confirmed, old.pinned), (confirmed, true));
+    }
 }
 
 #[tokio::test]

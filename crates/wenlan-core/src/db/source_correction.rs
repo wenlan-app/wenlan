@@ -462,7 +462,9 @@ impl MemoryDB {
                 Self::forget_in_transaction_except(&conn, &entry.new_id, "human", "undid a source correction", true, &pages).await.map_err(|_| error())?;
                 Self::withdraw_suggestions_of(&conn, &entry.new_id).await.map_err(|_| error())?;
                 if let (Some(old_text), Some((_, new_text, _))) = (old_text, current) {
-                    conn.execute("UPDATE memories SET confirmed = ?2, stability = ?3, last_modified = ?4, pinned = ?5 WHERE source = 'memory' AND source_id = ?1", libsql::params![entry.old_id.as_str(), i64::from(entry.confirmed), entry.stability.clone(), entry.last_modified, i64::from(entry.pinned)]).await.map_err(|_| error())?;
+                    conn.execute("UPDATE memories SET confirmed = ?2, stability = ?3, last_modified = ?4 WHERE source = 'memory' AND source_id = ?1", libsql::params![entry.old_id.as_str(), i64::from(entry.confirmed), entry.stability.clone(), entry.last_modified]).await.map_err(|_| error())?;
+                    // On its own: a memory that is set to unconfirmed loses its pin.
+                    conn.execute("UPDATE memories SET pinned = ?2 WHERE source = 'memory' AND source_id = ?1", libsql::params![entry.old_id.as_str(), i64::from(entry.pinned)]).await.map_err(|_| error())?;
                     report.put_back.push(CorrectedSource { kind: "memory".into(), id: entry.old_id.clone(), title: title(&conn, &entry.old_id).await?, was: new_text, now: old_text });
                 }
                 entry.state = "undone".into();
