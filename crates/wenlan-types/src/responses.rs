@@ -2252,6 +2252,19 @@ pub struct PageHistoryItem {
     pub first_version: Option<i64>,
 }
 
+impl PageHistoryItem {
+    /// Whether a page's history lists this version (UX-HIST-1): a rename or a
+    /// move to another Space changes no text and is left out. The daemon still
+    /// sends it, because comparing and undoing need every version. Keep in
+    /// step with `isListedVersion` in the app's historyItems.ts.
+    pub fn is_listed(&self) -> bool {
+        !matches!(
+            self.edited_by.as_deref(),
+            Some("title_rename" | "space_move")
+        )
+    }
+}
+
 /// The decision a page changed for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageChangeDecision {

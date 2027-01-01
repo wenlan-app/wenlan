@@ -8089,7 +8089,11 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
 
 - **UX-HIST-1** `shipped` One history per page, with three kinds of change in
   one list: what you changed, what the AI changed, and a source it cites that
-  changed. Renames, moves and locking are not listed. Putting an earlier
+  changed. Renames, moves and locking are not listed, in the app, the terminal
+  or an AI tool. However long the history, an old change stays listed. Tests:
+  `ux_hist_1_an_ai_edit_the_changelog_dropped_is_still_listed`,
+  `ux_hist_1_a_rename_and_a_move_are_not_listed_for_an_ai_tool`,
+  `ux_hist_1_a_member_is_told_a_rename_is_a_rename`. Putting an earlier
   version back is listed as "restored version N", and a change you asked an
   AI tool for shows your words.
   An earlier version comes back with its source links, so its numbers point to

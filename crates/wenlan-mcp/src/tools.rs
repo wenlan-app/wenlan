@@ -9301,6 +9301,7 @@ impl WenlanMcpServer {
             entry.left_out.clear();
             entry.decision = None;
         }
+        resp.history.retain(|item| item.is_listed());
         for item in &mut resp.history {
             item.left_out.clear();
             item.decision = None;
@@ -21791,6 +21792,46 @@ mod tests {
                 "lock {lock:?}: {queries:?}"
             );
         }
+    }
+
+    /// A rename is never an AI's edit in the one history (UX-HIST-1).
+    #[tokio::test]
+    async fn ux_hist_1_a_rename_and_a_move_are_not_listed_for_an_ai_tool() {
+        let mock = wiremock::MockServer::start().await;
+        let row = |version: i64, by: &str| {
+            serde_json::json!({
+                "kind": "ai_edit", "at": version, "version": version, "edited_by": by,
+            })
+        };
+        wiremock::Mock::given(wiremock::matchers::path("/api/pages/page_1/revisions"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "page_id": "page_1", "current_version": 4, "user_edited": false,
+                    "entries": [],
+                    "history": [
+                        row(4, "title_rename"), row(3, "space_move"),
+                        row(2, "agent_refresh"), row(1, "agent_create"),
+                    ],
+                })),
+            )
+            .mount(&mock)
+            .await;
+        let server = WenlanMcpServer::new(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Stdio,
+            "claude".into(),
+            None,
+        );
+        let reply = text_of(&server.get_page_revisions_impl("page_1").await.unwrap());
+        let (_, json) = reply.split_once('\n').unwrap();
+        let answer: serde_json::Value = serde_json::from_str(json).unwrap();
+        let versions: Vec<i64> = answer["history"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["version"].as_i64().unwrap())
+            .collect();
+        assert_eq!(versions, [2, 1], "{reply}");
     }
 
     /// A page's history with an entry in it goes out as one line, and stays
