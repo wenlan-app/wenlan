@@ -542,6 +542,11 @@ pub struct RulesSyncReport {
     /// line from before Wenlan.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left_as_edited: Vec<LeftRuleFile>,
+    /// On a team's host, what an answered tool edit did to the team's copies
+    /// of the person's shared rules: one plain sentence per team page touched
+    /// or left as it is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub team: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

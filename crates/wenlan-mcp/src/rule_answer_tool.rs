@@ -149,6 +149,12 @@ pub(crate) const CHANGE_APPLIED_NO_UNDO_TEAM_LEFT: &str =
      before it, which also takes back any later rule changes. The team's copy of that rule was not changed: a \
      yes in an AI tool never changes the team's Rules. To change it too, share the rule again \
      in the Wenlan app, or in a terminal with `wenlan team rules share`.";
+/// Said after an answered rule review that rewrote a rule the team has a
+/// copy of (UX-RULE-SHARE-1).
+pub(crate) const REVIEW_TEAM_LEFT: &str =
+    "The team's copy of that rule was not changed: a yes in an AI tool never changes the team's \
+     Rules. To change it too, share the rule again in the Wenlan app, or in a terminal with \
+     `wenlan team rules share`.";
 /// Every reply that says the change went on.
 pub(crate) const CHANGE_APPLIED_WORDS: [&str; 4] = [
     CHANGE_APPLIED,
@@ -1448,6 +1454,10 @@ impl WenlanMcpServer {
                 AI_TOOL_MARKER.1,
             )
             .await;
+        let team_left = answered
+            .as_ref()
+            .is_ok_and(|report| !report.team.is_empty())
+            .then(|| REVIEW_TEAM_LEFT.to_string());
         let (words, refused) = match answered {
             Ok(report) if !report.blocked.is_empty() => (
                 "Answered, but some tools need attention. Check the Rules screen in Wenlan or run `wenlan rules review`.",
@@ -1471,7 +1481,9 @@ impl WenlanMcpServer {
             Ok(now) => Some(self.review_waits(now)),
             Err(_) => Some(REVIEWS_UNCHECKED.to_string()),
         };
-        let words = std::iter::once(words.to_string()).chain(left);
+        let words = std::iter::once(words.to_string())
+            .chain(team_left)
+            .chain(left);
         Some((words.collect::<Vec<_>>().join("\n"), refused))
     }
 

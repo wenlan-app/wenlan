@@ -1798,6 +1798,17 @@ pub(super) fn shared_now(setup: &Setup) -> Option<String> {
     })
 }
 
+/// The person's shared rules before and after `change`, for
+/// [`follow_to_team`]. Read after a failure too.
+pub(super) fn around_shared<T>(
+    setup: &Setup,
+    change: impl FnOnce() -> T,
+) -> (T, (Option<String>, Option<String>)) {
+    let before = shared_now(setup);
+    let changed = change();
+    (changed, (before, shared_now(setup)))
+}
+
 /// On a team's host: the person's change to their own shared rules,
 /// accepted in Wenlan itself (`follow`), reaches the team's copies that
 /// still read as their earlier text (UX-RULE-SHARE-1), and a team project's

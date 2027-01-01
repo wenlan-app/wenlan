@@ -1813,6 +1813,26 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     expect(await screen.findByText(said.join(" "))).toHaveAttribute("role", "status");
   });
 
+  it("UX-RULE-SHARE-1: a tool's edit used in all tools says what it did to the team's copy", async () => {
+    const said = "Updated “Delegation” for the team.";
+    const file = ".claude/CLAUDE.md";
+    const diff = `--- ${file}\n+++ ${file}\n@@ -1,1 +1,1 @@\n-- Give each worker one task.\n+- Give each worker one small task.\n`;
+    let waiting = true;
+    mountTabs(hosting([{ space: "everyone", markdown: DELEGATION }], (command) => {
+      if (command === "rules_setup_review_list") return { review_tools: { [file]: { id: "claude-code", name: "Claude Code" } }, items: waiting ? [
+        { id: "own-edit", kind: "tool_edit", answers: ["all_tools", "revert"], card: { id: "own-edit", kind: "conflict", files: [file], reason: "Changed outside Wenlan.", diff } }] : [] };
+      if (command === "rules_setup_review_preview") return { diff, plan: "Use it in all tools." };
+      if (command !== "rules_setup_review") return undefined;
+      waiting = false;
+      return { written: [file], blocked: [], proposals: [], message: "Checked the local tool setup", team: [said] };
+    }));
+    const list = await screen.findByRole("region", { name: "To review" });
+    await userEvent.click(await within(list).findByRole("button", { name: /^(See|Review)/ }));
+    await userEvent.click(await within(list).findByRole("button", { name: "Use in all tools" }));
+    await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Use in all tools" }));
+    expect(await screen.findByText(said)).toHaveAttribute("role", "status");
+  });
+
   it("UX-RULE-SHARE-2: a page changed since it was read, and sync turned off, are said in the person's language", async () => {
     let code = "sync_off";
     const answer = (command: string) => command === "team_rules_share" ? refusal(code, "English only.") : undefined;

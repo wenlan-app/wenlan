@@ -6130,6 +6130,47 @@ fn ux_rule_share_1_only_a_yes_in_wenlan_changes_the_team_copy() {
     assert!(!in_ai_tool.changes_team());
 }
 
+/// UX-RULE-SHARE-1: an edit in a tool's file, answered with Use in all tools,
+/// hands the team step the shared rules before and after it, also when the
+/// tool files could not be updated after the change was saved. Kept in its
+/// tool, or put back, it changes no shared rule, so no team copy either.
+#[test]
+fn ux_rule_share_1_a_tool_edit_used_in_all_tools_reaches_the_team_step() {
+    use wenlan_types::rulesync::{PullbackAction, PullbackDecision};
+
+    let review = |action, sync_fails: bool| {
+        let fixture = adopted_fixture();
+        let edited = fixture
+            .text(CLAUDE)
+            .replace("One rule.", "One better rule.");
+        fixture.write(CLAUDE, &edited);
+        let card = fixture.sync_with("").proposals.remove(0);
+        let decision = PullbackDecision {
+            id: card.id,
+            action,
+            file: None,
+        };
+        let (reviewed, (before, after)) = around_shared(&fixture.setup, || {
+            fixture.setup.review_using(&decision, |root, manifest| {
+                anyhow::ensure!(!sync_fails, "the tool files could not be updated");
+                fixture.sync_review(root, manifest)
+            })
+        });
+        assert_eq!(reviewed.is_err(), sync_fails, "{reviewed:?}");
+        (before.unwrap(), after.unwrap())
+    };
+    for sync_fails in [false, true] {
+        let (before, after) = review(PullbackAction::AllTools, sync_fails);
+        assert!(before.contains("One rule."), "{before}");
+        assert!(after.contains("One better rule."), "{after}");
+        assert!(!after.contains("One rule."), "{after}");
+    }
+    for action in [PullbackAction::ToolOnly, PullbackAction::Revert] {
+        let (before, after) = review(action, false);
+        assert_eq!(before, after, "{action:?}");
+    }
+}
+
 /// UX-CHAT-17: a yes relayed from the AI tool applies the page move through
 /// the person's own apply, is recorded as answered in the AI tool, and
 /// counts once.

@@ -944,7 +944,9 @@ async fn execute(
             .has_candidates();
     let auto_share_after = matches!(operation, Operation::Sync | Operation::Adopt(_));
     let sync_checkouts = matches!(operation, Operation::Sync) && has_db;
-    let result = tokio::task::spawn_blocking(move || {
+    let (result, shared) = tokio::task::spawn_blocking(move || {
+        // The person's shared rules around an answered tool edit.
+        let mut shared = None;
         let setup = if matches!(operation, Operation::Restore(_)) {
             Setup::system()?
         } else {
@@ -1014,7 +1016,10 @@ async fn execute(
                 if ai_caller && setup.hook_review(&request.id)? {
                     anyhow::bail!(HOOK_REVIEW_PERSON_ONLY);
                 }
-                setup.review(&request, &generated)
+                let (report, around) =
+                    personal_rules::around_shared(&setup, || setup.review(&request, &generated));
+                shared = Some(around);
+                report
             }
         };
         if let Ok(report) = &result {
@@ -1039,11 +1044,33 @@ async fn execute(
         // request was dropped.
         drop(switched_on);
         drop(page_serial);
-        result
+        anyhow::Ok((result, shared))
     })
     .await
-    .map_err(|error| ServerError::Internal(error.to_string()))?;
-    let mut result = result.map_err(personal_rules::server_error)?;
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map_err(personal_rules::server_error)?;
+    // The person's yes in Wenlan reaches the team's copies too
+    // (UX-RULE-SHARE-1); an AI tool never gets this far with a review. Before
+    // the error below: a change can be saved and its sync still fail.
+    let team = match shared {
+        Some((before, after)) => {
+            let settings = wenlan_core::shared_space::settings_path();
+            personal_rules::follow_to_team(&state, settings, before, after, true).await
+        }
+        None => Vec::new(),
+    };
+    let mut result = result.map_err(|error| {
+        // The person reads only the error then; the sentences name a rule
+        // and a Space, so only their number is logged.
+        if !team.is_empty() {
+            tracing::warn!(
+                copies = team.len(),
+                "[rules] a review failed after its team step ran"
+            );
+        }
+        personal_rules::server_error(error)
+    })?;
+    result.team = team;
     if sync_checkouts {
         let (db, page_root) = {
             let state = state.read().await;
@@ -12177,6 +12204,7 @@ pub(crate) fn report(message: &str) -> RulesSyncReport {
         message: message.into(),
         bring_in_undo_id: None,
         left_as_edited: Vec::new(),
+        team: Vec::new(),
     }
 }
 

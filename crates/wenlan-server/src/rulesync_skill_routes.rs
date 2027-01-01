@@ -294,6 +294,7 @@ fn agent_saves(
                                 proposals: Vec::new(),
                                 bring_in_undo_id: None,
                                 left_as_edited: Vec::new(),
+                                team: Vec::new(),
                                 message,
                             },
                         ),
@@ -1322,6 +1323,7 @@ fn saved(name: String, unchanged: bool) -> SaveSkillResult {
             proposals: Vec::new(),
             bring_in_undo_id: None,
             left_as_edited: Vec::new(),
+            team: Vec::new(),
             message: format!(
                 "{} Run `wenlan rules status --sync` to retry delivery. {error:#}",
                 if unchanged {
@@ -2281,6 +2283,7 @@ impl SkillState<Vec<u8>> {
                 proposals: Vec::new(),
                 bring_in_undo_id: None,
                 left_as_edited: Vec::new(),
+                team: Vec::new(),
                 message,
             },
         ))

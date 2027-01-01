@@ -422,6 +422,7 @@ fn ux_chat_17_copy_has_no_ids_paths_json_or_host_talk() {
         copy::CHANGE_APPLIED_NO_UNDO.to_string(),
         copy::CHANGE_APPLIED_NO_UNDO_TEAM_LEFT.to_string(),
         copy::TURNED_ON_TEAM_LEFT.to_string(),
+        copy::REVIEW_TEAM_LEFT.to_string(),
         copy::CHANGE_LEFT_WAITING.to_string(),
     ];
     for literal in [
@@ -3208,6 +3209,52 @@ async fn ux_chat_23_a_review_answer_that_failed_for_now_says_so() {
     );
     assert!(said.contains("1 rule question waits."), "{said}");
     daemon.verify().await;
+}
+
+/// UX-RULE-SHARE-1: a yes to a rule review in the AI tool leaves the team's
+/// copy, and the reply says so and how to change it too.
+#[tokio::test]
+async fn ux_rule_share_1_a_review_answered_in_the_ai_tool_says_the_team_copy_was_left() {
+    for team in [json!([]), json!(["The team's copy was not changed."])] {
+        let daemon = MockServer::start().await;
+        let review = "/api/rules/review/ai-tool";
+        Mock::given(method("GET"))
+            .and(path(WAITING))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+            .mount(&daemon)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("{review}/waiting")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "count": 1, "first_reason": "Codex changed a rule.", "first_askable": true,
+                "cards": [{
+                    "id": "review-id", "token": "review-token",
+                    "reason": "Codex changed a rule.", "tool": "Codex",
+                    "before": "", "after": "New rule.\n",
+                    "answers": ["all_tools", "dismiss"], "leaves_shared": false,
+                    "only_changed_lines": false
+                }]
+            })))
+            .mount(&daemon)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(format!("{review}/answer")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "written": [], "blocked": [], "proposals": [], "message": "Checked", "team": team
+            })))
+            .expect(1)
+            .mount(&daemon)
+            .await;
+        let pick = json!({"action": "accept", "content": {"choice": "Use in all tools"}});
+        let (reply, _) = go_through_waiting(&daemon, json!({}), vec![pick]).await;
+        let said = text_of(&reply);
+        assert!(said.contains("Your rule review was applied."), "{said}");
+        assert_eq!(
+            said.contains(crate::tools::rule_answer_tool::REVIEW_TEAM_LEFT),
+            team != json!([]),
+            "{said}"
+        );
+    }
 }
 
 /// The question a hand-edited rules file gets in the box, or None when Wenlan

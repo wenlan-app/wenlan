@@ -4560,6 +4560,9 @@ fn report_for_a_person(
         let done = if gone { "Removed" } else { "Wrote" };
         out.push_str(&format!("{done} {}\n", file_label(path)));
     }
+    for line in &report.team {
+        out.push_str(&format!("{}\n", one_line(line)));
+    }
     let pending = report.adopted_sync_pending();
     for path in report
         .blocked
@@ -6332,6 +6335,7 @@ mod tests {
             message: "Brought in your rules".into(),
             bring_in_undo_id: None,
             left_as_edited: Vec::new(),
+            team: Vec::new(),
         };
         report.block(
             RulesSetupCode::AdoptedSyncPending,
@@ -7176,12 +7180,35 @@ mod tests {
             kept_in_place: Vec::new(),
             bring_in_undo_id: None,
             left_as_edited: Vec::new(),
+            team: Vec::new(),
         };
         assert_eq!(
             report_for_a_person(&report, false, &[note.into()]),
             "Checked the local tool setup\n"
         );
         assert!(report_for_a_person(&report, false, &[]).contains(note));
+    }
+
+    /// UX-RULE-SHARE-1: an answered tool edit says what it did to the team's
+    /// copy, as an applied change does.
+    #[test]
+    fn ux_rule_share_1_an_answered_tool_edit_says_what_it_did_to_the_team_copy() {
+        let report = RulesSyncReport {
+            written: Vec::new(),
+            blocked: Vec::new(),
+            blocked_codes: Vec::new(),
+            notice_codes: Vec::new(),
+            proposals: Vec::new(),
+            message: "Checked the local tool setup".into(),
+            kept_in_place: Vec::new(),
+            bring_in_undo_id: None,
+            left_as_edited: Vec::new(),
+            team: vec!["Updated \"Writing\" for the team.".into()],
+        };
+        assert_eq!(
+            report_for_a_person(&report, false, &[]),
+            "Checked the local tool setup\nUpdated \"Writing\" for the team.\n"
+        );
     }
 
     #[test]
@@ -7196,6 +7223,7 @@ mod tests {
             kept_in_place: Vec::new(),
             bring_in_undo_id: None,
             left_as_edited: Vec::new(),
+            team: Vec::new(),
         };
         assert!(report_for_a_person(&report, false, &[])
             .contains("Blocked .codex/AGENTS.md: Review your changes before syncing.\n"));
@@ -7222,6 +7250,7 @@ mod tests {
             ],
             bring_in_undo_id: None,
             left_as_edited: Vec::new(),
+            team: Vec::new(),
         };
         let summary = "Kept 5 settings in place in their own tools because they may hold keys or cannot be copied.\n";
         assert_eq!(

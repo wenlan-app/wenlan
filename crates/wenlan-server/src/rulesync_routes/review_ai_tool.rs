@@ -64,15 +64,22 @@ pub(super) async fn answer(
     } else {
         crate::skill_grow::ToolFileLines::nothing_generated()
     };
-    tokio::task::spawn_blocking(move || {
+    let (report, (before, after)) = tokio::task::spawn_blocking(move || {
         let setup = Setup::system_ready().map_err(personal_rules::server_error)?;
-        answer_shown(&setup, &request, |root, manifest| {
-            setup.sync_member(root, manifest, &generated, SyncCaller::Background)
-        })
-        .map(Json)
+        Ok::<_, ServerError>(personal_rules::around_shared(&setup, || {
+            answer_shown(&setup, &request, |root, manifest| {
+                setup.sync_member(root, manifest, &generated, SyncCaller::Background)
+            })
+        }))
     })
     .await
-    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map_err(|error| ServerError::Internal(error.to_string()))??;
+    let mut report = report?;
+    // A yes in an AI tool changes no team copy: say which copies were left
+    // as they were (UX-RULE-SHARE-1).
+    let settings = wenlan_core::shared_space::settings_path();
+    report.team = personal_rules::follow_to_team(&state, settings, before, after, false).await;
+    Ok(Json(report))
 }
 
 fn answer_shown(

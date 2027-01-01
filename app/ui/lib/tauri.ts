@@ -1642,6 +1642,8 @@ export interface RulesSyncReport {
   bring_in_undo_id?: string;
   /** Rule files restore left as they are, with their text before Wenlan. */
   left_as_edited?: { tool: string; original?: string }[];
+  /** On a team's host, what an answered tool edit did to the team's copies of the person's shared rules. */
+  team?: string[];
 }
 
 export const getRulesSetupStatus = () => invoke<RulesSetupStatus>("rules_setup_status");

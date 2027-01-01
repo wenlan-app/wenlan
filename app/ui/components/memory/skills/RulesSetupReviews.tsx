@@ -160,6 +160,7 @@ export function RulesSetupReviews({ review, embedded }: { readonly review: Rules
     let confirmation: string | undefined;
     try {
       const result = await applyRulesReview(decision);
+      postTeamFollowNotice(client, result.team);
       if (result.blocked.length) setFeedback({ failed: false, message: t("rulesSetup.reviewRemaining") });
       else {
         confirmation = done;
