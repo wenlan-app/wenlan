@@ -336,10 +336,22 @@ mod tests {
             read("active"),
             status("codex"),
             json!({"version": 5, "replacement": "March", "tool": "codex"}).to_string(),
+            json!({"corrected": [], "left": [], "pages_to_check": []}).to_string(),
         ];
         let (said, seen) = fix(answers, "Atlas", "Marhc", ResolvedFormat::Table).await;
         let code = wenlan_types::undo::undo_code("page", "page_atlas", 5);
-        let context = &seen[4];
+        // The source is asked about after the page, as the person too.
+        assert!(
+            seen[4].starts_with("post /api/pages/page_atlas/fix/source"),
+            "{}",
+            seen[4]
+        );
+        assert!(
+            seen[4].contains("x-wenlan-caller: person\r\n"),
+            "{}",
+            seen[4]
+        );
+        let context = &seen[5];
         assert!(context.contains("WENLAN_HOST"), "{context}");
         assert_eq!(
             said.unwrap(),
