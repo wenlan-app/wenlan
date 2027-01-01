@@ -189,6 +189,9 @@ export const MEDIA_EMBED = /!\[\[([^\]\n]+)\]\]/g;
 
 const embedPaths = new Map<string, string | null>();
 const embedLookups = new Set<string>();
+// Found before this opening of the page. The file may have moved since, so it
+// is looked for once more; the known place is used until the answer comes.
+const embedsToCheck = new Set<string>();
 let embedAnswers = 0;
 const embedKey = (embed: MediaEmbed, pageId?: string | null) => `${pageId ?? ""}\u0000${embed.name}`;
 
@@ -202,18 +205,19 @@ const embedKey = (embed: MediaEmbed, pageId?: string | null) => `${pageId ?? ""}
 export function mediaEmbedUrl(embed: MediaEmbed, pageId?: string | null): string | null {
   const key = embedKey(embed, pageId);
   const resolved = embedPaths.get(key);
-  if (resolved) return convertFileSrc(resolved);
-  if (resolved === undefined && !embedLookups.has(key)) {
+  if ((resolved === undefined || embedsToCheck.has(key)) && !embedLookups.has(key)) {
     embedLookups.add(key);
+    embedsToCheck.delete(key);
     void resolvePageEmbed(embed.name, pageId)
       .then((path) => { embedPaths.set(key, typeof path === "string" && path ? path : null); })
-      .catch(() => { embedPaths.set(key, null); })
+      .catch(() => { if (!resolved) embedPaths.set(key, null); })
       .finally(() => {
         embedLookups.delete(key);
         embedAnswers += 1;
         listeners.forEach((listener) => listener());
       });
   }
+  if (resolved) return convertFileSrc(resolved);
   if (embed.name.includes("/")) return null;
   return attachmentUrl(`${ATTACHMENTS_PREFIX}${encodeURIComponent(embed.name)}`);
 }
@@ -223,12 +227,14 @@ export function mediaEmbedIsMissing(embed: MediaEmbed, pageId?: string | null): 
   return embedPaths.get(embedKey(embed, pageId)) === null;
 }
 
-/** Embeds of this page that were not found, or only `embed`, are looked for
- *  again: call it where the page opens. Other open pages keep their answers. */
-export function lookAgainForMissingEmbeds(pageId?: string | null, embed?: MediaEmbed | null): void {
+/** This page's embeds, or only `embed`, are looked for again: call it where the
+ *  page opens. Other open pages keep their answers. */
+export function lookAgainForEmbeds(pageId?: string | null, embed?: MediaEmbed | null): void {
   const page = `${pageId ?? ""}\u0000`;
   for (const [key, path] of embedPaths) {
-    if (path === null && (embed ? key === embedKey(embed, pageId) : key.startsWith(page))) embedPaths.delete(key);
+    if (embed ? key !== embedKey(embed, pageId) : !key.startsWith(page)) continue;
+    if (path === null) embedPaths.delete(key);
+    else embedsToCheck.add(key);
   }
 }
 
@@ -241,4 +247,5 @@ export function useEmbedAnswers(): void {
 export function resetMediaEmbedsForTest(): void {
   embedPaths.clear();
   embedLookups.clear();
+  embedsToCheck.clear();
 }

@@ -312,12 +312,7 @@ pub(crate) async fn bulk_import_conversations_with_flush(
             });
             continue;
         }
-        let stored = db
-            .get_memories_by_source_id("memory", &source_id)
-            .await?
-            .into_iter()
-            .map(|row| (row.id, i64::from(row.chunk_index), row.content))
-            .collect();
+        let stored = db.stored_rows(&source_id).await?;
         let missing = pending_for_existing(conv, stored);
         if !missing.new.is_empty() || !missing.grown.is_empty() {
             conversations_updated += 1;
@@ -819,7 +814,7 @@ mod tests {
             (result.memories_stored, result.conversations_updated),
             (0, 0)
         );
-        let rows = db.get_memories_by_source_id("memory", &id).await.unwrap();
+        let rows = db.stored_rows(&id).await.unwrap();
         assert_eq!(rows.len(), 1, "the new message was stored");
 
         // Restored, the next import brings the rest in.
@@ -885,7 +880,7 @@ mod tests {
                 .len(),
             1
         );
-        let rows = db.get_memories_by_source_id("memory", &id).await.unwrap();
+        let rows = db.stored_rows(&id).await.unwrap();
         assert_eq!(rows.len(), 1, "the new message must not be stored");
     }
 

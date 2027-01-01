@@ -10,6 +10,39 @@ reversed, add a new entry and mark the old one "Replaced by"; do not delete it.
 Leave out private notes, names of people outside the project and anything not
 already public.
 
+## 2027-01-01: One visible folder holds the library, one folder per Space
+
+Planned. Nothing has moved yet: today pages, About you, saved skills and some of the rules
+are in the hidden `~/.wenlan`, beside the program, and the other rules in the data folder.
+
+- **Chosen:** `~/Wenlan/` with `spaces/<Space>/` holding that Space's `pages`, `memories`,
+  `rules` and `skills`, the same four folders at the top for what is in no Space or counts
+  everywhere, `USER.md` for About you, and a hidden `.wenlan/` inside it for Wenlan's own
+  files. GitHub or Drive gets the same folders, without About you while that stays on its computer. The old `~/.wenlan` shrinks to links, with
+  a copy of the program on Windows. One person has one library with Spaces.
+- **How:** first a version that understands both layouts and moves nothing, then one
+  question and one move of everything.
+- **Why:** a person can find and open what is theirs, and a Space is one folder that can be
+  looked at, copied or given to a team as a whole.
+- **Turned down**, by the maintainer the second and the last, by the agents the others:
+  - A folder per kind with the Spaces under each, the layout of today's `pages/`. One Space would be
+    spread over four places.
+  - `.wenlan` beside `Wenlan` in the home folder for good. It is less work, but leaves two places to
+    understand.
+  - Several libraries or vaults for one person, as in Obsidian. Spaces already keep things apart,
+    and an AI tool can look across them.
+  - `Documents/Wenlan`. Many people let iCloud or OneDrive sync that folder, and two programs would
+    then sync the same files.
+  - Memories as files that take edits. What a restore depends on would be where anyone can
+    change it, so they are there to read.
+  - For the folder of saved versions: `Sync data`, `System (do not edit)` and `versions`.
+- **The cost:** one level more to open, and everything that reads pages has to learn to leave
+  the other folders alone.
+- **Later, a direction and not a plan yet:** a team gets a place of its own with the same shape,
+  and no folder per member. Whether a team Space that only some may see gets its own repository is open.
+- **Source:** the maintainer, 2027-01-01; [UX spec](ux/spec.md#your-library-from-anywhere),
+  UX-ANYWHERE-25 to 27.
+
 ## 2026-12-31: Five rules of simple design, and a check before a rule
 
 - **Chosen:** five rules for every change, in `AGENTS.md` under "Writing changes":
@@ -61,6 +94,34 @@ carry a synced folder, and the line merge is our own.
   (computer to computer, nothing in the person's GitHub or Drive), a CRDT library (the
   stored file would be its format, not readable Markdown), one adapter of our own per
   place.
+- **Agreed 2027-01-01** (「Sounds good」): Git for GitHub, OpenDAL for Google Drive and
+  later places, one shared way of working above them. Why not OpenDAL for GitHub: it
+  saves one file per request there, and a save of many pages is one step with Git.
+- **Proposed 2027-01-01, not yet confirmed:** the merge library is Git's own, through
+  [libgit2](https://github.com/libgit2/libgit2). On 3,000 random pairs of edits it gave
+  the same answer as the git program each time and lost no changed line. Not tried: our
+  sync tests, and fetching and sending through it so that nobody installs Git. Turned
+  down by the maintainer: diffy, too few people use it.
+- **Proposed 2027-01-01, not yet confirmed:** two versions of a page may lie side by side
+  in the storage, and any computer that sees them joins them by the same rules. Turned
+  down: letting a computer send only on top of the newest version, because it writes its
+  version before it sends. The online service, which never joins, does work that way: it
+  saves on top of the newest or the AI tool reads again. No computer is special. Three
+  separate reviews read this (Fable, Astra and Muse) before anything was built.
+- **Asked for 2027-01-01** (03:27Z): nobody should need Google's Drive app, and one clean
+  layer for every place. OpenDAL gives the first: it was run without the app against
+  Google's own address (which refused the made-up sign-in) and against a stand-in for
+  Drive, not yet with a real account.
+- **Proposed 2027-01-01, not yet confirmed:** one part per place, the same on a computer
+  and in the online service: OpenDAL for Google Drive, GitHub's own web interface for
+  GitHub. This would replace "Git for GitHub", agreed the same day, and for GitHub also
+  the service's way through OpenDAL above, so that Git only joins texts. Why: GitHub's web interface takes many files in one save, refuses a
+  save that is not on top of the newest, and needs no Git program or Git folder.
+  Reading through it was tried, saving was not. It is still to be tested
+  against today's Git way before the choice. Turned down for the online service: libgit2
+  (not shown to run on Cloudflare, which keeps no lasting disk, and not needed, since the
+  service only reads and adds).
+- **Later:** session handoffs and the Brief also sync (the maintainer, 2027-01-01).
 - **Not yet shown:** OpenDAL's Google Drive on all three systems and in the web version.
   A try comes before anything is built on it.
 - **Source:** the maintainer, 2026-12-31.
@@ -86,10 +147,15 @@ through our own relay" (2026-09-23).
 - **Decided 2026-12-31:** saving while the computer is off is planned with reading. The
   service still never changes the library itself. Settled the same day: such a save
   can be read by the person's AI tools at once, and end-to-end encryption is a setting
-  for people who want it, with its limit said. Where a save waits, what the tool
-  answers and how a computer takes it in are not settled yet. The other open points
-  are in the spec.
-- **Source:** [UX spec](ux/spec.md#your-library-from-anywhere), UX-ANYWHERE-1 to 6.
+  for people who want it, with its limit said. The open points are in the spec.
+- **Decided 2026-12-31, later the same day:** for people who connect a web AI
+  tools, the service reads and saves while the computer is off. This replaces "never
+  change it" above for those people. The person picks between that and end-to-end
+  encryption, under which web AI tools cannot read. For now the service works in
+  the person's own GitHub or Google Drive and Wenlan keeps no copy. An encrypted copy
+  kept by Wenlan may come later. Upkeep is done by the person's own AI, in chats or on
+  a schedule. Not built.
+- **Source:** [UX spec](ux/spec.md#your-library-from-anywhere), UX-ANYWHERE-1 to 21.
 
 ## 2026-12-28: About you is one file, not a page of the library
 

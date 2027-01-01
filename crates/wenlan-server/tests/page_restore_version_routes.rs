@@ -293,6 +293,113 @@ async fn ux_who_2_a_person_asked_refresh_lands_and_restoring_the_earlier_version
 }
 
 #[tokio::test]
+async fn space_scoped_restore_card_keeps_the_original_writer() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let (router, tmp, db) = common::test_app_no_gate().await;
+    db.create_space("work", None, false).await.unwrap();
+    let id = page_with_my_line(&router, &db).await;
+    let before = db.get_page(&id).await.unwrap().unwrap();
+    db.update_page_content(&id, "The runtime has changed.", &SOURCES, "agent_refresh")
+        .await
+        .unwrap();
+    let conn = libsql::Builder::new_local(tmp.path().join("origin_memory.db"))
+        .build()
+        .await
+        .unwrap()
+        .connect()
+        .unwrap();
+    // Only the page moves: a caller held to "work" can read none of its sources,
+    // so the card brings no links back.
+    conn.execute(
+        "UPDATE pages SET space = ?2, workspace = ?2 WHERE id = ?1",
+        libsql::params![id.as_str(), "work"],
+    )
+    .await
+    .unwrap();
+    db.set_page_review_required(&id, true).await.unwrap();
+    let now = db.get_page(&id).await.unwrap().unwrap();
+    let request = json!({"version": before.version, "expected_version": now.version, "person_asked": "Undo that"});
+    let (status, body) = restore(&router, &id, request, Caller::AgentInSpace("work")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let card = body["write"]["revision_card_id"].as_str().expect("a card");
+    let path = format!("/api/memory/revision/{card}/accept");
+    let (status, body) = call(
+        &router,
+        Method::POST,
+        &path,
+        Some(json!({})),
+        Caller::Person,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let restored = db.get_page(&id).await.unwrap().unwrap();
+    assert_eq!(restored.content, before.content);
+    let rows = wenlan_core::sentences::page_authorship(&db, &restored)
+        .await
+        .unwrap();
+    use wenlan_types::authorship::SentenceAuthor::{Ai, Person};
+    let writers: Vec<_> = rows.iter().map(|row| row.author).collect();
+    assert_eq!(writers, [Ai, Ai, Person], "{rows:?}");
+}
+
+/// The AI changed its own sentence and the person had an AI tool undo it, on
+/// a page that is locked too, where the undo is a card they accept.
+#[tokio::test]
+async fn ux_who_2_an_undo_leaves_every_sentence_with_its_writer() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    for locked in [false, true] {
+        let (router, _tmp, db) = common::test_app_no_gate().await;
+        let id = page_with_my_line(&router, &db).await;
+        let mine = db.get_page(&id).await.unwrap().unwrap();
+        let writers = || async {
+            let view = wenlan_core::sentences::page_sentences(&db, &id)
+                .await
+                .unwrap();
+            let row = |s: wenlan_types::authorship::PageSentence| (s.text, s.author, s.protected);
+            view.sentences.into_iter().map(row).collect::<Vec<_>>()
+        };
+        let before = writers().await;
+        db.update_page_content(
+            &id,
+            &mine.content.replacen("Tokio", "The Tokio runtime", 1),
+            &SOURCES,
+            "agent_refresh",
+        )
+        .await
+        .unwrap();
+        db.set_page_review_required(&id, locked).await.unwrap();
+        let now = db.get_page(&id).await.unwrap().unwrap();
+        assert_ne!(now.content, mine.content);
+        let request = json!({
+            "version": mine.version,
+            "expected_version": now.version,
+            "person_asked": "Undo that",
+        });
+        let (status, body) = restore(&router, &id, request, Caller::Agent).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        if locked {
+            let card = body["write"]["revision_card_id"].as_str().expect("a card");
+            let path = format!("/api/memory/revision/{card}/accept");
+            let (status, body) = call(
+                &router,
+                Method::POST,
+                &path,
+                Some(json!({})),
+                Caller::Person,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            db.set_page_review_required(&id, false).await.unwrap();
+        }
+        let after = db.get_page(&id).await.unwrap().unwrap();
+        assert_eq!(after.content, mine.content, "locked: {locked}");
+        assert_eq!(writers().await, before, "locked: {locked}");
+    }
+}
+
+#[tokio::test]
 async fn ux_ask_9_a_change_is_told_until_a_card_showed_it() {
     let _guard = data_dir_lock().lock().await;
     let _vault = ScratchVault::new();

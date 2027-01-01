@@ -1875,7 +1875,6 @@ pub(crate) async fn ready_after_setup(base_url: &str) -> AfterSetup {
     if let Some(another) = crate::client::recovery::another_program_at(base_url).await {
         return AfterSetup::NotRunning(Some(another.to_string()));
     }
-    println!("Starting Wenlan…");
     // One started a moment ago holds its address before it answers, and
     // starting it again would be refused.
     if super::web::listens(base_url).await {

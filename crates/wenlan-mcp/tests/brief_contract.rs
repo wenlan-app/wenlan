@@ -67,6 +67,7 @@ fn ready_response(topic: Option<&str>) -> BriefReadResponse {
         related_context: topic.map(|query| BriefRelatedContext {
             query: query.into(),
             results: Vec::new(),
+            words_only: false,
         }),
         code_basis_pending: None,
         code_basis_pending_explained: false,

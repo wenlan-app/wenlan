@@ -727,11 +727,9 @@ async fn ux_who_2_a_second_proposal_replaces_the_open_card_and_a_stale_accept_ch
         .expect("the first card is marked replaced");
     assert_eq!(replaced.page_id, "p");
     assert_eq!(replaced.replaced_by, second_id);
+    let kept = db.stored_rows(&first_id).await.unwrap();
     assert_eq!(
-        db.get_memory_contents(std::slice::from_ref(&first_id))
-            .await
-            .unwrap(),
-        first_body,
+        kept[0].2, first_body[0],
         "the replaced card keeps its content"
     );
     assert!(first_body[0].starts_with("Tokio is an async runtime."));
@@ -1408,6 +1406,28 @@ async fn a_page_the_person_creates_in_the_app_is_theirs_from_birth() {
         .sentences
         .iter()
         .all(|s| s.author == SentenceAuthor::Person && s.protected));
+}
+
+#[tokio::test]
+async fn undoing_an_ai_restore_removes_its_restored_sentence() {
+    let (db, _dir) = test_db().await;
+    ai_page(&db, "p", None).await;
+    for text in ["Launch Monday.", "Ship Friday.", "Launch Monday."] {
+        db.update_page_content("p", text, &["mem-tokio"], "agent_refresh")
+            .await
+            .unwrap();
+    }
+    let page = db.get_page("p").await.unwrap().unwrap();
+    record_put_back(&db, "p", page.version - 2, page.version).await;
+    let rows = page_authorship(&db, &page).await.unwrap();
+    assert_eq!(rows[0].author, SentenceAuthor::Ai);
+    assert_eq!(rows[0].since_version, page.version);
+    let undone = revert_ai_write(&db, "p", page.version, None).await.unwrap();
+    assert_eq!((undone.reverted, undone.skipped), (2, 0));
+    assert_eq!(
+        db.get_page("p").await.unwrap().unwrap().content.trim(),
+        "Ship Friday."
+    );
 }
 
 #[tokio::test]

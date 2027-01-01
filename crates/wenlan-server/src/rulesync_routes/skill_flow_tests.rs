@@ -350,7 +350,7 @@ fn ux_skill_50_a_returned_tool_with_its_own_text_is_asked() {
     move_claude(&f, false);
     f.sync_with("");
     assert!(f.text(&original).contains("Claude's own way"));
-    assert!(!pending(&f).is_empty());
+    assert_eq!(pending(&f).len(), 1);
 }
 
 /// The same when Codex's own text sits in its second skills folder.
@@ -470,6 +470,108 @@ fn ux_skill_50_a_gone_tool_that_gets_no_skills_does_not_stop_an_edit() {
     assert!(flow(&f), "{:?}", pending(&f));
     assert!(f.text(OPENCODE).contains("Two words"));
     assert!(!f.setup.home.join(".claude").exists());
+}
+
+const HAND_CLAUDE: &str = ".claude/skills/muse-delegate/SKILL.md";
+const HAND_CODEX: &str = ".agents/skills/muse-delegate/SKILL.md";
+const HAND_OPENCODE: &str = ".config/opencode/skills/muse-delegate/SKILL.md";
+
+/// One skill, the same in three tools. Claude Code's folder goes away and the
+/// person then writes `body` into Codex's copy.
+fn hand_edit_while_claude_is_gone(body: &str) -> Fixture {
+    let f = Fixture::new();
+    fs::create_dir_all(f.setup.home.join(".config/opencode")).unwrap();
+    f.write(".config/opencode/AGENTS.md", "Be brief.\n");
+    for path in [HAND_CLAUDE, HAND_CODEX, HAND_OPENCODE] {
+        fs::create_dir_all(f.setup.home.join(path).parent().unwrap()).unwrap();
+        f.write(path, &skill_md(FIRST));
+    }
+    f.adopt_from_plan();
+    assert!(f.sync_with("").blocked.is_empty());
+    assert!(pending(&f).is_empty(), "{:?}", pending(&f));
+    move_claude(&f, true);
+    f.write(HAND_CODEX, &skill_md(body));
+    f.sync_with("");
+    f
+}
+
+/// A hand edit goes on to the tools that are there, names the one whose folder
+/// is gone, and writes nothing to it before the person's yes when it is back.
+#[test]
+fn ux_skill_45_a_hand_edit_leaves_out_a_gone_tool_and_asks_when_it_returns() {
+    let f = hand_edit_while_claude_is_gone("Hand four jobs to a helper.\n");
+    assert!(flow(&f), "{:?}", pending(&f));
+    assert!(f.text(HAND_OPENCODE).contains("four jobs"));
+    assert!(!f.setup.home.join(".claude").exists());
+    assert!(pending(&f).is_empty(), "{:?}", pending(&f));
+    let left_out = lines(&f)[0].left_out.clone().unwrap();
+    assert!(left_out.iter().any(|left| left.tool == "Claude Code"
+        && left.why == wenlan_types::rulesync::LeftOutReason::FolderGone));
+    move_claude(&f, false);
+    f.sync_with("");
+    flow(&f);
+    assert!(f.text(HAND_CLAUDE).contains(FIRST));
+    let card = pending(&f).remove(0);
+    review(
+        &f,
+        &card.id,
+        wenlan_types::rulesync_skill::SkillReviewAction::Accept,
+    );
+    assert!(f.text(HAND_CLAUDE).contains("four jobs"));
+    assert!(pending(&f).is_empty(), "{:?}", pending(&f));
+}
+
+/// Undo of that edit gives the tools that got it their earlier text, and the
+/// one that comes back keeps its own.
+#[test]
+fn ux_skill_45_undo_of_a_hand_edit_made_while_a_tool_was_gone() {
+    let f = hand_edit_while_claude_is_gone("Hand five jobs to a helper.\n");
+    assert!(flow(&f), "{:?}", pending(&f));
+    let id = lines(&f)[0].id.clone();
+    skills::undo_sent_edit(&f.setup, &id, fixture_skill_renderer).unwrap();
+    assert!(f.text(HAND_OPENCODE).contains(FIRST));
+    assert!(f.text(HAND_CODEX).contains("five jobs"));
+    assert!(!f.setup.home.join(".claude").exists());
+    move_claude(&f, false);
+    f.sync_with("");
+    assert!(f.text(HAND_CLAUDE).contains(FIRST));
+    assert!(pending(&f).is_empty(), "{:?}", pending(&f));
+}
+
+#[test]
+fn ux_skill_50_undo_of_a_save_made_while_a_tool_was_gone() {
+    let f = held();
+    move_claude(&f, true);
+    save(&f, "codex", "Hand five jobs to a helper.\n");
+    assert!(flow(&f), "{:?}", pending(&f));
+    let id = lines(&f)[0].id.clone();
+    skills::undo_sent_edit(&f.setup, &id, fixture_skill_renderer).unwrap();
+    move_claude(&f, false);
+    f.sync_with("");
+    assert!(f
+        .text(&format!(".claude/skills/{NAME}/SKILL.md"))
+        .contains(FIRST));
+    assert!(pending(&f).is_empty(), "{:?}", pending(&f));
+}
+
+/// A tool comes back with its own copy of a new skill, the same text but not
+/// one Wenlan put there. It is asked about, and until then holds no edit back.
+#[test]
+fn ux_skill_50_a_returned_tools_own_copy_of_the_same_text_holds_no_edit_back() {
+    let f = Fixture::new();
+    f.adopt_from_plan();
+    move_claude(&f, true);
+    save(&f, "codex", FIRST);
+    assert!(flow(&f), "{:?}", pending(&f));
+    move_claude(&f, false);
+    fs::create_dir_all(f.setup.home.join(HAND_CLAUDE).parent().unwrap()).unwrap();
+    f.write(HAND_CLAUDE, &copy(&f));
+    f.sync_with("");
+    assert!(!pending(&f).is_empty());
+    save(&f, "codex", "Hand six jobs to a helper.\n");
+    assert!(flow(&f), "{:?}", pending(&f));
+    assert!(copy(&f).contains("six jobs"));
+    assert!(f.text(HAND_CLAUDE).contains(FIRST));
 }
 
 #[test]

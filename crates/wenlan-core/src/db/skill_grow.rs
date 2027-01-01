@@ -92,6 +92,10 @@ pub struct RulesPageUndo {
     pub before_deleted_fingerprints: Vec<String>,
     pub applied_version: i64,
     pub applied_at: i64,
+    /// The changes these refreshes made, or wait to make, in the shared
+    /// rules. Each has an Undo of its own, which this one presses.
+    #[serde(default)]
+    pub shared_changes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -509,8 +513,11 @@ impl MemoryDB {
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
-                "SELECT content, said_line, authored_content FROM memories
-                  WHERE source = 'memory' AND source_id = ?1 AND chunk_index = 0",
+                &format!(
+                    "SELECT content, said_line, authored_content FROM memories
+                  WHERE source = 'memory' AND source_id = ?1 AND chunk_index = 0 AND {}",
+                    super::not_forgotten("memories")
+                ),
                 [id],
             )
             .await
