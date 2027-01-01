@@ -509,6 +509,8 @@ function LocalDataSettingsBlock() {
   const statusQuery = useQuery({
     queryKey: ["indexStatus"],
     queryFn: getIndexStatus,
+    // A backup can fail, or work again, while this page is open.
+    refetchInterval: 60_000,
   });
   const dailyBackup = statusQuery.isSuccess ? statusQuery.data?.daily_backup : undefined;
   const dailyBackupLine = !dailyBackup

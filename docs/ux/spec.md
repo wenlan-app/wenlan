@@ -8330,8 +8330,9 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   pushes out the whole ones. When all rules, all skills or all added files are gone, the
   newest copy that has them stays too. One file deleted among others that stay is kept
   for the seven backups, no longer. `wenlan status` names the last one, and why the last
-  try failed when it did. Settings says that too, where it shows the
-  library's folder. Tests
+  try failed when it did. Settings says it too while the last try has failed, with the reason and the day of the
+  newest backup, where it shows the library's folder, and says nothing about backups when it worked. A page left open
+  follows within a minute. Tests
   `ux_cli_22_a_damaged_library_comes_back_whole_and_the_restore_can_be_undone`,
   `going_back_keeps_which_tools_are_on_and_can_be_undone`,
   `going_back_keeps_what_the_person_stopped_wenlan_from_reading`,

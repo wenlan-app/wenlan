@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import GeneralSection from "./GeneralSection";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -192,6 +192,27 @@ describe("GeneralSection daily backup", () => {
     );
     expect(screen.queryByText(/last daily backup failed/)).not.toBeInTheDocument();
     fourth.unmount();
+  });
+
+  it("UX-CLI-22: a page left open shows a new failure, and takes away one that is over", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderGeneralSection();
+      expect(await screen.findByText("/Users/test/Wenlan/pages")).toBeInTheDocument();
+      expect(screen.queryByText(/last daily backup failed/)).not.toBeInTheDocument();
+
+      vi.mocked(getIndexStatus).mockResolvedValue(indexStatus({ failure: "the library was busy" }));
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(await screen.findByText(/last daily backup failed/)).toBeInTheDocument();
+
+      vi.mocked(getIndexStatus).mockResolvedValue(indexStatus());
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      await waitFor(() =>
+        expect(screen.queryByText(/last daily backup failed/)).not.toBeInTheDocument(),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

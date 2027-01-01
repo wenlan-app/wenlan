@@ -135,20 +135,21 @@ async fn tick(shared: &SharedState) -> anyhow::Result<()> {
         if !due(daily.as_ref(), changed_at(&places), now) {
             return Ok(());
         }
-        let result = room_for(&places).and_then(|()| {
-            let taken = handle.block_on(backup::take(&db, &places, now))?;
-            let removed = backup::prune(&places.backups)?;
-            tracing::info!(
-                "[daily_backup] {} pages, {} memories, {} bytes in {}; {removed} older removed",
-                taken.pages,
-                taken.memories,
-                taken.bytes,
-                taken.dir.display()
-            );
-            Ok(())
-        });
+        let result =
+            room_for(&places).and_then(|()| Ok(handle.block_on(backup::take(&db, &places, now))?));
         backup::note_failure(&places.backups, result.as_ref().err().map(plain));
-        result
+        let taken = result?;
+        tracing::info!(
+            "[daily_backup] {} pages, {} memories, {} bytes in {}",
+            taken.pages,
+            taken.memories,
+            taken.bytes,
+            taken.dir.display()
+        );
+        // After the note: an old copy that stays is no failed backup.
+        let removed = backup::prune(&places.backups)?;
+        tracing::info!("[daily_backup] {removed} older removed");
+        Ok(())
     })
     .await?
 }
