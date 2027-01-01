@@ -24,7 +24,7 @@ are in the hidden `~/.wenlan`, beside the program, and the other rules in the da
 - **How:** first a version that understands both layouts and moves nothing, then one
   question and one move of everything.
 - **Why:** a person can find and open what is theirs, and a Space is one folder that can be
-  looked at, copied or given to a team as a whole.
+  looked at, copied or given to a team as a whole, without its Brief and handoffs, which a team Space does not get.
 - **Turned down**, by the maintainer the second and the last, by the agents the others:
   - A folder per kind with the Spaces under each, the layout of today's `pages/`. One Space would be
     spread over four places.

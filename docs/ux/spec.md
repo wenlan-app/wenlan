@@ -7640,8 +7640,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     this place, until the move.
   - **What counts there:** pages, rules, skills, agents, connectors and About you in this folder are
     the real files, and an edit made in any editor stands. A person who has no agents or no connectors never sees
-    that folder. Memories, the Brief and handoffs are for reading. About you, rules,
-    skills, agents, connectors, memories, the Brief and handoffs are never taken for pages, so what shares or exports pages
+    that folder. Memories are for reading, and so are the Brief and handoffs (UX-ANYWHERE-31). About you, rules,
+    skills, agents, connectors and memories are never taken for pages, so what shares or exports pages
     never meets them (UX-YOU-5). Pages are read and written only in `pages` folders. A connected
     Obsidian vault keeps its copy inside `pages/`, whatever its name is, and a folder that lies in the library
     cannot be connected.
@@ -7696,7 +7696,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     stops working. If a `Wenlan` folder that is not a library is there already, Wenlan
     leaves it alone and says so.
   - **One library with Spaces**, not several libraries or vaults for one person. A Space is
-    one folder, so it can be opened, copied or given to someone as a whole.
+    one folder, so it can be opened, copied or given to someone as a whole, then without its Brief and handoffs, which a team
+    Space does not get (UX-ANYWHERE-31).
   - **Turned down:** `System (do not edit)` (「I don't like the system name.」, 06:45Z) and
     `versions` (「I don't like to code a version as well.」, 06:46Z) for the folder of saved
     versions, `Sync data` (「can it be more better named?」, 06:22Z), and keeping `.wenlan` beside
@@ -7817,19 +7818,22 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Space (UX-ANYWHERE-25): `BRIEF.md`, a short overview with one line per job, and `handoffs/`, one
   page per open job with the details. Decided by Qi-Xuan, 2027-01-01 18:44Z, to the folder picture and the two
   steps told before the yes.
-  - **Today** there are no such files. The Brief is in the library, a line and, when an AI tool wrote them, details per job (UX-HAND-1).
+  - **Today** there are no such files. The Brief is in the library, a line per job and, when an AI tool
+    wrote them (UX-HAND-1) or Wenlan filled them in (UX-HAND-3), its details.
   - AI tools write both through Wenlan, and the person only reads the files.
   - A finished job's page leaves `handoffs/` and stays findable in Wenlan.
   - **Two steps.** First the files on each computer, each showing its own Brief. Then the same folders on the person's
     other computers and in their own GitHub or Drive, with the rest of the joining work, because two chats can change
     the same Brief at once.
   - A team Space gets neither for now, so private work never lands where a team looks.
+    A Space that is given to a team or to someone else goes without them.
   - Proposed by the agents, not yet confirmed by Qi-Xuan, the rest:
     - The files show what the Brief already holds, so there is no second copy to keep current. Each says at the
       top that Wenlan writes it and that a change made there is not taken in, as for memories (UX-ANYWHERE-27).
+      They are never taken for pages, so what shares or exports pages never meets them.
     - Every open job has a page. One without details says so there.
-    - A finished job's line leaves `BRIEF.md` too. A search in Wenlan for words of its line or its details finds it,
-      with the day it was finished.
+    - A finished job's line leaves `BRIEF.md` too. A search in Wenlan for words of its line finds it,
+      with the day it was finished, and for words of its details on a computer that has them.
     - Text Wenlan took from a chat word for word, which it does when a chat stopped without a handoff and no AI could sum it up, stays on
       its computer. The page in the shared copy has the line, and says that the details are on that computer.
     - The second step waits until a Space is the same Space everywhere (UX-ANYWHERE-29). Jobs are then joined
@@ -7841,6 +7845,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_anywhere_31_a_finished_job_leaves_the_files_and_a_search_finds_it`,
   `ux_anywhere_31_an_edit_in_a_file_changes_no_job`,
   `ux_anywhere_31_a_team_space_gets_no_brief_file`,
+  `ux_anywhere_31_a_space_given_to_a_team_goes_without_brief_and_handoffs`,
   `ux_anywhere_31_words_taken_from_a_chat_stay_on_the_computer`,
   `ux_anywhere_31_jobs_changed_on_two_computers_are_joined_one_by_one`.
   原文：「Let's address the saved location with the file structures together」（2027-01-01 18:36Z）；「Yes!」（18:44Z, to the folder picture with `BRIEF.md` and `handoffs/`, after the two steps were told）
