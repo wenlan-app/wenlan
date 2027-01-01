@@ -15,9 +15,9 @@ use crate::events::NoopEmitter;
 const SPACE: &str = "Wedding";
 
 pub(super) struct Member {
-    name: &'static str,
+    pub(super) name: &'static str,
     pub(super) db: MemoryDB,
-    dir: tempfile::TempDir,
+    pub(super) dir: tempfile::TempDir,
 }
 
 impl Member {
@@ -27,7 +27,7 @@ impl Member {
         Self { name, db, dir }
     }
 
-    async fn open(dir: &Path, file: &str) -> MemoryDB {
+    pub(super) async fn open(dir: &Path, file: &str) -> MemoryDB {
         let db = MemoryDB::new(&dir.join(file), Arc::new(NoopEmitter))
             .await
             .unwrap();
@@ -141,7 +141,7 @@ impl Member {
     }
 
     /// An edit by the person's AI tool.
-    async fn ai_edit(&self, id: &str, content: &str) {
+    pub(super) async fn ai_edit(&self, id: &str, content: &str) {
         let page = self.page(id).await.unwrap();
         let result = crate::post_write::update_page(
             &self.db,
@@ -196,7 +196,7 @@ impl Member {
         self.db.get_page(id).await.unwrap()
     }
 
-    async fn rename(&self, id: &str, title: &str) {
+    pub(super) async fn rename(&self, id: &str, title: &str) {
         let page = self.page(id).await.unwrap();
         self.db
             .rename_page(id, title, page.version, &ReadScope::Global, None)
@@ -204,7 +204,7 @@ impl Member {
             .unwrap();
     }
 
-    async fn restore(&self, id: &str) {
+    pub(super) async fn restore(&self, id: &str) {
         let page = self.page(id).await.unwrap();
         self.db
             .restore_page(id, None, page.version, &ReadScope::Global)
@@ -216,7 +216,7 @@ impl Member {
         self.db.get_page(id).await.unwrap().unwrap().content
     }
 
-    async fn history(&self, id: &str) -> Vec<crate::db::PageHistoryEntry> {
+    pub(super) async fn history(&self, id: &str) -> Vec<crate::db::PageHistoryEntry> {
         self.db.list_page_history(id, 100).await.unwrap()
     }
 }
@@ -241,7 +241,7 @@ fn zero() -> SharedSyncCounts {
 }
 
 /// Every file in the folder, path and bytes.
-fn folder_files(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+pub(super) fn folder_files(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let mut out = Vec::new();
     let mut stack = vec![folder.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -1700,7 +1700,7 @@ impl Member {
             .unwrap();
     }
 
-    async fn archive(&self, id: &str) {
+    pub(super) async fn archive(&self, id: &str) {
         let page = self.page(id).await.unwrap();
         self.db
             .archive_page_at_version(id, page.version)
