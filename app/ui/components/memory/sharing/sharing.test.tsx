@@ -79,7 +79,7 @@ describe("shareFailure", () => {
     expect(refused("https://example.com is not a Wenlan team server")).toBe("No Wenlan team was found at this address. Check it for a typo.");
     expect(refused("/Users/me/Drive/Wenlan cannot be used here: it shares the whole library, not a Space or a page")).toBe("This folder holds your whole Wenlan. Choose another one.");
     for (const address of ["192.168.1.5:7878 is not a server address", "my-mac.local:7878 is not an http(s) address"])
-      expect(refused(address)).toBe("This address isn't complete. Write it like https://team.example.com or http://192.168.1.20:7878.");
+      expect(refused(address)).toBe("This address isn't complete. Write it like https://team.example.com or http://192.168.1.20:7879.");
     const locked = "Wenlan may not write in its own library, so it could not finish this. Run `wenlan stop` and `wenlan start`.";
     expect(refused(locked)).toBe(locked);
     await i18n.changeLanguage("zh-Hant");
