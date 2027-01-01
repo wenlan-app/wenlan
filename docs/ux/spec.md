@@ -7311,8 +7311,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   rename here and an edit there end as one page.
   A page deleted in one place and edited in another by someone who had not seen the
   delete: a person's edit brings the page back, an AI's is kept in an
-  archived page and said. A page deleted for good stays deleted: what
-  the person wrote without knowing of it is kept in an archived page, and Wenlan says so (agreed by Qi-Xuan,
+  archived page and said. A page deleted for good stays deleted: the lines
+  the person wrote without knowing of it, and only those, become an archived page of their own, on every
+  computer, and Wenlan says so (agreed by Qi-Xuan,
   2027-01-01 08:53Z, 「Sure」). Clocks decide which version is on top, never whether something is kept.
   This holds whichever computer wakes first, with three computers, and when the
   connection, the power or the disk gives out in the middle. All computers end with the
@@ -7398,27 +7399,29 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   computer, and a new one brings back everything that had been sent. Proposed by the
   agents, not yet confirmed by Qi-Xuan, the rest: a lost
   computer or account does not end the library. The person sees their computers and
-  connected AI tools in one list and removes one from any of the others; Wenlan
-  refuses it the next time it asks. Wenlan
-  on it then stops syncing. The removal stands in the shared copy
-  too, so it also counts when Wenlan's own service cannot be reached: a computer looks there before it takes in or
-  sends anything. Until the computer where the person pressed Remove has synced once, which takes seconds
-  while it is online, the lost one still sends and gets changes. What was already on it stays there, and whoever has the
+  connected AI tools in one list and removes one from any of the others. Removing stops Wenlan
+  there as soon as it sees it, and what locks the computer out is ending its GitHub or Google sign-in, so
+  Wenlan shows that link in the same step. The removal is a file of its own in the shared copy, so two
+  computers changing the list at once lose none, and it also counts when Wenlan's own service cannot be reached: a
+  computer looks there before it takes in or sends anything. Until it arrives there, and with a version of Wenlan from before
+  this, the lost computer still gets changes. What was already on it stays there, and whoever has the
   computer can still use its GitHub sign-in until that is ended in GitHub's settings:
   Wenlan says both and links there, or to Google's for a library in Drive. With the
   only computer gone, signing in on a new one brings back everything that had been sent.
   With the GitHub account gone, the library is whole on each computer and can be kept in
   a new place. Wenlan never starts a second, empty library without saying so.
   Tests to write:
-  `ux_anywhere_20_a_removed_computer_gets_nothing_more`,
+  `ux_anywhere_20_a_removed_computer_stops_when_it_sees_it`,
+  `ux_anywhere_20_two_changes_to_the_list_lose_no_removal`,
   `ux_anywhere_20_a_removal_counts_without_wenlans_service`,
   `ux_anywhere_20_a_new_computer_brings_the_library_back`.
   原文：「Promises good.」（2027-01-01 06:05Z, on the four promises of the page "How your library travels"）
 - **UX-ANYWHERE-21** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: an
-  edit made to a page's file on GitHub is not written over without a word. It is kept
-  aside and the person is told. The list of the files Wenlan wrote, with what was in each, travels with
-  the library, so any computer can tell its own files from an edit. Text that was forgotten is taken out of
-  what was kept aside too. This comes before more than one computer writes those files (UX-ANYWHERE-19). A file that someone changed is not taken away either, unless its page was deleted for good. Today the next sync writes over it, and the `README.md`
+  edit made to a page's file on GitHub is not written over without a word. What the person
+  wrote there becomes an archived page of its own on every computer, and the person is told. The list of the files Wenlan wrote, with what was in each, travels with
+  the library, so any computer can tell its own files from an edit. Only the lines
+  Wenlan did not write are kept, so nothing forgotten comes back with them. Until this is built, one computer writes
+  those files (UX-ANYWHERE-19), and a file that someone changed is not taken away. Today the next sync writes over it, and the `README.md`
   there says that `Pages` is for reading.
   Test to write:
   `ux_anywhere_21_an_edit_made_on_github_is_kept_aside_and_said`.
@@ -7629,7 +7632,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   a file already, but in the data folder, one per memory and named by a code.
   Proposed by the agents, not yet confirmed by Qi-Xuan, the rest: newest first, each with its day and who saved it.
   The folder is for reading. Each file says at the top that Wenlan writes it and that a change made
-  there is not taken in. Such a change is written over, and the text with it is kept beside the file. What is forgotten or deleted leaves the file, and any text kept beside it, within 5 minutes. It is one more thing written
+  there is not taken in. Such a change is written over, and the lines the person wrote become an archived page (UX-ANYWHERE-21). What is forgotten or deleted leaves the file within 5 minutes. It is one more thing written
   from the library and never read back, so the
   file copy in the data folder stays what Wenlan rebuilds from: moving that copy here would put what a restore depends
   on where anyone can edit it.
@@ -7660,11 +7663,12 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **UX-ANYWHERE-29** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: a Space is the
   same Space on every computer, whatever it is called. Renamed on one, it is renamed on the others, and
   what a sleeping computer wrote in it lands in the same Space. A new Space with an old name is
-  another one. What was written before every computer had a version that knows this goes by the name, as
-  today. One folder name belongs to one Space, for its pages, memories, rules and skills alike, and works on
+  another one. What was written by a version that does not know this goes by the name, to the first Space that had it, and
+  never into a newer one of the same name that other AI tools may be allowed to read. One folder name belongs to one Space, for its pages, memories, rules and skills alike, and works on
   Mac, Windows and Linux, also when two names differ only in capital letters.
   Tests to write:
   `ux_anywhere_29_a_late_edit_follows_its_space_after_a_rename`,
+  `ux_anywhere_29_a_page_without_an_id_never_lands_in_a_newer_space_of_that_name`,
   `ux_anywhere_29_one_folder_name_for_every_kind_on_every_system`.
 
 - **UX-ANYWHERE-30** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: a person can find out
@@ -7699,7 +7703,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
 |30 what could be brought back|First: the line and its list. Later: the export|the tests named there|the line read on a computer that is behind|
 |28 About you on the person's other computers|First|the tests named there|one line added to a made-up About you on one computer, read by an AI tool on the other|
 |26 a person and a team|First: the backup. Later: the rest|the tests named there|the computer that keeps the team gone back to a backup; two people on two computers, one page sent and one not|
-|21 an edit made on GitHub|Later|the test named there|a file changed in the browser|
+|21 an edit made on GitHub|First, before a second computer writes those files|the test named there|a file changed in the browser|
 |1, 5, 9 reach with computers off|First, after its own OK to build|the tests named there, on a made-up library of 5,000 pages|two real AI tools on the web, all computers off: save in one, read in the other, one of them in Chinese|
 |6, 16 private, and what the service may open|First|the limits and the switch|the access list at GitHub before and after switching off; the privacy page read against the code|
 |8 upkeep by the person's AI|First|the pages named after a save|one real chat|
