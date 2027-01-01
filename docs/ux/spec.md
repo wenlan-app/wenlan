@@ -7531,10 +7531,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     The names of a team's Spaces and folders do go along in the order of the sidebar.
     Tried on a made-up library on 2027-01-01 with one person: a page that was not sent was nowhere
     in the team's folder. Not tried: a second person who joins.
-  - **Missing:** on the computer that keeps a team's pages, the daily backup (UX-CLI-22) leaves out the
-    copies teammates read, with the team's rules and skills.
-    To be repaired, and going back to an older backup must not show teammates a page
-    that was taken back since. Who is in the team stays out of every backup.
+    On the computer that keeps a team's pages, the daily backup also holds the copies teammates
+    read, with the team's rules and skills. They never go back by themselves, so going back to an
+    older backup shows teammates no page that was taken back since (UX-CLI-22). Who is in the
+    team stays out of every backup.
   - **Later, a direction the agents proposed (shown to Qi-Xuan 2027-01-01 07:01Z, no answer to this part):** the team gets a private place of its own, such as
     `acme/wenlan` in the company's GitHub, never inside a person's. It has the same shape as a
     person's library (UX-ANYWHERE-25): folders for what the whole team sees, and one folder per
@@ -7543,8 +7543,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   - **Open:** whether a team Space that only some members may see gets a repository of its own,
     since GitHub lets people into a whole repository and not into one folder.
   Tests to write: `ux_anywhere_26_a_page_not_sent_is_nowhere_in_the_teams_place`,
-  `ux_anywhere_26_the_persons_shared_copy_holds_no_page_of_a_team`,
-  `ux_cli_22_the_backup_holds_the_teams_pages`.
+  `ux_anywhere_26_the_persons_shared_copy_holds_no_page_of_a_team`.
   原文：「and the team dir structure, what about a person and a team at the same time」（2027-01-01 06:23Z）
 
 - **UX-ANYWHERE-27** `planned` A person can read their memories as files on their own
