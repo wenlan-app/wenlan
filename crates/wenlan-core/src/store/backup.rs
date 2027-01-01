@@ -47,6 +47,7 @@ pub const KEEP: usize = 7;
 const COLLAPSE_FLOOR: usize = 20;
 
 const DATABASE: &str = "memorydb/origin_memory.db";
+const ADDED_FILES: &str = "sources";
 
 /// Where a part lives.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -95,14 +96,14 @@ const PARTS: &[Part] = &[
     part(Root::Home, "skills"),
     part(Root::Home, "spaces"),
     part(Root::Home, "spaces.toml"),
-    // The files a person added in the app: Wenlan's copy may be the only one.
-    part(Root::Home, "sources"),
     // The person's own page and what changed on it, so Undo still works.
     part(Root::Home, "USER.md"),
     part(Root::Home, "about-you.json"),
     part(Root::Data, DATABASE),
     // After the database, so none it names is missing.
     part(Root::Data, "originals"),
+    // The files a person added in the app: Wenlan's copy may be the only one.
+    part(Root::Home, ADDED_FILES),
     aside("memorydb/origin_memory.db-wal"),
     aside("memorydb/origin_memory.db-shm"),
     // Its log would put the later writes back into the older database.
@@ -211,6 +212,16 @@ impl Part {
 
     fn is_rulesync(&self) -> bool {
         self.root == Root::Data && self.path == "rulesync"
+    }
+
+    /// Which of its entries are never copied. Of the added files none: a zip
+    /// may be called `x.lock`, and so is the folder with what was in it.
+    fn stays_in_place(&self) -> fn(&str) -> bool {
+        if self.path == ADDED_FILES {
+            |_| false
+        } else {
+            stays_in_place
+        }
     }
 }
 
@@ -499,7 +510,7 @@ async fn fill(
             let skip = if part.is_rulesync() {
                 left_out
             } else {
-                stays_in_place
+                part.stays_in_place()
             };
             bytes += copy(&from, &to, Some(skip))?;
             if part.is_rulesync() {
@@ -735,7 +746,7 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
             if let Some(parent) = to.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            copy(&from, &to, Some(stays_in_place))?;
+            copy(&from, &to, Some(part.stays_in_place()))?;
             if to.is_dir() {
                 // A try that stopped may have moved today's folder already.
                 let kept = before.join(part.name());
@@ -744,10 +755,10 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
                 } else {
                     part.live(places)
                 };
-                carry_over(&today, &to)?;
+                carry_over(&today, &to, part.stays_in_place())?;
                 if backup.before_restore {
                     // Set aside with the rest when no folder took its place.
-                    carry_over(&from, &to)?;
+                    carry_over(&from, &to, part.stays_in_place())?;
                 }
                 if part.is_rulesync() {
                     // What a backup leaves out for holding a key is still here.
@@ -910,9 +921,9 @@ fn copy_blobs(
     Ok(size)
 }
 
-/// What [`stays_in_place`] in `live` goes into the staged folder, unless one
-/// of that name is there.
-fn carry_over(live: &Path, staged: &Path) -> std::io::Result<()> {
+/// What `stays` in `live` goes into the staged folder, unless one of that name
+/// is there.
+fn carry_over(live: &Path, staged: &Path, stays: fn(&str) -> bool) -> std::io::Result<()> {
     let entries = match std::fs::read_dir(live) {
         Ok(entries) => entries,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
@@ -921,7 +932,7 @@ fn carry_over(live: &Path, staged: &Path) -> std::io::Result<()> {
     for entry in entries {
         let entry = entry?;
         let to = staged.join(entry.file_name());
-        if stays_in_place(&entry.file_name().to_string_lossy()) && !exists(&to) {
+        if stays(&entry.file_name().to_string_lossy()) && !exists(&to) {
             copy(&entry.path(), &to, None)?;
         }
     }

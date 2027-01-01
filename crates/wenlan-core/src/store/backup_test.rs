@@ -55,6 +55,7 @@ impl Library {
         put(&places.home.join("rules/rules.md"), "Reply in English.");
         put(&places.home.join("skills/review/SKILL.md"), "Review it.");
         put(&places.home.join("sources/Lease.md"), "Two years.");
+        put(&places.home.join("sources/notes.lock/Plan.md"), "Move.");
         put(&places.data.join("originals/chat.json"), "{}");
         put(
             &places.data.join("rulesync/personal.json"),
@@ -233,14 +234,23 @@ async fn ux_cli_22_a_file_added_in_the_app_comes_back() {
     library.db = None;
     let places = library.places.clone();
     let added = places.home.join("sources");
-    std::fs::remove_file(added.join("Lease.md")).unwrap();
+    std::fs::remove_dir_all(&added).unwrap();
     put(&added.join("Later.md"), "Added after the backup.");
 
     let done = restore(&places, &backup, NOON + DAY).await.unwrap();
 
     assert_eq!(read(&added.join("Lease.md")), "Two years.");
+    assert_eq!(read(&added.join("notes.lock/Plan.md")), "Move.");
     let later = done.before_restore.join("home/sources/Later.md");
     assert_eq!(read(&later), "Added after the backup.");
+}
+
+/// A file added while the backup runs may miss from it, but then the saved
+/// database doesn't name it either.
+#[test]
+fn ux_cli_22_added_files_are_copied_after_the_database() {
+    let place = |path| PARTS.iter().position(|part| part.path == path).unwrap();
+    assert!(place(DATABASE) < place("sources"));
 }
 
 #[cfg(unix)]

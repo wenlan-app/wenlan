@@ -7916,6 +7916,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   `a_backup_that_cannot_be_restored_changes_nothing`,
   `a_week_is_kept_and_a_shrunken_library_pushes_nothing_out`,
   `ux_cli_22_a_file_added_in_the_app_comes_back`,
+  `ux_cli_22_added_files_are_copied_after_the_database`,
   `the_list_says_what_there_is_and_how_to_go_back`.
   原文：card "Yes, in this order"（2026-12-24），item 3 "A daily backup you can
   restore: one copy a day, and one step to go back".
