@@ -2,7 +2,6 @@
 
 // A sentence ends at . ! ? followed by space, except after "e.g." and "i.e.".
 // CJK marks need no space after them.
-const SENTENCE_END = /(?<!\b(?:e\.g\.|i\.e\.))(?<=[.!?])\s+|(?<=[。！？])\s*|\n/i;
 
 const CJK = /[぀-ヿ㐀-䶿一-鿿가-힯]/;
 
@@ -364,9 +363,10 @@ export function withoutMetadataLines(text: string): string {
  * shows.
  */
 export function readableBriefText(text: string, firstSentenceOnly = false): string {
-  const out = cleanSentences(text);
-  // Clean first, then take the first sentence: an id is never half kept.
-  return firstSentenceOnly ? cutAtWord((out.split(SENTENCE_END)[0] ?? out).trim(), FALLBACK_MAX) : out;
+  if (!firstSentenceOnly) return cleanSentences(text);
+  // A heading only names what follows, and one line has room for one thing.
+  const under = text.split("\n").filter((line) => line.trim() !== "" && !HEADING.test(line.trimStart())).join("\n");
+  return cutAtWord(cleanSentences(under || text, 1), FALLBACK_MAX);
 }
 
 /** Where the work stands, until the night writes it in plain words (UX-SPACE-1): the first two sentences, cleaned, as `plain_summary` in brief_text.rs. */
@@ -383,12 +383,14 @@ function cleanSentences(text: string, count = Infinity): string {
   let out = "";
   let kept = 0;
   for (const [body, term, after] of sentences(input)) {
-    if (kept === count) break;
+    // A closing mark left over ("」") belongs to the sentence before it.
+    const hasWords = /[\p{L}\p{N}]/u.test(body);
+    if (kept === count && hasWords) break;
     // A heading keeps its words, not its marks, and is no sentence.
     const named = body.replace(HEADING, "");
     const cleaned = cleanSentence(named);
     if (cleaned.trim() === "") continue;
-    if (named === body) kept += 1;
+    if (hasWords && named === body) kept += 1;
     out += cleaned + term;
     if (after === "" && term !== "" && !"。！？".includes(term)) out += " ";
     out += after;

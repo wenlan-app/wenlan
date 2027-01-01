@@ -646,7 +646,9 @@ fn clean_sentences(text: &str, count: usize) -> String {
     let mut out = String::new();
     let mut kept = 0;
     for (body, term, after) in sentences(&text) {
-        if kept == count {
+        // A closing mark left over ("」") belongs to the sentence before it.
+        let has_words = body.chars().any(char::is_alphanumeric);
+        if kept == count && has_words {
             break;
         }
         // A heading keeps its words, not its marks, and is no sentence.
@@ -655,7 +657,7 @@ fn clean_sentences(text: &str, count: usize) -> String {
         if cleaned.trim().is_empty() {
             continue;
         }
-        if named.len() == body.len() {
+        if has_words && named.len() == body.len() {
             kept += 1;
         }
         out.push_str(&cleaned);
@@ -672,16 +674,14 @@ fn clean_sentences(text: &str, count: usize) -> String {
 /// characters with an ellipsis. Cleaning comes first so an id is never half
 /// kept by the cut.
 pub fn plain_fallback(text: &str, max: usize) -> String {
-    let text = clean(text);
-    let end = text
-        .char_indices()
-        .find(|(i, c)| {
-            matches!(c, '。' | '！' | '？' | '\n')
-                || (matches!(c, '.' | '!' | '?') && text[i + c.len_utf8()..].starts_with(' '))
-        })
-        .map(|(i, c)| i + c.len_utf8())
-        .unwrap_or(text.len());
-    let sentence = text[..end].trim();
+    // A heading only names what follows, and one line has room for one thing.
+    let under: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty() && !HEADING.is_match(line.trim_start()))
+        .collect();
+    let under = under.join("\n");
+    let sentence = clean_sentences(if under.is_empty() { text } else { &under }, 1);
+    let sentence = sentence.as_str();
     if sentence.chars().count() <= max {
         return sentence.to_string();
     }
@@ -744,6 +744,10 @@ mod tests {
                 "修正都合併了。Windows 簽章還沒好！",
             ),
             ("One sentence only.", "One sentence only."),
+            (
+                "他說「停。」\n然後我們停了。\n接著回家。",
+                "他說「停。」\n然後我們停了。",
+            ),
             // Written as lines or bullets: every line stays a line.
             (
                 "Starter is lively\nRye loaves still come out dense\nNext is a longer proof",
@@ -906,6 +910,15 @@ mod tests {
         assert!(line.ends_with('…') && !line.contains("PR"), "{line}");
         assert!(line.chars().count() <= 61);
         assert_eq!(plain_fallback("One thing. Two things.", 80), "One thing.");
+        for (item, shown) in [
+            ("## Summary\nFixed the login bug.", "Fixed the login bug."),
+            ("## Blocked", "Blocked"),
+            ("1. Fix the login. Then rest.", "1. Fix the login."),
+            ("Compare rye vs. wheat\nThen bake", "Compare rye vs. wheat"),
+            ("他說「停。」\n然後我們停了。", "他說「停。」"),
+        ] {
+            assert_eq!(plain_fallback(item, 80), shown);
+        }
     }
 
     #[test]

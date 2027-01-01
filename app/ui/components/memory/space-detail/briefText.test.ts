@@ -63,6 +63,12 @@ describe("readableBriefText", () => {
     expect(r("Use a tool, e.g. Cursor, for it. Then rest.", true)).toBe("Use a tool, e.g. Cursor, for it.");
     expect(r("Ship it, i.e. today. Then rest.", true)).toBe("Ship it, i.e. today.");
     expect(r("One thing. Two things.", true)).toBe("One thing.");
+    expect(r("## Summary\nFixed the login bug.", true)).toBe("Fixed the login bug.");
+    expect(r("## Blocked", true)).toBe("Blocked");
+    expect(r("1. Fix the login. Then rest.", true)).toBe("1. Fix the login.");
+    expect(r("Compare rye vs. wheat\nThen bake", true)).toBe("Compare rye vs. wheat");
+    expect(r("他說「停。」\n然後我們停了。", true)).toBe("他說「停。」");
+    expect(readableBriefSummary("他說「停。」\n然後我們停了。\n接著回家。")).toBe("他說「停。」\n然後我們停了。");
     expect(r("在 wenlan 里修好了。下一步合并。", true)).toBe("在 wenlan 里修好了。");
   });
 
