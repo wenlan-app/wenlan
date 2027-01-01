@@ -635,6 +635,39 @@ describe("UX-HOME-10 browser first open", () => {
   });
   afterEach(() => { setExampleWikiActive(false); vi.unstubAllGlobals(); });
 
+  it("waits for both reads and falls back if either fails", async () => {
+    let finishPages!: (value: Page[]) => void;
+    let finishSources!: (value: Awaited<ReturnType<typeof listRegisteredSources>>) => void;
+    const pagesRead = new Promise<Page[]>((resolve) => { finishPages = resolve; });
+    vi.mocked(listPagesExplicitBrowse).mockReturnValue(pagesRead);
+    vi.mocked(listRegisteredSources).mockReturnValue(new Promise((resolve) => { finishSources = resolve; }));
+    const view = renderOverview({ onSeeExample: vi.fn() });
+    expect(screen.queryByText("Open a page")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("browser-welcome")).not.toBeInTheDocument();
+    await act(async () => finishPages([]));
+    expect(screen.queryByText("Open a page")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("browser-welcome")).not.toBeInTheDocument();
+    await act(async () => finishSources([]));
+    expect(await screen.findByTestId("browser-welcome")).toBeInTheDocument();
+    view.unmount();
+
+    for (const failure of ["pages", "sources"]) {
+      vi.mocked(listPagesExplicitBrowse).mockReset();
+      vi.mocked(listRegisteredSources).mockReset();
+      if (failure === "pages") {
+        vi.mocked(listPagesExplicitBrowse).mockRejectedValue(new Error("failed"));
+        vi.mocked(listRegisteredSources).mockReturnValue(new Promise(() => {}));
+      } else {
+        vi.mocked(listPagesExplicitBrowse).mockReturnValue(new Promise(() => {}));
+        vi.mocked(listRegisteredSources).mockRejectedValue(new Error("failed"));
+      }
+      const failedView = renderOverview({ onSeeExample: vi.fn() });
+      expect(await screen.findByText("Open a page")).toBeInTheDocument();
+      expect(screen.queryByTestId("browser-welcome")).not.toBeInTheDocument();
+      failedView.unmount();
+    }
+  });
+
   it("shows the welcome and offers all four ways in", async () => {
     const onCreatePage = vi.fn();
     const onSeeExample = vi.fn();
@@ -643,11 +676,11 @@ describe("UX-HOME-10 browser first open", () => {
     expect(screen.queryByText("Open a page")).not.toBeInTheDocument();
     expect(screen.queryByTestId("notes-welcome-writer-line")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("notes-welcome-folder"));
-    expect(screen.getByText("wenlan sources add")).toBeInTheDocument();
+    expect(screen.getByText("wenlan sources add <folder>")).toBeInTheDocument();
     const folder = screen.getByTestId("notes-welcome-folder");
     const status = screen.getByRole("status");
     const chats = screen.getByTestId("notes-welcome-chats");
-    expect(status).toContainElement(screen.getByText("wenlan sources add"));
+    expect(status).toContainElement(screen.getByText("wenlan sources add <folder>"));
     expect(folder.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(status.compareDocumentPosition(chats) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(screen.getByTestId("notes-welcome-empty"));

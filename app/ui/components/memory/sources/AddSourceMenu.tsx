@@ -231,7 +231,7 @@ export default function AddSourceMenu({ onClose, start = "menu", onQuickChats, t
     <button type="button" className="source-add-option" disabled={busy} onClick={() => setShowChats(true)}>
       <ChatsCircle aria-hidden="true" size={20} weight="regular" data-resource-icon="chats" /><span className="source-add-option-copy"><strong>{t("sourceAccess.chatHistory")}</strong><span>{t("sourceAccess.chatHistoryHint")}</span></span>
     </button>
-    {web ? <CommandText i18nKey="sourceAccess.webAddPointer" command="wenlan sources add" className="source-add-more" data-testid="source-add-web-pointer" /> : <>
+    {web ? <CommandText i18nKey="sourceAccess.webAddPointer" command="wenlan sources add <folder>" className="source-add-more" data-testid="source-add-web-pointer" /> : <>
     <button type="button" className="source-add-option" disabled={busy} onClick={() => connect.mutate("folder")}>
       <SourceTypeIcon kind="folder" /><span className="source-add-option-copy"><strong>{t("sourceAccess.folder")}</strong><span>{t("sourceAccess.folderHint")}</span></span>
     </button>

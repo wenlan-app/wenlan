@@ -68,9 +68,9 @@ describe("AddSourceMenu", () => {
     mocks.web.on = true;
     render(wrap(<AddSourceMenu onClose={() => {}} />));
     const pointer = await screen.findByTestId("source-add-web-pointer");
-    expect(pointer).toHaveTextContent("Add folders and files from the Wenlan app, or with wenlan sources add in a terminal.");
+    expect(pointer).toHaveTextContent("Add folders and files from the Wenlan app, or with wenlan sources add <folder> in a terminal.");
     expect(pointer.textContent).not.toContain("`");
-    expect(pointer.querySelector("code")?.textContent).toBe("wenlan sources add");
+    expect(pointer.querySelector("code")?.textContent).toBe("wenlan sources add <folder>");
     const options = screen.getAllByRole("button").filter((button) => button.classList.contains("source-add-option"));
     expect(options.map((option) => option.querySelector("strong")?.textContent)).toEqual(["Past AI chats", "Zotero"]);
     expect(mocks.openDialog).not.toHaveBeenCalled();

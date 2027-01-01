@@ -169,7 +169,9 @@ export function PagesOverview({
     ...EXPLICIT_BROWSE_QUERY_POLICY,
     enabled: !!onBrowseArchived && !example && !team && daemonReady,
   });
-  const browserWelcome = web && !team && !teamAccess.member && !isTeamMemberMode() && !example && ready && !failed && empty && sources.isSuccess && sources.data.length === 0 && !!onSeeExample;
+  const browserWelcomeEligible = web && !team && !teamAccess.member && !isTeamMemberMode() && !example && !!onSeeExample;
+  const browserWelcome = browserWelcomeEligible && ready && !failed && empty && sources.isSuccess && sources.data.length === 0;
+  const browserWelcomePending = browserWelcomeEligible && !failed && !sources.isError && ((!ready && pages.length === 0) || (empty && sources.isPending));
   const hasArchived = !example && !team && (archived.data ?? []).some(isKnowledgePage);
   const everyday = !example && gettingStarted !== null && checklist.loaded && checklist.newLibrary && !checklist.visible && writePages.tool
     ? <EverydayUse tool={writePages.tool} />
@@ -242,10 +244,10 @@ export function PagesOverview({
               else if (way === "example") onSeeExample?.();
               else if (way === "chats") setAdding("chats");
               else setShowFolderCommand(true);
-            }} afterFolder={<div role="status">{showFolderCommand && <CommandText i18nKey="sourceAccess.webAddPointer" command="wenlan sources add" />}</div>} />
+            }} afterFolder={<div role="status">{showFolderCommand && <CommandText i18nKey="sourceAccess.webAddPointer" command="wenlan sources add <folder>" />}</div>} />
           </div>
         </div>
-      ) : daemonReady && (
+      ) : daemonReady && !browserWelcomePending && (
         <div className="wiki-reading-start-panel">
           <PageIcon className="wiki-reading-start-icon" size={32} />
           <h1>{t("pages.overview.readingStartTitle")}</h1>

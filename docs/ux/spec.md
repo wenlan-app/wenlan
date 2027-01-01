@@ -1071,7 +1071,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   opens the editor, past chats opens the steps for bringing an export in, the
   example opens the example pages. A browser cannot pick a folder on your
   computer, so that way shows the one command that adds it,
-  `wenlan sources add`, ready to copy. The line about which AI tool writes the
+  `wenlan sources add <folder>`. The line about which AI tool writes the
   pages is left out, because a browser cannot see the tools on the computer. A
   team's side and a team member's browser never show it. Until the library has
   been read, and when reading it fails, the welcome does not show. After a
