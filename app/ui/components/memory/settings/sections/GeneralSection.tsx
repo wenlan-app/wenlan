@@ -504,14 +504,11 @@ function LocalDataSettingsBlock() {
     queryFn: getKnowledgePath,
   });
   const web = isWebBuild();
-  // The daemon's status, the way the app already reads it. The command is
-  // the desktop app's own, so the web build does not ask. Only the latest
-  // read counts: a failed refresh keeps the last answer cached, and an old
-  // backup failure must not be reported as the one now.
+  // Only the latest read counts: a failed refresh keeps the last answer
+  // cached, and an old backup failure must not be reported as the one now.
   const statusQuery = useQuery({
     queryKey: ["indexStatus"],
     queryFn: getIndexStatus,
-    enabled: !web,
   });
   const dailyBackup = statusQuery.isSuccess ? statusQuery.data?.daily_backup : undefined;
   const dailyBackupLine = !dailyBackup
@@ -541,7 +538,7 @@ function LocalDataSettingsBlock() {
         title={t("settings.general.pageStorageTitle")}
         description={t("settings.general.pageStorageDescription")}
         details={t("settings.general.pageStorageHelp")}
-        statusLine={dailyBackupLine}
+        warning={dailyBackupLine}
         error={locationError ?? openError}
         control={(
           <div className="settings-page-local-data-control">

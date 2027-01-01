@@ -159,7 +159,7 @@ describe("GeneralSection daily backup", () => {
       year: "numeric",
     });
     const line = await screen.findByText(
-      `The last daily backup failed. not enough free disk space Newest backup: ${date}.`,
+      `The last daily backup failed (not enough free disk space). Newest backup: ${date}.`,
     );
     // Where the library's folder is shown, not a row of its own.
     expect(line.closest(".settings-row")?.textContent).toContain("/Users/test/Wenlan/pages");
@@ -168,7 +168,7 @@ describe("GeneralSection daily backup", () => {
     vi.mocked(getIndexStatus).mockResolvedValue(indexStatus({ failure: "the library was busy" }));
     const second = renderGeneralSection();
     expect(
-      await screen.findByText("The last daily backup failed. the library was busy There is none yet."),
+      await screen.findByText("The last daily backup failed (the library was busy). There is none yet."),
     ).toBeInTheDocument();
     second.unmount();
 
