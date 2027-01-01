@@ -7127,7 +7127,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **UX-ANYWHERE-11** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan:
   which copy is the truth. The library lives on the person's computers. GitHub or
   Google Drive passes every saved change between them, and the newest one counts
-  everywhere. So: with no storage connected, the computer alone has the whole library.
+  everywhere, except that a person's words win over an AI's when both changed the same
+  line at the same time. So: with no storage connected, the computer alone has the whole library.
   Files removed from the storage by someone outside Wenlan remove nothing on a
   computer: a computer puts them back, and when many went at once, or the history was
   cut back, it stops and says so. A computer that was away takes the newer versions
