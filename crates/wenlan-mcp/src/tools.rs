@@ -3599,6 +3599,45 @@ fn steep_page_hint(stale_reason: Option<&str>, transport: &TransportMode) -> Opt
     })
 }
 
+/// For `read_memory` on this computer: who saved the memory, and whose own
+/// notes say the same. The response carries no first-saved time, only the
+/// last change, so the date says so. What is not known is left out, never
+/// guessed; `also_from` includes the author, so only the others are named.
+fn memory_origin_line(
+    memory: &wenlan_types::memory::MemoryItem,
+    also_from: &[String],
+) -> Option<String> {
+    use wenlan_types::saved_from::ai_tool_name;
+    let tool = memory.source_agent.as_deref().and_then(ai_tool_name);
+    let mut line = match (tool, crate::query_output::updated_day(memory.last_modified)) {
+        (Some(tool), Some(day)) => format!("Saved by {tool}, last changed on {day}."),
+        (Some(tool), None) => format!("Saved by {tool}."),
+        (None, Some(day)) => format!("Last changed on {day}."),
+        (None, None) => String::new(),
+    };
+    let mut others: Vec<&str> = Vec::new();
+    for name in also_from.iter().filter_map(|tool| ai_tool_name(tool)) {
+        if Some(name) != tool && !others.contains(&name) {
+            others.push(name);
+        }
+    }
+    if !others.is_empty() {
+        let names: Vec<String> = others.iter().map(|name| format!("{name}'s")).collect();
+        let (last, rest) = names.split_last().expect("not empty");
+        let names = if rest.is_empty() {
+            last.clone()
+        } else {
+            format!("{} and {last}", rest.join(", "))
+        };
+        if line.is_empty() {
+            line = format!("In {names} own notes.");
+        } else {
+            line.push_str(&format!(" Also in {names} own notes."));
+        }
+    }
+    (!line.is_empty()).then_some(line)
+}
+
 /// Whether the daemon's 400 to a write that carried `code_basis` was about a
 /// `code_basis` entry. The daemon marks those refusals with the reason
 /// `code_basis_invalid`; any other 400 (a bad source list, content the daemon
@@ -8310,6 +8349,14 @@ impl WenlanMcpServer {
             if show_file {
                 output.push_str(&format!("\nFile: {}", note.file));
             }
+        }
+        // Who saved it is said only on this computer; over a network
+        // connection the answer stays exactly as it was.
+        let origin = (self.transport == TransportMode::Stdio)
+            .then(|| memory_origin_line(&memory, &response.also_from))
+            .flatten();
+        if let Some(line) = origin {
+            output.push_str(&format!("\n\n{line}"));
         }
         Ok(CallToolResult::success(vec![ContentBlock::text(output)]))
     }
