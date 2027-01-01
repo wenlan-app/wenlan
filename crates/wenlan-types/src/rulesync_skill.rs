@@ -264,6 +264,12 @@ pub enum SkillHold {
     ToolHasOwnVersion,
     /// A connected tool has never been given this skill.
     ToolNeverHadIt,
+    /// A tool's copy is missing.
+    ToolCopyMissing,
+    /// The daemon is reachable beyond this computer.
+    ListensBeyondComputer,
+    /// Delivery could not be completed.
+    DeliveryFailed,
 }
 
 impl SkillHold {
@@ -283,7 +289,17 @@ impl SkillHold {
             Self::FromAuthor => "This skill came from an author.",
             Self::ToolHasOwnVersion => "An AI tool keeps its own version of this skill.",
             Self::ToolNeverHadIt => "A connected AI tool does not have this skill yet.",
+            Self::ToolCopyMissing => "An AI tool's copy of this skill is missing.",
+            Self::ListensBeyondComputer => "Wenlan listens beyond this computer.",
+            Self::DeliveryFailed => "Wenlan could not send this skill to the tools.",
         }
+    }
+
+    pub fn is_delivery(self) -> bool {
+        matches!(
+            self,
+            Self::ToolCopyMissing | Self::ListensBeyondComputer | Self::DeliveryFailed
+        )
     }
 }
 

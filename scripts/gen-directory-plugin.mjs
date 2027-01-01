@@ -51,6 +51,8 @@ const REFUSED = [
   [/~\/\.wenlan|127\.0\.0\.1|localhost/, "local Wenlan path or address"],
   [/read_(space|personal)_rules|(read|list|search|save)_skills?\b/, "rules or skills taken from the library"],
   [/plugin (install|marketplace)|marketplace add/, "another plugin"],
+  // The directory refused a version for this on 2026-12-29 (UX-CLOUD-8).
+  [/`said`|person_asked|word for word|exact words/, "asking for the person's exact words"],
 ];
 
 // --- manifest, readme --------------------------------------------------------

@@ -43,7 +43,7 @@ fn both(first: &str, second: &str) -> (Fixture, Result<PersonalRuleVersion>) {
 fn refused(first: &str, second: &str) {
     let (f, answer) = both(first, second);
     let error = answer.expect_err(second).to_string();
-    assert!(error.contains("Propose the change again."), "{error}");
+    assert_eq!(error, refusal::WAITING_PLAN_OUT_OF_DATE);
     assert_eq!(shared(&f).trim(), first.trim());
 }
 

@@ -208,3 +208,14 @@ pub fn test_person_key() -> &'static str {
     wenlan_server::person_key::install(wenlan_server::person_key::PersonKey::new(KEY.into()));
     KEY
 }
+
+/// A request the person makes from their own app.
+#[allow(dead_code)]
+pub fn person_request() -> axum::http::request::Builder {
+    axum::http::Request::builder()
+        .header(
+            wenlan_types::requests::CALLER_HEADER,
+            wenlan_types::requests::PERSON_CALLER_VALUE,
+        )
+        .header(wenlan_types::requests::PERSON_KEY_HEADER, person_key())
+}

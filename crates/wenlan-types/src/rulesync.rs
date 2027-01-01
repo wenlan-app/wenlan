@@ -979,6 +979,8 @@ pub enum LeftOutReason {
     NotThere,
     /// The person keeps another version of it there.
     OwnVersion,
+    /// The connected tool's folder is absent.
+    FolderGone,
 }
 
 /// `<name> updated from <from> to <to> in <tools>`, with Undo.

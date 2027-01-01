@@ -5,7 +5,7 @@
 import { daemonMeetsFloor } from "../lib/daemonVersion";
 import type { RenamePageResponse, RestorePageResponse } from "../lib/tauri";
 import { archiveFixturePage, restoreFixturePage } from "../../e2e/tauriMock/pageRestore";
-import { readableBriefText } from "../components/memory/space-detail/briefText";
+import { readableBriefSummary, readableBriefText } from "../components/memory/space-detail/briefText";
 import { isWebBuild } from "./runtime";
 import { MEMBER_THEME_COMMANDS } from "./memberThemes";
 import { isTeamMemberMode, readTeamKey, resetTeamMe, teamCallAllowed, TeamCallUnavailable, teamCredential, TEAM_GATE_PREFIX } from "./team";
@@ -91,6 +91,22 @@ async function http(
   finishAfterLeaving = false,
 ): Promise<any> {
   const team = isTeamMemberMode();
+  const route = path.split("?")[0];
+  if (!team && (
+    route === "/api/pages" ||
+    route.startsWith("/api/pages/") ||
+    route.startsWith("/api/distill/") ||
+    (route.startsWith("/api/memory/") && ["/update-page", "/pin", "/unpin"].some(tail => route.endsWith(tail))) ||
+    (route.startsWith("/api/spaces/") && (route.includes("/move-to/") ||
+      ["/wiki/suggest", "/wiki/publish", "/wiki/docs"].some(tail => route.endsWith(tail)) ||
+      (method === "DELETE" && !route.endsWith("/wiki/repo")))) ||
+    (route === "/api/knowledge/folders" && method === "GET") ||
+    // A waiting page change is kept as a memory.
+    (method === "GET" && (route.startsWith("/api/memory/") || route.startsWith("/api/chunks/"))) ||
+    ["/api/memory/graph", "/api/activities", "/api/brief", "/api/distill", "/api/steep/new", "/api/changes/untold", "/api/retrievals/recent", "/api/source-annotations", "/api/shared", "/api/shared/folder", "/api/indexed-files", "/api/refinery/queue", "/api/trust/scan",
+      "/api/knowledge/folders/rename", "/api/knowledge/folders/delete"].includes(route) ||
+    (route === "/api/attachments/resolve" && path.includes("page_id="))
+  )) extraHeaders = { ...extraHeaders, ...AS_PERSON };
   const personKey = !team && extraHeaders?.["x-wenlan-caller"] === "person" ? readPersonKey() : null;
   if (team && !teamCallAllowed(method, path)) throw new TeamCallUnavailable(`${method} ${path.split("?")[0]}`);
   // A member signed in with a browser session sends the cookie; with no key
@@ -224,6 +240,27 @@ async function themeWrite(call: () => Promise<any>): Promise<any> {
 /** Where the daemon serves a picture or video a page shows. */
 export function pageFileUrl(name: string, pageId?: string): string {
   return `/api/attachments/file${qs({ name, page_id: pageId })}`;
+}
+
+// Media elements cannot send the person key. Keep streaming ordinary files
+// by URL and read a stopped page's media with the key in a header only.
+async function pageMediaUrl(path: string): Promise<string | null> {
+  if (isTeamMemberMode()) return path;
+  // A tab opened by its address has no key, only the cookie, which counts
+  // with the person mark and so cannot ride on a media element either.
+  const key = readPersonKey();
+  const probe = await fetch(path, { method: "HEAD", cache: "no-store" });
+  if (probe.ok) return path;
+  if (probe.status !== 403 && probe.status !== 404) return null;
+  const response = await fetch(path, {
+    headers: key ? { ...AS_PERSON, [PERSON_KEY_HEADER]: key } : AS_PERSON,
+    cache: "no-store",
+    redirect: "error",
+  });
+  if (!response.ok) return null;
+  const url = URL.createObjectURL(await response.blob());
+  window.addEventListener("pagehide", () => URL.revokeObjectURL(url), { once: true });
+  return url;
 }
 
 /** `MAX_IMPORT_ZIP_SIZE` in the daemon's import_routes.rs. */
@@ -1262,7 +1299,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   list_page_files: (a) => get(`/api/pages/${enc(a.pageId)}/files`),
   settle_page_file: (a) => post(`/api/pages/${enc(a.pageId)}/files`, { path: a.path, action: a.action }),
   find_page_file: (a) => post(`/api/pages/${enc(a.pageId)}/files/find`, { path: a.path, ...(a.at ? { at: a.at } : {}) }),
-  show_page_file: async (a) => `/api/pages/${enc(a.pageId)}/files/show${qs({ path: a.path, name: a.name })}`,
+  show_page_file: (a) => pageMediaUrl(`/api/pages/${enc(a.pageId)}/files/show${qs({ path: a.path, name: a.name })}`),
   get_page_revisions: (a) => get(`/api/pages/${enc(a.pageId)}/revisions${a.includeText ? "?include=text" : ""}`),
   get_page_version: (a) => get(`/api/pages/${enc(a.page_id)}/revisions?include=text&version=${enc(a.version)}`),
   redistill_page: (a) => post(`/api/distill/${enc(a.pageId)}`, {}),
@@ -1572,7 +1609,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   get_chunks: (a) =>
     get(`/api/${a?.source === "webpage" ? "webpage-chunks" : "chunks"}/${enc(String(a?.sourceId ?? ""))}${a?.space ? qs({ space: a.space }) : ""}`),
   delete_file_chunks: (a) =>
-    del(`/api/documents/${enc(String(a?.source ?? ""))}/${enc(String(a?.sourceId ?? ""))}`).then(() => undefined),
+    del(`/api/documents/${enc(String(a?.source ?? ""))}/${enc(String(a?.sourceId ?? ""))}`, AS_PERSON).then(() => undefined),
 
   // --- home / profile / spaces / misc ---
   get_home_stats: () => get("/api/home-stats"),
@@ -1589,7 +1626,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     // of items without one); the page shows them as given. Only what this
     // side makes itself (an older daemon, no plain view) is cleaned here.
     const active = [...brief.active].sort((x, y) => y.added_at - x.added_at).map(item => ({ id: item.id, line: plain.lines?.[item.id] ?? plain.fallback?.[item.id] ?? (readableBriefText(item.text, true) || item.text), raw: !plain.lines?.[item.id] }));
-    const summary = plain.summary ?? (brief.last_session_summary.trim() ? readableBriefText(brief.last_session_summary.trim()) : null);
+    const summary = plain.summary ?? (brief.last_session_summary.trim() ? readableBriefSummary(brief.last_session_summary.trim()) : null);
     if (!summary && active.length === 0) return null;
     return { summary, handed_off_at: brief.last_handoff_at ?? null, active };
   },
@@ -2290,7 +2327,9 @@ export const WEB_HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     const name = String(a?.name ?? "");
     const pageId = a?.pageId ? String(a.pageId) : undefined;
     const found = await get(`/api/attachments/resolve${qs({ name, page_id: pageId })}`).catch(() => null);
-    return found?.path ? pageFileUrl(name, pageId) : null;
+    if (!found?.path) return null;
+    const path = pageFileUrl(name, pageId);
+    return pageId ? pageMediaUrl(path) : path;
   },
   // The model on this computer and the Anthropic key go through the daemon,
   // as the app's commands do. The daemon never hands a key back, so a saved

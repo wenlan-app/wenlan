@@ -1,6 +1,6 @@
 name: Same place
 
-# Comments on a PR when another open PR changes the same rule of docs/ux/spec.md
+# Comments on a PR when another open PR changes the same requirement of docs/ux/spec.md
 # or the same lines of a file, so two threads meet before either lands. A warning:
 # not a required check, and nothing waits for it (scripts/pr_open_overlaps.py).
 
@@ -30,7 +30,9 @@ jobs:
         with:
           ref: ${{ github.base_ref }}
           persist-credentials: false
-          sparse-checkout: scripts
+          sparse-checkout: |
+            scripts
+            .github
       - env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}

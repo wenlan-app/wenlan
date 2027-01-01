@@ -234,7 +234,7 @@ describe("liveInvoke knowledge folders and Page moves", () => {
       "/daemon/api/pages/page%2Fwith%20space/move",
       expect.objectContaining({
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: expect.objectContaining({ "content-type": "application/json", "x-wenlan-caller": "person" }),
         body: JSON.stringify({
           expected_storage_path: "old.md",
           folder_path: "研究/知識庫",
@@ -258,7 +258,7 @@ describe("liveInvoke knowledge folders and Page moves", () => {
       "/daemon/api/pages/page%2Fwith%20space/rename",
       expect.objectContaining({
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: expect.objectContaining({ "content-type": "application/json", "x-wenlan-caller": "person" }),
         body: JSON.stringify({ title: "Renamed title", expected_version: 7 }),
       }),
     );

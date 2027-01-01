@@ -425,23 +425,70 @@ pub fn local_light_work_may_run_now() -> bool {
 pub(crate) fn light_background_may_run_now_for(
     everyday_pin: Option<wenlan_core::refinery::EverydaySource>,
 ) -> bool {
+    light_background_block_reason(
+        sample_host_activity(),
+        sample_low_battery(),
+        everyday_pin,
+        Some(sample_memory()),
+    )
+    .is_none()
+}
+
+/// Why a Steep pass the person asked for may not start or go on right now
+/// (UX-QUIET-1). Read between phases and between pages; a step under way
+/// finishes.
+pub(crate) fn requested_steep_stop_reason(route_uses_on_device: bool) -> Option<String> {
+    // The computer a test runs on must not decide what the test sees.
+    if cfg!(test) {
+        return None;
+    }
+    requested_steep_stop_words(
+        sample_memory(),
+        sample_host_activity(),
+        route_uses_on_device,
+    )
+    .map(str::to_string)
+}
+
+/// UX-QUIET-1: only a warm computer or one short of memory holds back work
+/// the person asked for. A reading that cannot be taken holds nothing back,
+/// and the other one still applies.
+fn requested_steep_stop_words(
+    memory: ResourceSnapshot,
+    host_activity: HostActivitySnapshot,
+    route_uses_on_device: bool,
+) -> Option<&'static str> {
+    let policy =
+        ResourcePolicy::conservative().with_additional_memory_headroom(if route_uses_on_device {
+            ON_DEVICE_INFERENCE_HEADROOM_BYTES
+        } else {
+            0
+        });
+    if matches!(
+        policy.block_reason(memory),
+        Some(ResourceBlockReason::MemoryPressure)
+    ) {
+        return Some("this computer is low on memory");
+    }
+    match host_activity {
+        HostActivitySnapshot::Observed { thermal_state, .. } if thermal_state != 0 => {
+            Some("this computer is running hot")
+        }
+        _ => None,
+    }
+}
+
+fn sample_memory() -> ResourceSnapshot {
     let mut system = sysinfo::System::new_with_specifics(
         sysinfo::RefreshKind::nothing()
             .with_memory(sysinfo::MemoryRefreshKind::nothing().with_ram()),
     );
     system.refresh_memory();
-    let memory = ResourceSnapshot {
+    ResourceSnapshot {
         cpu_usage_percent: 0.0,
         available_memory_bytes: system.available_memory(),
         total_memory_bytes: system.total_memory(),
-    };
-    light_background_block_reason(
-        sample_host_activity(),
-        sample_low_battery(),
-        everyday_pin,
-        Some(memory),
-    )
-    .is_none()
+    }
 }
 
 struct SystemResourceProbe {

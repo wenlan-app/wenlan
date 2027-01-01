@@ -2,8 +2,8 @@
 
 Read this page before changing how Wenlan looks or how a person moves through
 it. It gathers decisions that are already written down or enforced by a check;
-it adds none. The rules for one screen are in [`docs/ux/spec.md`](ux/spec.md),
-and where a rule there says otherwise, the spec wins. If a choice is covered by
+it adds none. The requirements for one screen are in [`docs/ux/spec.md`](ux/spec.md),
+and where a requirement there says otherwise, the spec wins. If a choice is covered by
 neither, ask the maintainer. What a person does and what is left to the agent comes
 first: [person and agent](DESIGN.md#person-and-agent).
 
@@ -14,7 +14,7 @@ first: [person and agent](DESIGN.md#person-and-agent).
 3. **Corners use the radius scale.** Why: themes change roundness through one scale, so a fixed pixel radius ignores it. Pills, circles and square corners stay literal. Source: `app/ui/cssTokenGuard.test.ts`, "corner radius guard".
 4. **A page that has a designed view still has its text one click away.** Why: the view is a way to read the page, not a second copy of it. Source: `docs/ux/spec.md`, UX-LOOK-1 and UX-LOOK-2.
 5. **A designed view that cannot be shown gives the text and says why.** Why: the page stays usable when its view fails. Source: `docs/ux/spec.md`, UX-LOOK-3.
-6. **The map and its replay have a version for reduced motion.** Why: the map's flights jump and the replay's changes are marked at once, so the change is still understood without animation. Source: `docs/ux/spec.md`, the map and replay rules ("With reduced motion…").
+6. **The map and its replay have a version for reduced motion.** Why: the map's flights jump and the replay's changes are marked at once, so the change is still understood without animation. Source: `docs/ux/spec.md`, the map and replay requirements ("With reduced motion…").
 
 ## Words and languages
 

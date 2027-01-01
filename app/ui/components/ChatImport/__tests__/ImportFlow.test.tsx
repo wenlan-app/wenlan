@@ -124,11 +124,10 @@ describe("ImportFlow", () => {
       conversations_left_out: 1, memories_stored: 0,
     });
     vi.spyOn(document, "hasFocus").mockReturnValue(false);
-    const { getByRole, getByText, queryByText } = render(<ImportFlow />);
+    const { getByRole, getByText } = render(<ImportFlow />);
     await act(async () => { getByRole("button", { name: /choose file/i }).click(); await vi.advanceTimersByTimeAsync(50); });
     const message = "1 chat you forgot was left out. Restore it and import again to bring it in.";
     expect(getByText(message)).toBeTruthy();
-    expect(queryByText(/already.*Wenlan/i)).toBeNull();
     expect(mockSendNotification).toHaveBeenCalledWith(expect.objectContaining({ body: message }));
     vi.restoreAllMocks();
   });

@@ -39,6 +39,7 @@ or queuing a save while the daemon is down. None of them touch the database.
 | Part | What it does | What it must not do |
 |---|---|---|
 | `crates/wenlan-types` | The request and response shapes the daemon, core, CLI, MCP server and app share | Take on heavy dependencies |
+| `crates/wenlan-format` | Reads and writes library files and shared page versions | Depend on the database, network or async runtime |
 | `crates/wenlan-core` | Storage, search, pages, checks, rule and skill sync, team sharing | Depend on Tauri or Axum |
 | `crates/wenlan-server` | The daemon: HTTP routes, who may call them, background work, applying rule and skill files | Take on new logic that could live in core |
 | `crates/wenlan-cli` | The `wenlan` command | Open the library's database |
@@ -55,7 +56,7 @@ through Tauri. In the browser build, `app/ui/web/` answers the same commands wit
 HTTP calls, and the daemon serves that build itself. A new screen has to work in
 both, unless it is about a native feature such as the updater.
 
-Dependencies point one way: `wenlan-types`, then `wenlan-core`, then the daemon,
+Dependencies point one way: `wenlan-types` and `wenlan-format`, then `wenlan-core`, then the daemon,
 the CLI and the desktop app. The daemon also builds in `wenlan-mcp`, for a team server's own MCP
 address, and `wenlan-remote-link`.
 
@@ -148,11 +149,10 @@ on the web. The library is kept in the person's own GitHub or Google Drive.
              the full Wenlan
 ```
 
-The host, the storage and the other parts can each be swapped. Reading and
-saving for web AI tools waits for a decision: may the service have lasting access to a
-library? Rules and state:
-[UX spec](docs/ux/spec.md#your-library-from-anywhere). Why:
-[decisions](docs/decisions.md).
+The host, the storage and the other parts can each be swapped. For a person who is
+signed in, connecting a web AI tool gives the service lasting access to their library,
+to read and save, until they switch it off (decided 2026-12-31). Rules and state: [UX
+spec](docs/ux/spec.md#your-library-from-anywhere). Why: [decisions](docs/decisions.md).
 
 ## What must not break
 

@@ -128,11 +128,19 @@ async fn handle_ws_connection(
                     }
                 }
                 Ok(WsClientMessage::Ingest { data }) => {
-                    let result =
-                        match refuse_changes_from_a_tool_turned_off(&state, &headers, None).await {
-                            Ok(()) => handle_ws_ingest(&state, data).await,
-                            Err(refusal) => Err(refusal.to_string()),
-                        };
+                    let allowed = async {
+                        refuse_changes_from_a_tool_turned_off(&state, &headers, None).await?;
+                        let (source, id) = (&data.source, &data.source_id);
+                        crate::ingest_routes::refuse_ai_replacing_memory(
+                            &state, &headers, source, id,
+                        )
+                        .await
+                    }
+                    .await;
+                    let result = match allowed {
+                        Ok(()) => handle_ws_ingest(&state, data).await,
+                        Err(refusal) => Err(refusal.to_string()),
+                    };
                     let msg = match result {
                         Ok(complete) => WsServerMessage::IngestComplete { data: complete },
                         Err(e) => WsServerMessage::Error {

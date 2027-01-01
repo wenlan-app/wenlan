@@ -84,6 +84,7 @@ fn source_scope_headers(selector: Option<&str>) -> HeaderMap {
 pub async fn handle_list_indexed_files(
     State(state): State<Arc<RwLock<ServerState>>>,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    view: crate::truth_guard::TruthView,
     Query(query): Query<SourceReadQuery>,
 ) -> Result<
     (
@@ -99,10 +100,12 @@ pub async fn handle_list_indexed_files(
     let selector = source_read_selector(query.space.as_deref(), header_space.as_deref())?;
     let scope =
         crate::read_scope::effective_read_scope(&db, selector, header_space.as_deref()).await?;
-    let files = db
+    let mut files = db
         .list_indexed_files_scoped(&scope)
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
+    view.keep_open(&db, &mut files, |file| &file.source_id)
+        .await?;
     Ok((
         source_scope_headers(selector),
         Json(wenlan_types::responses::IndexedFilesResponse { files }),

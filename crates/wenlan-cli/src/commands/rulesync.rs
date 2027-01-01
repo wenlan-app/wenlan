@@ -3701,6 +3701,19 @@ fn sent_words(line: &wenlan_types::rulesync::ToolChangeSentLine) -> String {
         };
         writeln!(out, "    {} {keeps}.", tool_names(&own)).unwrap();
     }
+    for left in line
+        .left_out
+        .iter()
+        .flatten()
+        .filter(|left| left.why == LeftOutReason::FolderGone)
+    {
+        writeln!(
+            out,
+            "    {} was left out, its folder is gone.",
+            one_line(&left.tool)
+        )
+        .unwrap();
+    }
     out
 }
 

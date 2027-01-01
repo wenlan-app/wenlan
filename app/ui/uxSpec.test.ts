@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Keeps docs/ux/spec.md and the tests that enforce it in step: every rule
+// Keeps docs/ux/spec.md and the tests that enforce it in step: every requirement
 // marked `shipped` needs a test whose name carries its id, and no test may name
-// an id the spec does not define. The spec explains who may change a rule.
+// an id the spec does not define. The spec explains who may change a requirement.
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
@@ -77,21 +77,21 @@ describe("UX spec coverage (docs/ux/spec.md)", () => {
   const rules = specRules();
   const named = idsNamedByTests();
 
-  it("defines rules in the expected format", () => {
+  it("defines requirements in the expected format", () => {
     expect(rules.size).toBeGreaterThan(0);
   });
 
-  it("has a test for every shipped rule", () => {
+  it("has a test for every shipped requirement", () => {
     const untested = [...rules]
       .filter(([id, status]) => status === "shipped" && !named.has(id))
       .map(([id]) => id);
-    expect(untested, "shipped rules need a test whose name contains the id").toEqual([]);
+    expect(untested, "shipped requirements need a test whose name contains the id").toEqual([]);
   });
 
   it("has no test naming an id the spec does not define", () => {
     const unknown = [...named]
       .filter(([id]) => !rules.has(id))
       .map(([id, files]) => `${id} in ${files.join(", ")}`);
-    expect(unknown, "add the rule to docs/ux/spec.md or fix the id").toEqual([]);
+    expect(unknown, "add the requirement to docs/ux/spec.md or fix the id").toEqual([]);
   });
 });

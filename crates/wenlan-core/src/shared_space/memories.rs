@@ -97,7 +97,7 @@ impl MemVersion {
     }
 }
 
-impl Versioned for Arc<MemVersion> {
+impl Versioned for MemVersion {
     fn sha(&self) -> &str {
         &self.sha
     }

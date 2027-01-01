@@ -100,6 +100,7 @@ def cargo_metadata() -> dict:
         "workspace_members": [
             "wenlan",
             "wenlan-core",
+            "wenlan-format",
             "wenlan-remote-link",
             "wenlan-types",
             "wenlan-server",
@@ -117,9 +118,10 @@ def cargo_metadata() -> dict:
             package(
                 "wenlan-core",
                 "crates/wenlan-core",
-                ("wenlan-types",),
+                ("wenlan-format", "wenlan-types"),
                 ("eval_harness", "folder_ingest_e2e", "read_scope"),
             ),
+            package("wenlan-format", "crates/wenlan-format", ()),
             package("wenlan-remote-link", "crates/wenlan-remote-link", ()),
             package(
                 "wenlan-types",

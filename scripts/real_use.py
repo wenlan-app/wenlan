@@ -158,7 +158,7 @@ def judge(body, names, title="feat", other=None):
         missing.append("nothing was tried and passed")
     bad = []
     if not any(re.match(r"(?!`?UX-|(?:the )?goal\b)\w", who, re.I) for who in rec["checked"]):
-        missing.append("no Checked by line saying who, not the builder, compared the result with the rule and the goal")
+        missing.append("no Checked by line saying who, not the builder, compared the result with the requirement and the goal")
     else:
         for name in [*ids, "goal"]:
             said = verdicts(name, rec["checked"])

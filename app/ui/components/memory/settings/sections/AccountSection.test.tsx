@@ -191,6 +191,15 @@ describe("Settings › Account", () => {
     await waitFor(() => expect(stopSharingLibrary).toHaveBeenCalledOnce());
   });
 
+  it("UX-SIGN-9: a library that waits for GitHub says it is tried again, and can be stopped", async () => {
+    now({ library: { ...NOT_KEPT, suggested: "alex/notes", starting: true, problem: { why: "keeps_failing", said: "GitHub did not answer" } } });
+    show();
+    expect(await screen.findByText("Trying again soon")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Keep it in GitHub" })).toBeNull();
+    press("Stop");
+    await waitFor(() => expect(stopSharingLibrary).toHaveBeenCalledOnce());
+  });
+
   it("UX-SIGN-8: shows the picture and the name, and signs out with one press", async () => {
     now({ library: KEPT });
     const { container } = show();
@@ -322,7 +331,7 @@ describe("Settings › Account", () => {
     show();
     expect(await screen.findByText("Couldn't read this just now. Wenlan keeps trying.")).toBeVisible();
     expect(screen.queryByRole("button", { name: /Keep it in GitHub/ })).toBeNull();
-    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByRole("button", { pressed: false })).toBeNull();
     expect(screen.queryByText("Next steps")).toBeNull();
   });
 

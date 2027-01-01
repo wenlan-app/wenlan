@@ -66,3 +66,12 @@ impl Serialize for WenlanError {
         serializer.serialize_str(&self.to_string())
     }
 }
+
+impl From<wenlan_format::error::FormatError> for WenlanError {
+    fn from(error: wenlan_format::error::FormatError) -> Self {
+        match error {
+            wenlan_format::error::FormatError::Io(error) => Self::Io(error),
+            wenlan_format::error::FormatError::Validation(message) => Self::Validation(message),
+        }
+    }
+}

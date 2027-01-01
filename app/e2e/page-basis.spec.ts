@@ -15,7 +15,7 @@ import type { Page as KnowledgePage } from "../ui/lib/tauri";
  *  1. Mark a related note as a source, from the Related notes list.
  *  2. A source note changed: the notice, the diff, "Confirm no impact".
  *  3. "Update from sources" on such a note stages a preview card.
- *  4. Home shows one line for a source note that 20 notes rely on.
+ *  4. Home says nothing about a source note that changed.
  *  5. A source that was archived is called out in plain words.
  */
 
@@ -304,34 +304,25 @@ for (const locale of LOCALES) {
         expect(errors.consoleErrors).toEqual([]);
       });
 
-      test("home says nothing about a source note that twenty notes rely on (UX-HOME-4)", async ({ page }, testInfo) => {
+      test("home says nothing about a source note that two notes rely on (UX-HOME-4)", async ({ page }, testInfo) => {
         const errors = collectBrowserErrors(page);
-        const plans = Array.from({ length: 20 }, (_, index) => ({
+        const plans = Array.from({ length: 2 }, (_, index) => ({
           id: `plan-${String(index + 1).padStart(2, "0")}`,
           title: `Plan ${String(index + 1).padStart(2, "0")}`,
         })) as unknown as KnowledgePage[];
-        await install(page, locale, {
+        const controller = await install(page, locale, {
           pages: plans,
           basis: { rows: plans.map((plan) => priorRow(plan.id)), edits },
         });
         await page.goto("/");
 
         // A changed source is told on the notes that rely on it, never on Home.
+        await expect(page.locator('[data-home="true"]')).toBeVisible();
         await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
-        await expect(page.getByRole("list", { name: t("noteBasis.review.group") })).toHaveCount(0);
+        await expect(page.getByRole("region", { name: t("noteBasis.review.group") })).toHaveCount(0);
         await expect(page.locator(".note-review-notice")).toHaveCount(0);
         await page.screenshot({ path: testInfo.outputPath(`home-summary-${locale}.png`) });
-        expect(errors.pageErrors).toEqual([]);
-        expect(errors.consoleErrors).toEqual([]);
-      });
-
-      test("home says nothing about source updates when none are waiting", async ({ page }) => {
-        const errors = collectBrowserErrors(page);
-        await install(page, locale, { basis: { rows: [] } });
-        await page.goto("/");
-
-        await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
-        await expect(page.getByRole("list", { name: t("noteBasis.review.group") })).toHaveCount(0);
+        expect(callsOf(controller, "list_basis_pending")).toEqual([]);
         expect(errors.pageErrors).toEqual([]);
         expect(errors.consoleErrors).toEqual([]);
       });

@@ -180,9 +180,10 @@ export default function PageInfo({
   const visibleHistory = showAllRevisions
     ? historyDesc
     : historyDesc.slice(0, REVISIONS_SHOWN);
+  // A version asked for by number opens even when the list leaves it out (a rename).
   const versionToOpen = openVersion == null
     ? undefined
-    : historyDesc.find((item) => item.kind !== "source_update" && item.version != null
+    : [...historyDesc, ...historyRows(history, revisions, () => true)].find((item) => item.kind !== "source_update" && item.version != null
       && (item.first_version ?? item.version) <= openVersion && openVersion <= item.version);
   useEffect(() => {
     if (!versionToOpen) return;
@@ -190,9 +191,7 @@ export default function PageInfo({
     onOpenedVersion?.();
   }, [versionToOpen, onOpenedVersion]);
   // Saves folded into one change count once, as the list shows them.
-  const revisionCount = history && history.length > 0
-    ? historyDesc.filter((item) => item.kind !== "source_update").length
-    : revisions.length;
+  const revisionCount = historyDesc.filter((item) => item.kind !== "source_update").length;
   const entryByVersion = new Map(revisions.map((entry) => [entry.version, entry]));
   const seenInboundIds = new Set<string>();
   const uniqueInbound = inbound.filter((link) => {

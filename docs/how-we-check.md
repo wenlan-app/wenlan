@@ -5,11 +5,11 @@ Everything below exists to find a broken promise before a person does.
 
 | When | What runs | What it proves | Where the result is |
 |---|---|---|---|
-| Before the work | Name the story and what done looks like, as one to four lines of what the person will be able to do, in their own words where there are any ("Intent served" in the PR). A big feature gets a one-page [requirement](product/README.md) whose examples are written first | We agree on the target | The PR, `docs/product/` |
-| Every PR | Tests, and an AI reviewer that did not write the change ([layers](test-layers.md)). The merge queue turns away a PR whose "Independent review" does not say `- Reviewed by: <who>, at <commit>: nothing open` as its last line, in exactly that form (a full stop may follow) and with no other colon, for the commit that is landing. PRs before 2330, the Release PR and Dependabot are left out. It stops a forgotten, an old or an open review; it cannot tell who reviewed | The change does what it says | The PR |
+| Before the work | Name the story and what done looks like, as one to four lines of what the person will be able to do, in their own words where there are any ("Intent served" in the PR). A big feature gets a one-page [product requirement](product/README.md) whose examples are written first | We agree on the target | The PR, `docs/product/` |
+| Every PR | Tests, and an AI reviewer that did not write the change ([layers](test-layers.md)). The merge queue turns away a PR whose "Independent review" does not say `- Reviewed by: <who>, at <commit>: nothing open` as its last line, in exactly that form (a full stop may follow) and with no other colon, for the commit that is landing. PRs before 2330, the Release PR and Dependabot are left out. One reviewer per change, never two, and never the one who wrote it: Astra for security, sign-in, lost data and what others can read (at most 3 a day while Codex is short), a fresh Claude reader for everything else. The author starts the reviewer and gives it only the change, the commit that will land and the requirements it touches, not its own reasoning. Findings go to the author's thread, and open faults stay out of the public PR. When nothing is open the reviewer writes its own line into the PR; the author never writes or edits it. A new commit needs a new line, and the next read covers only what changed after a finding. It stops a forgotten, an old or an open review; it cannot tell who reviewed or who wrote the line, because every session uses the same GitHub account | The change does what it says | The PR |
 | Every PR | A step it leaves to a person has a reason only a person can fill ([person and agent](DESIGN.md#person-and-agent)): CI finds new questions, fields and buttons, the reviewer judges the reasons | Wenlan does the work, and asks only what is the person's | The PR |
-| Every PR | A change to a screen, the CLI, an AI tool or a skill names its rule in the [spec](ux/spec.md) and the check that proves it, or changes the rule in the same PR (`scripts/person_agent_check.py`); the reviewer judges whether they fit, and asks the same of a change in the daemon, the core or the native app, which CI can't tell | What the maintainer settled is in the spec before it is built | The PR |
-| After the merge, before its thread closes | The change is tried in the real AI tools and screens, and someone who did not build it compares the result with the spec rule and the goal ([below](#after-the-merge)) | It works where a person meets it | The PR, "Real use" |
+| Every PR | A change to a screen, the CLI, an AI tool or a skill names its requirement in the [spec](ux/spec.md) and the check that proves it, or changes the requirement in the same PR (`scripts/person_agent_check.py`); the reviewer judges whether they fit, and asks the same of a change in the daemon, the core or the native app, which CI can't tell | What the maintainer settled is in the spec before it is built | The PR |
+| After the merge, before its thread closes | The change is tried in the real AI tools and screens, and someone who did not build it compares the result with the spec requirement and the goal ([below](#after-the-merge)) | It works where a person meets it | The PR, "Real use" |
 | Every night | `scripts/product-check.sh` uses Wenlan as a person would, on a new setup and on a private copy of the maintainer's | Each promise and story: kept, partly, not yet, or not checked | The Wenlan page "Nightly product check" |
 | Every morning | A review of what merged against the promises, and of decisions nobody saved. It also moves the findings that are stuck ([below](#from-a-finding-to-a-closed-one)) | Nothing drifted, nothing settled was lost, nothing found is forgotten | The project's notes |
 | Before a release | The same work on the last release and the new one ([below](#before-a-release)) | No large drop in saving, finding or answering | The release thread |
@@ -25,7 +25,7 @@ yet checked in real use", in the thread, the project's notes and every report.
    release that has it, or a build of main, with a test library
    (`scripts/REFERENCE.md`, "Scratch runs"). A test, a script that calls the MCP
    server, or a chat that is not signed in is not the real tool.
-2. Have an agent that did not build it compare what came back with the rule in
+2. Have an agent that did not build it compare what came back with the requirement in
    the spec, with the goal in the person's own words, and with each line written
    before the work. Give it the results, not your verdict. It opens the raw log
    of the chat or terminal itself, or the screen, not a report about it, and
@@ -77,6 +77,23 @@ project's own files, because it holds what the maintainer found.
 - A nightly line that stays broken is told every morning until a finding names it,
   not only on the night it broke.
 
+## A check or a rule
+
+A rule in a guide is something an agent decides to follow. Only a check is
+enforced. So, before writing a new instruction:
+
+1. What must never go wrong is done or blocked by a machine: a test, a merge
+   check, a filter, a permission. No agent has to remember it. Each check names
+   the mistake it prevents, because every check slows merging a little.
+2. What needs judgment is a short rule that gives its reason, so the agent can
+   think instead of following blindly. For example: "keep open faults out of
+   public text, because the repository is public".
+3. A rule broken twice becomes a check. If no check is possible and nobody
+   misses the rule, it is dropped.
+
+A check only catches what can be measured. Whether a design is good stays a
+judgment, made by a reader who did not do the work.
+
 ## A miss becomes a check the same day
 
 When a person finds a problem, or a check should have found one:
@@ -111,7 +128,7 @@ settled decisions with what Wenlan returns for them, and saves any that never
 got there.
 
 One about how the product behaves also goes into the [spec](ux/spec.md) in the
-same turn, before anything is built: the rule as `planned`, their words, and a
+same turn, before anything is built: the requirement as `planned`, their words, and a
 "Check:" that someone who did not build it can run. What they have not confirmed
 is marked as proposed.
 

@@ -2504,7 +2504,7 @@ pub async fn update_chunk(
     let client = daemon_client(&state).await;
     let req = requests::UpdateChunkRequest { content };
     let _resp: responses::SuccessResponse = client
-        .put_json(
+        .put_json_as_person(
             &format!("/api/chunks/{}/update", percent_encode_path_segment(&id)),
             &req,
         )
@@ -2520,7 +2520,7 @@ pub async fn delete_file_chunks(
 ) -> Result<(), String> {
     let client = daemon_client(&state).await;
     let _resp: responses::DeleteResponse = client
-        .delete_path(&format!(
+        .delete_path_as_person(&format!(
             "/api/documents/{}/{}",
             percent_encode_path_segment(&source),
             percent_encode_path_segment(&source_id)
@@ -3134,7 +3134,7 @@ pub async fn delete_observation_cmd(
 ) -> Result<(), String> {
     let client = daemon_client(&state).await;
     let _resp: responses::SuccessResponse = client
-        .delete_path(&format!(
+        .delete_path_as_person(&format!(
             "/api/memory/observations/{}",
             percent_encode_path_segment(&observation_id)
         ))
@@ -3149,7 +3149,7 @@ pub async fn delete_entity_cmd(
 ) -> Result<(), String> {
     let client = daemon_client(&state).await;
     let _resp: responses::SuccessResponse = client
-        .delete_path(&format!(
+        .delete_path_as_person(&format!(
             "/api/memory/entities/{}/delete",
             percent_encode_path_segment(&entity_id)
         ))
@@ -5341,7 +5341,7 @@ fn space_brief_view(brief: Brief, plain: BriefPlainView) -> Option<SpaceBriefVie
         .summary
         .filter(|s| !s.trim().is_empty())
         .or_else(|| {
-            Some(wenlan_core::brief_text::clean(
+            Some(wenlan_core::brief_text::plain_summary(
                 brief.last_session_summary.trim(),
             ))
         })
@@ -5849,7 +5849,7 @@ pub async fn delete_snapshot(
 ) -> Result<(), String> {
     let client = daemon_client(&state).await;
     let _resp: responses::SuccessResponse = client
-        .post_empty(&format!(
+        .post_empty_as_person(&format!(
             "/api/snapshots/{}/delete",
             percent_encode_path_segment(&snapshot_id)
         ))
@@ -5897,7 +5897,7 @@ async fn correct_memory_response(
     req: &requests::CorrectMemoryRequest,
 ) -> Result<CorrectMemoryResponse, String> {
     client
-        .post_json(
+        .post_json_as_person(
             &format!(
                 "/api/memory/{}/correct",
                 percent_encode_path_segment(source_id)
@@ -10186,6 +10186,25 @@ mod working_on_tests {
         let mut empty = brief("x", vec![]);
         empty.last_session_summary = " ".into();
         assert!(space_brief_view(empty, BriefPlainView::default()).is_none());
+    }
+
+    #[test]
+    fn ux_space_1_a_long_summary_shows_its_first_two_sentences() {
+        for (summary, shown) in [
+            (
+                "Trust fixes merged (#1236). Signing, e.g. on Windows, waits. Next is the docs.",
+                "Trust fixes merged. Signing, e.g. on Windows, waits.",
+            ),
+            (
+                "修正都合併了。Windows 簽章還沒好！接下來寫文件。",
+                "修正都合併了。Windows 簽章還沒好！",
+            ),
+        ] {
+            let mut b = brief("wenlan", vec![]);
+            b.last_session_summary = summary.into();
+            let view = space_brief_view(b, BriefPlainView::default()).unwrap();
+            assert_eq!(view.summary.as_deref(), Some(shown));
+        }
     }
 
     fn brief(space: &str, active: Vec<BriefItem>) -> Brief {

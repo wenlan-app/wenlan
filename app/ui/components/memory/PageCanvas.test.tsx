@@ -882,6 +882,36 @@ describe("PageCanvas", () => {
     expect((updatePage as ReturnType<typeof vi.fn>).mock.calls.length).toBe(writes);
   });
 
+  it("UX-VIEW-8 keeps the moved line picked when a link box has the same words", async () => {
+    const { getPageMap, getPage, updatePage } = await tauri();
+    let content = ["- one", "- two", "- three"].join("\n");
+    let version = 1;
+    // A link written above the lines is a box of its own with no line (UX-VIEW-4).
+    const outlineOf = (body: string): PageOutlineNode[] => [
+      { id: "l#1", parent_id: null, kind: "item", label: "one", text: "See one first." } as PageOutlineNode,
+      ...body.split("\n").map((raw, line) => ({ id: `i:${raw.slice(2)}`, parent_id: null, kind: "item", label: raw.slice(2), text: raw.slice(2), line }) as PageOutlineNode),
+    ];
+    (getPageMap as ReturnType<typeof vi.fn>).mockImplementation(async () =>
+      makeMap({ nodes: [node({ id: "n_root", ref_kind: "page", ref_id: "p1" })], edges: [], page_version: version, outline: outlineOf(content) }),
+    );
+    (getPage as ReturnType<typeof vi.fn>).mockImplementation(async () => ({ id: "p1", content, version }));
+    (updatePage as ReturnType<typeof vi.fn>).mockImplementation(async (input: { content: string }) => {
+      content = input.content;
+      version += 1;
+      return { outcome: "saved" };
+    });
+    const { user } = renderCanvas();
+    await screen.findByText("two");
+
+    await user.click(screen.getByLabelText("select outline:i:one"));
+    fireEvent.keyDown(surface(), { key: "ArrowDown", altKey: true });
+    await waitFor(() => expect(content).toBe(["- two", "- one", "- three"].join("\n")));
+    await waitFor(() => expect(getPageMap as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(2));
+    await new Promise((done) => setTimeout(done, 50));
+    fireEvent.keyDown(surface(), { key: "ArrowDown", altKey: true });
+    await waitFor(() => expect(content).toBe(["- two", "- three", "- one"].join("\n")));
+  });
+
   it("shows the map down to a level with Option-digit and finds a line with /", async () => {
     const { getPageMap } = await tauri();
     (getPageMap as ReturnType<typeof vi.fn>).mockResolvedValue(
@@ -1786,9 +1816,9 @@ describe("PageCanvas doors", () => {
   const pomodoro = (): PageMap => ({
     ...makeMap({ page_id: "p2", nodes: [], edges: [] }),
     outline: [
-      { id: "h:why", parent_id: null, kind: "heading", label: "Why it works", text: "Why it works", anchor: "why-it-works" },
-      { id: "h:why#1", parent_id: "h:why", kind: "item", label: "Short bursts", text: "Short bursts" },
-      { id: "h:how", parent_id: null, kind: "heading", label: "How to start", text: "How to start", links: [link("p4", "Focus"), link("p1", "Page One")] },
+      { id: "h:why", parent_id: null, kind: "heading", label: "Why it works", text: "Why it works", anchor: "why-it-works", line: 0 },
+      { id: "h:why#1", parent_id: "h:why", kind: "item", label: "Short bursts", text: "Short bursts", line: 2 },
+      { id: "h:how", parent_id: null, kind: "heading", label: "How to start", text: "How to start", line: 4, links: [link("p4", "Focus"), link("p1", "Page One")] },
     ],
   });
   const empty = (id: string): PageMap => ({ ...makeMap({ page_id: id, nodes: [], edges: [] }), outline: [] });
@@ -1807,6 +1837,14 @@ describe("PageCanvas doors", () => {
         </QueryClientProvider>,
       ),
     };
+  }
+  // The page the centre map was read from, so its own lines can be changed here.
+  const written = ["## Method", "", "- [[Pomodoro]]", "- see [[Notes]] and [[Pomodoro]]", "- [[Missing]]", "", "## Other", "- [[Page One]]"];
+  async function setupEditable() {
+    const { getPage, updatePage } = await tauri();
+    (getPage as ReturnType<typeof vi.fn>).mockResolvedValue({ id: "p1", version: 1, content: written.join("\n") });
+    (updatePage as ReturnType<typeof vi.fn>).mockResolvedValue({ outcome: "saved" });
+    return setup({}, "p1", "Page One", { ...centre(), page_version: 1 });
   }
   const ringed = (label: string) => {
     let el: HTMLElement | null = screen.getByText(label);
@@ -1831,8 +1869,8 @@ describe("PageCanvas doors", () => {
   });
 
   it("UX-VIEW-9 opens a door in place with only the other page's headings, read-only", async () => {
-    const { getPageMap, patchPageMapNode, updatePage } = await tauri();
-    const { user } = await setup();
+    const { getPageMap, getPage, patchPageMapNode, deletePageMapNode, updatePage } = await tauri();
+    const { user } = await setupEditable();
     await user.click(await screen.findByRole("button", { name: "Open “Pomodoro” here" }));
     await screen.findByText("Why it works");
     expect(getPageMap).toHaveBeenCalledWith("p2");
@@ -1845,10 +1883,17 @@ describe("PageCanvas doors", () => {
     // Nothing there can be renamed, moved or deleted from this map.
     await user.click(screen.getByLabelText(`doubleclick ${foreign}h:why`));
     expect(document.querySelector(".page-canvas-node-name input")).toBeNull();
+    // Renaming a line starts by reading the page.
+    expect(getPage).not.toHaveBeenCalled();
     await user.click(screen.getByLabelText(`select ${foreign}h:why`));
     fireEvent.keyDown(canvasRegion(), { key: "Delete" });
+    // The centre's own line can be deleted, and it is the only one that is.
+    await user.click(screen.getByLabelText("select outline:h:m#3"));
+    fireEvent.keyDown(canvasRegion(), { key: "Delete" });
+    await waitFor(() => expect((updatePage as ReturnType<typeof vi.fn>).mock.calls.map(([input]) => input.content))
+      .toEqual([written.filter((line) => line !== "- [[Missing]]").join("\n")]));
     expect(patchPageMapNode).not.toHaveBeenCalled();
-    expect(updatePage).not.toHaveBeenCalled();
+    expect(deletePageMapNode).not.toHaveBeenCalled();
 
     // A heading there opens that page at the heading.
     await user.click(screen.getByText("Why it works"));
@@ -1857,11 +1902,11 @@ describe("PageCanvas doors", () => {
   });
 
   it("UX-VIEW-9 refuses to rename a door because that would rewrite the link", async () => {
-    const { getPage, updatePage } = await tauri();
-    (getPage as ReturnType<typeof vi.fn>).mockResolvedValue({ id: "p1", version: 1, content: "## Method\n\n- [[Pomodoro]]\n" });
-    const { user } = await setup();
+    const { updatePage } = await tauri();
+    const { user } = await setupEditable();
     await screen.findByRole("button", { name: "Open “Pomodoro” here" });
     await user.click(screen.getByLabelText("doubleclick outline:h:m#1"));
+    expect(await screen.findByText("This line can only be changed in the page.")).toBeTruthy();
     expect(document.querySelector(".page-canvas-node-name input")).toBeNull();
     expect(updatePage).not.toHaveBeenCalled();
   });

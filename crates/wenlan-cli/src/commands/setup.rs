@@ -575,7 +575,20 @@ async fn run_steep_now(
 /// What `wenlan steep run` prints for a finished pass.
 pub(crate) fn steep_run_summary(report: &wenlan_types::responses::SteepResponse) -> String {
     let mut out = String::new();
+    // UX-QUIET-1: a pass stopped by heat or low memory says so first, and
+    // does not blame the library for the pages it did not get to.
+    let stopped = report
+        .phases
+        .iter()
+        .find(|phase| phase.name == "steep")
+        .and_then(|phase| phase.error.as_deref());
+    if let Some(reason) = stopped {
+        out.push_str(&format!(
+            "Stopped because {reason}. Run `wenlan steep run` again later.\n"
+        ));
+    }
     match report.distilled {
+        0 if stopped.is_some() => out.push_str("No new pages yet.\n"),
         0 => {
             out.push_str("No new pages this time.\n");
             out.push_str(
@@ -591,7 +604,11 @@ pub(crate) fn steep_run_summary(report: &wenlan_types::responses::SteepResponse)
             report.pending_remaining
         ));
     }
-    for phase in report.phases.iter().filter(|phase| phase.error.is_some()) {
+    for phase in report
+        .phases
+        .iter()
+        .filter(|phase| phase.error.is_some() && phase.name != "steep")
+    {
         out.push_str(&format!(
             "  {} did not finish: {}\n",
             phase.name,
@@ -1662,7 +1679,12 @@ async fn another_program_or(error: anyhow::Error) -> anyhow::Error {
 }
 
 async fn get_json(path: &str) -> anyhow::Result<serde_json::Value> {
-    let resp = match run_http_client().get(origin_url(path)).send().await {
+    let request = if matches!(path, "/api/steep/sentences" | "/api/pages/basis-pending") {
+        WenlanClient::run_page_get(path).await?
+    } else {
+        run_http_client().get(origin_url(path))
+    };
+    let resp = match request.send().await {
         Ok(resp) => resp,
         Err(error) if error.is_connect() => return Err(error.into()),
         Err(error) => return Err(another_program_or(error.into()).await),
@@ -1767,6 +1789,29 @@ fn prompt_secret(prompt: &str) -> anyhow::Result<String> {
 mod finish_tests {
     use super::{codex_hooks_summary, folder_answer, should_offer_setup_share};
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn ux_quiet_1_a_stopped_pass_says_why_first() {
+        use wenlan_types::responses::{Nudge, PhaseResult, SteepResponse};
+        let report = SteepResponse {
+            memories_decayed: 0,
+            recaps_generated: 0,
+            distilled: 0,
+            pending_remaining: 0,
+            phases: vec![PhaseResult {
+                name: "steep".to_string(),
+                duration_ms: 1,
+                items_processed: 0,
+                error: Some("this computer is running hot".to_string()),
+                nudge: Nudge::Silent,
+                headline: None,
+            }],
+        };
+        assert_eq!(
+            super::steep_run_summary(&report),
+            "Stopped because this computer is running hot. Run `wenlan steep run` again later.\nNo new pages yet.\n"
+        );
+    }
 
     #[test]
     fn steep_summary_names_a_half_set_up_steep() {
