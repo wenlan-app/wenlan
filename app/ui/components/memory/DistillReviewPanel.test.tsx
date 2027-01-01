@@ -40,6 +40,12 @@ vi.mock("../../lib/tauri", async () => {
     listRecentChanges: vi.fn(),
     clipboardWrite: vi.fn(),
     listAgents: vi.fn(),
+    // The panel now gates "All caught up" on these too, so they must settle
+    // empty here rather than reach a daemon that is not there. Their own
+    // rows and failures are covered in DistillReviewPanel.basis.test.tsx.
+    listBasisPending: vi.fn().mockResolvedValue([]),
+    listCodeBasisPending: vi.fn().mockResolvedValue([]),
+    getResolvedRouting: vi.fn().mockResolvedValue(null),
   };
 });
 
@@ -1027,6 +1033,67 @@ describe("DistillReviewPanel out-of-date pages", () => {
     expect(await screen.findByRole("heading", { name: "All caught up" })).toBeInTheDocument();
     expect(screen.getByText("3 pages may be out of date.")).toBeInTheDocument();
     expect(screen.queryByText(/to decide$/)).toBeNull();
+  });
+
+  it("does not say review complete in the dialog while a revision still waits", async () => {
+    vi.mocked(distillReview).mockResolvedValue({ ...clean, stale_pages: [stalePage(0)] });
+    vi.mocked(listPendingRevisions).mockResolvedValue([
+      revision({ target_source_id: "mem_target", revision_content: "Prefers pnpm for installs" }),
+    ]);
+    const { user } = renderPanel();
+
+    expect(await screen.findByText("1 to decide")).toBeInTheDocument();
+    await showStalePages(user);
+    await user.click(screen.getByRole("button", { name: "Review Out of date 0" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Refresh page" }));
+
+    // The out-of-date list is done; Review is not, and the dialog says the
+    // same number as the header behind it, without the complete hint.
+    expect(
+      await within(dialog).findByRole("heading", { name: "1 to decide" }),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText("Review complete")).toBeNull();
+    expect(within(dialog).queryByText("You can close this review.")).toBeNull();
+  });
+
+  it("still says review complete when no decision waits, then reads all caught up", async () => {
+    vi.mocked(distillReview).mockResolvedValue({ ...clean, stale_pages: [stalePage(0)] });
+    const { user } = renderPanel();
+
+    await showStalePages(user);
+    await user.click(screen.getByRole("button", { name: "Review Out of date 0" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Refresh page" }));
+
+    expect(
+      await within(dialog).findByRole("heading", { name: "Review complete" }),
+    ).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByRole("heading", { name: "All caught up" })).toBeInTheDocument();
+  });
+
+  it("keeps the Pages chip, still pressed, after its last merge resolves while a page is out of date", async () => {
+    vi.mocked(distillReview).mockResolvedValue({ ...clean, stale_pages: [stalePage(0)] });
+    vi.mocked(listRefinements)
+      .mockResolvedValueOnce({ proposals: [
+        { id: "merge", action: "page_merge", source_ids: ["page-keep", "page-absorb"], payload: null, confidence: 0.9, created_at: "2026-11-06T00:00:00Z" },
+      ] } as unknown as Awaited<ReturnType<typeof listRefinements>>)
+      .mockResolvedValue({ proposals: [] });
+    const { user } = renderPanel();
+
+    const filters = await screen.findByRole("group", { name: "Filter reviews" });
+    await user.click(await within(filters).findByRole("button", { name: /^Pages1$/ }));
+    await user.click(await screen.findByRole("button", { name: /Page merge/ }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Dismiss" }));
+
+    // Pages counts 0 now — the out-of-date page counts nowhere — but it is
+    // the filter in use, so its chip stays and stays pressed.
+    const chip = await within(filters).findByRole("button", { name: /^Pages0$/ });
+    expect(chip).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("1 page may be out of date.")).toBeInTheDocument();
   });
 });
 

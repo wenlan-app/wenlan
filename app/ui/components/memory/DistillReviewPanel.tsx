@@ -423,10 +423,14 @@ function FilterChipRow({
 }) {
   const { t } = useTranslation();
   // "All" and "Revisions" always render — Revisions existing even at 0 shows
-  // the section exists. Every other chip only appears once it has items.
+  // the section exists. Every other chip only appears once it has items, and
+  // a chip stays while it is selected, so resolving its last item (out-of-date
+  // pages still listed under Pages, say) never removes the filter in use.
   const chips: ReviewFilterKey[] = [
     "all",
-    ...FILTER_ORDER.filter((key) => key === "revisions" || (counts[key] ?? 0) > 0),
+    ...FILTER_ORDER.filter(
+      (key) => key === "revisions" || key === filter || (counts[key] ?? 0) > 0,
+    ),
   ];
   return (
     <div
@@ -677,7 +681,19 @@ export default function DistillReviewPanel({
     !queue.decisionsTruncated &&
     !review.isPending &&
     !review.error &&
+    !basisPending.isLoading &&
+    !basisPending.isError &&
+    !codeBasisPending.isLoading &&
+    !codeBasisPending.isError &&
     decisionItems.length === 0 &&
+    basisPending.entries.length === 0 &&
+    codeBasisPending.entries.length === 0;
+  // A failed source-updates or code-change request is a load failure like a
+  // failed queue: the Retry block when nothing at all is listed, the quiet
+  // partial line when something is.
+  const loadError = !!queue.error || basisPending.isError || codeBasisPending.isError;
+  const nothingListed =
+    actionableItems.length === 0 &&
     basisPending.entries.length === 0 &&
     codeBasisPending.entries.length === 0;
 
@@ -815,7 +831,7 @@ export default function DistillReviewPanel({
           </section>
         )}
 
-        {queue.error && actionableItems.length === 0 && (
+        {loadError && nothingListed && (
           <section>
             <h2 style={emptyTitleStyle}>{t("review.loadFailed")}</h2>
             <button
@@ -835,7 +851,7 @@ export default function DistillReviewPanel({
           </section>
         )}
 
-      {queue.error && actionableItems.length > 0 && (
+      {loadError && !nothingListed && (
         <p style={{ ...secondaryTextStyle, margin: 0, fontSize: "var(--mem-text-meta)" }}>
           {t("review.loadPartial")}
         </p>
@@ -1102,6 +1118,7 @@ export default function DistillReviewPanel({
         onOpenMemory={onMemoryClick}
         onOpenPage={onPageClick}
         decidedOnNote={dialogIsStale ? 0 : basisPending.entries.length + codeBasisPending.entries.length}
+        stillToDecide={dialogIsStale && allCount > 0 ? allCountLabel : undefined}
       />
     </div>
   );

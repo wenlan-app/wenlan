@@ -692,6 +692,9 @@ interface ReviewDialogProps {
   onOpenPage?: (pageId: string) => void;
   /** Source updates the list's header counts but this dialog does not walk: decided on their note. */
   decidedOnNote?: number;
+  /** Decisions still waiting outside this dialog's list (the header's count
+   * label), when finishing this list does not finish Review. */
+  stillToDecide?: string;
 }
 
 export default function ReviewDialog({
@@ -703,6 +706,7 @@ export default function ReviewDialog({
   onOpenMemory,
   onOpenPage,
   decidedOnNote = 0,
+  stillToDecide,
 }: ReviewDialogProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -1139,8 +1143,12 @@ export default function ReviewDialog({
 
   if (!open) return null;
 
+  const doneHeading =
+    stillToDecide !== undefined
+      ? t("review.pendingCount", { count: stillToDecide })
+      : t("review.reviewComplete");
   const heading = done
-    ? t("review.reviewComplete")
+    ? doneHeading
     : item?.kind === "revision"
       ? (beforeTitle?.trim() || truncateReviewText(item.content, 72))
       : item?.kind === "capture"
@@ -1321,22 +1329,24 @@ export default function ReviewDialog({
                 fontFamily: "var(--mem-font-heading)",
                 fontWeight: 500,
                 fontSize: 20,
-                margin: "0 0 6px",
+                margin: stillToDecide === undefined ? "0 0 6px" : "0 0 20px",
                 color: "var(--mem-text)",
               }}
             >
-              {t("review.reviewComplete")}
+              {doneHeading}
             </h3>
-            <p
-              style={{
-                fontFamily: "var(--mem-font-body)",
-                color: "var(--mem-text-secondary)",
-                fontSize: "var(--mem-text-control)",
-                margin: "0 0 20px",
-              }}
-            >
-              {t("review.reviewCompleteHint")}
-            </p>
+            {stillToDecide === undefined && (
+              <p
+                style={{
+                  fontFamily: "var(--mem-font-body)",
+                  color: "var(--mem-text-secondary)",
+                  fontSize: "var(--mem-text-control)",
+                  margin: "0 0 20px",
+                }}
+              >
+                {t("review.reviewCompleteHint")}
+              </p>
+            )}
             <button
               type="button"
               onClick={close}

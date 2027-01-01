@@ -208,4 +208,17 @@ describe("DistillReviewPanel source updates", () => {
     // No "+" anywhere: the daemon reported the true total.
     expect(screen.queryByText(/\d+\+/)).toBeNull();
   });
+
+  it("does not claim all caught up when the source-updates request fails, and offers retry", async () => {
+    vi.mocked(listBasisPending).mockRejectedValue(new Error("HTTP GET returned 500"));
+    renderPanel();
+
+    // Nothing at all is listed, so this is the load-failed block, the same
+    // one a failed queue gets — not "All caught up".
+    expect(
+      await screen.findByRole("heading", { name: "Couldn't load review items." }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "All caught up" })).toBeNull();
+  });
 });
