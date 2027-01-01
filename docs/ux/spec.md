@@ -7509,13 +7509,13 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   原文：to "Should memories, rules and skills get a readable folder too?"：「Yes...」（2027-01-01 05:43Z）
 
 - **UX-ANYWHERE-24** `planned` What of a library travels, and what stays. Nothing stays
-  behind without a reason written here. What is not in the first line stays until this list says it travels.
+  behind without a reason written here.
   - **Travels today:** pages, the pictures in them (each up to 20 MB, 200 MB in all), memories,
     rules for AI tools, the skills the person gave every AI tool, changes an AI tool proposes to a locked page, and the order of the sidebar with
     the names in it. Rules, skills and the order travel once the person is signed in or keeps the
     library on GitHub.
   - **Should be added** (suggested by the agents, no answer yet): a page's looks, maps, the
-    settings of a Space, its "How I work" pages and its skills.
+    settings of a Space and its skills. Its "How I work" pages are open.
   - **Will be added** (decided by Qi-Xuan, 2027-01-01 07:52Z, 「Yes」): agents and connectors, in the
     folders `agents` and `connectors` of UX-ANYWHERE-25. Today they are only shared between the AI
     tools of one computer (UX-SKILL-26). What UX-SKILL-26 leaves in a tool stays there, for the
@@ -7678,8 +7678,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   team's after the person leaves it, also when it is renamed or brought back from the archive, until they make a copy of their own.
   - **Today:** one computer that stays on keeps the team's pages, and teammates read them from
     there. A page reaches the team only when the person sends it (UX-SHARE-2), as a second copy,
-    and the person's own stays where it was. The person's shared copy must never hold the
-    team's pages. The names of a team's Spaces and folders do go along in the order of the sidebar.
+    and the person's own stays where it was.
+    The names of a team's Spaces and folders do go along in the order of the sidebar.
     Tried on a made-up library on 2027-01-01 with one person: a page that was not sent was nowhere
     in the team's folder. Not tried: a second person who joins.
     On the computer that keeps a team's pages, the daily backup also holds the copies teammates
@@ -8401,8 +8401,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   原文：同 UX-SIGN-1 的選擇卡。
 - **UX-SIGN-3** `shipped` A connected notes folder and its private GitHub
   repository stay the same by themselves. Notes and attachments go only to that
-  repository, and only while GitHub says it is private (planned: and along in the library, only after the person
-  said so with the place named, UX-ANYWHERE-12). Files whose name starts
+  repository, and only while GitHub says it is private. Files whose name starts
   with a dot, such as Obsidian's settings, are not sent by Wenlan. One
   the person saved in Git by hand goes along, since that was their own act
   (as built, proposed by the agents, not yet confirmed by Qi-Xuan).
