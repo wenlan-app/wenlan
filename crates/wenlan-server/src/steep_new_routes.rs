@@ -112,6 +112,7 @@ pub struct SteepNewListQuery {
 /// Material no note uses yet, one item per note, chat, file or capture,
 /// newest first, with the full count. Needs no model.
 pub async fn handle_steep_new_list(
+    view: crate::truth_guard::TruthView,
     State(state): State<Arc<RwLock<ServerState>>>,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     Query(query): Query<SteepNewListQuery>,
@@ -128,7 +129,8 @@ pub async fn handle_steep_new_list(
         header_space.as_deref(),
     )
     .await?;
-    let list = wenlan_core::steep_new::list_new(
+    let list = wenlan_core::steep_new::list_new_for(
+        &view.grant,
         &db,
         &scope,
         query.limit.unwrap_or(100),
@@ -219,6 +221,7 @@ pub async fn handle_steep_new_set_aside_release(
 ///
 /// Hold one topic's items for one note and hand out their text, numbered.
 pub async fn handle_steep_new_claim(
+    view: crate::truth_guard::TruthView,
     State(state): State<Arc<RwLock<ServerState>>>,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     Json(req): Json<SteepNewClaimRequest>,
@@ -237,7 +240,8 @@ pub async fn handle_steep_new_claim(
         (db, organize)
     };
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
-    let claim = wenlan_core::steep_new::claim_new_on(
+    let claim = wenlan_core::steep_new::claim_new_on_for(
+        &view.grant,
         &db,
         &scope,
         &req.item_ids,
@@ -293,6 +297,7 @@ pub async fn handle_steep_new_claim(
 /// Land the small model's answers to a claim's organize tasks through the
 /// same parsers and version-checked writes Wenlan's own model's answers take.
 pub async fn handle_steep_new_organize(
+    view: crate::truth_guard::TruthView,
     State(state): State<Arc<RwLock<ServerState>>>,
     Json(req): Json<SteepOrganizeCommitRequest>,
 ) -> Result<Json<SteepOrganizeCommitResponse>, ServerError> {
@@ -302,9 +307,10 @@ pub async fn handle_steep_new_organize(
         .db
         .clone()
         .ok_or(ServerError::DbNotInitialized)?;
-    let mut done = wenlan_core::steep_new::organize_new(&db, &req.token, &req.answers)
-        .await
-        .map_err(steep_error)?;
+    let mut done =
+        wenlan_core::steep_new::organize_new_for(&view.grant, &db, &req.token, &req.answers)
+            .await
+            .map_err(steep_error)?;
     done.next_step = if done.remaining > 0 {
         NEXT_ORGANIZE_TASKS
     } else {
@@ -320,6 +326,7 @@ pub async fn handle_steep_new_organize(
 /// before its page is written: pages this run wrote since the claim count.
 /// Needs no model.
 pub async fn handle_steep_new_links(
+    view: crate::truth_guard::TruthView,
     State(state): State<Arc<RwLock<ServerState>>>,
     Json(req): Json<SteepNewLinksRequest>,
 ) -> Result<Json<SteepNewLinksResponse>, ServerError> {
@@ -329,7 +336,7 @@ pub async fn handle_steep_new_links(
         .db
         .clone()
         .ok_or(ServerError::DbNotInitialized)?;
-    let mut links = wenlan_core::steep_new::links_new(&db, &req.token)
+    let mut links = wenlan_core::steep_new::links_new_for(&view.grant, &db, &req.token)
         .await
         .map_err(steep_error)?;
     links.next_step = if links.existing_page.is_some() {
@@ -376,17 +383,19 @@ pub async fn handle_steep_new_tasks(
 ///
 /// Write the note a claim was for, or give the items back.
 pub async fn handle_steep_new_commit(
+    view: crate::truth_guard::TruthView,
     state: State<Arc<RwLock<ServerState>>>,
     headers: axum::http::HeaderMap,
     req: Json<SteepNewCommitRequest>,
 ) -> Result<Json<SteepNewCommitResponse>, ServerError> {
     let mut slow = crate::slow_save::SlowSaveLog::start("saving an organized page");
-    let result = handle_steep_new_commit_inner(state, headers, req).await;
+    let result = handle_steep_new_commit_inner(view, state, headers, req).await;
     slow.finish(&result);
     result
 }
 
 async fn handle_steep_new_commit_inner(
+    view: crate::truth_guard::TruthView,
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: axum::http::HeaderMap,
     Json(req): Json<SteepNewCommitRequest>,
@@ -408,7 +417,7 @@ async fn handle_steep_new_commit_inner(
                 .filter(|s| !s.is_empty())
                 .unwrap_or("steep")
                 .to_string();
-            wenlan_core::steep_new::attach_new(&db, &req.token, &agent)
+            wenlan_core::steep_new::attach_new_for(&view.grant, &db, &req.token, &agent)
                 .await
                 .map_err(steep_error)?
         }
@@ -426,7 +435,8 @@ async fn handle_steep_new_commit_inner(
             let agent = named.unwrap_or("steep").to_string();
             let session = crate::session_routes::extract_session_ref(&headers);
             let write_started_at = chrono::Utc::now().timestamp();
-            let done = wenlan_core::steep_new::commit_new(
+            let done = wenlan_core::steep_new::commit_new_for(
+                &view.grant,
                 &db,
                 &req.token,
                 req.title.as_deref().unwrap_or(""),

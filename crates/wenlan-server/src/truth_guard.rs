@@ -52,6 +52,36 @@ pub struct TruthView {
 }
 
 impl TruthView {
+    /// Check a page named in the path or body before a read or write.
+    pub async fn require_pages(
+        &self,
+        db: &wenlan_core::db::MemoryDB,
+        ids: &[String],
+    ) -> Result<(), crate::error::ServerError> {
+        if self.grant.is_tool() && !ids.is_empty() {
+            let stopped = db.stopped_pages(&self.grant, ids).await?;
+            if ids.iter().any(|id| stopped.contains(id)) {
+                return Err(crate::error::ServerError::PageStopped);
+            }
+        }
+        Ok(())
+    }
+
+    /// Leave out the rows that hold a page the person stopped.
+    pub async fn keep_open<T>(
+        &self,
+        db: &wenlan_core::db::MemoryDB,
+        rows: &mut Vec<T>,
+        id: impl Fn(&T) -> &str,
+    ) -> Result<(), crate::error::ServerError> {
+        if self.grant.is_tool() && !rows.is_empty() {
+            let ids: Vec<String> = rows.iter().map(|row| id(row).to_string()).collect();
+            let stopped = db.stopped_pages(&self.grant, &ids).await?;
+            rows.retain(|row| !stopped.contains(id(row)));
+        }
+        Ok(())
+    }
+
     pub fn automatic() -> Self {
         Self {
             grant: TruthGrant::Automatic,
@@ -127,10 +157,9 @@ pub async fn guard(
 ) -> Response {
     let marker = truth_contract::marker_present(header(&req, INTENT_HEADER).as_deref());
 
-    // The overwhelming majority of calls. Nothing to resolve, nothing to record,
-    // no lookup worth doing -- an unmarked call is automatic on every route.
+    // A person's proof and the browse gesture answer different questions.
     if !marker {
-        return run_with(req, next, TruthView::automatic()).await;
+        return run_with(&guard_state.state, req, next, TruthView::automatic()).await;
     }
 
     let contract = truth_contract::parse_contract(header(&req, CONTRACT_HEADER).as_deref());
@@ -240,11 +269,57 @@ pub async fn guard(
             );
             refusal(&method_str, &path)
         }
-        TruthDecision::Grant(grant) => run_with(req, next, TruthView { grant }).await,
+        TruthDecision::Grant(grant) => {
+            run_with(&guard_state.state, req, next, TruthView { grant }).await
+        }
     }
 }
 
-async fn run_with(mut req: Request, next: Next, view: TruthView) -> Response {
+fn named_page_path(path: &str) -> bool {
+    path.starts_with("/api/pages/{id}")
+        || path.starts_with("/api/pages/drafts/{id}")
+        || path == "/api/distill/{page_id}"
+        || path.starts_with("/api/memory/{id}/")
+        || path.starts_with("/api/memory/revision/{id}/")
+        || path == "/api/memory/pending-revision/{source_id}"
+        || path == "/api/chunks/{source_id}"
+}
+
+async fn run_with(
+    state: &SharedState,
+    mut req: Request,
+    next: Next,
+    mut view: TruthView,
+) -> Response {
+    if !crate::memory_routes::caller_is_person(req.headers()) {
+        view.grant = view.grant.for_tool();
+        // A named page is checked before the handler can log a read, open an
+        // older version or start a write. Use the matched template so a
+        // session id is never mistaken for a page id.
+        let page_path = req
+            .extensions()
+            .get::<MatchedPath>()
+            .is_some_and(|matched| named_page_path(matched.as_str()));
+        if page_path {
+            let (mut parts, body) = req.into_parts();
+            if let Ok(params) = RawPathParams::from_request_parts(&mut parts, &()).await {
+                let ids = params
+                    .iter()
+                    .filter(|(key, _)| {
+                        PAGE_ID_PARAMS.contains(key) || matches!(*key, "basis_id" | "source_id")
+                    })
+                    .map(|(_, id)| id.to_owned())
+                    .collect::<Vec<_>>();
+                let db = { state.read().await.db.clone() };
+                if let Some(db) = db {
+                    if let Err(error) = view.require_pages(&db, &ids).await {
+                        return error.into_response();
+                    }
+                }
+            }
+            req = Request::from_parts(parts, body);
+        }
+    }
     req.extensions_mut().insert(view);
     next.run(req).await
 }

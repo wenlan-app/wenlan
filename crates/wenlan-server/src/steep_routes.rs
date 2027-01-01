@@ -177,6 +177,8 @@ pub async fn handle_steep_claim(
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
     // The claim hands out the note and its sources in full: a note the caller
     // may not read in full is not there for it.
+    view.require_pages(&db, std::slice::from_ref(&req.page_id))
+        .await?;
     let visible = visible_ids(&db, &view.grant, &scope, std::slice::from_ref(&req.page_id)).await?;
     if !visible.contains(&req.page_id) {
         return Err(ServerError::NotFound("page not found".into()));
@@ -246,6 +248,7 @@ pub async fn handle_steep_claim(
 /// Refused with nothing written when the note or its sources moved since the
 /// claim. The same token twice returns the first result.
 pub async fn handle_steep_commit(
+    view: crate::truth_guard::TruthView,
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: axum::http::HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
@@ -258,6 +261,11 @@ pub async fn handle_steep_commit(
             s.lint_config.page_root().map(std::path::Path::to_path_buf),
         )
     };
+    if view.grant.is_tool() {
+        if let Some(id) = wenlan_core::steep::commit_page_id(&db, &req.token).await? {
+            view.require_pages(&db, std::slice::from_ref(&id)).await?;
+        }
+    }
     // The tool committing is named on the page's history and on a revision
     // card, as for write_page. Only the header counts.
     let agent = crate::agent_presence::agent_name_header(&headers)
@@ -331,7 +339,8 @@ pub async fn handle_steep_commit(
             let sources = db
                 .get_memory_contents_by_ids(&page.source_memory_ids)
                 .await?;
-            wenlan_core::steep_new::unused_link_targets(
+            wenlan_core::steep_new::unused_link_targets_for(
+                &view.grant,
                 &db,
                 &scope,
                 page.workspace.as_deref().or(page.space.as_deref()),

@@ -1532,7 +1532,8 @@ fn remove_never_picks_between_two_people_with_one_name() {
 fn health(root: &std::path::Path) -> (&'static str, String) {
     (
         "GET /api/health",
-        json!({ "status": "ok", "data_root": root }).to_string(),
+        json!({ "status": "ok", "db_initialized": true, "version": "test", "data_root": root })
+            .to_string(),
     )
 }
 

@@ -663,7 +663,7 @@ async fn undo(
             let Ok(earlier) = page_undo(&now.history, now.current_version, *version) else {
                 bail!("\"{}\" changed again just now, so nothing was undone. Run `wenlan undo` to see what can be undone.", one_line(&name));
             };
-            let said = Session::start(caller)?.call_text(
+            let said = Session::start_for_pages(caller)?.call_text(
                 "restore_page_version",
                 serde_json::json!({ "page_id": id, "version": earlier, "expected_version": version }),
             )?;
