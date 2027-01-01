@@ -214,6 +214,8 @@ pub(crate) fn untold_skills(data: &Path, told: &Told) -> Result<Vec<UntoldSkill>
             continue;
         }
         let not_shown = before.len();
+        let shown_before =
+            !untold(&undo.code, line.at) || joined.iter().any(|(code, at)| !untold(code, *at));
         let mut codes = before;
         codes.extend(joined.iter().map(|(code, _)| code.clone()));
         codes.push(undo.code.clone());
@@ -222,6 +224,7 @@ pub(crate) fn untold_skills(data: &Path, told: &Told) -> Result<Vec<UntoldSkill>
             by,
             codes,
             not_shown,
+            shown_before,
             line,
         });
     }
@@ -1942,11 +1945,11 @@ pub(crate) fn flow_agent_save_where(
         .iter()
         .position(|old| old.name == name && old.answer.is_none())
         .map(|index| store.state.flowed.remove(index));
-    // Several saves in a row undo as one, to the text before the first.
-    // What came from another computer undoes by itself.
+    // Several saves by one AI tool in a row undo as one, to the text before
+    // the first. What another tool or computer saved undoes by itself.
     let joins = |old: &FlowedSave| {
         let from_library = wenlan_types::rulesync_skill::FROM_LIBRARY;
-        old.agent != from_library
+        old.agent == agent
             && agent != from_library
             && crate::rulesync_routes::skill_files_equal_ignoring_blank_lines(&before, &old.after)
     };

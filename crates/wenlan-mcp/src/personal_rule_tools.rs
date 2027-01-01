@@ -11,7 +11,7 @@ use rmcp::{
     model::{CallToolResult, Extensions},
     ErrorData as McpError,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use wenlan_types::personal_rules::{
     PersonalRuleEdit, PersonalRuleLayer, PersonalRulePlan, PersonalRuleProposeRequest,
     PersonalRuleReadWhenNeeded, PersonalRuleShow, PersonalRuleShowRequest, PersonalRulesOverview,
@@ -326,6 +326,17 @@ fn safe_daemon_error(error: WenlanError, fallback: &str) -> String {
     .unwrap_or_else(|| fallback.to_owned())
 }
 
+/// The rules without who set each line and when: no AI tool acts on it, and in
+/// a chat it would take as much room as the rules, on every turn.
+fn rules_as_read(read: impl Serialize) -> Result<CallToolResult, McpError> {
+    let mut read = serde_json::to_value(read)
+        .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+    if let Some(fields) = read.as_object_mut() {
+        fields.remove("origins");
+    }
+    query_success(read)
+}
+
 impl WenlanMcpServer {
     /// The change went on, so the tool now knows the shared rules as it sent them.
     pub(super) fn knows_shared_rules(&self, sent: Option<String>) {
@@ -384,11 +395,11 @@ impl WenlanMcpServer {
                 let mut result = if matches!(request.layer, PersonalRuleLayer::Shared) {
                     self.last_reads
                         .saw(SHARED_RULES, &value.version, &value.text);
-                    query_success(self.start_read(value).await)?
+                    rules_as_read(self.start_read(value).await)?
                 } else {
                     self.last_reads
                         .saw(&rule_name(&request.layer), &value.version, &value.text);
-                    query_success(value)?
+                    rules_as_read(value)?
                 };
                 self.add_applied_changes(&mut result).await;
                 Ok(result)
@@ -878,10 +889,11 @@ mod tests {
             })
             .await
             .unwrap();
-        let value: PersonalRuleShow =
-            serde_json::from_value(result.structured_content.unwrap()).unwrap();
-        assert_eq!(value.text, "Keep changes small.");
-        assert_eq!(value.affected_tools, ["claude"]);
+        // Who set each line stays out of the chat.
+        let value = result.structured_content.unwrap();
+        assert_eq!(value["text"], "Keep changes small.");
+        assert_eq!(value["affected_tools"], serde_json::json!(["claude"]));
+        assert!(value.get("origins").is_none(), "{value}");
     }
 
     #[tokio::test]
@@ -1630,9 +1642,9 @@ mod tests {
             })
             .await
             .unwrap();
-        let shown: PersonalRuleShow =
-            serde_json::from_value(shown.structured_content.unwrap()).unwrap();
-        assert!(shown.text.starts_with("When: Before opening"));
+        let shown = shown.structured_content.unwrap();
+        let text = shown["text"].as_str().unwrap();
+        assert!(text.starts_with("When: Before opening"));
     }
 
     #[tokio::test]

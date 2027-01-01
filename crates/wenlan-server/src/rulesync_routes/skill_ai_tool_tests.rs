@@ -230,9 +230,46 @@ fn ux_chat_29_the_card_undoes_the_skill_save_it_shows() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].codes, [first.code.clone(), second.code.clone()]);
     assert_eq!((found[0].undo.saves, found[0].not_shown), (2, 0));
+    // Undo takes back both, so a chat told of one of them hears that.
+    assert!(found[0].shown_before && !untold(&[])[0].shown_before);
+    assert!(untold(&[&first.code])[0].shown_before);
     assert!(untold(&[&first.code, &second.code]).is_empty());
     assert_eq!(undo(&first.code), None, "a later save joined it");
     assert_eq!(undo(&second.code), Some(()));
+}
+
+/// One AI tool adds a skill, then another changes it: the second one's Undo
+/// takes back only that change and leaves the skill.
+#[test]
+fn ux_skill_50_another_tools_save_undoes_by_itself() {
+    use crate::rulesync_registry::{flow_agent_save_where, undo_saved_skill};
+    let fixture = skill_fixture();
+    let save = |agent: &str, body: &str| {
+        let mut save = request(body, &[]);
+        save.name = "fresh".into();
+        let proposal = propose_for_test(&fixture.setup, agent, &save).unwrap();
+        flow_agent_save_where(&fixture.setup, &proposal.id, true, fixture_skill_renderer)
+            .unwrap()
+            .expect("saved by itself")
+            .undo
+    };
+    let added = save("claude-code", "Read the notes.\n");
+    let was = super::tests::tree(&fixture.setup.home);
+    let changed = save("codex", "Read all the notes.\n");
+    assert_eq!((added.saves, changed.saves), (1, 1));
+
+    let mut told = wenlan_types::untold::Told::default();
+    let codes = vec![added.code];
+    let shown = wenlan_types::untold::ToldRequest { until: None, codes };
+    told.tell(shown, 0);
+    let found = crate::rulesync_registry::untold_skills(&fixture.setup.data, &told).unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(!found[0].shown_before && !found[0].line.added);
+    assert!(found[0].line.changes.is_some());
+
+    let undone = undo_saved_skill(&fixture.setup, &changed.code, fixture_skill_renderer);
+    assert_eq!(undone.unwrap(), Some(()));
+    assert_eq!(super::tests::tree(&fixture.setup.home), was);
 }
 
 /// UX-CHAT-20: the card's button or an answer naming no source never

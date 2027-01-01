@@ -68,6 +68,9 @@ pub struct UntoldSkill {
     /// Changes before the one `line` has the words of.
     #[serde(default)]
     pub not_shown: usize,
+    /// Its Undo also takes back a save this chat was already told of.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shown_before: bool,
     /// The AI tool that saved it, when one did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,

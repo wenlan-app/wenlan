@@ -190,10 +190,12 @@ impl WenlanMcpServer {
             undo,
             by,
             not_shown,
+            shown_before,
             line,
             ..
         } = skill;
-        let action = if line.added { "created" } else { "updated" };
+        let added = line.added && !shown_before;
+        let action = if added { "created" } else { "updated" };
         let from = by.unwrap_or_else(|| line.tool.clone());
         let opener = self.client.opener();
         let mut item = skill_saved(line.name.clone(), Some(action), false, from, &opener);
@@ -205,11 +207,15 @@ impl WenlanMcpServer {
         }
         if own {
             note.push_str(" With this chat's own change in it, so there is no Undo here.");
+        } else if shown_before {
+            note.push_str(
+                " With a change you were already told of in it, so there is no Undo here.",
+            );
         }
         item.note = Some(note.trim_start().to_owned()).filter(|note| !note.is_empty());
         item.text = line.changes;
         // The words cover every save this takes back.
-        item.undo = (!own).then(|| UndoStep::Skill {
+        item.undo = (!own && !shown_before).then(|| UndoStep::Skill {
             code: undo.code,
             saves: undo.saves,
             shown: undo.saves,
@@ -316,6 +322,14 @@ mod tests {
         let both = server.earlier_skill(skill(), true);
         assert!(both.undo.is_none());
         assert!(both.note.unwrap().ends_with("there is no Undo here."));
+        // Its Undo would take the whole skill away, which the person was
+        // told of before.
+        let mut told = skill();
+        (told.shown_before, told.line.added) = (true, true);
+        let told = server.earlier_skill(told, false);
+        assert!(told.undo.is_none());
+        assert_eq!(told.action.as_deref(), Some("updated"));
+        assert!(told.note.unwrap().contains("already told of"));
     }
 
     #[test]
