@@ -1265,6 +1265,37 @@ async fn work_list_uses_link_count_for_rewrite_limit() {
 }
 
 #[tokio::test]
+async fn ux_mem_18_a_page_with_too_many_links_names_the_way_to_update_it() {
+    let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
+    memory(&db, "mem_a", SRC_A).await;
+    let missing: Vec<_> = (0..STEEP_SOURCE_CAP)
+        .map(|i| format!("missing_{i}"))
+        .collect();
+    let mut ids = vec!["mem_a"];
+    ids.extend(missing.iter().map(String::as_str));
+    stale_page(&db, "over_cap", &ids).await;
+
+    let claim = claim(&db, "over_cap", &ReadScope::Global, None)
+        .await
+        .unwrap();
+    assert_eq!(claim.plan, STEEP_PLAN_NEEDS_YOU);
+    let note = &claim.note;
+    assert!(
+        note.contains(&format!("more than {STEEP_SOURCE_CAP} source links")),
+        "{note}"
+    );
+    // The way that still works, only when the person asks for it.
+    assert!(note.contains("When the person asks for it"), "{note}");
+    assert!(
+        note.contains("`distill` tool, this page's id and force=true"),
+        "{note}"
+    );
+    assert!(note.contains("a model chosen for pages"), "{note}");
+    assert!(note.contains("\"Update from sources\" in Wenlan"), "{note}");
+}
+
+#[tokio::test]
 async fn the_work_list_counts_both_reasons_and_pages_with_a_cursor() {
     let (db, _dir) = test_db().await;
     memory(&db, "mem_a", SRC_A).await;

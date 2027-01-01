@@ -3623,12 +3623,7 @@ fn memory_origin_line(
     }
     if !others.is_empty() {
         let names: Vec<String> = others.iter().map(|name| format!("{name}'s")).collect();
-        let (last, rest) = names.split_last().expect("not empty");
-        let names = if rest.is_empty() {
-            last.clone()
-        } else {
-            format!("{} and {last}", rest.join(", "))
-        };
+        let names = names.join(" and ");
         if line.is_empty() {
             line = format!("In {names} own notes.");
         } else {
@@ -19374,6 +19369,58 @@ mod tests {
         assert!(held.contains("wenlan memories decide"), "{held}");
         let missing = text_of(&server.read_memory_impl("missing").await.unwrap());
         assert_eq!(missing, "No memory with that id. Search again to find it.");
+    }
+
+    /// A daemon holding one memory Claude Code saved, which Codex's own
+    /// notes also say (`also_from` names the author too).
+    async fn memory_origin_mock() -> wiremock::MockServer {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let mock = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/memory/mem_1/whole"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "memory": {
+                    "source_id": "mem_1", "title": "Title", "content": "copy",
+                    "summary": null, "memory_type": null, "space": null,
+                    "source_agent": "claude-code-memory", "confidence": null,
+                    "confirmed": false, "pinned": false, "supersedes": null,
+                    "last_modified": 1_700_000_000, "chunk_count": 1,
+                    "enrichment_status": "done", "supersede_mode": "archive",
+                    "access_count": 0
+                },
+                "note": null, "also_from": ["claude-code", "codex"]
+            })))
+            .mount(&mock)
+            .await;
+        mock
+    }
+
+    #[tokio::test]
+    async fn ux_mem_17_reading_a_memory_says_who_saved_it_and_when() {
+        let _pin = pin_space(None).await;
+        let mock = memory_origin_mock().await;
+        let server = stdio_server(mock.uri());
+        let text = text_of(&server.read_memory_impl("mem_1").await.unwrap());
+        let day = crate::query_output::updated_day(1_700_000_000).unwrap();
+        assert_eq!(
+            text,
+            format!("Title\n\ncopy\n\nSaved by Claude Code, last changed on {day}. Also in Codex's own notes.")
+        );
+    }
+
+    #[tokio::test]
+    async fn ux_mem_17_over_a_network_the_answer_stays_as_it_was() {
+        let _pin = pin_space(None).await;
+        let mock = memory_origin_mock().await;
+        let remote = WenlanMcpServer::new(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Http,
+            "agent".into(),
+            None,
+        );
+        let text = text_of(&remote.read_memory_impl("mem_1").await.unwrap());
+        assert_eq!(text, "Title\n\ncopy");
     }
 
     /// UX-CHAT-1/2 for tools without hooks: `check_reply` posts the reply to

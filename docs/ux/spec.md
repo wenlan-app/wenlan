@@ -3226,6 +3226,21 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   counts, so an old one can fall behind a newer one that fits almost as well. Proposed
   by the agents, not yet confirmed by Qi-Xuan. Test
   `ux_mem_16_an_old_decision_that_answers_comes_before_a_new_one_that_does_not`.
+- **UX-MEM-17** `shipped` Reading one memory on this computer ends by saying
+  which AI tool saved it and when it last changed, and whose own notes say
+  the same; what is not known is left out. Over a network connection the
+  answer stays as it was, and a memory on hold names no tool. Proposed by
+  the agents, not yet confirmed by Qi-Xuan. Tests
+  `ux_mem_17_reading_a_memory_says_who_saved_it_and_when`,
+  `ux_mem_17_over_a_network_the_answer_stays_as_it_was` and
+  `ux_mem_17_a_memory_on_hold_names_no_tool`.
+- **UX-MEM-18** `shipped` A page with more source links than one rewrite
+  takes names the way that still works: when the person asks, their AI tool
+  updates it with the distill tool and force=true, with a model chosen for
+  pages, or the person chooses "Update from sources" in Wenlan. Proposed by
+  the agents, not yet confirmed by Qi-Xuan. Tests
+  `ux_mem_18_a_page_with_too_many_links_names_the_way_to_update_it` and
+  `ux_mem_18_a_forced_update_takes_a_page_over_the_limit`.
 
 ## Sharing pages with a team
 

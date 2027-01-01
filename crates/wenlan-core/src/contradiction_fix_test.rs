@@ -769,6 +769,65 @@ async fn ux_hand_12_update_from_sources_keeps_every_sentence() {
     );
 }
 
+/// More source links than one rewrite takes is no refusal here: a forced
+/// update (`distill` with a page id and force=true) goes source by source.
+#[tokio::test]
+async fn ux_mem_18_a_forced_update_takes_a_page_over_the_limit() {
+    let (db, _dir) = test_db().await;
+    db.create_space("wenlan", None, false).await.unwrap();
+    let ids: Vec<String> = (0..crate::steep::STEEP_SOURCE_CAP)
+        .map(|i| format!("old_{i}"))
+        .collect();
+    for id in &ids {
+        save(&db, id, "The banner says the living library.", "fact", None).await;
+    }
+    db.age_memories(7200).await;
+    let then = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+    let sources: Vec<&str> = ids.iter().map(String::as_str).collect();
+    db.insert_page(
+        "page_a",
+        "Banner",
+        None,
+        BODY,
+        None,
+        Some("wenlan"),
+        &sources,
+        &then,
+    )
+    .await
+    .unwrap();
+    db.set_page_review_status("page_a", "confirmed")
+        .await
+        .unwrap();
+    save(&db, "one", "The new banner is blue and wide.", "fact", None).await;
+    db.link_page_source("page_a", "one", "steep_attach")
+        .await
+        .unwrap();
+    let before = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(
+        before.source_memory_ids.len(),
+        crate::steep::STEEP_SOURCE_CAP + 1
+    );
+
+    let llm: Arc<dyn LlmProvider> = Arc::new(Model {
+        calls: Default::default(),
+        reply: NOTHING,
+        checks: Mutex::default(),
+    });
+    let outcome = crate::synthesis::distill::force_redistill_single(
+        &db,
+        Some(&llm),
+        &PromptRegistry::default(),
+        "page_a",
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(outcome.wrote, "{outcome:?}");
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert!(after.content.contains(ADDS), "{}", after.content);
+}
+
 /// Answers `calls` times, then goes away.
 struct GoesAway {
     calls: std::sync::atomic::AtomicUsize,
