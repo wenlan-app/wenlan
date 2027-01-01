@@ -92,11 +92,11 @@ describe("PageInfo history", () => {
       { kind: "person_edit", at: 103, version: 3, edited_by: "manual_edit" },
     ], [entry(3), entry(4), { ...entry(6), edited_by: "own_device", concurrent_with: 4 }]);
     expect(await screen.findByRole("dialog", { name: "This computer's version" })).toBeVisible();
-    expect(screen.getByText("Compared with the page as it is now")).toBeVisible();
     const text = await screen.findByTestId("history-change-text");
-    for (const only of [/Ask Tomas about the oven/, /Summary by an AI tool/]) {
-      expect(within(text).getByText(only).closest("ins, [data-page-change]")).not.toBeNull();
-    }
+    const sideOf = (words: RegExp) => within(text).getByText(words).closest("[data-page-change]")?.querySelector("p")?.textContent;
+    expect(sideOf(/Ask Tomas about the oven/)).toBe("Only in this computer's version");
+    expect(sideOf(/Summary by an AI tool/)).toBe("Only in this computer's version");
+    expect(sideOf(/Bread at nine/)).toBe("Only on the page now");
   });
 
   it("UX-HIST-3: a folded run's summary adds up every save in it", () => {

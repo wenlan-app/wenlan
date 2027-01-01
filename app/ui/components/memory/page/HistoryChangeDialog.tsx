@@ -155,7 +155,7 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action, tit
     </>;
   } else {
     body = <div className="basis-diff__text" data-testid="history-change-text" ref={textRef}>
-      <PageChangeView before={texts.before} after={texts.after} />
+      <PageChangeView before={texts.before} after={texts.after} beside={againstNow != null} />
     </div>;
   }
 

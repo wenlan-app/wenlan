@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useId, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -80,10 +80,19 @@ function UnchangedRun({ blocks }: { blocks: string[] }) {
   </div>;
 }
 
+/** What the marks mean. A change over time reads as removed and added; two versions that stand
+ * beside each other say instead which one has the words. */
+const CHANGE = { removed: "pageHistory.removed", added: "pageHistory.added", changed: "pageHistory.changed",
+  removedWords: "pageHistory.removedWords", addedWords: "pageHistory.addedWords" };
+const BESIDE: typeof CHANGE = { removed: "pageHistory.onlyOnPage", added: "pageHistory.onlyHere", changed: "pageHistory.differs",
+  removedWords: "pageHistory.onlyOnPage", addedWords: "pageHistory.onlyHere" };
+const Labels = createContext(CHANGE);
+
 function ChangedPart({ kind, children }: { kind: "removed" | "added" | "changed"; children: ReactNode }) {
   const { t } = useTranslation();
+  const labels = useContext(Labels);
   return <div className={`page-change__block page-change__block--${kind}`} data-page-change={kind}>
-    <p className="page-change__label">{t(`pageHistory.${kind}`)}</p>
+    <p className="page-change__label">{t(labels[kind])}</p>
     <div className="page-change__body">{children}</div>
   </div>;
 }
@@ -91,8 +100,9 @@ function ChangedPart({ kind, children }: { kind: "removed" | "added" | "changed"
 /** A run of words marked removed or added, its mark spoken before it. */
 function Marked({ kind, children }: { kind: DiffSegment["kind"]; children: ReactNode }) {
   const { t } = useTranslation();
-  if (kind === "del") return <del><span className="sr-only">{t("pageHistory.removedWords")} </span>{children}</del>;
-  if (kind === "ins") return <ins><span className="sr-only">{t("pageHistory.addedWords")} </span>{children}</ins>;
+  const labels = useContext(Labels);
+  if (kind === "del") return <del><span className="sr-only">{t(labels.removedWords)} </span>{children}</del>;
+  if (kind === "ins") return <ins><span className="sr-only">{t(labels.addedWords)} </span>{children}</ins>;
   return <span>{children}</span>;
 }
 
@@ -107,6 +117,7 @@ const symbols = (text: string, breaks: boolean) =>
 /** Spacing that alone was removed or added, drawn as symbols; its tabs and spaces are spoken by name and number, the rest as spacing. */
 function Blank({ kind, text }: { kind: "del" | "ins"; text: string }) {
   const { t } = useTranslation();
+  const labels = useContext(Labels);
   const Tag = kind;
   const spaces = text.split(" ").length - 1;
   const tabs = text.split("\t").length - 1;
@@ -116,7 +127,7 @@ function Blank({ kind, text }: { kind: "del" | "ins"; text: string }) {
     /[^ \t]/.test(text) && t("pageHistory.spacing"),
   ].filter(Boolean).join(", ");
   return <Tag className="page-change__blank-mark">
-    <span className="sr-only">{t(kind === "del" ? "pageHistory.removedWords" : "pageHistory.addedWords")} {spoken}</span>
+    <span className="sr-only">{t(kind === "del" ? labels.removedWords : labels.addedWords)} {spoken}</span>
     <span className="page-change__blank" aria-hidden="true">{symbols(text, kind === "ins")}</span>
   </Tag>;
 }
@@ -147,19 +158,20 @@ function Words({ words }: { words: DiffSegment[] }) {
 }
 
 /** One page change as the page reads: unchanged text formatted, and every block
- * that changed, left or arrived as the page's own text. */
-export function PageChangeView({ before, after }: { before: string; after: string }) {
+ * that changed, left or arrived as the page's own text. `beside`: `before` is
+ * the page as it is now and `after` another version that stands beside it. */
+export function PageChangeView({ before, after, beside = false }: { before: string; after: string; beside?: boolean }) {
   const { t } = useTranslation();
   const parts = useMemo(() => changeParts(before, after), [before, after]);
   if (parts.every((part) => part.kind === "unchanged")) return <p className="page-change__none">{t("pageHistory.noTextChange")}</p>;
-  return <div className="page-change">
+  return <Labels.Provider value={beside ? BESIDE : CHANGE}><div className="page-change">
     {parts.map((part, i) => {
       if (part.kind === "unchanged") return <UnchangedRun key={i} blocks={part.blocks} />;
       if (part.kind === "changed") return <ChangedPart key={i} kind="changed"><Words words={part.words} /></ChangedPart>;
       if (part.kind === "spacing") return <ChangedPart key={i} kind="changed"><p className="page-change__spacing">{t("pageHistory.onlySpacing")}</p></ChangedPart>;
       return <ChangedPart key={i} kind={part.kind}><WholeBlock kind={part.kind} source={part.block.source} /></ChangedPart>;
     })}
-  </div>;
+  </div></Labels.Provider>;
 }
 
 export default PageChangeView;
