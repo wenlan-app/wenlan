@@ -198,6 +198,23 @@ async fn bundles_in_any_space_on(
     }
     Ok(out)
 }
+/// The counter of a page's saved copies. `None` when it has copies but lost
+/// the counter, as a library recovered from a damaged write log can: how many
+/// there were is then unknown.
+async fn counter_on(conn: &libsql::Connection, page: &State) -> Result<Option<Head>, WenlanError> {
+    if let Some(head) = load(conn, &head_key(page)).await? {
+        return Ok(Some(head));
+    }
+    let mut rows = conn
+        .query(
+            "SELECT 1 FROM app_metadata WHERE key LIKE ?1 LIMIT 1",
+            [format!("{}%", prefix(page))],
+        )
+        .await
+        .map_err(sql)?;
+    let copies = rows.next().await.map_err(sql)?.is_some();
+    Ok((!copies).then(Head::default))
+}
 fn content_digest(bundle: &PageExportBundle) -> Result<String, WenlanError> {
     let mut value = serde_json::to_value(bundle)?;
     for key in ["id", "digest", "export_revision", "captured_at"] {
@@ -210,13 +227,21 @@ async fn append_on(
     page: &State,
     mut bundle: PageExportBundle,
 ) -> Result<PageExportBundle, WenlanError> {
-    let mut head: Head = load(conn, &head_key(page)).await?.unwrap_or_default();
+    let counter = counter_on(conn, page).await?;
     bundle.digest = content_digest(&bundle)?;
-    for old in bundles_on(conn, page).await? {
-        if old.digest == bundle.digest {
+    let copies = bundles_in_any_space_on(conn, page).await?;
+    let newest = copies.iter().map(|b| b.export_revision).max().unwrap_or(0);
+    for old in copies {
+        if old.space_id == page.space_id && old.digest == bundle.digest {
             return Ok(old);
         }
     }
+    // A lost counter starts one number higher, so the page keeps counting as
+    // one that may have lost a copy too.
+    let mut head = counter.unwrap_or(Head {
+        revision: newest + 1,
+        last_id: None,
+    });
     head.revision += 1;
     bundle.export_revision = head.revision;
     bundle.id = hash(&format!(
@@ -520,15 +545,14 @@ pub(super) async fn capture_on(
     };
     page.skip_unreadable = skip_unreadable;
     if skip_unreadable {
-        let key = head_key(&page);
-        match load::<Head>(conn, &key).await {
-            Err(WenlanError::Json(_)) => {
-                // Preserve the damaged counter: resetting it could reuse a revision.
-                log::warn!("[page_export] {key} cannot be read");
+        match counter_on(conn, &page).await {
+            Ok(Some(_)) => {}
+            Ok(None) | Err(WenlanError::Json(_)) => {
+                // Left as it is: starting it again could reuse a revision.
+                log::warn!("[page_export] {} cannot be read", head_key(&page));
                 return Ok(None);
             }
             Err(error) => return Err(error),
-            Ok(_) => {}
         }
     }
     let citations = if page.raw_citations.is_some() || !page.page.citations.is_empty() {
@@ -577,8 +601,8 @@ pub(super) async fn saved_citations_on(
     // Any bracket: `[ 1 ]` is a number too, and refusing one page too many
     // is better than a wrong source.
     if body.contains('[') {
-        let head: Head = load(conn, &head_key(&page)).await?.unwrap_or_default();
-        if (bundles.len() as u64) < head.revision {
+        let counter = counter_on(conn, &page).await?;
+        if counter.is_none_or(|head| (bundles.len() as u64) < head.revision) {
             return Err(WenlanError::Validation(
                 "restore_sources_unknown: a damaged saved copy of this page is gone, so Wenlan can't tell which sources the numbers in this version pointed to. Nothing was changed.".into(),
             ));

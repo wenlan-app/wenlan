@@ -766,6 +766,17 @@ async fn ux_who_7_a_memory_deletes_for_good_past_a_damaged_page_copy() {
 /// nor after the delete removed it.
 #[tokio::test]
 async fn ux_who_7_an_earlier_version_never_guesses_the_sources_of_a_damaged_copy() {
+    restores_never_guess(false).await;
+}
+
+/// UX-WHO-7: the same when the counter of the copies is gone too, as after a
+/// library was recovered from a damaged write log.
+#[tokio::test]
+async fn ux_who_7_a_page_that_lost_the_counter_of_its_copies_never_guesses() {
+    restores_never_guess(true).await;
+}
+
+async fn restores_never_guess(counter_lost: bool) {
     let (db, _dir) = test_db().await;
     db.create_space("Research", None, false).await.unwrap();
     for id in ["mem_a", "mem_b", "mem_pay"] {
@@ -831,6 +842,13 @@ async fn ux_who_7_an_earlier_version_never_guesses_the_sources_of_a_damaged_copy
         &newest.id,
     )
     .await;
+    if counter_lost {
+        db.export_fixture_sql(
+            "DELETE FROM app_metadata WHERE key='export_v1:head:'||?1",
+            &hash("page\0incarnation1"),
+        )
+        .await;
+    }
     assert!(db.restored_page_links("page", 1, &current).await.is_err());
     assert!(db.capture_page_export("page", &scope()).await.is_err());
     // Forgetting is not stopped, and leaves the damaged copy in place.
@@ -838,6 +856,8 @@ async fn ux_who_7_an_earlier_version_never_guesses_the_sources_of_a_damaged_copy
     assert!(db.restored_page_links("page", 1, &current).await.is_err());
 
     db.delete_memory_permanently("mem_pay").await.unwrap();
+    db.export_fixture_sql("UPDATE pages SET content=?1 WHERE id='page'", "Edited")
+        .await;
     db.capture_page_export("page", &scope()).await.unwrap();
     // Version 1 still has two older copies, version 0 never had one.
     for version in [1, 0] {
