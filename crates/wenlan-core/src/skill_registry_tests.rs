@@ -1737,6 +1737,61 @@ fn ux_skill_42_a_long_skill_is_listed_as_too_large() {
 }
 
 #[test]
+fn skill_registry_space_rename_keeps_tool_files() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("held");
+    let source = scratch.path().join("pack");
+    let tool = scratch.path().join("tool");
+    std::fs::create_dir(&source).unwrap();
+    std::fs::write(
+        source.join("SKILL.md"),
+        "---\nname: pack\ndescription: Pack.\n---\n\nPack.\n",
+    )
+    .unwrap();
+    import_local_fully_shown(&root, &source, 1).unwrap();
+    set_scope(
+        &root,
+        "pack",
+        Scope::Space {
+            name: "Trips".into(),
+        },
+    )
+    .unwrap();
+    deliver(&root, "pack", std::slice::from_ref(&tool)).unwrap();
+    std::fs::write(tool.join("pack/my-notes.txt"), "Mine").unwrap();
+
+    follow_renamed_space(&root, std::slice::from_ref(&tool), "Trips", "Journeys").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(tool.join("pack/my-notes.txt")).unwrap(),
+        "Mine"
+    );
+    assert!(std::fs::read_to_string(tool.join("pack/SKILL.md"))
+        .unwrap()
+        .contains("Space \"Journeys\""));
+
+    let occupied = root.join("spaces/Expeditions/skills/pack");
+    std::fs::create_dir_all(&occupied).unwrap();
+    std::fs::write(occupied.join("mine.txt"), "Leave this").unwrap();
+    let error = follow_renamed_space(
+        &root,
+        std::slice::from_ref(&tool),
+        "Journeys",
+        "Expeditions",
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("already exists"));
+    assert!(root.join("spaces/Journeys/skills/pack/SKILL.md").exists());
+    assert_eq!(
+        std::fs::read_to_string(occupied.join("mine.txt")).unwrap(),
+        "Leave this"
+    );
+    assert_eq!(
+        std::fs::read_to_string(tool.join("pack/my-notes.txt")).unwrap(),
+        "Mine"
+    );
+}
+
+#[test]
 fn ux_space_6_skills_kept_for_a_renamed_space_follow_it() {
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().join("home");

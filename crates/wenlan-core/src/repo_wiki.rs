@@ -463,7 +463,7 @@ pub fn unbind_at(path: &Path, space: &str) -> Result<bool, WenlanError> {
 /// The repository tied to the Space `from` is tied to `to`, its new name.
 pub fn follow_renamed_space_in(data: &Path, from: &str, to: &str) -> Result<(), WenlanError> {
     let store = data.join(STORE_FILE);
-    if binding_at(&store, from)?.is_none() {
+    if binding_at(&store, from)?.is_none() && binding_at(&store, to)?.is_none() {
         return Ok(());
     }
     update_store_at(&store, |bindings| {

@@ -158,6 +158,11 @@ fn init_run_again_changes_nothing() {
             "GET /api/spaces/acme-api/wiki/repo",
             binding("acme-api", &top(&repo)),
         ),
+        (
+            "GET /api/spaces/acme-api/wiki/repo",
+            binding("acme-api", &top(&repo)),
+        ),
+        ("GET /api/spaces/other/wiki/repo", "null".to_string()),
         ("GET /api/agents", "[]".to_string()),
     ]);
 

@@ -813,7 +813,9 @@ mod tests {
         use wenlan_types::skill_registry::Scope;
         let scratch = tempfile::tempdir().unwrap();
         let [home, data, skill] = ["home", "data", "pack"].map(|name| scratch.path().join(name));
-        [&home, &data, &skill].map(|dir| std::fs::create_dir(dir).unwrap());
+        for dir in [&home, &data, &skill] {
+            std::fs::create_dir(dir).unwrap();
+        }
         let text = "---\nname: pack\ndescription: Words.\n---\n\nDo it.\n";
         std::fs::write(skill.join("SKILL.md"), text).unwrap();
         import_local_fully_shown(&home, &skill, 1).unwrap();

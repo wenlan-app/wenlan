@@ -1535,7 +1535,17 @@ pub fn follow_renamed_space(
         let is_ours = |tool: &&PathBuf| tool.join(name).join(MANAGED_MARKER).is_file();
         let copies: Vec<PathBuf> = tool_dirs.iter().filter(is_ours).cloned().collect();
         let moved = set_scope(root, name, Scope::Space { name: to.into() });
-        match moved.and_then(|_| deliver(root, name, &copies)) {
+        match moved.and_then(|record| {
+            if crate::rulesync_personal::enabled() {
+                return Ok(());
+            }
+            let ready = skill_dir(root, &record.scope, name).join("SKILL.md");
+            for tool in &copies {
+                let target = tool.join(name).join("SKILL.md");
+                std::fs::copy(&ready, &target).map_err(io_err(&target))?;
+            }
+            Ok(())
+        }) {
             Ok(_) => followed += 1,
             Err(error) => failed.push(format!("{name}: {error}")),
         }

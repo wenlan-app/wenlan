@@ -43,6 +43,7 @@ use wenlan_core::sources::{RawDocument, Source, SourceType};
 use super::{
     content_hash, directory_root_is_live, finalize_sync, is_google_drive_path, not_there,
     SkippedFile, SyncStatsResponse, NOT_THERE, SKIPPED_FILES_LIMIT, SKIP_REASON_UNREADABLE,
+    WENLAN_EXPORT,
 };
 use crate::error::ServerError;
 
@@ -237,6 +238,9 @@ async fn sync_obsidian_source_locked(
     inline_embed_notes: usize,
 ) -> Result<SyncStatsResponse, ServerError> {
     let id = source.id.clone();
+    if wenlan_core::sources::okf::is_wenlan_export(&source.path) {
+        return Ok(not_there(&id, WENLAN_EXPORT));
+    }
 
     // Vault files are frequently cloud "online-only" placeholders: every
     // filesystem call below runs off the runtime so one on-demand download

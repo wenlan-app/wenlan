@@ -30,6 +30,30 @@ fn folder_hint(cwd: &Path) -> FolderSpaceHint {
     folder_space::folder_space_hint(cwd, spaces_file.as_deref(), home.as_deref())
 }
 
+async fn folder_space(
+    client: &WenlanClient,
+    hint: &FolderSpaceHint,
+    registered: &HashSet<String>,
+    top: &Path,
+) -> Result<Option<String>> {
+    if let Some(mapped) = &hint.mapped {
+        if registered.contains(mapped) {
+            return Ok(Some(mapped.clone()));
+        }
+    } else {
+        for space in registered {
+            if let Some(binding) = client.repo_wiki_binding(space).await? {
+                if repo_wiki::same_root(&binding.repo_root, &top.to_string_lossy()) {
+                    return Ok(Some(space.clone()));
+                }
+            }
+        }
+    }
+    Ok(hint
+        .registered(|name| registered.contains(name))
+        .map(str::to_owned))
+}
+
 /// An AI tool `wenlan connect` can set up, found on this computer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Tool {
@@ -494,8 +518,8 @@ pub async fn run(
         .into_iter()
         .map(|space| space.name)
         .collect();
-    let (space, created) = match hint.registered(|name| registered.contains(name)) {
-        Some(space) => (space.to_owned(), false),
+    let (space, created) = match folder_space(client, &hint, &registered, &top).await? {
+        Some(space) => (space, false),
         None => {
             // A folder mapping is read before the repository's name, so a
             // mapping that names a Space nobody made yet decides the name.
@@ -738,11 +762,11 @@ pub async fn set_up_to_publish(
     explicit_session: Option<&str>,
 ) -> Result<Option<String>> {
     let cwd = std::env::current_dir()?;
-    if repo_wiki::repository_top_level(&cwd).is_err() {
+    let Ok(top) = repo_wiki::repository_top_level(&cwd) else {
         bail!(
             "this folder is not inside a git repository. Run `wenlan repo publish` inside the repository"
         );
-    }
+    };
     let interactive = !quiet
         && matches!(format, ResolvedFormat::Table)
         && std::io::stdin().is_terminal()
@@ -769,11 +793,11 @@ pub async fn set_up_to_publish(
         .map(|space| space.name)
         .collect();
     let hint = folder_hint(&cwd);
-    let Some(space) = hint.registered(|name| registered.contains(name)) else {
+    let Some(space) = folder_space(client, &hint, &registered, &top).await? else {
         return Ok(None);
     };
-    let tied = client.repo_wiki_binding(space).await?.is_some();
-    Ok(tied.then(|| space.to_owned()))
+    let tied = client.repo_wiki_binding(&space).await?.is_some();
+    Ok(tied.then_some(space))
 }
 
 /// For `wenlan status`: which Space this folder uses and the repository it
@@ -794,12 +818,15 @@ pub async fn print_folder(client: &WenlanClient) {
     let hint = folder_hint(&cwd);
     println!();
     println!("This folder");
-    let Some(space) = hint.registered(|name| registered.contains(name)) else {
+    let Ok(space) = folder_space(client, &hint, &registered, &top).await else {
+        return;
+    };
+    let Some(space) = space else {
         println!("  No Space here. The first save in a repository of yours makes one, unless you removed it.");
         return;
     };
     println!("  Space: {space}");
-    match client.repo_wiki_binding(space).await {
+    match client.repo_wiki_binding(&space).await {
         Ok(Some(binding)) if repo_wiki::same_root(&binding.repo_root, &top.to_string_lossy()) => {
             let place = binding.remote_url.as_deref().unwrap_or(&binding.repo_root);
             println!("  Repository: {place}");
@@ -822,6 +849,39 @@ pub async fn print_folder(client: &WenlanClient) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn init_finds_renamed_space_from_repository_binding() {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 4096];
+            assert!(stream.read(&mut request).unwrap() > 0);
+            let body = r#"{"space":"Journeys","repo_root":"/src/trips","folder":"wiki"}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(), body
+            )
+            .unwrap();
+        });
+        let keys = tempfile::tempdir().unwrap();
+        let client =
+            WenlanClient::for_test(&format!("http://{address}")).with_person_key_root(keys.path());
+        let hint = FolderSpaceHint {
+            mapped: None,
+            repository: Some("trips".into()),
+        };
+        let registered = HashSet::from(["Journeys".to_string()]);
+        let selected = folder_space(&client, &hint, &registered, Path::new("/src/trips"))
+            .await
+            .unwrap();
+        assert_eq!(selected.as_deref(), Some("Journeys"));
+        server.join().unwrap();
+    }
 
     #[test]
     fn ux_cli_5_the_daily_command_names_the_space_the_repository_and_the_tool() {

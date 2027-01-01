@@ -713,6 +713,7 @@ fn directory_root_is_live(path: &std::path::Path) -> bool {
 }
 
 const NOT_THERE: &str = "it is missing or can't be read";
+const WENLAN_EXPORT: &str = "it is a Wenlan OKF export, which Wenlan does not take back in";
 
 /// A source whose folder is not to be had: nothing was looked at, its files
 /// stay as Wenlan has them, and the source says why.
@@ -900,6 +901,13 @@ pub(crate) async fn sync_directory_source(
     require_unambiguous_source(config, &source.id)?;
     if source.source_type == SourceType::Okf {
         return okf_sync::sync_okf_source(db, source, config).await;
+    }
+    if okf::is_wenlan_export(&source.path) {
+        return Ok(DirectorySyncOutcome {
+            stats: not_there(&source.id, WENLAN_EXPORT),
+            newly_queued: 0,
+            queued_paths: Vec::new(),
+        });
     }
     let id = source.id.clone();
 
@@ -2368,6 +2376,49 @@ mod tests {
             .find(|s| s.id == id)
             .expect("source in config")
             .status
+    }
+
+    #[tokio::test]
+    async fn source_routes_directory_export_keeps_memories() {
+        let _lock = crate::TEST_DATA_DIR_LOCK
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        let _env = DataDirGuard::new();
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("note.txt");
+        std::fs::write(&file, "A saved memory.").unwrap();
+        let id = "directory-notes".to_string();
+        register_directory_source(&id, root.path());
+        let pages = wenlan_core::config::load_config().knowledge_path_or_default();
+        let (db, _db_dir) = new_test_db().await;
+        let doc = seed_document(&db, &id, &file, &pages, "A saved memory.").await;
+        std::fs::remove_file(&file).unwrap();
+        std::fs::write(root.path().join(".wenlan-okf-export.json"), "{}").unwrap();
+        let state = Arc::new(RwLock::new(ServerState {
+            db: Some(db.clone()),
+            ..ServerState::default()
+        }));
+
+        let error = handle_sync_source(State(state), Path(id.clone()))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Wenlan OKF export"), "{error}");
+        assert!(!db
+            .get_memories_by_source_id("memory", &doc)
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(db
+            .get_sync_state(&id, &file.to_string_lossy())
+            .await
+            .unwrap()
+            .is_some());
+        assert!(matches!(
+            loaded_source_status(&id),
+            SyncStatus::Unavailable(_)
+        ));
     }
 
     #[tokio::test]
