@@ -38,7 +38,6 @@ async fn ux_anywhere_14_only_the_person_brings_two_libraries_together() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().to_string_lossy().into_owned();
     let sync = serde_json::json!({ "folder": path, "member_name": "Ana" });
-    let yes = serde_json::json!({ "folder": path, "member_name": "Ana", "bring_together": true });
 
     // The first computer: an empty folder asks nothing.
     let first = tempfile::tempdir().unwrap();
@@ -63,6 +62,8 @@ async fn ux_anywhere_14_only_the_person_brings_two_libraries_together() {
         .two_libraries
         .expect("the person sees both");
     assert_eq!((both.here.pages, both.there.pages), (1, 1));
+    let yes_to = |library: &str| serde_json::json!({ "folder": path, "member_name": "Ana", "bring_together": library });
+    let yes = yes_to(&both.library);
     let (_, body) = post(&router, Request::builder(), LOOK, look).await;
     let seen: SharedFolderResponse = serde_json::from_slice(&body).unwrap();
     assert!(seen.shared.unwrap().two_libraries.is_none());
@@ -70,6 +71,8 @@ async fn ux_anywhere_14_only_the_person_brings_two_libraries_together() {
     let (status, body) = post(&router, common::person_request(), SYNC, sync).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(String::from_utf8_lossy(&body).contains("Nothing was sent"));
+    let (status, _) = post(&router, common::person_request(), SYNC, yes_to("another")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "a yes to another library");
     let (status, _) = post(&router, Request::builder(), SYNC, yes.clone()).await;
     assert!(status.is_client_error(), "an AI tool cannot say yes");
     assert_eq!(db.list_pages("active", 10, 0).await.unwrap().len(), 1);

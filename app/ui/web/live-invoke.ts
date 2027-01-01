@@ -865,7 +865,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     post("/api/library/shared/sync", {
       folder: String(a.folder),
       member_id: a.memberId ?? null,
-      bring_together: a.bringTogether === true,
+      bring_together: a.bringTogether ?? null,
     }, AS_PERSON),
   stop_sharing_library: () => del("/api/library/shared", AS_PERSON),
   set_library_main_device: (a) =>
@@ -1519,7 +1519,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   github_sign_in_check: () => post("/api/github/sign-in/check", {}, AS_PERSON),
   github_sign_out: () => post("/api/github/sign-out", {}, AS_PERSON),
   library_on_github: () => get("/api/library/github", AS_PERSON),
-  keep_library_on_github: (a) => post("/api/library/github", { repository: a?.repository, bring_together: a?.bringTogether === true }, AS_PERSON),
+  keep_library_on_github: (a) => post("/api/library/github", { repository: a?.repository, bring_together: a?.bringTogether ?? null }, AS_PERSON),
   sync_library_with_github: (a) => post("/api/library/github/sync", { may_delete: a?.mayDelete }, AS_PERSON),
   wenlan_account: () => get("/api/account", AS_PERSON),
   remove_account_computer: (a) => del(`/api/account/computers/${encodeURIComponent(String(a?.id))}`, AS_PERSON),

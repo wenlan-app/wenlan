@@ -95,7 +95,7 @@ export function SignInDialog({ start, onClose }: SignInDialogProps) {
     begin();
   }, [begin, start]);
 
-  const connect = useCallback(async (together = false) => {
+  const connect = useCallback(async (together: string | null = null) => {
     if (!repository) return;
     setPending(true);
     const transfers = window.setTimeout(() => { if (live.current) setSyncing(true); }, TRANSFERS_AFTER_MS);
@@ -109,8 +109,8 @@ export function SignInDialog({ start, onClose }: SignInDialogProps) {
       if (!answer.problem) close.current();
       // GitHub ended the sign-in, and this was the first use to notice.
       else if (answer.problem.why === "sign_in_again") begin();
-      else if (answer.problem.here && answer.problem.there) {
-        setTwo({ here: answer.problem.here, there: answer.problem.there });
+      else if (answer.problem.library && answer.problem.here && answer.problem.there) {
+        setTwo({ library: answer.problem.library, here: answer.problem.here, there: answer.problem.there });
         setStep("together");
       }
       else if (answer.problem.why !== "not_allowed") {
@@ -184,7 +184,7 @@ export function SignInDialog({ start, onClose }: SignInDialogProps) {
       children: (
         <>
           {two && <LibrariesHold two={two} place={t("githubFolder.account")} />}
-          <button type="button" className="share-primary" disabled={pending} onClick={() => { setFailed(null); void connect(true); }}>
+          <button type="button" className="share-primary" disabled={pending} onClick={() => { setFailed(null); void connect(two?.library); }}>
             {t(pending ? "githubFolder.syncing" : "twoLibraries.yes")}
           </button>
           <button type="button" className="share-link sign-in-other" disabled={pending} onClick={onClose}>{t("twoLibraries.no")}</button>

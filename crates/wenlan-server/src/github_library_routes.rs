@@ -21,8 +21,8 @@ use tokio::task::JoinHandle;
 use wenlan_core::github_folder::library::{self, Which};
 use wenlan_core::github_folder::Pass;
 use wenlan_core::shared_space::{
-    leave_at, library_before_at, set_library_before_at, settings_path, share_settings_at,
-    LibraryBefore, Scope,
+    agree_to_library, leave_at, library_before_at, set_library_before_at, settings_path,
+    share_settings_at, LibraryBefore, Scope,
 };
 use wenlan_types::github_folder::{
     ConnectLibraryRequest, FolderSyncProblem, FolderSyncState, FolderSyncStatus, LibraryOnGithub,
@@ -368,7 +368,7 @@ async fn bring_back(state: &SharedState) {
         return;
     };
     if library_folder().is_none() && !starting() {
-        start(state, repository, By::SigningIn, since, false);
+        start(state, repository, By::SigningIn, since, None);
     }
 }
 
@@ -523,7 +523,7 @@ fn start(
     repository: String,
     by: By,
     since: u64,
-    together: bool,
+    together: Option<String>,
 ) -> JoinHandle<Result<Option<FolderSyncProblem>, ServerError>> {
     let starting = Starting::now(&repository);
     let state = state.clone();
@@ -548,13 +548,13 @@ fn start(
 /// The first time on this computer. What another computer has put on GitHub
 /// must be here before the library looks at the folder, or the library would
 /// start a second one. Two libraries that never met wait for the person's yes
-/// (`together`): nothing was sent by then.
+/// to the one that is there (`together`): nothing was sent by then.
 async fn first(
     state: &SharedState,
     repository: &str,
     by: By,
     since: u64,
-    together: bool,
+    together: Option<String>,
 ) -> Result<Option<FolderSyncProblem>, ServerError> {
     let Some(sign_in) = state.read().await.github_sign_in.clone() else {
         return Ok(Some(FolderSyncProblem::SignInAgain));
@@ -592,6 +592,13 @@ async fn first(
         return Ok(None);
     };
     let root = wenlan_core::config::data_root();
+    let folder = library::folder_for(&root, repository)
+        .ok_or_else(|| ServerError::Internal("the repository has no folder".into()))?;
+    let settings = settings_path();
+    if let Some(library) = together {
+        agree_to_library(&settings, &folder, &library).await?;
+    }
+    let which = library::which_at_first(&settings, &folder).await?;
     let sync = |which| {
         library::sync(
             &root,
@@ -602,7 +609,7 @@ async fn first(
             &wanted,
         )
     };
-    let mut pass = sync(Which::Here).await;
+    let mut pass = sync(which).await;
     if starts_anew(&pass, by) {
         pass = sync(Which::New).await;
     }
@@ -613,12 +620,8 @@ async fn first(
             return Err(ServerError::Upstream(why));
         }
     }
-    let folder = library::folder_for(&root, repository)
-        .ok_or_else(|| ServerError::Internal("the repository has no folder".into()))?;
-    if !together {
-        if let Some(two) = crate::spaces_routes::two_libraries(state, &folder).await? {
-            return Ok(Some(FolderSyncProblem::TwoLibraries(two)));
-        }
+    if let Some(two) = crate::spaces_routes::two_libraries(state, &folder).await? {
+        return Ok(Some(FolderSyncProblem::TwoLibraries(two)));
     }
     library_with(state, &folder, since).await?;
     look_in_turn(state, &folder, MayDelete::default(), Which::Here).await;
@@ -652,7 +655,7 @@ async fn library_with(state: &SharedState, folder: &Path, since: u64) -> Result<
         host: None,
         member_id: None,
         member_name: None,
-        bring_together: true,
+        bring_together: None,
     };
     let done = crate::spaces_routes::shared_sync(state, Scope::Library, request).await;
     if stopped() {

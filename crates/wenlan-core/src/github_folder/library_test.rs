@@ -156,6 +156,18 @@ impl Computer<'_> {
         .unwrap();
     }
 
+    /// The person brings the library here and the one on GitHub together.
+    async fn says_yes(&self) {
+        let pass = self.pass().await;
+        assert!(matches!(pass, Pass::Same { .. }), "{pass:?}");
+        let (settings, folder) = (self.data.join(shared_space::SETTINGS_FILE), self.folder());
+        let two = shared_space::two_libraries(&self.db, &settings, &folder, None).await;
+        let library = two.unwrap().expect("they never met").library;
+        shared_space::agree_to_library(&settings, &folder, &library)
+            .await
+            .unwrap();
+    }
+
     /// What the daemon does by itself: take in, compare, send.
     async fn sync(&self) {
         for _ in 0..2 {
@@ -258,6 +270,7 @@ async fn ux_sign_9_the_library_is_there_on_the_second_computer() {
     let desktop = world.computer("desktop").await;
     let recipe = desktop.write("Bread", "Flour, water, salt.").await;
     desktop.prepare().await.unwrap();
+    desktop.says_yes().await;
     desktop.sync().await;
     laptop.sync().await;
     assert_eq!(desktop.read(&plan).await.as_deref(), Some("Tokyo first."));
@@ -290,6 +303,7 @@ async fn ux_sign_9_edits_on_both_computers_come_together() {
     laptop.library().await;
     desktop.library().await;
     laptop.sync().await;
+    desktop.says_yes().await;
     desktop.sync().await;
     laptop.sync().await;
     assert_eq!(laptop.read(&bread).await.as_deref(), Some("Flour."));
@@ -796,4 +810,49 @@ async fn ux_sign_9_a_page_brings_its_pictures() {
     assert_eq!(std::fs::read(&there).unwrap(), boat);
     laptop.sync().await;
     assert_eq!(std::fs::read(sent(&laptop)).unwrap(), boat);
+}
+
+/// Nothing is sent before the person was asked, also when this computer kept
+/// a copy of the repository, or another library took the place of this one.
+#[tokio::test]
+async fn ux_anywhere_14_nothing_is_sent_to_a_library_this_computer_does_not_belong_to() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    laptop.write("Japan", "Tokyo first.").await;
+    laptop.sync().await;
+    let settings = laptop.data.join(shared_space::SETTINGS_FILE);
+    let folder = laptop.folder();
+    let first = || which_at_first(&settings, &folder);
+    assert_eq!(first().await.unwrap(), Which::Here, "its own library");
+
+    // Another library in the same repository, made by someone who emptied it.
+    let elsewhere = World::new().await;
+    let phone = elsewhere.computer("phone").await;
+    phone.write("Chess", "Openings.").await;
+    phone.sync().await;
+    let hand = tempfile::tempdir().unwrap();
+    git(hand.path(), &["clone", "-q", &world.url(), "one"]);
+    git(hand.path(), &["clone", "-q", &elsewhere.url(), "two"]);
+    let (one, two) = (hand.path().join("one"), hand.path().join("two"));
+    std::fs::remove_dir_all(one.join(SYNC_DATA)).unwrap();
+    std::fs::rename(two.join(SYNC_DATA), one.join(SYNC_DATA)).unwrap();
+    git(&one, &["add", "-A"]);
+    git(&one, &["commit", "-q", "-m", "another library"]);
+    git(&one, &["push", "-q"]);
+    let there = world.on_github();
+    laptop.write("Private", "Only here.").await;
+    laptop.library().await;
+    assert_eq!(
+        laptop.pass().await,
+        Pass::Stopped(FolderSyncProblem::TakenBackOnGithub)
+    );
+    assert_eq!(world.on_github(), there);
+
+    // What it kept and never sent stays here too, once it is not known any
+    // more which library the copy was.
+    std::fs::remove_file(&settings).unwrap();
+    assert_eq!(first().await.unwrap(), Which::New);
+    let pass = laptop.pass_over(Which::New).await;
+    assert!(matches!(pass, Pass::Same { sent: 0, .. }), "{pass:?}");
+    assert_eq!(world.on_github(), there);
 }

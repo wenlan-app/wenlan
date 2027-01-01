@@ -1663,6 +1663,9 @@ impl Member {
         folder: &Path,
         member_id: Option<&str>,
     ) -> Result<SharedSyncCounts, WenlanError> {
+        if let Some(id) = member_id {
+            agree_to_library(&self.settings(), folder, id).await?;
+        }
         Box::pin(sync_space(
             &self.db,
             SyncTarget {
@@ -3609,7 +3612,15 @@ async fn two_libraries_started_in_one_folder_come_together() {
         chosen.path().join(format!("{} (1)", library::ENGINE_DIR)),
     )
     .unwrap();
-    b.lib_sync(chosen.path(), None).await.unwrap();
+    let other = a.library_member_id().min(b.library_member_id());
+    for member in [&a, &b] {
+        if member.library_member_id() != other {
+            // It waits for the person, also when it runs by itself.
+            let waits = member.lib_sync(chosen.path(), None).await;
+            assert!(matches!(waits, Err(WenlanError::Conflict(_))), "{waits:?}");
+            member.lib_sync(chosen.path(), Some(&other)).await.unwrap();
+        }
+    }
     for _ in 0..3 {
         a.lib_sync(chosen.path(), None).await.unwrap();
         b.lib_sync(chosen.path(), None).await.unwrap();
@@ -4306,26 +4317,104 @@ async fn ux_anywhere_14_two_libraries_come_together_only_after_a_yes() {
 
     let two = asked(&b, folder).await.expect("both have pages");
     assert_eq!((two.here.pages, two.there.pages), (1, 2), "{two:?}");
+    assert_eq!((two.here.archived, two.there.archived), (0, 1), "{two:?}");
     assert_eq!((two.here.rules, two.here.skills), (3, 1));
     assert_eq!((two.there.rules, two.there.skills), (0, 0));
+    assert_eq!(two.library, a.library_member_id());
+    let waits = b.lib_sync(folder, None).await;
+    assert!(matches!(waits, Err(WenlanError::Conflict(_))), "{waits:?}");
+    a.lib_sync(folder, None).await.unwrap();
+    assert!(a.page(&only_here).await.is_none());
 
     // After the yes both are one, and a computer that leaves and comes back
     // is asked nothing, also with a page written meanwhile.
-    let me = a.library_member_id();
-    b.lib_sync(folder, Some(&me)).await.unwrap();
+    b.lib_sync(folder, Some(&two.library)).await.unwrap();
     assert_eq!(asked(&b, folder).await, None, "it syncs there already");
     a.lib_sync(folder, None).await.unwrap();
     assert!(a.page(&only_here).await.is_some());
-    leave_at(&b.settings(), &library()).unwrap();
-    b.write("Packing", "Boots.", space()).await;
-    assert_eq!(asked(&b, folder).await, None, "it was there before");
 
-    // Another folder holds another library.
+    // Another folder holds another library. After a while with that one, the
+    // first is still known.
     let elsewhere = tempfile::tempdir().unwrap();
     let c = Member::new("Ana").await;
     c.write("Chess", "Openings.", space()).await;
     c.lib_sync(elsewhere.path(), None).await.unwrap();
-    assert!(asked(&a, elsewhere.path()).await.is_some());
+    let other = asked(&b, elsewhere.path()).await.expect("they never met");
+    b.lib_sync(elsewhere.path(), Some(&other.library))
+        .await
+        .unwrap();
+    b.write("Packing", "Boots.", space()).await;
+    assert_eq!(asked(&b, folder).await, None, "it was there before");
+    leave_at(&b.settings(), &library()).unwrap();
+    assert_eq!(asked(&b, folder).await, None, "it was there before");
+}
+
+/// What a library looks like says nothing about which one it is.
+#[tokio::test]
+async fn ux_anywhere_14_a_library_is_known_by_its_own_id_and_not_by_its_pages() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    let a = Member::new("Lucian").await;
+    let b = Member::new("h1646").await;
+    let space = || WriteSpaceTarget::Uncategorized;
+    a.write("Bread", "Rye on Mondays.", space()).await;
+    let page = b.write("Trip", "Two days in Lisbon.", space()).await;
+    b.archive(&page).await;
+    a.lib_sync(folder, None).await.unwrap();
+
+    // Only an archived page here: its text would travel too.
+    let two = asked(&b, folder).await.expect("an archived page counts");
+    assert_eq!((two.here.pages, two.here.archived), (0, 1));
+
+    // The cloud drive has not brought the pages yet, or not even the list of
+    // members: that is no empty library.
+    let engine = library::engine_folder(folder);
+    let member = engine.join(version::MEMBERS_DIR).join(&two.library);
+    let mut folders = vec![member];
+    while let Some(here) = folders.pop() {
+        for entry in std::fs::read_dir(here).unwrap().flatten() {
+            let (path, name) = (entry.path(), entry.file_name());
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                let online = format!(".{}.icloud", name.to_str().unwrap());
+                std::fs::rename(&path, path.with_file_name(online)).unwrap();
+            }
+        }
+    }
+    let arriving = asked(&b, folder).await.expect("it still arrives");
+    assert!(arriving.there.arriving, "{arriving:?}");
+    assert_eq!(arriving.there.pages, 0);
+    let list = engine.join(SPACE_FILE);
+    let aside = folder.join("aside.json");
+    std::fs::rename(&list, &aside).unwrap();
+    assert!(asked(&b, folder).await.is_some(), "the files name it too");
+    std::fs::rename(&aside, &list).unwrap();
+
+    // A yes is for the library it was about, and no other.
+    agree_to_library(&b.settings(), folder, "another-one")
+        .await
+        .unwrap();
+    assert!(asked(&b, folder).await.is_some());
+
+    // Syncing was set up while the drive was away. What comes back is another
+    // library: a pass that runs by itself waits as well.
+    let chosen = folder.to_string_lossy().into_owned();
+    join_as(&b.settings(), &library(), folder, "h1646", None).unwrap();
+    assert_eq!(
+        share_settings_at(&b.settings(), &library())
+            .unwrap()
+            .unwrap()
+            .folder,
+        chosen
+    );
+    let passes = sync_shared_spaces(&b.db, &b.settings(), None, None, &[], None).await;
+    let said = format!("{passes:?}");
+    assert!(said.contains("another library"), "{said}");
+    assert!(!engine
+        .join(version::MEMBERS_DIR)
+        .join(b.library_member_id())
+        .exists());
 }
 
 #[tokio::test]

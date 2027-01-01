@@ -92,25 +92,37 @@ fn holds(library: &LibraryHolds) -> String {
     };
     let kinds = [
         count(library.pages, "page", "pages"),
+        count(library.archived, "archived page", "archived pages"),
         count(library.memories, "memory", "memories"),
         count(library.rules, "rule", "rules"),
         count(library.skills, "skill", "skills"),
     ];
-    kinds.into_iter().flatten().collect::<Vec<_>>().join(", ")
+    let mut kinds: Vec<String> = kinds.into_iter().flatten().collect();
+    if library.arriving {
+        kinds.push("more still arriving".into());
+    }
+    if kinds.is_empty() {
+        kinds.push("nothing yet".into());
+    }
+    kinds.join(", ")
 }
 
 async fn connect(client: &WenlanClient, repository: &str) -> Result<()> {
     println!("Bringing your library and GitHub together. The first time can take a while.");
-    let mut together = false;
+    let mut together: Option<String> = None;
     loop {
-        let answer = client.keep_library_on_github(repository, together).await?;
+        let answer = client
+            .keep_library_on_github(repository, together.clone())
+            .await?;
         match (&answer.problem, &answer.library) {
-            (Some(FolderSyncProblem::TwoLibraries(two)), _) if !together => {
+            (Some(FolderSyncProblem::TwoLibraries(two)), _)
+                if together.as_ref() != Some(&two.library) =>
+            {
                 if !ask(&two_libraries(two, repository))? {
                     println!("Nothing was sent. Your library here stays as it is.");
                     return Ok(());
                 }
-                together = true;
+                together = Some(two.library.clone());
             }
             (Some(FolderSyncProblem::NotAllowed), _) => {
                 println!("{}", to_do(repository, &answer));
@@ -254,6 +266,7 @@ mod library_test {
     #[test]
     fn ux_anywhere_14_the_terminal_shows_both_libraries_before_it_asks() {
         let two = TwoLibraries {
+            library: "m-1".into(),
             here: LibraryHolds {
                 pages: 1,
                 memories: 40,
@@ -264,6 +277,7 @@ mod library_test {
                 memories: 900,
                 rules: 14,
                 skills: 1,
+                ..LibraryHolds::default()
             },
         };
         let asked = two_libraries(&two, "alex/wenlan");

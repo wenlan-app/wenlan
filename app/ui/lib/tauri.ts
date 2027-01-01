@@ -1922,20 +1922,25 @@ export interface SharedFolder {
   name: string;
   page_id?: string | null;
   members: SharedMember[];
-  /** Set when the library there and the one here never met and both have
-   *  pages: the person says yes before they come together. */
+  /** Set when the library there and the one here never met: the person says yes before they come together. */
   two_libraries?: TwoLibraries;
 }
 
 /** How much a library holds. */
 export interface LibraryHolds {
   pages: number;
+  /** Archived pages. They travel too. */
+  archived: number;
   memories: number;
   rules: number;
   skills: number;
+  /** Some of its files cannot be read yet, so there is more than this. */
+  arriving: boolean;
 }
 
 export interface TwoLibraries {
+  /** The id of the one there. A yes counts for this one only. */
+  library: string;
   here: LibraryHolds;
   there: LibraryHolds;
 }
@@ -2663,8 +2668,8 @@ export async function stopSharingPage(id: string): Promise<void> {
 
 /** Syncs the whole library with `folder`; `memberId` joins the library the
  *  folder already holds as this person's other computer. `bringTogether` is
- *  the person's yes to `SharedFolder.two_libraries`. */
-export async function shareLibrary(folder: string, memberId?: string | null, bringTogether = false): Promise<SharedSyncCounts> {
+ *  the library of `SharedFolder.two_libraries` the person said yes to. */
+export async function shareLibrary(folder: string, memberId?: string | null, bringTogether: string | null = null): Promise<SharedSyncCounts> {
   return invoke("share_library", { folder, memberId: memberId ?? null, bringTogether });
 }
 
@@ -6382,6 +6387,7 @@ export interface GithubFolderProblem {
   file?: string;
   said?: string;
   /** For `two_libraries`. */
+  library?: string;
   here?: LibraryHolds;
   there?: LibraryHolds;
 }
@@ -6510,8 +6516,8 @@ export async function libraryOnGithub(): Promise<LibraryOnGithub> {
 
 /** Keep the library in this private repository. The first time can take
  *  minutes, and goes on without anyone waiting for it. `bringTogether` is the
- *  person's yes to the problem `two_libraries`. */
-export async function keepLibraryOnGithub(repository: string, bringTogether = false): Promise<LibraryOnGithub> {
+ *  library of the problem `two_libraries` the person said yes to. */
+export async function keepLibraryOnGithub(repository: string, bringTogether: string | null = null): Promise<LibraryOnGithub> {
   return invoke("keep_library_on_github", { repository, bringTogether });
 }
 

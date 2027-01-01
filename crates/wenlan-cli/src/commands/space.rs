@@ -474,7 +474,7 @@ async fn share_sync(
         .shared_sync(
             space,
             &wenlan_types::shared_space::SharedSyncRequest {
-                bring_together: false,
+                bring_together: None,
                 folder: folder.to_string_lossy().into_owned(),
                 member_name: name.map(str::to_string),
                 host: None,

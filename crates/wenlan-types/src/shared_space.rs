@@ -35,26 +35,34 @@ pub struct SharedSyncRequest {
     /// this Wenlan's profile; the call is refused when that is empty too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub member_name: Option<String>,
-    /// The person has said yes to bringing together the two libraries of
-    /// [`TwoLibraries`]. Only theirs to say.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub bring_together: bool,
+    /// The [`TwoLibraries::library`] the person has said yes to. Only theirs
+    /// to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bring_together: Option<String>,
 }
 
 /// How much a library holds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LibraryHolds {
     pub pages: usize,
+    /// Archived pages. They travel too.
+    pub archived: usize,
     pub memories: usize,
     /// 0 as well while rules and skills do not travel with the library.
     pub rules: usize,
     pub skills: usize,
+    /// Some of its files cannot be read yet, as while a cloud drive still
+    /// brings them: there is more than these numbers say.
+    pub arriving: bool,
 }
 
-/// The library here and one in another place, both with pages, that never
+/// The library here, which has pages, and one in another place, that never
 /// were one. They come together only after the person says so.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TwoLibraries {
+    /// The id of the one there. A yes counts for this one only.
+    pub library: String,
     pub here: LibraryHolds,
     pub there: LibraryHolds,
 }

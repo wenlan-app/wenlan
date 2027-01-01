@@ -103,7 +103,7 @@ describe("library sync row", () => {
     await userEvent.click(screen.getByRole("button", { name: "Choose" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Start syncing" })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: "Start syncing" }));
-    await waitFor(() => expect(shareLibrary).toHaveBeenCalledWith(FOLDER, null, false));
+    await waitFor(() => expect(shareLibrary).toHaveBeenCalledWith(FOLDER, null, null));
     expect(open).not.toHaveBeenCalled();
   });
 
@@ -133,7 +133,7 @@ describe("library sync row", () => {
     await userEvent.click(screen.getByRole("button", { name: "Choose…" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Start syncing" })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: "Start syncing" }));
-    await waitFor(() => expect(shareLibrary).toHaveBeenCalledWith(FOLDER, null, false));
+    await waitFor(() => expect(shareLibrary).toHaveBeenCalledWith(FOLDER, null, null));
   });
 
   it("says phone AI needs Google Drive when the folder is in iCloud", async () => {
@@ -154,14 +154,18 @@ describe("library sync row", () => {
     await userEvent.click(screen.getByRole("button", { name: "Choose…" }));
     expect(await screen.findByText("Your other computer's Wenlan")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Merge" }));
-    await waitFor(() => expect(shareLibrary).toHaveBeenCalledWith(FOLDER, "m-1", false));
+    await waitFor(() => expect(shareLibrary).toHaveBeenCalledWith(FOLDER, "m-1", null));
   });
 
   it("UX-ANYWHERE-14: shows what two libraries hold, and brings them together only after a yes", async () => {
     vi.mocked(open).mockResolvedValue(FOLDER);
     vi.mocked(lookInSharedFolder).mockResolvedValue({
       kind: "library", name: "library", members: [{ id: "m-1", name: "Me" }],
-      two_libraries: { here: { pages: 1, memories: 40, rules: 0, skills: 0 }, there: { pages: 120, memories: 900, rules: 14, skills: 1 } },
+      two_libraries: {
+        library: "lib-1",
+        here: { pages: 0, archived: 0, memories: 0, rules: 0, skills: 0, arriving: false },
+        there: { pages: 120, archived: 3, memories: 900, rules: 14, skills: 1, arriving: true },
+      },
     });
     renderRow();
     const openBox = async () => {
@@ -170,14 +174,41 @@ describe("library sync row", () => {
       expect(await screen.findByText("Bring two libraries together?")).toBeInTheDocument();
     };
     await openBox();
-    expect(screen.getByText("1 page, 40 memories")).toBeInTheDocument();
-    expect(screen.getByText("120 pages, 900 memories, 14 rules, 1 skill")).toBeInTheDocument();
+    expect(screen.getByText("Nothing yet")).toBeInTheDocument();
+    expect(screen.getByText("120 pages, 3 archived pages, 900 memories, 14 rules, 1 skill")).toBeInTheDocument();
+    expect(screen.getByText("More is still arriving")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Not now" }));
     expect(screen.queryByText("Bring two libraries together?")).not.toBeInTheDocument();
     expect(shareLibrary).not.toHaveBeenCalled();
     await openBox();
     await userEvent.click(screen.getByRole("button", { name: "Bring together" }));
-    await waitFor(() => expect(shareLibrary).toHaveBeenCalledWith(FOLDER, "m-1", true));
+    await waitFor(() => expect(shareLibrary).toHaveBeenCalledWith(FOLDER, "m-1", "lib-1"));
+  });
+
+  it("UX-ANYWHERE-14: a yes to one library is not a yes to another that took its place", async () => {
+    const holds = { pages: 2, archived: 0, memories: 0, rules: 0, skills: 0, arriving: false };
+    const other = (library: string, pages: number) => ({
+      kind: "library" as const, name: "library", members: [{ id: library, name: "Me" }],
+      two_libraries: { library, here: holds, there: { ...holds, pages } },
+    });
+    vi.mocked(open).mockResolvedValue(FOLDER);
+    vi.mocked(lookInSharedFolder).mockResolvedValueOnce(other("lib-1", 7)).mockResolvedValue(other("lib-2", 9));
+    vi.mocked(shareLibrary).mockRejectedValueOnce("This place already holds another library.");
+    renderRow();
+    await userEvent.click(await screen.findByRole("button", { name: "Sync to other computers and phone" }));
+    await userEvent.click(screen.getByRole("button", { name: "Choose…" }));
+    await screen.findByText("7 pages");
+    await userEvent.click(screen.getByRole("button", { name: "Bring together" }));
+    expect(await screen.findByText("9 pages")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("another library");
+    await userEvent.click(screen.getByRole("button", { name: "Bring together" }));
+    await waitFor(() => expect(shareLibrary).toHaveBeenLastCalledWith(FOLDER, "lib-2", "lib-2"));
+  });
+
+  it("UX-ANYWHERE-14: a folder that holds another library now says it waits for a yes", async () => {
+    vi.mocked(listShares).mockResolvedValue([{ ...on, last: { ...on.last!, paused: "This place already holds another library, and this computer has pages too." } }]);
+    renderRow();
+    expect(await screen.findByText("It holds a library already. Nothing is sent before you say yes.")).toBeInTheDocument();
   });
 
   it("refuses a folder that holds a Space share", async () => {
@@ -217,7 +248,7 @@ describe("library sync row", () => {
     expect(screen.getByText("Google Drive › Wenlan")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Change…" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Start syncing" }));
-    await waitFor(() => expect(shareLibrary).toHaveBeenCalledWith(FOLDER, null, false));
+    await waitFor(() => expect(shareLibrary).toHaveBeenCalledWith(FOLDER, null, null));
   });
 
   it("offers to merge at once when the other computer's library is in the Drive", async () => {
@@ -226,7 +257,7 @@ describe("library sync row", () => {
     renderRow();
     await userEvent.click(await screen.findByRole("button", { name: "Sync to other computers and phone" }));
     await userEvent.click(await screen.findByRole("button", { name: "Merge" }));
-    await waitFor(() => expect(shareLibrary).toHaveBeenCalledWith(FOLDER, "m-1", false));
+    await waitFor(() => expect(shareLibrary).toHaveBeenCalledWith(FOLDER, "m-1", null));
   });
 
   it("says how to get Google Drive when this computer has none", async () => {
@@ -271,7 +302,7 @@ describe("library sync row", () => {
     expect(screen.getByRole("button", { name: "Start syncing" })).toBeDisabled();
     answer({ kind: "library", name: "library", members: [{ id: "m-1", name: "Me" }] });
     await userEvent.click(await screen.findByRole("button", { name: "Merge" }));
-    await waitFor(() => expect(shareLibrary).toHaveBeenCalledWith(FOLDER, "m-1", false));
+    await waitFor(() => expect(shareLibrary).toHaveBeenCalledWith(FOLDER, "m-1", null));
   });
 
   it("lists the next steps again for another folder", async () => {

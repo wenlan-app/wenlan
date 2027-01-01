@@ -104,7 +104,8 @@ pub mod rules;
 pub mod skills;
 mod team_offer;
 mod team_skill_offer;
-pub use meeting::two_libraries;
+pub(crate) use meeting::knows_library;
+pub use meeting::{agree_to_library, two_libraries};
 #[cfg(any(test, feature = "scratch-config"))]
 pub use received_rules::keep_received_for_test;
 pub(crate) use received_rules::project_layers as received_project_layers;
@@ -305,6 +306,10 @@ struct SettingsStore {
     /// The whole library, shared between this person's own computers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     library: Option<ShareSettings>,
+    /// The member ids of the libraries this Wenlan once belonged to, and of
+    /// those the person said yes to (`meeting`).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    met: BTreeSet<String>,
     /// Where the library was kept on GitHub when the person signed out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     library_before: Option<LibraryBefore>,
@@ -998,7 +1003,12 @@ fn change_settings<T>(
     let _lock = lock_settings(path)?;
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let mut store = read_settings(path)?;
+    let library = |store: &SettingsStore| store.library.as_ref().map(|one| one.member_id.clone());
+    let before = library(&store);
     let (changed, out) = change(&mut store);
+    if before != library(&store) {
+        store.met.extend(before);
+    }
     if changed {
         let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
         tmp.write_all(serde_json::to_string_pretty(&store)?.as_bytes())?;
@@ -2123,13 +2133,22 @@ pub async fn sync_space(
     if let Some(reason) = hosted_share_pause(db, target.settings_path, &scope).await? {
         return Err(WenlanError::Conflict(reason));
     }
+    let mut member_id = target.member_id;
+    if matches!(scope, Scope::Library) {
+        ask_first(db, target.settings_path, target.folder).await?;
+        // A library that syncs already takes the id of the one in this folder
+        // in its pass, now that the person was asked.
+        if share_settings_at(target.settings_path, &scope)?.is_some() {
+            member_id = None;
+        }
+    }
     let result = async {
         let mut settings = join_as(
             target.settings_path,
             &scope,
             target.folder,
             member_name,
-            target.member_id,
+            member_id,
         )?;
         if let Some(id) = space_id {
             // Sharing it by hand shares the Space that is here now.
@@ -2183,6 +2202,15 @@ pub async fn sync_space(
     }
 }
 
+/// Refuses to bring two libraries together that the person was not asked
+/// about.
+async fn ask_first(db: &MemoryDB, settings_path: &Path, chosen: &Path) -> Result<(), WenlanError> {
+    match two_libraries(db, settings_path, chosen, None).await? {
+        Some(_) => Err(WenlanError::Conflict(meeting::ASKS_FIRST.into())),
+        None => Ok(()),
+    }
+}
+
 /// One pass of `scope`, with the team server's pull before it and push
 /// after it when the Space syncs through one. `Ok(Err(reason))` when it is
 /// paused: the server or the folder cannot be reached, nothing was
@@ -2200,9 +2228,10 @@ async fn run_pass(
     if matches!(scope, Scope::Library) {
         // Two computers that each started a library in the same folder
         // (the second one before its cloud drive had downloaded the first
-        // one's) come together in one: the library of the smallest member
-        // id, which every computer picks alike. This one takes that id;
-        // its pages go into that library next, nothing is deleted.
+        // one's) come together in one once the person says yes: the library
+        // of the smallest member id, which every computer picks alike. This
+        // one takes that id; its pages go into that library next, nothing is
+        // deleted.
         let engine = folder.clone();
         let one = tokio::task::spawn_blocking(move || read_space_file(&engine))
             .await
@@ -2214,6 +2243,10 @@ async fn run_pass(
                 .min()
                 .filter(|_| !ids.contains(&settings.member_id.as_str()))
             {
+                let chosen = Path::new(&settings.folder);
+                if let Err(asks) = ask_first(db, settings_path, chosen).await {
+                    return Ok(Err(asks.to_string().into()));
+                }
                 log::info!("[shared_space] library: the folder holds another computer's library; joining it");
                 let id = id.to_string();
                 if let Some(now) = update_share(settings_path, scope, |settings| {

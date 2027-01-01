@@ -65,6 +65,14 @@ pub enum Which {
     New,
 }
 
+/// The copy a first time works on. A copy of a library this computer does not
+/// belong to can hold what was never sent, so only what GitHub has now is
+/// looked at then.
+pub async fn which_at_first(settings_path: &Path, folder: &Path) -> Result<Which, crate::WenlanError> {
+    let known = crate::shared_space::knows_library(settings_path, folder).await?;
+    Ok(if known { Which::Here } else { Which::New })
+}
+
 /// Make this computer's copy of the repository or find it, then make the two
 /// the same ([`super::sync_folder`]). Refused unless the repository is
 /// private, and empty or already a Wenlan library.

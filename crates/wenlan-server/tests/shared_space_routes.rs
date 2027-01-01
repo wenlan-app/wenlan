@@ -108,7 +108,7 @@ async fn shared_sync_writes_the_space_pages_and_returns_counts() {
     .await;
     let shared = tempfile::tempdir().unwrap();
     let req = SharedSyncRequest {
-        bring_together: false,
+        bring_together: None,
         folder: shared.path().to_string_lossy().into_owned(),
         member_name: Some("Qi-Xuan".to_string()),
         host: None,

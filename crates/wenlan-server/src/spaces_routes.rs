@@ -390,11 +390,6 @@ pub(crate) async fn two_libraries(
     Ok(wenlan_core::shared_space::two_libraries(&db, &settings, folder, rules).await?)
 }
 
-/// What a caller that did not ask the person is told.
-const TWO_LIBRARIES: &str = "This folder already holds another library, and this computer has \
-    pages too. Nothing was sent. Wenlan asks you once before it brings the two together: open \
-    Settings, then Account.";
-
 pub(crate) async fn shared_sync(
     state: &Arc<RwLock<ServerState>>,
     scope: wenlan_core::shared_space::Scope,
@@ -412,9 +407,8 @@ pub(crate) async fn shared_sync(
         return host_sync(&db, scope, host, &settings, page_root.as_deref()).await;
     }
     let folder = shared_folder_path(&req.folder)?;
-    let asks = matches!(scope, wenlan_core::shared_space::Scope::Library) && !req.bring_together;
-    if asks && two_libraries(state, &folder).await?.is_some() {
-        return Err(ServerError::Conflict(TWO_LIBRARIES.into()));
+    if let Some(library) = &req.bring_together {
+        wenlan_core::shared_space::agree_to_library(&settings, &folder, library).await?;
     }
     let member_name = shared_member_name(&db, req.member_name.as_deref()).await?;
     let scope = match scope {
@@ -799,7 +793,7 @@ pub async fn handle_library_shared_sync(
     Json(req): Json<wenlan_types::shared_space::SharedSyncRequest>,
 ) -> Result<Json<wenlan_types::shared_space::SharedSyncCounts>, ServerError> {
     crate::github_library_routes::not_a_way_in(req.folder.trim())?;
-    if req.bring_together {
+    if req.bring_together.is_some() {
         crate::github_folder_routes::only_the_person(&headers)?;
     }
     shared_sync(&state, wenlan_core::shared_space::Scope::Library, req).await

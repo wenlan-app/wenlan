@@ -101,12 +101,12 @@ pub async fn library_on_github(state: tauri::State<'_, State>) -> Result<Library
 pub async fn keep_library_on_github(
     state: tauri::State<'_, State>,
     repository: String,
-    bring_together: Option<bool>,
+    bring_together: Option<String>,
 ) -> Result<LibraryOnGithub, String> {
     let client = state.read().await.client.clone();
     let request = ConnectLibraryRequest {
         repository: Some(repository),
-        bring_together: bring_together.unwrap_or(false),
+        bring_together,
     };
     client
         .post_json_as_person("/api/library/github", &request)

@@ -170,8 +170,9 @@ pub struct LibraryOnGithub {
 pub struct ConnectLibraryRequest {
     /// `owner/name` on GitHub; the suggested one when left out.
     pub repository: Option<String>,
-    /// The person has said yes to [`FolderSyncProblem::TwoLibraries`].
-    pub bring_together: bool,
+    /// The library of [`FolderSyncProblem::TwoLibraries`] the person has said
+    /// yes to.
+    pub bring_together: Option<String>,
 }
 
 /// `POST /api/library/github/sync`: bring both sides together now.

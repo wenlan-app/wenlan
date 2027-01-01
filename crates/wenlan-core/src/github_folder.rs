@@ -39,6 +39,7 @@ use wenlan_types::github_folder::{FolderSyncProblem, MayDelete};
 
 use crate::github_sign_in::{GithubError, GithubSignIn, Lease, RepositoryAccess};
 use crate::repo_wiki;
+use crate::shared_space::{SpaceFile, SPACE_FILE};
 
 pub mod library;
 
@@ -671,9 +672,17 @@ impl Here {
         self.goes_only_to(github)?;
         let theirs = self.fetch(github)?;
         if let (Holds::Notes, Some(theirs)) = (self.holds, &theirs) {
-            let library = format!("{}/{}", library::SYNC_DATA, crate::shared_space::SPACE_FILE);
+            let library = format!("{}/{}", library::SYNC_DATA, SPACE_FILE);
             if self.names_of(theirs)?.contains(&library) {
                 return Err(FolderSyncProblem::HoldsLibrary.into());
+            }
+        }
+        if let (Holds::Library, Some(theirs)) = (self.holds, &theirs) {
+            let (here, there) = (self.library_at("HEAD"), self.library_at(theirs));
+            if !here.is_empty() && !there.is_empty() && here.is_disjoint(&there) {
+                // Another library took its place. Nothing of this one goes
+                // there.
+                return Err(FolderSyncProblem::TakenBackOnGithub.into());
             }
         }
         self.pick_up(theirs.as_deref())?;
@@ -1211,6 +1220,16 @@ impl Here {
             old,
             new,
         ])?))
+    }
+
+    /// The ids of the library's members in this commit, none when it has no
+    /// whole list of them.
+    fn library_at(&self, commit: &str) -> BTreeSet<String> {
+        let list = format!("{commit}:{}/{}", library::SYNC_DATA, SPACE_FILE);
+        let list = self.run(&["cat-file", "blob", &list]).ok();
+        let list = list.and_then(|list| serde_json::from_str::<SpaceFile>(&list).ok());
+        let members = list.into_iter().flat_map(|list| list.members);
+        members.map(|member| member.id).collect()
     }
 
     fn names_of(&self, commit: &str) -> Result<Vec<String>, End> {

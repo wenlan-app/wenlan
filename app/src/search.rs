@@ -3795,7 +3795,7 @@ pub async fn share_space(
 ) -> Result<shared_space::SharedSyncCounts, String> {
     let client = daemon_client(&state).await;
     let request = shared_space::SharedSyncRequest {
-        bring_together: false,
+        bring_together: None,
         folder,
         member_name: None,
         host: None,
@@ -3821,7 +3821,7 @@ pub async fn share_page(
 ) -> Result<shared_space::SharedSyncCounts, String> {
     let client = daemon_client(&state).await;
     let request = shared_space::SharedSyncRequest {
-        bring_together: false,
+        bring_together: None,
         folder,
         member_name: None,
         host: None,
@@ -3876,11 +3876,11 @@ pub async fn share_library(
     state: tauri::State<'_, State>,
     folder: String,
     member_id: Option<String>,
-    bring_together: Option<bool>,
+    bring_together: Option<String>,
 ) -> Result<shared_space::SharedSyncCounts, String> {
     let client = daemon_client(&state).await;
     let request = shared_space::SharedSyncRequest {
-        bring_together: bring_together.unwrap_or(false),
+        bring_together,
         folder,
         member_name: None,
         host: None,
@@ -4614,7 +4614,7 @@ pub async fn join_team_space(
 ) -> Result<shared_space::SharedSyncCounts, String> {
     let client = daemon_client(&state).await;
     let request = shared_space::SharedSyncRequest {
-        bring_together: false,
+        bring_together: None,
         folder: String::new(),
         member_name: None,
         member_id: None,

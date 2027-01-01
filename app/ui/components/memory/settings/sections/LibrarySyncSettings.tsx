@@ -49,7 +49,7 @@ function syncLine(share: SharedStatus, t: TFunction, locale: string): string {
   }
   const last = share.last;
   if (!last) return t("sharing.syncing");
-  if (last.paused) return t("sharing.paused");
+  if (last.paused) return t(last.paused.includes("another library") ? "githubFolder.why.two_libraries" : "sharing.paused");
   if (last.counts.skipped > 0) return t("sharing.waiting", { count: last.counts.skipped });
   if (last.counts.waiting) return `${cloudLabel} · ${t("sharing.syncing")}`;
   const when = relativeMs(Date.parse(last.at), locale);
@@ -327,7 +327,7 @@ export function LibrarySyncDialog({ onClose }: { readonly onClose: () => void })
     await lookIn(chosen);
   };
   const merging = found?.kind === "library";
-  /** Both have pages and never met: the person sees what each holds. */
+  /** The two never met: the person sees what each holds. */
   const two = found?.two_libraries;
   // A Space or a page share keeps its folder to itself.
   const taken = found !== null && !merging;
@@ -338,10 +338,13 @@ export function LibrarySyncDialog({ onClose }: { readonly onClose: () => void })
     setError(null);
     try {
       // One person, one member: the other computer's member is this one's.
-      await shareLibrary(folder, merging ? found.members[0]?.id : null, two !== undefined);
+      await shareLibrary(folder, merging ? found.members[0]?.id : null, two?.library ?? null);
       await queryClient.invalidateQueries({ queryKey: SHARES_KEY });
       onClose();
     } catch (caught) {
+      // Another library can have taken its place since: the person sees that
+      // one before they answer again.
+      if (merging) await lookIn(folder);
       setError(errorText(caught));
     } finally {
       setPending(false);
