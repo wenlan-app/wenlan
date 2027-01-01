@@ -5201,7 +5201,9 @@ pub async fn list_skill_suggestions(
     state: tauri::State<'_, State>,
 ) -> Result<Vec<SkillSuggestion>, String> {
     let client = daemon_client(&state).await;
-    client.get_json_as_person("/api/skills/suggestions").await
+    client
+        .get_json_as_person("/api/skills/suggestions?with_applied=true")
+        .await
 }
 
 #[tauri::command]
