@@ -1689,7 +1689,7 @@ impl FixPageRangeErrorCode {
 /// Why a change in `edits_not_applied` has no proposal. A line that stands
 /// twice has none because accepting it could change the other copy.
 pub const EDIT_DROPPED: &str =
-    "dropped: it only rewords the line, or the line is on the page more than once";
+    "dropped: its facts did not change, or the line is on the page more than once";
 
 /// One change a machine write wanted to make to a sentence it may not change.
 /// The sentence stays on the page as `before`.

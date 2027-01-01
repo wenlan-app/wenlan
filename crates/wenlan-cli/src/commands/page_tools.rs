@@ -725,7 +725,7 @@ fn write_receipt(text: &str, card: Option<wenlan_types::receipt::UpdatedCard>) -
                     || {
                         line.replace(
                             &format!("; {}", wenlan_types::responses::EDIT_DROPPED),
-                            ". Left out: it only rewords the line, or the line is on the page more than once.",
+                            ". Left out: its facts did not change, or the line is on the page more than once.",
                         )
                     },
                     |(edit, _)| format!("{edit}. Waiting for your OK."),
