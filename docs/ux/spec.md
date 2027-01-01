@@ -7311,9 +7311,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   rename here and an edit there end as one page.
   A page deleted in one place and edited in another by someone who had not seen the
   delete: a person's edit brings the page back, an AI's is kept in an
-  archived page and said. For a page deleted for good it is not settled and
-  with Qi-Xuan. The agents suggest: the page stays deleted, what the person wrote without knowing of it is
-  kept in an archived page, and Wenlan says so. Until then Wenlan does that, as today. Clocks decide which version is on top, never whether something is kept.
+  archived page and said. A page deleted for good stays deleted, as today: what
+  the person wrote without knowing of it is kept in an archived page, and Wenlan says so. Clocks decide which version is on top, never whether something is kept.
   This holds whichever computer wakes first, with three computers, and when the
   connection, the power or the disk gives out in the middle. All computers end with the
   same library, and syncing once more changes nothing.
@@ -7342,7 +7341,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   memories, rules and skills on each side, and the place they go to. The person says yes or keeps them
   apart. A yes counts for the library that was shown, known by its own id, and not for another
   one that takes its place. A computer with nothing of its own is asked nothing. Added by the agents:
-  memories, archived pages, rules, skills and About you count as its own too, a cloud folder that is
+  the question also comes when one side has no pages but something else of its own: memories, archived pages, rules, skills or About you. And a cloud folder that is
   not downloaded yet counts as not known, so Wenlan waits, and a library that syncs again by itself after
   signing in is checked the same way.
   Tests to write:
@@ -7416,7 +7415,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   edit made to a page's file on GitHub is not written over without a word. It is kept
   aside and the person is told. The list of the files Wenlan wrote, with what was in each, travels with
   the library, so any computer can tell its own files from an edit. Text that was forgotten is taken out of
-  what was kept aside too. This comes before more than one computer writes those files (UX-ANYWHERE-19). Today the next sync writes over it, and the `README.md`
+  what was kept aside too. This comes before more than one computer writes those files (UX-ANYWHERE-19). A file that someone changed is not taken away either, unless its page was deleted for good. Today the next sync writes over it, and the `README.md`
   there says that `Pages` is for reading.
   Test to write:
   `ux_anywhere_21_an_edit_made_on_github_is_kept_aside_and_said`.
@@ -7642,11 +7641,11 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   - It goes through the person's own GitHub or Drive, in the private shared copy, and nowhere else. A team, a shared
     page, search and export never hold it. Added by the agents: on GitHub Wenlan first looks who else can
     open the repository. Is there anyone, About you stays on its computer and Wenlan says why. In a cloud
-    folder Wenlan cannot look, and says so where the person picks the folder.
+    folder Wenlan cannot look, so there it goes along only after the person said yes to it, once, where they pick the folder.
   - `docs/PRIVACY.md` says so before a version that does it is released.
   - Proposed by the agents, not yet confirmed by Qi-Xuan: when two computers each have one of their own, the lines
     of both stay and the same line is there once. A line taken off on one computer goes on the
-    others and does not come back. What the person once said word for word, and the steps to take a change back, stay on
+    others and does not come back. A plan ends on the same day everywhere. What the person once said word for word, and the steps to take a change back, stay on
     the computer where they are. The one question of UX-ANYWHERE-14 names the page when both sides have one.
   Tests to write:
   `ux_anywhere_28_about_you_reaches_the_persons_other_computer`,
@@ -7658,7 +7657,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **UX-ANYWHERE-29** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: a Space is the
   same Space on every computer, whatever it is called. Renamed on one, it is renamed on the others, and
   what a sleeping computer wrote in it lands in the same Space. A new Space with an old name is
-  another one. One folder name belongs to one Space, for its pages, memories, rules and skills alike, and works on
+  another one. What was written before every computer had a version that knows this goes by the name, as
+  today. One folder name belongs to one Space, for its pages, memories, rules and skills alike, and works on
   Mac, Windows and Linux, also when two names differ only in capital letters.
   Tests to write:
   `ux_anywhere_29_a_late_edit_follows_its_space_after_a_rename`,
