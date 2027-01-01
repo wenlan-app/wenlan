@@ -7696,8 +7696,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     stops working. If a `Wenlan` folder that is not a library is there already, Wenlan
     leaves it alone and says so.
   - **One library with Spaces**, not several libraries or vaults for one person. A Space is
-    one folder, so it can be opened, copied or given to someone as a whole, then without its Brief and handoffs, which a team
-    Space does not get (UX-ANYWHERE-31).
+    one folder, so it can be opened, copied or given to someone as a whole.
   - **Turned down:** `System (do not edit)` (「I don't like the system name.」, 06:45Z) and
     `versions` (「I don't like to code a version as well.」, 06:46Z) for the folder of saved
     versions, `Sync data` (「can it be more better named?」, 06:22Z), and keeping `.wenlan` beside
