@@ -97,6 +97,11 @@ for recorded_path_file in \
   "${HOME}/Library/Application Support/wenlan/wenlan-mcp.path" \
   "${XDG_DATA_HOME:-${HOME}/.local/share}/wenlan/wenlan-mcp.path" \
   "${HOME}/.wenlan/bin/wenlan-mcp.path"; do
+  # A relative folder (XDG_DATA_HOME=tmp) would be one in the project.
+  case "${recorded_path_file}" in
+    /* | [A-Za-z]:/*) ;;
+    *) continue ;;
+  esac
   if [ -f "${recorded_path_file}" ]; then
     recorded=""
     IFS= read -r recorded < "${recorded_path_file}" || true

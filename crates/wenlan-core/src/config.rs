@@ -487,17 +487,32 @@ fn isolated_root_among(root: PathBuf, production: &[PathBuf]) -> Option<PathBuf>
     (!is_production).then_some(root)
 }
 
+/// `path` with every link on the way followed, also when its last folders are
+/// not there yet.
 fn resolved(path: &std::path::Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    for there in path.ancestors() {
+        if let Ok(real) = std::fs::canonicalize(there) {
+            return match path.strip_prefix(there) {
+                Ok(rest) if rest.as_os_str().is_empty() => real,
+                Ok(rest) => real.join(rest),
+                Err(_) => break,
+            };
+        }
+    }
+    path.to_path_buf()
 }
 
 fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {
     a == b || resolved(a) == resolved(b)
 }
 
+/// Capitals never tell two folders apart here: on most Macs and on Windows
+/// they are one.
 fn overlaps(a: &std::path::Path, b: &std::path::Path) -> bool {
-    let (ra, rb) = (resolved(a), resolved(b));
-    a.starts_with(b) || b.starts_with(a) || ra.starts_with(&rb) || rb.starts_with(&ra)
+    let small = |path: &std::path::Path| PathBuf::from(path.to_string_lossy().to_lowercase());
+    let (ra, rb) = (small(&resolved(a)), small(&resolved(b)));
+    let (a, b) = (small(a), small(b));
+    a.starts_with(&b) || b.starts_with(&a) || ra.starts_with(&rb) || rb.starts_with(&ra)
 }
 
 /// Refuse an isolated run whose pages folder overlaps the user's real one.
@@ -1303,12 +1318,29 @@ mod tests {
             library.join("memories"),
             library.join("knowledge"),
             home.path().join(".wenlan/pages"),
+            // The same folder on most Macs and on Windows, and not there yet.
+            home.path().join("wenlan/SPACES/Work/pages"),
         ] {
             check_isolated_page_root(&scratch, &page_root, &protected).unwrap_err();
         }
         // A checkout of this repository there can still hold its own scratch data.
         let checkout = library.join("target/tmp/pages");
         check_isolated_page_root(&scratch, &checkout, &protected).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_into_the_library_is_seen_before_the_folder_behind_it_is_there() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join("Wenlan/spaces")).unwrap();
+        let link = home.path().join("link");
+        std::os::unix::fs::symlink(home.path().join("Wenlan/spaces"), &link).unwrap();
+        check_isolated_page_root(
+            &home.path().join("scratch"),
+            &link.join("Work/pages"),
+            &real_page_roots(home.path()),
+        )
+        .unwrap_err();
     }
 
     #[test]

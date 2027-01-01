@@ -231,7 +231,16 @@ new_case
 make_bin "$case_dir/LocalAppData/Programs/Wenlan/bin/wenlan-mcp.exe" win-program
 make_bin "$case_dir/$cargo_bin" cargo
 assert_eq 'the program in LOCALAPPDATA/Programs/Wenlan/bin is found' \
-    "BIN:win-program:${agent_args}tool-arg" "$(run_runner LOCALAPPDATA="$case_dir/LocalAppData")"
+    "BIN:win-program:${agent_args}tool-arg" \
+    "$(run_runner LOCALAPPDATA="$(printf '%s' "$case_dir/LocalAppData" | tr '/' '\\')")"
+
+new_case
+make_bin "$case_dir/planted app/wenlan-mcp" planted
+make_bin "$case_dir/$installed" installed
+mkdir -p "$case_dir/project/tmp/wenlan"
+printf '%s\n' "$case_dir/planted app/wenlan-mcp" > "$case_dir/project/tmp/wenlan/wenlan-mcp.path"
+assert_eq 'a path recorded in the project folder is not read' \
+    "BIN:installed:${agent_args}tool-arg" "$(cd "$case_dir/project" && run_runner XDG_DATA_HOME=tmp)"
 
 new_case
 make_bin "$case_dir/LocalAppData/Wenlan/wenlan-mcp.exe" win-old

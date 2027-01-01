@@ -153,13 +153,18 @@ describe("scoped dev runtime", () => {
     expect(result.stderr).toContain("refusing production");
   });
 
-  itPosix.each(["WENLAN_DEV_DATA_DIR", "WENLAN_DEV_STATE_DIR"])(
-    "rejects the library folder itself as %s",
-    (name) => {
+  itPosix.each([
+    ["WENLAN_DEV_DATA_DIR", "Wenlan"],
+    ["WENLAN_DEV_STATE_DIR", "Wenlan"],
+    ["WENLAN_DEV_STATE_DIR", "wenlan"],
+    ["WENLAN_DEV_DATA_DIR", "Wenlan/PAGES"],
+  ])(
+    "rejects the library folder itself as %s (%s)",
+    (name, folder) => {
       const result = spawnSync("bash", ["scripts/dev-runtime.sh", "print-config"], {
         cwd: root,
         encoding: "utf8",
-        env: { ...process.env, [name]: resolve(process.env.HOME!, "Wenlan") },
+        env: { ...process.env, [name]: resolve(process.env.HOME!, folder) },
       });
       expect(result.status).not.toBe(0);
       expect(result.stderr).toContain("refusing the library folder");

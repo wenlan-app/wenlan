@@ -1948,7 +1948,9 @@ fn with_exe_suffix(mut bin: PathBuf, host: HostKind) -> PathBuf {
 /// Each `wenlan-mcp` candidate paired with where it came from, preferred first
 /// — the single source of truth the plain path list and `wire_state`'s
 /// candidate trail both derive from, so the two can never disagree about what
-/// was tried. Mirrors the plugin's own `wenlan-mcp-runner.sh` resolution order.
+/// was tried. Mirrors the plugin's own `wenlan-mcp-runner.sh` resolution order,
+/// which also looks where the program goes later: the app learns that place
+/// with the version that puts it there.
 ///
 /// Deliberately does *not* probe a cargo target dir: a target dir is a build
 /// output, not an install location, and an entry pointing into one dies on the
