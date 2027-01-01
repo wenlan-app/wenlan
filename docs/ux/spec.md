@@ -7309,20 +7309,28 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   second pages are the same whichever two meet first. A page counts as put together only once
   everything kept beside it is saved too.
   Renaming and changing a picture are edits like any other, so a
-  rename here and an edit there end as one page. Moving to another Space is not, because other AI tools
-  may read there: an edit by someone who had not seen the move stays in the Space it was written in, as a page of
-  its own, and Wenlan says so and offers to move it along. A page that comes with a new Space and new text never
-  shows the text in the old Space, also when the power goes in between, and an AI tool that may use only some Spaces never
+  rename here and an edit there end as one page. What decides who may read is not: no AI tool gets to read or follow a text
+  because two computers were put together, when its writer did not know of it. Four things decide that: the Space, the line
+  `#not-for-ai-tools`, the AI tools a rule or skill is for, and the archive. Where one side let more AI tools in and the
+  other wrote something without having seen that, the narrower one counts, and Wenlan says so and offers to let them in.
+  Where one side moved it to another Space, the unseen edit stays in the Space it was written in, as a page of
+  its own, and Wenlan says so and offers to move it along. Text and what decides who may read it arrive together or not at all,
+  also when the power goes in between, and an AI tool that may use only some Spaces never
   reads in a page's history what was written while it was in a Space it may not use.
-  The same holds for a memory, a rule and a skill that lies in a Space.
+  The same holds for a memory, a rule and a skill.
+  Where two people's answers can't both count, when a rule applies or which AI tools it is for, both travel as one open
+  choice, the same in every library. Wenlan asks once, and until then each computer goes on with its own answer.
+  A note in a connected vault is one page for every computer that has the vault, so an edit on any of them arrives
+  everywhere, also when the computer that sent the note first is gone. Wenlan writes nothing from the library into the vault;
+  where the vault there is behind, it says so.
   A delete for good covers every edit its computer had seen, also those written over since, so an old copy brings none of them back.
-  A second page that nobody edited or chose to keep is the edit it holds: such a delete takes it too, whichever arrives
-  first. Only when the person had the second page beside the first and deleted the first alone, the second stays.
+  A second page that nobody edited or chose to keep is the edit it holds: such a delete takes it too, or puts it in the
+  archive when it had not seen that edit, whichever arrives first. Only when the person had the second page beside the first and deleted the first alone, the second stays.
   A page deleted in one place and edited in another by someone who had not seen the
   delete: a person's edit brings the page back, an AI's is kept in an
   archived page and said. A page deleted for good stays deleted: a version
-  written without knowing of it, by a person or an AI tool, is kept on its second page where there is one, otherwise whole as an archived page, on every
-  computer, and Wenlan says so and offers to delete that one for good too (that the page stays deleted and the
+  written without knowing of it, by a person or an AI tool, is kept whole as an archived page, a page of its own, on every
+  computer and whichever arrives first, and Wenlan says so and offers to delete that one for good too (that the page stays deleted and the
   new words are kept in the archive: agreed by Qi-Xuan, 2027-01-01 08:53Z, 「Sure」; that the archived page is the whole version, on every
   computer: added by the agents). Putting edits together is not writing: a late copy that only joins edits the
   delete knew leaves nothing. `docs/PRIVACY.md` says this before a version that does it is released. Clocks decide which version is on top, never whether something is kept.
@@ -7337,6 +7345,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_anywhere_12_three_edits_give_one_result_in_any_order`,
   `ux_anywhere_12_an_edit_that_never_saw_the_move_stays_in_its_space`,
   `ux_anywhere_12_a_moved_pages_history_stays_with_its_space`,
+  `ux_anywhere_12_joining_never_lets_more_ai_tools_read`,
+  `ux_anywhere_12_two_answers_travel_as_one_open_choice`,
+  `ux_anywhere_12_a_vault_note_edited_on_the_second_computer_arrives`,
   `ux_anywhere_12_three_copies_with_random_edits_lose_nothing` (pages, memories, rules,
   skills, pictures and order, with power cuts, full disks and lost replies), and the
   same by hand on two real computers.
@@ -7678,11 +7689,11 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   same Space on every computer, whatever it is called. Renamed on one, it is renamed on the others, and
   what a sleeping computer wrote in it lands in the same Space. A new Space with an old name is
   another one. A name never decides which AI tools may read a page: one whose Space is not known
-  for sure is in no Space until the person moves it. A version of Wenlan from before this stops syncing and says that it needs the update. One folder name belongs to one Space, for its pages, memories, rules and skills alike, and works on
+  for sure waits until the person says where it belongs: until then no AI tool reads it and a rule in it applies nowhere. A version of Wenlan from before this stops syncing and says that it needs the update. One folder name belongs to one Space, for its pages, memories, rules and skills alike, and works on
   Mac, Windows and Linux, also when two names differ only in capital letters.
   Tests to write:
   `ux_anywhere_29_a_late_edit_follows_its_space_after_a_rename`,
-  `ux_anywhere_29_a_page_whose_space_is_not_known_is_in_no_space`,
+  `ux_anywhere_29_a_page_whose_space_is_not_known_waits_unread`,
   `ux_anywhere_29_one_folder_name_for_every_kind_on_every_system`.
 
 - **UX-ANYWHERE-30** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: a person can find out
