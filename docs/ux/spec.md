@@ -668,7 +668,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 
 ## Team member view
 
-- **UX-TEAM-MEMBER-1** `shipped` A joined team's published pages appear live on that team's own side (UX-TEAM-MEMBER-6), with whole-team pages first and the remaining pages grouped by Space; the rows are read-only and have no page or Space management actions.
+- **UX-TEAM-MEMBER-1** `shipped` A joined team's published pages appear live on that team's own side (UX-TEAM-MEMBER-6), where the list of Spaces has whole-team pages first and the remaining pages grouped by Space; the rows are read-only and have no page or Space management actions.
 - **UX-TEAM-MEMBER-2** `shipped` Opening a joined team page shows its title, body, publisher line and read-only label; a citation the publisher did not share reads as 「私人來源」/「私人来源」/"private source" without exposing its text.
 - **UX-TEAM-MEMBER-3** `shipped` When a team server cannot be reached, the member view says only the localized plain-language unreachable message and offers Retry; it does not expose a URL, id, path or error code. When the server answers but the page was withdrawn or the person lost access to it, the page says "This page is no longer shared with you." and offers no Retry.
 - **UX-TEAM-MEMBER-4** `shipped` After joining, the app invalidates the live joined-library read so newly visible team pages do not wait for a sync loop.
@@ -978,7 +978,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   updated: it would only mark a page that is right. It stays under "Not written yet".
   When an AI tool has seen the short facts that wait and left them, they start no
   other run until a new or changed fact comes, or a page is added,
-  removed, renamed or moved to another Space (an edit of a page's text does not count), so nobody pays each night
+  removed, renamed or moved to another Space (an edit of a page's text does not
+  count; as built, proposed by the agents, not yet confirmed by Qi-Xuan), so nobody pays each night
   for the same answer; asked for, the list still shows them. It has seen them once it says it
   is done with the list and no page came since it read it, so one that broke off leaves them to the next; one that never
   says so counts when a second run has read the same. Automatic Steep
@@ -2318,7 +2319,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   one long change. It says what happened to all of them once ("30 pages updated", "4
   changes"), gives each item one line with its name and its change ("March →
   April"; one changed rule goes by its own words), shows four lines, and the rest on "Show 26 more" (five show whole, since a
-  line is never spent on hiding one), scrolling
+  line is never spent on hiding one; as built, proposed by the agents, not yet confirmed by Qi-Xuan), scrolling
   inside the card. Undo names how many it takes back: "Undo all 30", "Undo 3 of 4", and
   then says "3 undone. “Office lease” stays."
   What waits for your OK stands on the same card, marked so, and is not counted as
@@ -2878,8 +2879,8 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   name; a fine one, or one never seen on this computer, says nothing. Any other
   file or folder is followed only on a card, because code changes all the time.
 - **UX-MATERIAL-10** `shipped` What was picked or dropped, and why, is plain words
-  after the file's name, in the same paragraph, list item or table row, at the
-  start of a line or cell: `Picked: calmer`, `Dropped for Hall: too
+  right after the file's name, or starting a later line or cell of the same paragraph,
+  list item or table row, or any line of its card: `Picked: calmer`, `Dropped for Hall: too
   dark` (as built, proposed by the agents, not yet confirmed by Qi-Xuan). An AI tool writes and reads them, and a person can too. They belong to
   the page that says them, so a clip dropped from one film is free for another.
   Only a card's own `Dropped` line (UX-MATERIAL-6) speaks for every page.
@@ -3095,8 +3096,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   with Manage for everything else. Manage shows the same number for each tool.
   Filters cover all memories; each memory
   shows where it comes from, also one an AI tool saved itself. What was left out is shown in counts, never text or names.
-  It is its own page in Settings, right after Sources; the only other way in is
-  the row for today's memories in the menu bar panel (UX-ACT-7).
+  It is its own page in Settings, right after Sources; the row for
+  today's memories in the menu bar panel (UX-ACT-7) and `wenlan open memories` open it too.
   原文：選擇卡「Yes, build it as sketched」（2026-12-15 22:51Z，問「Build the Memories view as in the sketch?」）。「memories can be one tab/page of the setting there」（2026-12-16 04:44Z）。選擇卡「Yes, one summary line」（2026-12-16 05:09Z，問「Shrink the three boxes on top of Memories to one summary line?」）。
 
 - **UX-MEM-11** `shipped` Memories can also be read by project: one tile per
@@ -3235,8 +3236,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   its title counts the Spaces, explains that each set applies only in its own
   Space, and offers Accept all or Go through them. Rules marked Every Space
   apply across Spaces; the row says so and marks them in the review. The latter shows one tile
-  per Space with its name, rule and source-page counts, and a plain-text first
-  rule. The tile shows its rules at once, and Accept or Skip answers only that Space. Accept all accepts each listed Space, reporting progress and any
+  per Space with its name, its rule and source-page counts and its rules in plain text.
+  Accept or Skip answers only that Space. Accept all accepts each listed Space, reporting progress and any
   partial failure.
   One Settings switch changes the answer later. Suggested edits to the person's own skills are still
   asked one by one. The ask, a No and the switch are about what Wenlan takes
@@ -3249,8 +3250,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   being on the ask no longer exempts a line, and
   an old line is judged once by the cleanup of UX-SKILL-52. An Accept on the Rules
   page answers for its own Space; the library's one yes is recorded by Accept all, by
-  `wenlan rules review spaces accept-all`, or once every Space shown is answered with at
-  least one Accept (UX-SKILL-55).
+  `wenlan rules review spaces accept-all`, or, on the Rules page, once every Space shown is
+  answered with at least one Accept (UX-SKILL-55).
   Moving rules keeps the lines already eligible, apart from lines that may
   contain a credential. After the move, a new rule proposed by an AI tool
   needs the person's confirmation of that exact change.
@@ -4644,7 +4645,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   existing files and links. With the opt-in writer and a running daemon it
   prints the delivered diff and line counts. It can also list the installed
   files offline. Interactive adoption shows the same delivered diff and
-  asks the person at their terminal to type `y` or `yes`. A changed plan names the part that changed and needs a
+  asks the person at their terminal to type `y` or `yes`
+  (UX-SKILL-26). A changed plan names the part that changed and needs a
   fresh review. An AI tool may show the preview in chat, wait for an explicit
   yes, and run `wenlan rules adopt --confirm <plan id>` for that exact plan.
   If it changes, the person reviews and approves a fresh preview. No `--yes`
@@ -4773,10 +4775,12 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   (UX-SKILL-50). `wenlan skills save` saves the source directly when
   the person runs it. Wenlan offers delivery to enrolled tools for review.
   Wenlan also detects a new or edited skill
-  in a tool's folder. A plain new skill
-  goes to every tool by itself, with Undo (UX-SKILL-42); when the name is already in use
-  or it cannot be shared safely, Wenlan offers it for the current tool or all supported
-  tools. The person's terminal shows the complete proposal and
+  in a tool's folder. A plain new
+  skill goes to every tool by itself, with Undo (UX-SKILL-42); one that cannot be shared
+  safely stays in its tool, and its tile says why; a different skill under a name already
+  in use waits for the person. A plain edit goes to the other tools with Undo
+  (UX-SKILL-45); any other edit waits for the person, for the current tool or all
+  supported tools. The person's terminal shows the complete proposal and
   asks for typed `y` or `yes` before accepting it. The review for an edited skill
   shows the changed files and lists the removed files. A changed adopted
   file that is too large to preview shows its size and SHA-256 before and
@@ -5170,7 +5174,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   原文：選擇卡「Yes, show it straight away」（2026-12-22 17:08Z，問：規則頁一開始就放「搬進來」，按下預覽的確認才打開規則）。 For each referenced rule file Wenlan finds, the preview
   names the file and says it will stay in place after import. Approval binds
   the entire plan. Restore asks again and says that edits made since then stay
-  where they are.
+  where they are (as built, proposed by the agents, not yet confirmed by Qi-Xuan).
 - **UX-SKILL-23** `shipped` Rules setup renders daemon messages from
   localized codes. A missing or unknown code shows a generic message.
   Cards, previews, adoption details and feedback hide paths and file names
@@ -5182,8 +5186,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   final newline note appears only for a newline-only change.
 - **UX-SKILL-24** `shipped` The daemon checks every two minutes and the open
   Rules view refreshes Status and To review. The round skips a held setup lock.
-  It notices tool edits before attempting delivery. An open tool review,
-  interrupted stage, or blocking skill proposal stops the normal delivery in that round; a plain edit of a rule,
+  It notices tool edits before attempting delivery. An interrupted stage stops
+  all tool writes in that round. An open tool review or blocking skill proposal stops
+  the normal delivery; a plain edit of a rule,
   skill, command or subagent still goes to the other tools, with Undo (UX-SKILL-10,
   UX-SKILL-44, UX-SKILL-45). Changed receipts surface for review. A clear round delivers approved
   content through the same writer as Sync now.
@@ -5428,8 +5433,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   one undoable history entry. The plan shows each layer, affected tools and
   safe before and after text. A changed or expired plan needs a fresh preview
   and answer.
-  Only the person applies or restores a plan, in the terminal, on the
-  Rules page (UX-SKILL-25) or in the AI tool's question box (UX-CHAT-19); an AI tool may read and propose. History keeps the author, proposing tool,
+  Only the person applies a plan, in the terminal, on the Rules page
+  (UX-SKILL-25) or in the AI tool's question box (UX-CHAT-19), and only the person
+  restores a history entry, in the terminal; an AI tool may read and propose. History keeps the author, proposing tool,
   confirmer, layer and time when known, and leaves unknown values unknown.
   Restoring a history entry previews its change and creates a new entry.
   Bringing rules in follows a line that points to a Markdown file and makes
@@ -5452,7 +5458,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   text; the main button says the same verb (Add rule, Remove rule). The Rules
   page lists the items read-only after the other groups, each by its "when"
   sentence, with the full text when opened. Editing the file by hand becomes a
-  proposal titled '"…" was edited by hand' that the person answers:
+  proposal titled '"…" was edited by hand' (as built, proposed by the agents, not yet confirmed by Qi-Xuan) that the person answers:
   Keep new wording, or Go back. If the item was changed in Wenlan and its
   file was edited meanwhile, Wenlan refuses to deliver it and keeps the file;
   other items still deliver. Wenlan never overwrites a file at that path it did
@@ -5569,7 +5575,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
 - **UX-SKILL-30** `shipped` A rules file Wenlan delivered and someone then
   deleted by hand is never reported as up to date. Wenlan leaves it absent,
   the tool reads Needs review, and one card says the file was removed outside
-  Wenlan with two answers: Put it back, or Leave it (`keep-removed` in the terminal) for that
+  Wenlan with two answers: Put it back, or Leave it (UX-SKILL-25; `keep-removed` in the terminal) for that
   tool only.
   A delivered rules file replaced by a link is left alone, the link and the
   file it points to included; the Rules page row says Wenlan is not updating
@@ -6329,8 +6335,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   and does not put it back, and the tile says "Not in <tool> because you
   removed it there." It is also told once, for as long as any removal can be
   undone: "You deleted <skill> in <tool>, so Wenlan leaves it out there." with
-  Put it back, on the Skills page and in `wenlan rules review`; `wenlan undo` lists it as a
-  removed skill, by name only (as built, proposed by the agents, not yet confirmed by Qi-Xuan); Put it back restores that tool's copy only. Use in all tools puts it back and ends the leave-out. A
+  Put it back, on the Skills page, in `wenlan rules review` and in
+  `wenlan undo`, whose list shows only "skill removed" and the name, and which names the
+  tool when it asks (as built, proposed by the agents, not yet confirmed by Qi-Xuan); Put it back restores that tool's copy only. Use in all tools puts it back and ends the leave-out. A
   copy whose Wenlan write was cut off is put back; a tool whose own folder is
   gone gets nothing back. A skill saved in Wenlan is told and put back the same
   way, its last copy too; a later change still goes to the other tools, and Put
@@ -7355,8 +7362,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   desktop session to open a browser in (no display and no `BROWSER`; WSL
   counts as having one) it says so in one line and does not wait; otherwise it
   waits up to a minute for the browser to read its launcher file, says so if
-  none did, and leaves no folder behind. On Windows, and when an AI tool
-  runs it, there is no launcher file: it opens the address directly and does not wait
+  none did, and leaves no folder behind. On Windows, when an AI
+  tool runs it, or when Wenlan gives no pass, there is no launcher file: it opens the address directly and does not wait
   (as built, proposed by the agents, not yet confirmed by Qi-Xuan). Tests
   `ux_cli_9_a_headless_linux_session_opens_no_browser` and
   `a_launcher_nobody_reads_is_removed_when_the_wait_ends`.
