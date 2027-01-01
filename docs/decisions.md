@@ -10,6 +10,35 @@ reversed, add a new entry and mark the old one "Replaced by"; do not delete it.
 Leave out private notes, names of people outside the project and anything not
 already public.
 
+## 2026-12-31: Five rules of simple design, and a check before a rule
+
+- **Chosen:** five rules for every change, in `AGENTS.md` under "Writing changes":
+  build only what is needed today; pick the simplest thing that works; do not
+  generalize before the third case; use something proven before writing our own,
+  and prefer deleting to adding; one home for every fact or rule. And for instructions to agents: a machine for
+  what must never go wrong, a short rule with its reason for what needs judgment
+  ([how we check](how-we-check.md#a-check-or-a-rule)).
+- **Why:** the maintainer wants "only the sufficiently and necessary custom code"
+  on our side, so the project stays safe and easy to maintain.
+- **Sources:** "You aren't gonna need it" is from Extreme Programming, and it
+  "does not apply to effort to make the software easier to modify"
+  ([Fowler, Yagni](https://www.martinfowler.com/bliki/Yagni.html)). The order of
+  the second rule is Kent Beck's rules of simple design
+  ([Fowler, Beck Design Rules](https://www.martinfowler.com/bliki/BeckDesignRules.html)).
+  The third is the
+  [rule of three](https://en.wikipedia.org/wiki/Rule_of_three_(computer_programming)),
+  which Fowler's *Refactoring* (1999) credits to Don Roberts; it speaks of repeated code. The fourth follows Dan McKinley's
+  [Choose Boring Technology](https://mcfunley.com/choose-boring-technology) (2015)
+  for "proven"; "prefer deleting to adding" is the maintainer's own.
+  The fifth is "Don't repeat yourself" from Hunt and Thomas, *The Pragmatic
+  Programmer* (1999): "Every piece of knowledge must have a single, unambiguous,
+  authoritative representation within a system"
+  ([summary](https://en.wikipedia.org/wiki/Don%27t_repeat_yourself)). It is about
+  knowledge, so it does not ask for joining two pieces of code that only look
+  alike; the third rule covers those.
+- **Turned down:** a longer list. A dependency is also a cost, so "proven" does
+  not mean "always add a library".
+
 ## 2026-12-31: Proven parts carry sync, our own code only says what a page version is
 
 Planned, not built. Today Git carries a library to GitHub, Google's and Apple's own apps
@@ -55,9 +84,12 @@ through our own relay" (2026-09-23).
   repository with its own GitHub connection. It would have to be added to every chat
   in Claude, and rules and limits per Space would not come along.
 - **Decided 2026-12-31:** saving while the computer is off is planned with reading. The
-  service still never changes the library itself. How a save behaves for the person is
-  not settled yet. The other open points are in the spec.
-- **Source:** [UX spec](ux/spec.md#your-library-from-anywhere), UX-ANYWHERE-1 to 4.
+  service still never changes the library itself. Settled the same day: such a save
+  can be read by the person's AI tools at once, and end-to-end encryption is a setting
+  for people who want it, with its limit said. Where a save waits, what the tool
+  answers and how a computer takes it in are not settled yet. The other open points
+  are in the spec.
+- **Source:** [UX spec](ux/spec.md#your-library-from-anywhere), UX-ANYWHERE-1 to 6.
 
 ## 2026-12-28: About you is one file, not a page of the library
 

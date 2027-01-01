@@ -26,8 +26,10 @@ For an AI tool or skill also: "Agent: what it gets in one call, and what it reco
 (`scripts/product-check.sh --fresh` covers rules, skills, sync and keys). "None" is a fine answer; say why. -->
 
 ## Independent review
-<!-- Before you enqueue. The merge queue turns the PR away without it, or when it names an older commit than the one landing:
-  - Reviewed by: Astra through Codex, at <commit>: nothing open
+<!-- Before you enqueue. One reviewer that did not write the change reads the commit that will land, and
+writes the last line here itself: never you. The merge queue turns the PR away without it, or when it names an
+older commit than the one landing:
+  - Reviewed by: a fresh Claude reader that wrote none of this, at <commit>: nothing open
 A review with findings gets its own line; the last look goes below it. -->
 
 ## Real use

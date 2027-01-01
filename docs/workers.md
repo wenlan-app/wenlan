@@ -31,7 +31,8 @@ thread.
   thread who does the work. After that, the PR that opens or changes later gets a comment
   when the two change the same requirement or lines (`.github/workflows/same-place.yml`); tell
   the other thread yourself.
-- Fable owns designs; Astra 6.3 (Codex, on the Mac) reviews them and big changes; Codex builds.
+- Fable owns designs; Astra 6.3 (Codex, on the Mac) reviews designs; Codex builds. Who reviews a
+  change: `docs/how-we-check.md`, "Every PR".
 - Codex's sandbox does not stop the apps and plugins of the maintainer's ChatGPT account,
   such as Gmail, or saved rules that let a command run outside it. Start a review with
   `--disable apps --disable plugins --disable remote_plugin --disable tool_suggest

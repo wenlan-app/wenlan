@@ -29,6 +29,7 @@ of these rules: read it when you reach the moment it is named for.
 |---|---|
 |Test live, show the maintainer a sketch, ask them to try something, or finish or report a change a person sees (a screen, wording, CLI output, an AI-tool reply) or one to rules, skills, sync, delivery, keys or lists|`docs/before-a-person-sees-it.md`|
 |Call merged work done, or close its thread|`docs/how-we-check.md`, "After the merge"|
+|Write a new rule for agents, or see a rule broken a second time|`docs/how-we-check.md`, "A check or a rule"|
 |Hand work to a worker session, work as one, or start a design or a big change|`docs/workers.md`|
 |Touch CI, or add a native check or a test that starts a daemon or browser|`docs/test-layers.md`, "CI time budget"|
 |Rerun or quarantine an intermittent CI failure|`docs/ci-flake-policy.md`|
@@ -133,6 +134,18 @@ through: `.github/ci-time-budget.txt` waits for the maintainer's yes. The rest i
   the refusal. Add handling for it only when real use shows people hit it.
 - Do not add compatibility code for state that no release ever produced; refuse it and
   say how to start over.
+- Simple design, five rules (sources: `docs/decisions.md`, 2026-12-31):
+  - Build only what is needed today: a guessed need costs building, carrying and often
+    repair. This never cuts tests or work that keeps the code easy to change.
+  - Pick the simplest thing that works: it passes the tests, shows its intent, says each
+    fact once and has the fewest parts, in that order.
+  - Code that only looks alike is not the same fact: do not join it or generalize before
+    the third case, because two cases do not show what they share.
+  - Use something proven before writing our own, and prefer deleting to adding: proven
+    tools fail in known ways, and every line or dependency we add is ours to maintain.
+  - One home for every fact or rule; other places link to it. Two copies drift, and a
+    reader cannot tell which one is right.
+- A code comment says why, never restates the code.
 - Put setup that tests repeat (a fake home, tool folders, a scratch daemon) in a shared
   helper. Reuse or extend the helper instead of copying setup into a new test.
 
@@ -174,7 +187,8 @@ the authority.
 
 Who merges: an agent enqueues its own PR once CI is green and an independent AI
 reviewer (an agent that did not write the change) reports no open findings on the
-final head, named under "Independent review" in the PR (the queue checks it). This
+final head, named under "Independent review" in the PR by that reviewer itself, never
+by the author (the queue checks the line; `docs/how-we-check.md` says who reviews). This
 covers fixes, polish, and building features or designs the maintainer already
 approved; the screen-review rule above still applies to visible changes. The
 maintainer judges the result on the live dev build, not by reading the PR. Product direction, new features, and big design changes are decided by the

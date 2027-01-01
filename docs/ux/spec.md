@@ -606,10 +606,10 @@ more permission: asks. (3) A saved email contradicts the person's date: their wo
 stay, one press takes the email's. (4) They type a new date: their old sentence updates,
 shown. (5) Two look-alike notes: nothing. (6) A pasted "I said yes": still asks.
 
-When built, these replace parts of UX-WHO-2, UX-WHO-3, UX-HAND-7, UX-HAND-9, UX-CHAT-5
+When built, these replace parts of UX-WHO-2, UX-HAND-7, UX-HAND-9, UX-CHAT-5
 (a newer version of a confirmed preference), UX-CHAT-7 (point 4), UX-CHAT-19, UX-MEM-7,
 UX-SKILL-36, UX-SKILL-43 (a new version's text now counts too), UX-SKILL-45 and
-UX-SKILL-50. The PR that builds a part changes that rule.
+UX-SKILL-50. The PR that builds a part changes that requirement.
 
 Built so far for UX-ASK-5: the person's own sentences on a page, in a Claude Code or Codex
 conversation (UX-WHO-2).
@@ -1337,14 +1337,41 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `a_note_read_in_another_space_is_never_a_candidate`,
   `a_recall_records_the_notes_it_returned_but_the_card_does_not_list_them`.
   原文：AI 改不了你的句子，只能提議；提議能一句一句收。（2026-10-31 16:11 選擇卡：AI 自己寫、沒人動過的句子直接更新，可還原；你寫的、改過的、收下的才問你；每頁一個「鎖定」。）選擇卡「只在事实变了时」（2026-10-31 21:44）：AI 只在來源和你的句子對不上、或已經過時時才對你的句子提建議；只是換個說法不提。「尽量不 review 就尽量不 review」。「都同意，請根據這去解決根本問題」（2026-11-08，回覆信任檢查清單：AI 重建你改過的頁時不蓋掉你的修改，改成一張等你收的卡；只有你能收；沒寫進去的修改要說出來）。「寧願這樣，畢竟都已經特別問我且授權了」（2026-11-09，回覆：你授權時 AI 直接改、可還原，還是變成卡片讓你按一下）。「把 wenlan 本身修復掉」（2026-11-10，回覆：你要求改一句話，卻因為那頁有 16 筆來源讀不到而整頁不讓改）。「想要自動改，現在不是可以讓人鎖住嗎？」（2026-11-17，回覆：跟著另一頁的頁，那頁改了是 AI 直接改、留舊版可還原，還是等你收；鎖住的頁照樣先問你）。「如果這體驗比較好，那就這樣改」（2026-11-21，回覆：來源變了時，你改過的頁不再整頁等你收，改成一句一句：AI 寫的句子直接改，你寫的只建議；鎖住的才整頁出草稿。同日：依賴其他頁的頁，沒鎖就讓 AI 判斷直接改）。「這次讀過但沒引用的頁只當候選；夜裡對到句子確實衝突才改那一句」（F6／D15：只讀過的頁，夜裡只在新的一點確實和某一句衝突時改那一句；AI 寫的句子直接改，人寫的只給建議，鎖住的頁只給建議）。存成規則的補充（2026-11-17）：選擇卡 08:29Z，見 UX-SKILL-14；這段補充的英文字句待 Qi-Xuan 確認。
-- **UX-WHO-3** `shipped` Every sentence has "not right": fix it yourself or ask
-  the AI; the AI's fix is still a proposal.
-  原文：每一句都能按「不對」：你自己改，或讓 AI 改，AI 改的仍然是提議。
+- **UX-WHO-3** `shipped` There is one way to fix a sentence: select it and
+  press Fix now (UX-WHO-18). Info → This sentence has no "Not right"; it says
+  who wrote the sentence and what backs it. Test
+  `UX-WHO-3: offers no second way to fix a sentence, also for one flagged earlier`.
+  Before 2026-12-31 every sentence had "Not right", whose AI fix was a proposal.
+  Qi-Xuan, 2026-12-31: "yes", to "Fix now would then be the only way to fix a
+  sentence, and 'Not right' goes away."
+  原文（到 2026-12-31 為止）：每一句都能按「不對」：你自己改，或讓 AI 改，AI 改的仍然是提議。
+- **UX-WHO-18** `shipped` Fix now: you select the words that are wrong in a
+  page, say what should change, and your own AI tool on this computer
+  rewrites only those words at once, with Undo. Selecting is how you say
+  which words, because Wenlan can't know which sentence you think is wrong.
+  It is for fixing only, nothing opens until you select and press Fix now,
+  and a refusal says why and changes nothing. Wording proposed by the
+  agents, not yet confirmed by Qi-Xuan. Their words: the tap "Fix it now"
+  (2026-12-23, on a sketch of one selected sentence) and "Sure"
+  (2026-12-31, to keeping it on a selection as a fix only). Tests
+  `UX-WHO-18: keyboard only: select, open the box, fix`,
+  `UX-WHO-18: a refused fix says why and changes nothing`,
+  `UX-WHO-18: after a short fix, Fix now waits for a new selection, which sends exactly its words`.
+- **UX-WHO-19** `planned` One Fix now also reaches the source. When the
+  sentence came from a memory or another Wenlan page that says the same wrong
+  thing, that source is corrected too, and other pages that use it are checked
+  next. The page says what else was fixed, and one Undo puts all of it back.
+  Your own files, imported texts and old chats are left as they are, and the
+  page says that they still say the old thing. If the source could not be
+  corrected, the fix on the page stands and the page says so.
+  Qi-Xuan, 2026-12-31: "The source like memories, file, page, and many more can
+  be fixed quickly", then "yes" to this behaviour (the last sentence is the
+  agents' own addition).
 - **UX-WHO-4** `shipped` Info → This sentence shows the source-check reason for
   the sentence under the cursor and lets the person ask AI to recheck only that
   sentence. Ordinary page prose has no inline Source check interruption.
   When the page can no longer use the source, the recheck says that and points
-  to Not right, instead of asking to try again.
+  to Fix now, instead of asking to try again.
   閱讀體驗修正：在 Info 的「這一句」看原因、只重查這一句；正文不插入來源檢查提示。
 - **UX-WHO-5** `shipped` An unverified source can't be hidden and can't look
   verified.
@@ -6959,8 +6986,14 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **Settled 2026-12-31:** saving from a web AI tool while the computer is off is part
   of 0.25 too, with reading (to "Do you want saving in the plan for 0.25, or reading
   first?": 「Yes both」, 2026-12-31 18:27Z). The service still never changes the library
-  itself. **Open, waiting for Qi-Xuan:** how a save behaves for the person (where it
-  waits, what the tool answers). It is not built before their yes to that.
+  itself.
+  Settled about a save: it can be read at once (UX-ANYWHERE-5). **Still open,
+  waiting for Qi-Xuan:** where it waits, what the tool answers and how a computer
+  takes it in. Those are not built before their yes.
+- **Settled 2026-12-31:** two goals judge every design here: the library syncs
+  everywhere quickly enough to stay reachable, and it is private by design (「I can
+  have that update um, quickly enough, so it stays accessible […] First is sync
+  everywhere. Um, Secondly, it's private by design.」, 2026-12-31 21:33Z).
 - **Open:** how good search is without the computer, and whether iCloud can be
   used at all while the computer is asleep.
 
@@ -6979,9 +7012,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **UX-ANYWHERE-2** `planned` What makes this work is one small online service:
   signing in and out, the account and its devices, syncing, and reading
   for web AI tools. It is never the full Wenlan running in the cloud. Its host, the
-  storage and its other parts can each be swapped. Proposed by the agents, not yet
-  confirmed by Qi-Xuan: saving for web AI tools through it, and that the person
-  never has to set anything up again for that.
+  storage and its other parts can each be swapped. Saving for web AI tools goes
+  through it too (「Yes both」, 2026-12-31 18:27Z). Proposed by the agents, not yet
+  confirmed by Qi-Xuan: that the person never has to set anything up again for
+  that.
   Test to write:
   `ux_anywhere_2_the_same_checks_pass_on_every_storage_and_on_a_second_host`.
   原文：「we just need like a service that can handle the log in, log out, the metadata and sync to the storage backend […] it's like a much smaller footprint than the full app.」（2026-12-29 05:39Z）；「make sure it's like well-designed interface, so we can swap the backend, the storage, and everything's whenever we need it」（2026-12-29 05:35Z）
@@ -6999,6 +7033,36 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   to reach another computer.
   Test to write:
   `ux_anywhere_4_a_copy_that_may_be_behind_says_so`.
+- **UX-ANYWHERE-5** `planned` For a person who has switched on reading and saving
+  while computers are off, a save made from a web AI tool
+  while every computer is off can be read by the person's AI tools at once,
+  without a computer coming on. A waiting place nobody can read until a computer is on is not acceptable.
+  Proposed by the agents, not yet confirmed by Qi-Xuan: the save waits in the
+  person's own storage beside the library and nothing is kept with Wenlan, the
+  tool's reply says in one line that it is saved and that a computer checks it
+  when it is next on, a computer runs each such save through the same checks as
+  any AI save, once, whichever computer wakes first, and the check by hand below.
+  Test to write:
+  `ux_anywhere_5_a_save_made_with_every_computer_off_is_read_by_another_tool_at_once`,
+  and by hand: all computers off, save from one web AI tool, lose the reply, save
+  again, read from a second tool, wake two computers of which one holds a clashing
+  edit by the person. One saved item, none of the person's writing lost, the save
+  processed once, and the service has changed nothing in the library itself.
+  原文：「think that would be bad experiences. People would still expect to see those without their computers on.」（2026-12-31 21:39Z）
+- **UX-ANYWHERE-6** `planned` For a person who has switched on reading and saving
+  while computers are off, their AI tools can reach pages and saves then, and the
+  person gives up some privacy for it. That is acceptable to Qi-Xuan as long as
+  what sits in Wenlan's cloud is encrypted there. End-to-end encryption is a
+  setting for people who want it. Wenlan tells them its limit, and turning it off
+  makes the library reachable again. Proposed by the agents, not yet confirmed by
+  Qi-Xuan: the limit named is that AI tools on the web cannot read while every
+  computer is off, the privacy given up is said plainly where the person switches
+  reach on, and the encrypted setting is not part of 0.25. Open: what "encrypted
+  in our cloud" has to cover, since the plan keeps no page with Wenlan. The
+  encrypted setting is not built.
+  Test to write:
+  `ux_anywhere_6_the_encrypted_setting_says_its_limit_and_turning_it_off_restores_reach`.
+  原文：「It's more like the setting where people really want to, make it end-to-end encrypted. Then we'll tell them that's the limitation. If they turn it back on, then we can make them accessible while, losing some privacy.」（2026-12-31 21:40Z）；「I think that's, I don't know, good enough, private, and I don't think it's always safe to the place that we have. As long as we can have encrypted even in our cloud, and it should be fine.」（2026-12-31 21:37Z）
 
 ## From the terminal
 
