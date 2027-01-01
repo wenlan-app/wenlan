@@ -44,7 +44,10 @@ are in the hidden `~/.wenlan`, beside the program, and the other rules in the da
 - **Later, a direction and not a plan yet:** a team gets a place of its own with the same shape,
   and no folder per member. Whether a team Space that only some may see gets its own repository is open.
 - **Source:** the maintainer, 2027-01-01; [UX spec](ux/spec.md#your-library-from-anywhere),
-  UX-ANYWHERE-25 to 28.
+  UX-ANYWHERE-25 to 30.
+- **Checked by a second reader, 2027-01-01:** the whole design was read against the code before building. The
+  choices above stayed. What changed is the order: the guards come before the writers, a Space gets an id
+  before its folders, and the names in an existing shared copy stay as they are for now.
 
 ## 2026-12-31: Five rules of simple design, and a check before a rule
 
@@ -120,8 +123,8 @@ carry a synced folder, and the line merge is our own.
   GitHub. This would replace "Git for GitHub", agreed the same day, and for GitHub also
   the service's way through OpenDAL above, so that Git only joins texts. Why: GitHub's web interface takes many files in one save, refuses a
   save that is not on top of the newest, and needs no Git program or Git folder.
-  Reading through it was tried, saving was not. It is still to be tested
-  against today's Git way before the choice. Turned down for the online service: libgit2
+  Reading through it was tried, saving was not. It is an experiment: Git stays the way until it was tested
+  against today's Git way and the maintainer chose. Turned down for the online service: libgit2
   (not shown to run on Cloudflare, which keeps no lasting disk, and not needed, since the
   service only reads and adds).
 - **Later:** session handoffs and the Brief also sync (the maintainer, 2027-01-01).
