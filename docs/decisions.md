@@ -18,7 +18,7 @@ are in the hidden `~/.wenlan`, beside the program, and the other rules in the da
 - **Chosen:** `~/Wenlan/` with `spaces/<Space>/` holding that Space's `pages`, `memories`,
   `rules` and `skills`, the same four folders at the top for what is in no Space or counts
   everywhere, `agents` and `connectors` (never a key in them) once there are any, `USER.md` for About you, and a hidden `.wenlan/` inside it for Wenlan's own
-  files. GitHub or Drive gets the same folders, without About you while that stays on its computer. The old `~/.wenlan` shrinks to links, with
+  files. GitHub or Drive gets the same folders. The old `~/.wenlan` shrinks to links, with
   a copy of the program on Windows. One person has one library with Spaces.
 - **How:** first a version that understands both layouts and moves nothing, then one
   question and one move of everything.
@@ -43,7 +43,7 @@ are in the hidden `~/.wenlan`, beside the program, and the other rules in the da
 - **Later, a direction and not a plan yet:** a team gets a place of its own with the same shape,
   and no folder per member. Whether a team Space that only some may see gets its own repository is open.
 - **Source:** the maintainer, 2027-01-01; [UX spec](ux/spec.md#your-library-from-anywhere),
-  UX-ANYWHERE-25 to 27.
+  UX-ANYWHERE-25 to 28.
 
 ## 2026-12-31: Five rules of simple design, and a check before a rule
 
@@ -169,6 +169,8 @@ through our own relay" (2026-09-23).
 - **Turned down:** an ordinary page in no Space, with a check in every place that
   shares pages. One forgotten check would give a team someone's private facts. The cost
   is that the page does not follow library sync to the person's other computers yet.
+- **Decided 2027-01-01** (「Yes」, 08:04Z), not built: it goes to the person's own other computers
+  too, as a file of its own kind in their private shared copy, so it still is no page (UX-ANYWHERE-28).
 - **Source:** [UX-YOU-1 to UX-YOU-5](ux/spec.md#about-you).
 
 ## 2026-12-26: Mac tests run once a night
