@@ -506,9 +506,13 @@ fn okf_overlap_error(
     let canonical = |p: &std::path::Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let overlaps = |a: &std::path::Path, b: &std::path::Path| a.starts_with(b) || b.starts_with(a);
     let candidate = canonical(path);
-    if *source_type == SourceType::Okf
-        && overlaps(&candidate, &canonical(&config.knowledge_path_or_default()))
-    {
+    let pages = config.knowledge_path_or_default();
+    // In a whole library everything beside the pages is Wenlan's own too.
+    let ours = wenlan_core::export::knowledge::library_folder(&pages)
+        .ok()
+        .flatten()
+        .unwrap_or(pages);
+    if *source_type == SourceType::Okf && overlaps(&candidate, &canonical(&ours)) {
         return Some(format!(
             "OKF bundle overlaps the Wenlan pages folder: {}",
             path.display()

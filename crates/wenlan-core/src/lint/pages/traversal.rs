@@ -38,7 +38,10 @@ pub(super) fn collect_entries(
     body_bytes_remaining: &mut u64,
     control: &PageScanControl,
 ) -> Result<(), PageFsError> {
+    let spaces = crate::export::knowledge::space_page_folders(root)
+        .map_err(|_| PageFsError::ReadDirectory)?;
     let mut traversal = Traversal {
+        spaces: spaces.iter().map(|(name, _)| name.clone()).collect(),
         entries,
         state_bytes,
         manifest_bytes,
@@ -47,10 +50,27 @@ pub(super) fn collect_entries(
         body_bytes_remaining,
         control,
     };
-    visit(root, "", &mut traversal)
+    visit(root, "", &mut traversal)?;
+    for (name, directory) in &spaces {
+        let opened = directory
+            .dir_metadata()
+            .map_err(|_| PageFsError::ReadMetadata)?;
+        traversal.entries.push(page_entry(
+            name,
+            EntryKind::Directory,
+            &opened,
+            Frontmatter::unparsed(),
+            None,
+        )?);
+        visit(directory, name, &mut traversal)?;
+    }
+    Ok(())
 }
 
 struct Traversal<'a> {
+    /// Spaces of a whole library, whose pages are beside the pages folder. A
+    /// folder of the same name in it is not theirs.
+    spaces: Vec<String>,
     entries: &'a mut Vec<PageEntry>,
     state_bytes: &'a mut Option<Vec<u8>>,
     manifest_bytes: &'a mut Option<Vec<u8>>,
@@ -92,7 +112,7 @@ fn visit_entry(
     } else {
         format!("{prefix}/{component}")
     };
-    if is_projection_control_path(&path) {
+    if is_projection_control_path(&path) || traversal.spaces.contains(&path) {
         return Ok(());
     }
     let metadata = directory

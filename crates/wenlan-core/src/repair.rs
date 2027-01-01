@@ -6114,7 +6114,7 @@ pub(crate) fn restore_page_projection_snapshot(
     let _ = projection_rollback_paths(rollback)?;
     for row in rollback.rows.iter().filter(|row| row[0] != "@page_row") {
         ensure_projection_path_no_symlink(page_root, &row[0])?;
-        let path = page_root.join(&row[0]);
+        let path = crate::export::knowledge::on_disk(page_root, &row[0]);
         match row[1].as_str() {
             "file" => {
                 if let Some(parent) = path.parent() {
@@ -6143,7 +6143,7 @@ pub(crate) fn restore_page_projection_snapshot(
         .rev()
         .filter(|row| row[0] != "@page_row" && row[1] == "missing")
     {
-        let path = page_root.join(&row[0]);
+        let path = crate::export::knowledge::on_disk(page_root, &row[0]);
         if path.is_dir() {
             match fs::remove_dir(&path) {
                 Ok(()) => {}
@@ -6257,7 +6257,7 @@ fn projection_rollback_from_paths(
     for relative in paths {
         validate_projection_relative_path(relative)?;
         ensure_projection_path_no_symlink(page_root, relative)?;
-        let path = page_root.join(relative);
+        let path = crate::export::knowledge::on_disk(page_root, relative);
         let row = match fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.file_type().is_symlink() => {
                 return Err(WenlanError::Validation(
@@ -6325,13 +6325,16 @@ pub(crate) fn validate_projection_relative_path(path: &str) -> Result<(), Wenlan
 
 fn ensure_projection_path_no_symlink(root: &Path, relative: &str) -> Result<(), WenlanError> {
     validate_projection_relative_path(relative)?;
-    let mut current = root.to_path_buf();
+    let mut current = String::new();
     for component in Path::new(relative).components() {
         let Component::Normal(component) = component else {
             unreachable!("projection path was validated")
         };
-        current.push(component);
-        match fs::symlink_metadata(&current) {
+        if !current.is_empty() {
+            current.push('/');
+        }
+        current.push_str(&component.to_string_lossy());
+        match fs::symlink_metadata(crate::export::knowledge::on_disk(root, &current)) {
             Ok(metadata) if metadata.file_type().is_symlink() => {
                 return Err(WenlanError::Validation(
                     "repair_projection_rollback_unsafe_path".to_string(),

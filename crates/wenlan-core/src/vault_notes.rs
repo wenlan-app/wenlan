@@ -121,7 +121,10 @@ pub fn note_file(source: &Source, pages_folder: &Path, path: &str) -> Result<Pat
         return Err(WenlanError::Validation("note_path_invalid".into()));
     }
     let file = source.path.join(&key);
-    if file.starts_with(pages_folder) {
+    if file.starts_with(pages_folder)
+        || crate::export::knowledge::library_folder(pages_folder)?
+            .is_some_and(|library| file.starts_with(library))
+    {
         return Err(WenlanError::Validation("note_is_wenlan_page".into()));
     }
     let meta = std::fs::symlink_metadata(&file).map_err(|e| match e.kind() {

@@ -285,3 +285,33 @@ fn ux_cli_4_a_pages_folder_that_takes_no_file_is_noticed() {
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     assert!(!refuses_new_files(&dir.path().join("not/yet")));
 }
+
+/// A watched folder around a whole library reads nothing of it, and its
+/// pages don't move to another place without the Spaces' pages beside them.
+#[test]
+fn ux_anywhere_25_a_whole_library_is_left_out_of_sources_and_stays_together() {
+    let tmp = tempfile::tempdir().unwrap();
+    let library = tmp.path().join("Wenlan");
+    let files = [
+        "pages/Ideas.md",
+        "rules/Write short.md",
+        "spaces/Trips/pages/Lisbon.md",
+    ];
+    for file in files {
+        let file = library.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "Words.").unwrap();
+    }
+    std::fs::create_dir(library.join(".wenlan")).unwrap();
+    std::fs::write(library.join(".wenlan/layout.json"), "{}").unwrap();
+    let pages = library.join("pages");
+    let mine = tmp.path().join("mine.md");
+    std::fs::write(&mine, "Words.").unwrap();
+    let mut scanned: Vec<PathBuf> = files.iter().map(|file| library.join(file)).collect();
+    scanned.push(mine.clone());
+    assert_eq!(without_pages_folder(tmp.path(), &pages, scanned), [mine]);
+    assert_eq!(
+        code(check_target(&pages, &tmp.path().join("elsewhere"), &[])),
+        "pages_folder_in_whole_library"
+    );
+}

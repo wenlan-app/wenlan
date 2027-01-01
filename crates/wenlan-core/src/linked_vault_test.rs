@@ -689,6 +689,27 @@ fn ux_you_5_wenlans_own_folders_are_never_linked_as_notes() {
 }
 
 #[test]
+fn ux_anywhere_25_a_folder_in_the_library_is_never_connected() {
+    let library = tempfile::tempdir().unwrap();
+    for folder in ["pages", "rules", "spaces/Trips/pages", ".wenlan"] {
+        std::fs::create_dir_all(library.path().join(folder)).unwrap();
+    }
+    std::fs::write(library.path().join(".wenlan/layout.json"), "{}").unwrap();
+    let pages = library.path().join("pages");
+    for folder in ["rules", "spaces/Trips", "spaces/Trips/pages", ""] {
+        let refused = check_link(&library.path().join(folder), &pages, &[], "x", &[]);
+        assert!(refused.is_err(), "{folder:?}");
+    }
+    // A vault with a Space's name gets a name of its own.
+    let outside = tempfile::tempdir().unwrap();
+    let vault = outside.path().join("Trips");
+    std::fs::create_dir(&vault).unwrap();
+    assert!(check_link(&vault, &pages, &[], "Trips", &[]).is_err());
+    assert_eq!(folder_name_for(&vault, &pages, &[]), "Trips 2");
+    check_link(&vault, &pages, &[], "Trips 2", &[]).unwrap();
+}
+
+#[test]
 fn the_folder_name_is_the_vaults_own_and_never_a_taken_one() {
     let s = setup();
     assert_eq!(folder_name_for(&s.vault, &s.pages, &[]), "second-brain");

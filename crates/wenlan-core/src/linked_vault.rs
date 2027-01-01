@@ -199,7 +199,10 @@ pub fn check_link(
         _ => return Err(invalid("linked_vault_not_a_folder")),
     }
     let real_vault = std::fs::canonicalize(vault)?;
-    let real_pages = std::fs::canonicalize(pages).unwrap_or_else(|_| pages.to_path_buf());
+    // In a whole library nothing in it can be connected, rules and Spaces included.
+    let library = crate::export::knowledge::library_folder(pages)?;
+    let ours = library.as_deref().unwrap_or(pages);
+    let real_pages = std::fs::canonicalize(ours).unwrap_or_else(|_| ours.to_path_buf());
     if real_vault.starts_with(&real_pages)
         || real_pages.starts_with(&real_vault)
         || own.iter().any(|folder| {
@@ -220,10 +223,15 @@ pub fn check_link(
     if !valid_folder_name(folder) {
         return Err(invalid("linked_vault_folder_invalid"));
     }
-    match std::fs::symlink_metadata(pages.join(folder)) {
+    // As a name from the pages folder, which a Space's folder may have too.
+    let place = crate::export::knowledge::on_disk(pages, folder);
+    if place != pages.join(folder) {
+        return Err(invalid("linked_vault_folder_taken"));
+    }
+    match std::fs::symlink_metadata(&place) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {
-            if std::fs::read_dir(pages.join(folder))?.next().is_none() {
+            if std::fs::read_dir(&place)?.next().is_none() {
                 Ok(())
             } else {
                 Err(invalid("linked_vault_folder_taken"))
@@ -260,6 +268,7 @@ pub fn folder_name_for(vault: &Path, pages: &Path, linked: &[LinkedVault]) -> St
     };
     let free = |name: &str| {
         !linked.iter().any(|l| l.folder.eq_ignore_ascii_case(name))
+            && crate::export::knowledge::on_disk(pages, name) == pages.join(name)
             && match std::fs::read_dir(pages.join(name)) {
                 Ok(mut entries) => entries.next().is_none(),
                 Err(error) => error.kind() == std::io::ErrorKind::NotFound,

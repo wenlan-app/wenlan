@@ -25,6 +25,7 @@ use std::path::{Component, Path, PathBuf};
 
 use wenlan_types::attachments::{kind_for_name, AttachmentKind};
 
+use crate::export::knowledge::on_disk;
 use crate::sources::obsidian::code_block_ranges;
 
 /// How many directory entries one embed lookup reads before it gives up.
@@ -204,10 +205,9 @@ fn target_parts(target: &str) -> Option<Vec<String>> {
 /// part of the path is a symbolic link.
 fn regular_file(root: &Path, relative: &str) -> bool {
     let parts: Vec<&str> = relative.split('/').collect();
-    let mut path = root.to_path_buf();
-    for (index, part) in parts.iter().enumerate() {
-        path.push(part);
-        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+    for index in 0..parts.len() {
+        let path = on_disk(root, &parts[..=index].join("/"));
+        let Ok(meta) = std::fs::symlink_metadata(path) else {
             return false;
         };
         let last = index + 1 == parts.len();
@@ -236,7 +236,7 @@ pub fn resolve_embed(root: &Path, page_file: Option<&str>, target: &str) -> Opti
     let kind = kind_for_name(&name)?;
     let found = |relative: String| {
         regular_file(root, &relative).then(|| ResolvedEmbed {
-            absolute: root.join(&relative),
+            absolute: on_disk(root, &relative),
             relative,
             kind,
         })
@@ -267,10 +267,12 @@ pub fn resolve_embed(root: &Path, page_file: Option<&str>, target: &str) -> Opti
         return None;
     }
     let mut best: Option<(bool, usize, String)> = None;
-    let mut stack = vec![(PathBuf::new(), 0usize)];
+    let spaces = crate::export::knowledge::space_folder_names(root).unwrap_or_default();
+    let mut stack = vec![(String::new(), 0usize)];
+    stack.extend(spaces.iter().map(|name| (name.clone(), 1)));
     let mut scanned = 0usize;
     while let Some((dir, depth)) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(root.join(&dir)) else {
+        let Ok(entries) = std::fs::read_dir(on_disk(root, &dir)) else {
             continue;
         };
         for entry in entries.flatten() {
@@ -287,15 +289,16 @@ pub fn resolve_embed(root: &Path, page_file: Option<&str>, target: &str) -> Opti
             let Ok(file_type) = entry.file_type() else {
                 continue;
             };
-            let relative = dir.join(&entry_name);
-            if file_type.is_dir() {
+            let relative = if dir.is_empty() {
+                entry_name.clone()
+            } else {
+                format!("{dir}/{entry_name}")
+            };
+            if file_type.is_dir() && depth == 0 && spaces.contains(&relative) {
+                continue;
+            } else if file_type.is_dir() {
                 stack.push((relative, depth + 1));
             } else if file_type.is_file() && entry_name == name {
-                let relative = relative
-                    .components()
-                    .filter_map(|c| c.as_os_str().to_str())
-                    .collect::<Vec<_>>()
-                    .join("/");
                 let in_page_dir = relative
                     .rsplit_once('/')
                     .map_or(page_dir.is_empty(), |(folder, _)| {
@@ -382,6 +385,29 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn ux_anywhere_25_a_picture_in_a_spaces_own_folder_is_found() {
+        let library = tempfile::tempdir().unwrap();
+        for file in [
+            ".wenlan/layout.json",
+            "pages/_attachments/map.png",
+            "spaces/Trips/pages/2027/boat.png",
+            "spaces/Trips/skills/pack/secret.png",
+        ] {
+            touch(library.path(), file);
+        }
+        let root = library.path().join("pages");
+        let page = Some("Trips/Lisbon.md");
+        let boat = library.path().join("spaces/Trips/pages/2027/boat.png");
+        for named in ["boat.png", "2027/boat.png", "Trips/2027/boat.png"] {
+            let found = resolve_embed(&root, page, named).expect(named);
+            assert_eq!(found.relative, "Trips/2027/boat.png");
+            assert_eq!(found.absolute, boat);
+        }
+        assert!(resolve_embed(&root, page, "map.png").is_some());
+        assert!(resolve_embed(&root, page, "secret.png").is_none());
+    }
+
     #[test]
     fn an_embed_never_follows_a_symbolic_link() {
         let outside = tempfile::tempdir().unwrap();

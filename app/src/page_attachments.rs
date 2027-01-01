@@ -55,7 +55,7 @@ const MEDIA_EXTENSIONS: &[&str] = &[
 /// Whether `path` is an image, video or sound inside `root` and outside any hidden
 /// folder such as `.obsidian/`.
 fn is_showable_embed(path: &std::path::Path, root: &std::path::Path) -> bool {
-    let Ok(relative) = path.strip_prefix(root) else {
+    let Some(relative) = wenlan_core::export::knowledge::named_from_pages(root, path) else {
         return false;
     };
     if relative.components().any(|part| {

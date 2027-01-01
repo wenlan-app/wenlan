@@ -95,6 +95,10 @@ pub fn check_target(
     {
         return Err(invalid("pages_folder_not_absolute"));
     }
+    // The Spaces' pages are beside it and would stay behind.
+    if crate::export::knowledge::in_whole_library(current)? {
+        return Err(invalid("pages_folder_in_whole_library"));
+    }
     let wanted = resolved_maybe_missing(target);
     let now = resolved(current);
     if wanted == now {
@@ -210,7 +214,11 @@ pub fn is_in_pages_folder(path: &Path, pages_folder: &Path) -> bool {
 /// A no-op unless the pages folder is inside `root`, so an ordinary scan pays
 /// one comparison.
 pub fn without_pages_folder(root: &Path, pages_folder: &Path, paths: Vec<PathBuf>) -> Vec<PathBuf> {
-    let pages = resolved(pages_folder);
+    // In a whole library everything beside the pages is Wenlan's own too.
+    let library = crate::export::knowledge::library_folder(pages_folder)
+        .ok()
+        .flatten();
+    let pages = resolved(library.as_deref().unwrap_or(pages_folder));
     let root = resolved(root);
     if !pages.starts_with(&root) {
         return paths;

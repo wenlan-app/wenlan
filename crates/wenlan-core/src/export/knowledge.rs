@@ -22,15 +22,18 @@ pub use folders::{
     add_knowledge_folder, adoption_frontmatter, collision_key, create_knowledge_folder,
     delete_empty_knowledge_folder, drop_pending_adoption, folders_beside_spaces,
     follow_external_moves, has_origin_version, in_whole_library, knowledge_edit_targets,
-    knowledge_folder_contents, knowledge_markdown_paths, list_knowledge_folders, make_space_folder,
-    move_projected_page, note_file_taken_in, note_missing_pages, note_person_file, origin_id_line,
-    page_file_still_gone, pending_adoptions, person_page_files, read_knowledge_markdown,
-    reclaim_returned_page, record_person_note, recorded_page_file, release_page_copy,
-    remove_if_empty, rename_knowledge_folder, restamp_person_note, stamp_person_note,
-    unstamp_person_note, validate_knowledge_folder_path, wenlan_page_digests,
-    KnowledgeFolderContents, KnowledgeFolderEntry, MissingPages, PersonPageFile, WrittenPageFile,
-    LAYOUT_FILE, MASS_MISSING_FLOOR, MISSING_SETTLE_SECS,
+    knowledge_folder_contents, knowledge_markdown_paths, library_folder, list_knowledge_folders,
+    make_space_folder, move_projected_page, named_from_pages, note_file_taken_in,
+    note_missing_pages, note_person_file, on_disk, origin_id_line, page_file_still_gone,
+    pending_adoptions, person_page_files, read_knowledge_markdown, reclaim_returned_page,
+    record_person_note, recorded_page_file, release_page_copy, remove_if_empty,
+    rename_knowledge_folder, restamp_person_note, stamp_person_note, unstamp_person_note,
+    validate_knowledge_folder_path, wenlan_page_digests, KnowledgeFolderContents,
+    KnowledgeFolderEntry, MissingPages, PersonPageFile, WrittenPageFile, LAYOUT_FILE,
+    MASS_MISSING_FLOOR, MISSING_SETTLE_SECS,
 };
+
+pub(crate) use folders::{space_folder_names, space_page_folders};
 
 const KNOWLEDGE_STATE_SCHEMA_V2: u32 = 2;
 /// A projection refused because the page was archived after it was read.

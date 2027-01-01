@@ -123,7 +123,7 @@ fn holder_of<'a>(root: &Dir, folder: &'a str) -> Result<(Dir, &'a str), WenlanEr
 }
 
 /// The Spaces' page folders of a whole library, by name.
-fn space_page_folders(root: &Dir) -> Result<Vec<(String, Dir)>, WenlanError> {
+pub(crate) fn space_page_folders(root: &Dir) -> Result<Vec<(String, Dir)>, WenlanError> {
     let Some(library) = whole_library(root)? else {
         return Ok(Vec::new());
     };
@@ -147,6 +147,59 @@ fn space_page_folders(root: &Dir) -> Result<Vec<(String, Dir)>, WenlanError> {
     }
     found.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(found)
+}
+
+/// The names of the Spaces' page folders in a whole library.
+pub(crate) fn space_folder_names(path: &Path) -> Result<Vec<String>, WenlanError> {
+    Ok(space_page_folders(&read_root(path)?)?
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect())
+}
+
+/// Where a file or folder named from the pages folder is on disk, for code
+/// that needs its path: under `spaces/<Space>/pages` for a Space of a whole
+/// library, in the pages folder otherwise.
+pub fn on_disk(path: &Path, relative: &str) -> PathBuf {
+    let is_folder = |path: &Path| path.symlink_metadata().is_ok_and(|found| found.is_dir());
+    let (first, rest) = relative.split_once('/').unwrap_or((relative, ""));
+    if let Some(library) = path.parent().filter(|_| !first.is_empty()) {
+        let home = library.join(SPACES_DIR).join(first);
+        let pages = home.join(SPACE_PAGES_DIR);
+        if library.join(".wenlan").join(LAYOUT_FILE).exists()
+            && is_folder(&home)
+            && is_folder(&pages)
+        {
+            return if rest.is_empty() {
+                pages
+            } else {
+                pages.join(rest)
+            };
+        }
+    }
+    path.join(relative)
+}
+
+/// The other way round: how a file on disk is named from the pages folder.
+/// `None` when it is in no folder of pages.
+pub fn named_from_pages(path: &Path, file: &Path) -> Option<PathBuf> {
+    if let Ok(relative) = file.strip_prefix(path) {
+        return Some(relative.to_path_buf());
+    }
+    let spaces = path.parent()?.join(SPACES_DIR);
+    let space = file.strip_prefix(&spaces).ok()?.components().next()?;
+    let pages = spaces.join(space).join(SPACE_PAGES_DIR);
+    let relative = Path::new(&space).join(file.strip_prefix(&pages).ok()?);
+    (on_disk(path, relative.to_str()?) == file).then_some(relative)
+}
+
+/// The folder of the whole library the pages folder `path` is in, if it is.
+pub fn library_folder(path: &Path) -> Result<Option<PathBuf>, WenlanError> {
+    Ok(if in_whole_library(path)? {
+        path.parent().map(Path::to_path_buf)
+    } else {
+        None
+    })
 }
 
 /// Whether the pages folder `path` is in a whole library, where each Space

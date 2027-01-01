@@ -116,6 +116,27 @@ fn ux_anywhere_25_a_folder_with_a_spaces_name_never_hides_or_joins_it() {
 }
 
 #[test]
+fn ux_anywhere_25_the_health_check_reads_the_spaces_pages_too() {
+    let library = whole_library_on_disk();
+    let pages = library.path().join("pages");
+    let scan = crate::lint::pages::fs::scan_page_root(&pages).unwrap();
+    let mut read: Vec<_> = scan
+        .page_markdown()
+        .iter()
+        .map(|e| e.path.clone())
+        .collect();
+    read.sort();
+    let mut wanted = knowledge_markdown_paths(&pages).unwrap();
+    wanted.sort();
+    assert_eq!(read, wanted);
+    assert_eq!(
+        on_disk(&pages, "Trips/2027/Porto.md"),
+        library.path().join("spaces/Trips/pages/2027/Porto.md")
+    );
+    assert_eq!(on_disk(&pages, "Ideas.md"), pages.join("Ideas.md"));
+}
+
+#[test]
 fn ux_anywhere_25_folders_in_a_space_are_made_and_removed_in_its_own_folder() {
     let library = whole_library_on_disk();
     let pages = library.path().join("pages");
