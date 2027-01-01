@@ -1751,6 +1751,35 @@ pub(in crate::rulesync_routes) fn result_lines(manifest: &Manifest) -> Vec<Appli
     lines
 }
 
+/// Changes that took rules out, no longer shown as a result line, with the
+/// rules nobody put back: they stay out of the tools until Undo, however old.
+pub(in crate::rulesync_routes) fn held_back_changes(manifest: &Manifest) -> Vec<AppliedChangeLine> {
+    let at = now();
+    let shared: BTreeSet<String> = manifest
+        .master
+        .shared
+        .lines()
+        .map(rule_auto::text_of)
+        .collect();
+    manifest
+        .auto_changes
+        .iter()
+        .rev()
+        .filter(|change| {
+            change.state == AutoState::Applied
+                && !change.shown(at)
+                && kind_of(change) == AppliedChangeKind::TakenOut
+        })
+        .filter_map(|change| {
+            let mut change = change.clone();
+            change
+                .lines
+                .retain(|line| !shared.contains(&wenlan_core::skill_grow::normalized(&line.text)));
+            (!change.lines.is_empty()).then(|| line_of(&change))
+        })
+        .collect()
+}
+
 /// What `GET /api/rules/personal/applied` answers.
 pub(in crate::rulesync_routes) fn changes_of(manifest: &Manifest) -> AppliedChanges {
     let mut changes = result_lines(manifest);

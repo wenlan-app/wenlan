@@ -1510,6 +1510,8 @@ export interface RulesReviewList {
   sent?: ToolChangeSentLine[];
   /** Rules Wenlan added or took out by itself (UX-SKILL-51): one quiet line each with Undo, never a row. */
   applied?: AppliedChangeLine[];
+  /** Rules Wenlan took out more than 7 days ago that nobody put back: for the "Not sent to your tools" mark and its Undo. */
+  held_back?: AppliedChangeLine[];
   /** Outdated skill suggestions Wenlan set aside (UX-SKILL-50): each is told once on Skills. */
   set_aside?: SetAsideSkillSuggestion[];
   /** Skills the person removed lately: each can be undone. */

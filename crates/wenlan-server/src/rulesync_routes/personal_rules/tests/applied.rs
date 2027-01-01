@@ -1263,6 +1263,55 @@ fn space_lines_kept_off_the_tools_are_one_change_and_undo_lifts_the_hold() {
     assert!(applied::result_lines(&after).is_empty());
 }
 
+/// After 7 days a removal is no news to the terminal or an AI tool, but the
+/// Rules page still gets it, with the id its Undo takes, until it is undone.
+#[test]
+fn ux_skill_51_rules_still_held_back_after_seven_days_keep_their_undo() {
+    let f = page_rules_moved_fixture();
+    let line = |text: &str| auto_line(&page_rule(text, "reading", 2), &Evidence::default());
+    assert!(f
+        .setup
+        .hold_back_blocking(vec![line("Read widely."), line("Take notes.")])
+        .unwrap());
+    let mut stored = manifest(&f);
+    assert!(applied::held_back_changes(&stored).is_empty(), "still news");
+    stored.auto_changes.last_mut().unwrap().at -= wenlan_core::rule_auto::SHOWN_FOR_SECS;
+    f.setup.save(&stored).unwrap();
+
+    assert!(applied::result_lines(&stored).is_empty());
+    assert!(applied::changes_of(&stored).changes.is_empty());
+    let held = applied::held_back_changes(&stored);
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].texts, ["Read widely.", "Take notes."]);
+    let mut read = wenlan_types::rulesync::RulesReviewList {
+        held_back: held.clone(),
+        ..Default::default()
+    };
+    crate::rulesync_routes::review_list::for_an_ai_tool(&mut read);
+    assert!(
+        read.held_back.is_empty(),
+        "an AI tool's list ends at 7 days"
+    );
+
+    // A rule that is back in the shared rules is no longer held back.
+    let mut put_back = stored.clone();
+    put_back.master.shared = "- Read widely.\n".into();
+    assert_eq!(
+        applied::held_back_changes(&put_back)[0].texts,
+        ["Take notes."]
+    );
+
+    f.setup
+        .undo_applied_blocking(
+            &held[0].id,
+            &crate::skill_grow::tfl(&["One rule.".to_string()]),
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    assert!(f.setup.held_back_lines().unwrap().is_empty());
+    assert!(applied::held_back_changes(&manifest(&f)).is_empty());
+}
+
 /// Without an adopted setup to hold the record, nothing is claimed as held:
 /// the caller keeps those lines off the page instead of hiding them.
 #[test]

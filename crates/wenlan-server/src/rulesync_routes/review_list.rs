@@ -336,6 +336,7 @@ pub(super) async fn list(
             .map(|manifest| {
                 queue.updated = super::skill_update::updated_lines(&manifest);
                 queue.sent = super::tool_change::sent_lines(&manifest);
+                queue.held_back = super::personal_rules::applied::held_back_changes(&manifest);
                 queue.applied = super::personal_rules::applied::result_lines(&manifest);
                 queue.shared_lines = super::rule_line_share::listed(&setup, &manifest);
                 (manifest.master.skills, manifest.dismissed_skill_updates)
@@ -415,6 +416,7 @@ pub(super) fn for_an_ai_tool(queue: &mut RulesReviewList) {
     queue.removed.clear();
     queue.shared_lines.clear();
     queue.set_aside.clear();
+    queue.held_back.clear();
 }
 
 pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
@@ -503,6 +505,7 @@ pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
         sent: Vec::new(),
         set_aside: Vec::new(),
         applied: Vec::new(),
+        held_back: Vec::new(),
         removed: Vec::new(),
     })
 }

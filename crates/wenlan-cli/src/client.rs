@@ -2079,8 +2079,12 @@ impl WenlanClient {
         &self,
     ) -> Result<wenlan_types::rulesync::RulesReviewList> {
         // The terminal card lists a plan's "Also does" steps.
-        self.rules_request("/api/rules/setup/review?with_also=true", false)
-            .await
+        let mut review: wenlan_types::rulesync::RulesReviewList = self
+            .rules_request("/api/rules/setup/review?with_also=true", false)
+            .await?;
+        // For the Rules page's mark; the terminal keeps a change for 7 days.
+        review.held_back.clear();
+        Ok(review)
     }
 
     /// Which AI tools get the rules and how (`GET /api/skills/delivery`).

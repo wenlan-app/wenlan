@@ -974,6 +974,30 @@ describe("UX-SKILL-25: one tap answers on the Rules and Skills pages", () => {
     expect(within(tile("held")).queryByText(/not sent/i)).toBeNull();
   });
 
+  it("UX-SKILL-51: rules still held back after 7 days keep the tile's mark, which brings back their Undo", async () => {
+    const owner = createOwnerRulesFixture();
+    let undone = false;
+    mount(false, (command, args, clear) => {
+      if (command === "rules_applied_undo") {
+        undone = true;
+        return { id: args?.id, kind: "taken_out", count: 6 };
+      }
+      const answer = owner(command, args, clear);
+      if (command !== "rules_setup_review_list" || undone) return answer;
+      return { ...(answer as object), held_back: [{ id: "old", kind: "taken_out", count: 6, at: 1, texts: [1, 2, 3, 4, 5, 6].map((n) => `Working together: rule ${n}.`) }] };
+    });
+    const user = userEvent.setup();
+    const mark = await screen.findByRole("button", { name: "Not sent to your tools" });
+    const sentence = "Wenlan stopped sending 6 rules that weren't your own words";
+    // It was news once: the line stays away until the mark is pressed.
+    expect(screen.queryByText(sentence)).toBeNull();
+    await user.click(mark);
+    await user.click(within((await screen.findByText(sentence)).closest("p")!).getByRole("button", { name: "Undo" }));
+    expect(mock).toHaveBeenCalledWith("rules_applied_undo", { id: "old" });
+    await waitFor(() => expect(screen.queryByTestId("rule-not-sent")).toBeNull());
+    expect(screen.queryByText(sentence)).toBeNull();
+  });
+
   it("UX-SKILL-1: Accept all says which Space it is on while it runs", async () => {
     const owner = createOwnerRulesFixture();
     let release: () => void = () => {};

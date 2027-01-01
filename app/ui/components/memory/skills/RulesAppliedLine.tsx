@@ -5,7 +5,8 @@
 // line with one Undo. It is told once: a line already shown in this browser
 // is not shown again on the next visit. A tile's "not sent to your tools"
 // brings it back with its Undo; `wenlan rules review` and the AI tools'
-// `read_personal_rules` keep the Undo too, for 7 days.
+// `read_personal_rules` keep the Undo too, for 7 days. After that the line
+// shows only when the tag asks for it.
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -89,8 +90,10 @@ function oneLinePerKind(lines: readonly AppliedChangeLine[]): ShownLine[] {
   return [merged, ...rest];
 }
 
-export function RulesAppliedLine({ lines, setAside = [], onUndone }: {
+export function RulesAppliedLine({ lines, heldBack = [], setAside = [], onUndone }: {
   readonly lines: readonly AppliedChangeLine[];
+  /** Rules taken out longer ago that nobody put back: shown only once a tile's tag asks. */
+  readonly heldBack?: readonly AppliedChangeLine[];
   readonly setAside?: readonly SetAsideSkillSuggestion[];
   readonly onUndone?: () => void;
 }) {
@@ -102,12 +105,13 @@ export function RulesAppliedLine({ lines, setAside = [], onUndone }: {
   // What this browser had already shown when the page opened stays hidden;
   // what is new shows for this visit and is remembered for the next.
   const [shownBefore, setShownBefore] = useState(seenBefore);
+  const [asked, setAsked] = useState(false);
   useEffect(() => {
-    const again = () => setShownBefore(new Set());
+    const again = () => { setShownBefore(new Set()); setAsked(true); };
     window.addEventListener(AGAIN_EVENT, again);
     return () => window.removeEventListener(AGAIN_EVENT, again);
   }, []);
-  const shown = useMemo(() => oneLinePerKind(lines.filter((line) => line.waiting || !shownBefore.has(line.id))), [lines, shownBefore]);
+  const shown = useMemo(() => oneLinePerKind([...lines.filter((line) => line.waiting || !shownBefore.has(line.id)), ...asked ? heldBack : []]), [lines, heldBack, shownBefore, asked]);
   const shownSetAside = useMemo(() => setAside.filter((entry) => !shownBefore.has(entry.id)), [setAside, shownBefore]);
   useEffect(() => {
     const fresh = [...shown.flatMap((line) => line.waiting ? [] : line.changes.map((change) => change.id)), ...shownSetAside.map((entry) => entry.id)];
