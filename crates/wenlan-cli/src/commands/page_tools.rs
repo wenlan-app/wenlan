@@ -635,6 +635,16 @@ fn undo_code_in(text: &str) -> Option<String> {
         .and_then(|(_, code)| code.split_whitespace().next().map(str::to_owned))
 }
 
+/// A tool's reply as `show` takes it for JSON: with an undo, the reply and the
+/// command that undoes it.
+fn reply_with_undo(caller: &Caller, text: String, undo: Option<String>) -> Result<String> {
+    if undo.is_none() {
+        return Ok(text);
+    }
+    let reply = json!({ "text": text });
+    Ok(super::receipt::json(&reply, caller_host(caller), undo)?.to_string())
+}
+
 /// The warning lines of a page tool's reply, which a receipt has no place for.
 pub(super) fn warnings_in(text: &str) -> String {
     text.lines()
@@ -806,7 +816,11 @@ pub fn run_pages(
                     quiet,
                     &write_receipt(caller_host(caller), &text, card),
                 )?,
-                ResolvedFormat::Json => show(format, quiet, &text)?,
+                ResolvedFormat::Json => {
+                    let undo = card
+                        .and_then(|card| card.items.into_iter().find_map(|item| item.undo_code));
+                    show(format, quiet, &reply_with_undo(caller, text, undo)?)?
+                }
             }
         }
         PageToolAction::Files {
@@ -942,8 +956,8 @@ pub fn run_pages(
                 .split_inclusive('\n')
                 .filter(|line| !line.starts_with("warning: "))
                 .collect();
+            let code = undo_code_in(&text);
             if !quiet && format == ResolvedFormat::Table {
-                let code = undo_code_in(&text);
                 let undoable = code.is_some();
                 println!(
                     "{}",
@@ -953,7 +967,7 @@ pub fn run_pages(
                     println!("Its history is kept; you can restore it from the archive.");
                 }
             } else {
-                show(format, quiet, &text)?;
+                show(format, quiet, &reply_with_undo(caller, text, code)?)?;
             }
         }
         PageToolAction::RenameFolder { folder, name } => {
@@ -1248,7 +1262,12 @@ pub fn run_memories(
                     return show(format, quiet, &receipt);
                 }
             }
-            text
+            if format == ResolvedFormat::Json {
+                let undo = undo_code_in(&text);
+                reply_with_undo(caller, text, undo)?
+            } else {
+                text
+            }
         }
         MemoryAction::History { id } => {
             let text = session.call_text("get_memory_revisions", json!({ "memory_id": id }))?;
@@ -1671,13 +1690,13 @@ async fn delete_page_as_person(
     if let Some(error) = &removed.projection_error {
         eprintln!("warning: The page's file could not be updated: {error}");
     }
+    let version = removed.version.expect("checked above");
+    let code = wenlan_types::undo::undo_code("page-archived", &id, version);
     let text = match format {
-        ResolvedFormat::Json => serde_json::to_string(&removed)?,
-        ResolvedFormat::Table => {
-            let version = removed.version.expect("checked above");
-            let code = wenlan_types::undo::undo_code("page-archived", &id, version);
-            removed_receipt(client.base_url(), &id, &title, Some(code))
+        ResolvedFormat::Json => {
+            super::receipt::json(&removed, client.base_url(), Some(code))?.to_string()
         }
+        ResolvedFormat::Table => removed_receipt(client.base_url(), &id, &title, Some(code)),
     };
     show(format, quiet, &text)
 }
