@@ -3909,7 +3909,7 @@ jobs:
       - name: Rust format (app)
         run: cargo fmt --check -p wenlan-app
       - name: Clippy (app)
-        run: cargo clippy -p wenlan-app --all-targets -- -D warnings
+        run: cargo clippy -p wenlan-app --all-targets --features dev-control -- -D warnings
       - name: Rust tests (app)
         run: cargo test -p wenlan-app --lib
       - name: macOS updater bundle recovery tests

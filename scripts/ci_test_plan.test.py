@@ -581,7 +581,7 @@ class AppFrontendJobTests(unittest.TestCase):
         body = self.job("app-check")
         self.assertIn("runs-on: macos-15", body)
         for command in (
-            "cargo clippy -p wenlan-app --all-targets -- -D warnings",
+            "cargo clippy -p wenlan-app --all-targets --features dev-control -- -D warnings",
             "cargo test -p wenlan-app --lib", "cargo test -p tauri-plugin-updater --lib",
             "bash scripts/test-install-macos-app.sh",
             "pnpm vitest run scripts --passWithNoTests=false",
