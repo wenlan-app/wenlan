@@ -194,6 +194,58 @@ describe("PageDetail looks", () => {
     await screen.findByTestId("page-look-frame");
   });
 
+  /** What the daemon answers: the one showing first, then the one shown last. */
+  const kept = (active: number | null, others: number[]) => ({
+    look: active === null ? null : { ...LOOK, id: active },
+    versions: [...(active === null ? [] : [active]), ...others].map((id) => ({ id, kept_at: id, active: id === active, bytes: 9 })),
+  });
+
+  it("UX-LOOK-5 puts back the look an AI replaced, not the newest one made, with Undo", async () => {
+    // 2 and 4 were drawn, 2 was put back, then 6 replaced it.
+    tauriMocks.getPageLook.mockResolvedValue(kept(6, [2, 4]));
+    tauriMocks.restorePageLook.mockImplementation(async (_page: string, id: number) => {
+      tauriMocks.getPageLook.mockResolvedValue(id === 2 ? kept(2, [6, 4]) : kept(6, [2, 4]));
+    });
+    const user = userEvent.setup();
+    renderPage();
+    // From the text, so putting a look back also shows it.
+    fireEvent.click(await screen.findByRole("button", { name: i18n.t("pageLook.editPage") }));
+    expect(screen.queryByTestId("page-look-frame")).toBeNull();
+    await openMenu(user);
+    await user.click(await screen.findByRole("menuitem", { name: i18n.t("pageLook.putBack") }));
+    await waitFor(() => expect(tauriMocks.restorePageLook).toHaveBeenLastCalledWith("page-1", 2));
+    await screen.findByTestId("page-look-frame");
+    await waitFor(() => expect(toasts.calls.length).toBe(1));
+    expect(toasts.calls[0].message).toBe(i18n.t("pageLook.restored"));
+    act(() => toasts.calls[0].options!.action!.onClick());
+    await waitFor(() => expect(tauriMocks.restorePageLook).toHaveBeenLastCalledWith("page-1", 6));
+  });
+
+  it("UX-LOOK-5 puts back the look that was taken off, and Undo takes it off again", async () => {
+    tauriMocks.getPageLook.mockResolvedValue(kept(null, [2, 4]));
+    tauriMocks.restorePageLook.mockImplementation(async () => { tauriMocks.getPageLook.mockResolvedValue(kept(2, [4])); });
+    tauriMocks.removePageLook.mockResolvedValue({ removed: 2 });
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("button", { name: i18n.t("pageDetail.actions") });
+    await openMenu(user);
+    await user.click(await screen.findByRole("menuitem", { name: i18n.t("pageLook.putBack") }));
+    await waitFor(() => expect(tauriMocks.restorePageLook).toHaveBeenLastCalledWith("page-1", 2));
+    await waitFor(() => expect(toasts.calls.length).toBe(1));
+    act(() => toasts.calls[0].options!.action!.onClick());
+    await waitFor(() => expect(tauriMocks.removePageLook).toHaveBeenLastCalledWith("page-1"));
+  });
+
+  it("UX-LOOK-5 offers nothing to put back when the only look is the one showing", async () => {
+    tauriMocks.getPageLook.mockResolvedValue(kept(4, []));
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByTestId("page-look-frame");
+    await openMenu(user);
+    await screen.findByRole("menuitem", { name: i18n.t("pageLook.remove") });
+    expect(screen.queryByRole("menuitem", { name: i18n.t("pageLook.putBack") })).toBeNull();
+  });
+
   it("takes no look on a kept original or an archived page", async () => {
     tauriMocks.getPageLook.mockResolvedValue({ look: LOOK, versions: [] });
     tauriMocks.getPage.mockResolvedValue({ ...PAGE, creation_kind: "original" });
