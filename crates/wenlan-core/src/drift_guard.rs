@@ -13999,6 +13999,7 @@ fn places_by_hand(path: &str, source: &str) -> usize {
     let keeps_records = [
         "crates/wenlan-core/src/space_folders.rs",
         "crates/wenlan-core/src/skill_registry.rs",
+        "crates/wenlan-core/src/space_names.rs",
     ]
     .contains(&path);
     let code: String = strip_cfg_test_items(source)
