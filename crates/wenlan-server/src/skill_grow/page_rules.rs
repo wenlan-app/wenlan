@@ -312,19 +312,6 @@ pub(super) async fn after_page_write(
     apply_delta(generated, headers, before, after, Some(PAGE_SAVED)).await
 }
 
-/// After the move, only the person on this computer changes a rules page. A
-/// tool proposes a personal-rule change instead.
-pub(super) fn require_person_to_edit(headers: &HeaderMap) -> Result<(), ServerError> {
-    crate::rulesync_routes::require_local_person(headers).map_err(|_| {
-        ServerError::Conflict(
-            "Only the person in the Wenlan app on this computer edits a rules page \
-             after the move. An AI tool proposes the change with \
-             propose_personal_rules instead."
-                .into(),
-        )
-    })
-}
-
 pub(crate) struct PageEdit {
     _serial: tokio::sync::MutexGuard<'static, ()>,
     before: Option<PageRuleSnapshot>,
@@ -348,8 +335,16 @@ impl PageEdit {
         let serial = SKILLS_MUTATION_LOCK.lock().await;
         let before = if crate::rulesync_routes::personal_rules::page_rules_merged()? {
             // Refuse before the page changes when shared rules cannot follow
-            // it, so the page and the tool files never disagree.
-            require_person_to_edit(headers)?;
+            // it, so the page and the tool files never disagree. A tool
+            // proposes a personal-rule change instead of editing this page.
+            if crate::rulesync_routes::require_local_person(headers).is_err() {
+                return Err(ServerError::Conflict(
+                    "Only the person in the Wenlan app on this computer edits a rules page \
+                     after the move. An AI tool proposes the change with \
+                     propose_personal_rules instead."
+                        .into(),
+                ));
+            }
             crate::rulesync_routes::personal_rules::page_change_ready()?;
             Some(snapshot(db, root, Some(id)).await?)
         } else {

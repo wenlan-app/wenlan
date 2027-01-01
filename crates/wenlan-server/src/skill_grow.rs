@@ -5005,7 +5005,11 @@ pub async fn handle_undo_space_rules(
     }
     let merged = crate::rulesync_routes::personal_rules::page_rules_merged()?;
     if merged {
-        page_rules::require_person_to_edit(&headers)?;
+        if crate::rulesync_routes::require_local_person(&headers).is_err() {
+            return Err(ServerError::Conflict(
+                "Only the person in the Wenlan app on this computer can undo this.".into(),
+            ));
+        }
         crate::rulesync_routes::personal_rules::page_change_ready()?;
     }
     // A night only adds to the shared rules, so its Undo only takes those
