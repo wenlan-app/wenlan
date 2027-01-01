@@ -7787,7 +7787,8 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   Saves of rules, pages, skills and memories use the AI tool's wording
   (UX-CHAT-16, UX-CHAT-22). Open uses the connected web address; for another
   computer it gives a plain address to open on the computer running Wenlan.
-  Removed items have no Open line. JSON receipts carry the undo code when available.
+  Removed items have no Open line. JSON receipts carry the undo code when available,
+  as `undo`, the command to type (test `ux_cli_18_json_receipts_carry_the_undo`).
   Applying a whole reviewed rules plan, team decisions,
   locks and source imports keep their own output; undoing a change is
   UX-CLI-19. Tests

@@ -1597,6 +1597,44 @@ fn entities_archive_dry_run_names_what_would_change() {
 }
 
 #[test]
+fn ux_cli_4_a_refused_entity_command_shows_only_wenlans_sentence() {
+    let entity = serde_json::json!({
+        "entity": {
+            "id": "ent_1",
+            "name": "Alicia",
+            "entity_type": "person",
+            "space": null,
+            "source_agent": null,
+            "confidence": null,
+            "confirmed": true,
+            "created_at": 1,
+            "updated_at": 1
+        },
+        "observations": [],
+        "relations": []
+    })
+    .to_string();
+    let (host, _requests) = common::spawn_stub(vec![
+        ("GET /api/memory/entities/ent_1", entity),
+        (
+            "POST /api/memory/entities/ent_1/aliases",
+            "409:{\"error\":\"alias ali is already owned by entity ent_2\"}".to_string(),
+        ),
+    ]);
+
+    cli()
+        .env("WENLAN_HOST", &host)
+        .args(["entities", "alias", "ent_1", "ali"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "alias ali is already owned by entity ent_2",
+        ))
+        .stderr(predicate::str::contains("409").not())
+        .stderr(predicate::str::contains(&host).not());
+}
+
+#[test]
 fn connect_claude_code_dry_run_explains_tools_only() {
     let runtime = IsolatedRuntime::new();
 
@@ -2704,7 +2742,7 @@ fn ux_cli_6_setup_starts_wenlan_unless_it_was_turned_off() {
 
     for args in [&["setup", "--basic"][..], &["setup", "--finish"]] {
         setup(args)
-            .stdout(predicate::str::contains("Starting Wenlan"))
+            .stdout(predicate::str::contains("Starting Wenlan").not())
             .stdout(predicate::str::contains("Wenlan did not start."))
             .stdout(predicate::str::contains("Run `wenlan start` to try again."));
         assert!(output.exists(), "{args:?} did not start Wenlan");
