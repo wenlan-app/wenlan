@@ -623,9 +623,21 @@ async fn ux_who_19_memory_cited_by_the_source_page_follows() {
     let (db, _dir) = test_db().await;
     save(&db, "memory", "kite", BEFORE).await;
     page_citing(&db, "base-page", PAGE, Some("kite")).await;
-    let report = correct_at_source(&db, request("base-page"), &model(REPLY), None)
+    // The page also rests on one that never said it, which nobody named.
+    page_citing(&db, "ribbon-page", "The ribbon is yellow.", None).await;
+    let basis = db.mark_page_basis("base-page", "ribbon-page", 1, "human");
+    basis.await.unwrap();
+    let model = model(
+        r#"[{"source":1,"was":"blue kite","becomes":"green kite"},{"source":2,"none":true}]"#,
+    );
+    let report = correct_at_source(&db, request("base-page"), &model, None)
         .await
         .unwrap();
+    assert!(model
+        .asked
+        .lock()
+        .unwrap()
+        .contains("The ribbon is yellow."));
     assert!(report.left.is_empty(), "{:?}", report.left);
     let kinds: Vec<_> = report.corrected.iter().map(|c| c.kind.as_str()).collect();
     assert_eq!(kinds, ["page", "memory"]);

@@ -569,6 +569,10 @@ pub async fn correct_at_source(
             }
         }
     }
+    // The person did not ask about a source that only the walk found.
+    report.left.retain(|left| {
+        left.why != LeftReason::NeverSaidIt || request.source_ids.contains(&left.id)
+    });
     // After the pages, so that a new memory is followed on every changed page.
     let changed_pages = receipt.changed_pages();
     let mut to_check = Vec::new();
