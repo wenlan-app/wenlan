@@ -7208,10 +7208,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   the two are not put together by themselves.
   Renaming, moving to another Space and changing a picture are edits like any other, so a
   rename here and an edit there end as one page.
-  A page deleted in one place, also for good, and edited in another by someone who had
-  not seen the delete: a person's edit brings the page back, an AI's is kept in an
-  archived page and said. Whether that also holds for a page deleted for good is with
-  Qi-Xuan. Clocks decide which version is on top, never whether something is kept.
+  A page deleted in one place and edited in another by someone who had not seen the
+  delete: a person's edit brings the page back, an AI's is kept in an
+  archived page and said. For a page deleted for good, what such an edit does is not settled; it is
+  with Qi-Xuan. Clocks decide which version is on top, never whether something is kept.
   This holds whichever computer wakes first, with three computers, and when the
   connection, the power or the disk gives out in the middle. All computers end with the
   same library, and syncing once more changes nothing.
@@ -7269,9 +7269,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_anywhere_17_stopping_leaves_the_whole_library_on_each_computer`.
 - **UX-ANYWHERE-18** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: an
   older Wenlan beside a newer one loses nothing. The library carries a format number that
-  releases already read (0.24.10 does): when an older one could lose text, the number goes
-  up, and the older one says to update and sends nothing until then, while the library
-  stays usable on it.
+  releases already read (0.24.10 does): when an older one could lose text, the number goes up, and the older one refuses and sends nothing until it is updated, while
+  the library stays usable on it. 0.24.10 says which format it reads; releases after it
+  say to update.
   Test to write:
   `ux_anywhere_18_an_older_wenlan_that_could_lose_text_sends_nothing`.
 - **UX-ANYWHERE-19** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: no
@@ -7283,8 +7283,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **UX-ANYWHERE-20** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: a
   lost computer or account does not end the library. The person sees their computers and
   connected AI tools in one list and removes one from any of the others; Wenlan
-  refuses it the next time it asks. What was already on it stays there, and its own
-  GitHub sign-in ends only in GitHub's settings: Wenlan says both and links there. With the
+  refuses it the next time it asks. Wenlan
+  on it then stops syncing. What was already on it stays there, and whoever has the
+  computer can still use its GitHub sign-in until that is ended in GitHub's settings:
+  Wenlan says both and links there. With the
   only computer gone, signing in on a new one brings back everything that had been sent.
   With the GitHub account gone, the library is whole on each computer and can be kept in
   a new place. Wenlan never starts a second, empty library without saying so.
