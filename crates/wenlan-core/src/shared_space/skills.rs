@@ -27,13 +27,14 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::meeting::open_library;
 use super::merge::merge3;
 use super::rules::{
     and_replaced, has_hidden_character, read_versions, still_there, that_joins, write_text, Kept,
     RuleVersion, Written, MAX_BYTES,
 };
 use super::version::{head_of, is_lost, sha256_hex, write_version_under, SKILLS_DIR};
-use super::{common_base, common_bases, share_settings_at, Scope, ShareSettings, LIBRARY_KEY};
+use super::{common_base, common_bases, ShareSettings, LIBRARY_KEY};
 use wenlan_types::rulesync_skill::{
     MAX_SAVED_SKILL_BYTES, MAX_SAVED_SKILL_FILES, MAX_SAVED_SKILL_FILE_BYTES,
 };
@@ -583,12 +584,7 @@ pub async fn settle(
 
 /// This computer's share of the library, and the folder the versions are in.
 fn library(settings_path: &Path) -> Result<Option<(ShareSettings, PathBuf)>, WenlanError> {
-    let Some(settings) = share_settings_at(settings_path, &Scope::Library)? else {
-        return Ok(None);
-    };
-    let folder = super::library::engine_folder(Path::new(&settings.folder));
-    let there = !settings.read_only && matches!(super::read_space_file(&folder), Ok(Some(_)));
-    Ok(there.then_some((settings, folder)))
+    open_library(settings_path)
 }
 
 async fn in_background<T: Send + 'static>(

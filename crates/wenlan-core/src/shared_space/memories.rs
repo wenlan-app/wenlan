@@ -493,6 +493,7 @@ struct MemPass<'a> {
 pub(super) async fn sync(
     db: &MemoryDB,
     settings: &ShareSettings,
+    settings_path: &Path,
     folder: &Path,
     own_spaces: &HashSet<String>,
     counts: &mut SharedSyncCounts,
@@ -504,6 +505,7 @@ pub(super) async fn sync(
             .await
             .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))?
     };
+    super::meeting::still_no_strangers(settings_path, folder).await?;
     read.memories.retain(|id, _| !left_out.contains(id));
     counts.skipped += read.skipped;
     let pass = MemPass {

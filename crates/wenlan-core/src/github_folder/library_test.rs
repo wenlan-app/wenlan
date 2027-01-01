@@ -303,6 +303,14 @@ async fn ux_sign_9_edits_on_both_computers_come_together() {
     laptop.library().await;
     desktop.library().await;
     laptop.sync().await;
+    // The second one stops, and starts again from what GitHub has when the
+    // person asks for it.
+    assert_eq!(
+        desktop.pass().await,
+        Pass::Stopped(FolderSyncProblem::TakenBackOnGithub)
+    );
+    let pass = desktop.pass_over(Which::New).await;
+    assert!(matches!(pass, Pass::Same { .. }), "{pass:?}");
     desktop.says_yes().await;
     desktop.sync().await;
     laptop.sync().await;
@@ -823,7 +831,13 @@ async fn ux_anywhere_14_nothing_is_sent_to_a_library_this_computer_does_not_belo
     let settings = laptop.data.join(shared_space::SETTINGS_FILE);
     let folder = laptop.folder();
     let first = || which_at_first(&settings, &folder);
-    assert_eq!(first().await.unwrap(), Which::Here, "its own library");
+    assert_eq!(first().await, Which::Here, "its own library");
+    // A power cut left its list empty: GitHub has the whole one.
+    let list = folder.join(SYNC_DATA).join(SPACE_FILE);
+    let whole = std::fs::read(&list).unwrap();
+    std::fs::write(&list, "").unwrap();
+    assert_eq!(first().await, Which::New);
+    std::fs::write(&list, whole).unwrap();
 
     // Another library in the same repository, made by someone who emptied it.
     let elsewhere = World::new().await;
@@ -851,8 +865,31 @@ async fn ux_anywhere_14_nothing_is_sent_to_a_library_this_computer_does_not_belo
     // What it kept and never sent stays here too, once it is not known any
     // more which library the copy was.
     std::fs::remove_file(&settings).unwrap();
-    assert_eq!(first().await.unwrap(), Which::New);
+    assert_eq!(first().await, Which::New);
     let pass = laptop.pass_over(Which::New).await;
     assert!(matches!(pass, Pass::Same { sent: 0, .. }), "{pass:?}");
+    assert_eq!(world.on_github(), there);
+}
+
+/// Two computers with pages start in the same empty repository at once: the
+/// second one has its library written here, and in no commit yet.
+#[tokio::test]
+async fn ux_anywhere_14_two_that_start_at_once_in_an_empty_repository_are_asked() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    let phone = world.computer("phone").await;
+    for computer in [&laptop, &phone] {
+        let pass = computer.pass().await;
+        assert!(matches!(pass, Pass::Same { .. }), "{pass:?}");
+    }
+    laptop.write("Japan", "Tokyo first.").await;
+    laptop.sync().await;
+    let there = world.on_github();
+    phone.write("Private", "Only here.").await;
+    phone.library().await;
+    assert_eq!(
+        phone.pass().await,
+        Pass::Stopped(FolderSyncProblem::TakenBackOnGithub)
+    );
     assert_eq!(world.on_github(), there);
 }

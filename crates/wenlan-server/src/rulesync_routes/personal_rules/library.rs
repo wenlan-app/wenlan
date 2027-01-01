@@ -89,11 +89,11 @@ pub(super) fn travels(account: Option<AccountState>, on_github: bool) -> bool {
 }
 
 /// How many rules and skills of this computer go along with the library,
-/// `None` while they do not travel. Counted for a question only, so what
-/// cannot be read counts as none.
-pub(crate) async fn how_many_here(state: &SharedState) -> Option<(usize, usize)> {
+/// `None` while they do not travel. An error when they cannot be counted:
+/// that is not the same as none.
+pub(crate) async fn how_many_here(state: &SharedState) -> Result<Option<(usize, usize)>> {
     if !travels_now(state).await {
-        return None;
+        return Ok(None);
     }
     let counted = tokio::task::spawn_blocking(|| {
         let setup = pages_setup()?;
@@ -104,11 +104,7 @@ pub(crate) async fn how_many_here(state: &SharedState) -> Option<(usize, usize)>
         anyhow::Ok((rules, skills.travel.len()))
     })
     .await;
-    let counted = counted.map_err(anyhow::Error::from).and_then(|found| found);
-    Some(counted.unwrap_or_else(|error| {
-        tracing::warn!("[rules] the rules here could not be counted: {error:#}");
-        (0, 0)
-    }))
+    counted?.map(Some)
 }
 
 async fn pass(state: &SharedState, db: &wenlan_core::db::MemoryDB) -> Result<()> {

@@ -2,48 +2,168 @@
 //! Two of one person's libraries that never met, before they are brought
 //! together: the person is asked once, and sees how much each one holds.
 //!
-//! A library is known by the ids of its members in `space.json`: every
-//! computer of it carries one of them. This Wenlan keeps the ids of the
+//! A library is known by the ids of its members: `space.json` names them, and
+//! each one's files lie under its id. This Wenlan keeps the ids of the
 //! libraries it belongs to or once did, and of those the person said yes to
-//! ([`SettingsStore::met`]). Only a library with none of these ids is a
-//! question, whatever its pages look like.
+//! ([`SettingsStore::met`]). Any other id in the folder is a stranger, and
+//! with a stranger there nothing goes in or out: every way into the folder
+//! asks [`strangers_in`], whatever the pages look like.
 
 use std::collections::{BTreeSet, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use wenlan_types::shared_space::{LibraryHolds, TwoLibraries};
 
 use super::{change_settings, folder_for, own_shares, read_settings, read_space_file, version};
-use super::{memories, rules, skills, Scope, SettingsStore};
+use super::{ensure_space_file_if, share_settings_at, SpaceFile, SpaceMember, LIBRARY_NAME};
+use super::{memories, rules, skills, Scope, SettingsStore, ShareSettings};
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
 
 /// What a caller is told that did not ask the person.
-pub(super) const ASKS_FIRST: &str = "This place already holds another library, and this computer \
-    has pages too. Nothing was sent. Stop syncing here if it is on, then set it up again: Wenlan \
-    asks you once before it brings the two together.";
+pub const ASKS_FIRST: &str = "This place already holds another library, and this computer \
+    has things of its own too. Nothing was sent. Stop syncing here if it is on, then set it up \
+    again: Wenlan asks you once before it brings the two together.";
+
+/// Between the ids in [`TwoLibraries::library`]. No id has one.
+const AND: char = '+';
+
+/// The ids in a folder.
+struct There {
+    /// Those `space.json` names as one library.
+    named: BTreeSet<String>,
+    /// Those with files. A cloud drive can bring these first, or beside a
+    /// list that is this computer's own.
+    with_files: BTreeSet<String>,
+}
+
+impl There {
+    fn look(folder: &Path, file: Option<&SpaceFile>) -> Self {
+        let members = version::sub_dirs(&folder.join(version::MEMBERS_DIR));
+        let named = file.into_iter().flat_map(|file| {
+            let members = file.members.iter().map(|member| &member.id);
+            members.chain(&file.brought_in).cloned()
+        });
+        Self {
+            named: named.collect(),
+            with_files: members.into_iter().map(|(id, _)| id).collect(),
+        }
+    }
+
+    fn all(self) -> BTreeSet<String> {
+        self.named.into_iter().chain(self.with_files).collect()
+    }
+}
 
 impl SettingsStore {
-    fn knows(&self, library: &BTreeSet<String>) -> bool {
+    fn strangers(&self, there: &There) -> BTreeSet<String> {
         let mine = self.library.iter().map(|share| &share.member_id);
-        mine.chain(&self.met).any(|id| library.contains(id))
+        let known: BTreeSet<&String> = mine.chain(self.met.iter().flatten()).collect();
+        // The list is of one library: with one of them known, all are.
+        let list_is_known = there.named.iter().any(|id| known.contains(id));
+        let named = there.named.iter().filter(|_| !list_is_known);
+        let files = there.with_files.iter();
+        let files = files.filter(|id| !there.named.contains(*id) && !known.contains(id));
+        named.chain(files).cloned().collect()
     }
 }
 
-/// The ids of the library in this folder, none when it holds no library. A
-/// cloud drive can bring the files before the list of members, and each
-/// member's files lie under their id.
-fn ids_in(folder: &Path) -> Result<BTreeSet<String>, WenlanError> {
-    if let Some(file) = read_space_file(folder)? {
-        return Ok(file.members.into_iter().map(|member| member.id).collect());
+/// The ids in `folder` of libraries this computer never belonged to and the
+/// person said no yes to. `file` is its `space.json`.
+pub(super) fn strangers_in(
+    settings_path: &Path,
+    folder: &Path,
+    file: Option<&SpaceFile>,
+) -> Result<BTreeSet<String>, WenlanError> {
+    let there = There::look(folder, file);
+    let store = read_settings(settings_path)?;
+    let own = store.library.as_ref().map(|share| &share.member_id);
+    if store.met.is_none() && own.is_some_and(|id| there.named.contains(id)) {
+        // It synced here before Wenlan asked: what is here came together then.
+        accept(settings_path, there.all())?;
+        return Ok(BTreeSet::new());
     }
-    let members = version::sub_dirs(&folder.join(version::MEMBERS_DIR));
-    Ok(members.into_iter().map(|(id, _)| id).collect())
+    Ok(store.strangers(&there))
 }
 
-async fn ids_at(chosen: &Path) -> Result<BTreeSet<String>, WenlanError> {
+fn accept(settings_path: &Path, ids: BTreeSet<String>) -> Result<(), WenlanError> {
+    change_settings(settings_path, |store| {
+        store.met.get_or_insert_default().extend(ids);
+        (true, ())
+    })
+}
+
+/// Nothing may go in or out while a stranger is there.
+fn no_strangers(
+    settings_path: &Path,
+    folder: &Path,
+    file: Option<&SpaceFile>,
+) -> Result<(), WenlanError> {
+    if strangers_in(settings_path, folder, file)?.is_empty() {
+        return Ok(());
+    }
+    Err(WenlanError::Conflict(ASKS_FIRST.into()))
+}
+
+/// Looked at again once the files were read and before any is used: a cloud
+/// drive can bring another library meanwhile.
+pub(super) async fn still_no_strangers(
+    settings_path: &Path,
+    folder: &Path,
+) -> Result<(), WenlanError> {
+    let (settings_path, folder) = (settings_path.to_path_buf(), folder.to_path_buf());
+    blocking(move || {
+        let file = read_space_file(&folder)?;
+        no_strangers(&settings_path, &folder, file.as_ref())
+    })
+    .await
+}
+
+/// This computer's library and the folder it syncs in: `None` when it has
+/// none, only reads it, the folder is not there, or a stranger is.
+pub(super) fn open_library(
+    settings_path: &Path,
+) -> Result<Option<(ShareSettings, PathBuf)>, WenlanError> {
+    let Some(settings) = share_settings_at(settings_path, &Scope::Library)? else {
+        return Ok(None);
+    };
+    let folder = super::library::engine_folder(Path::new(&settings.folder));
+    let Ok(Some(file)) = read_space_file(&folder) else {
+        return Ok(None);
+    };
+    let open = !settings.read_only && strangers_in(settings_path, &folder, Some(&file))?.is_empty();
+    Ok(open.then_some((settings, folder)))
+}
+
+/// [`super::ensure_space_file`] for the library. What came together before is
+/// listed too, so the other computers ask nothing about it.
+pub(super) fn ensure_library_file(
+    settings_path: &Path,
+    folder: &Path,
+    me: &SpaceMember,
+) -> Result<SpaceFile, WenlanError> {
+    ensure_space_file_if(folder, &Scope::Library, LIBRARY_NAME, me, |file| {
+        no_strangers(settings_path, folder, Some(file))?;
+        let listed = |id: &String| file.members.iter().any(|member| member.id == *id);
+        let files = There::look(folder, None).with_files.into_iter();
+        let more: Vec<String> = files.filter(|id| *id != me.id && !listed(id)).collect();
+        file.brought_in.extend(more);
+        Ok(())
+    })
+}
+
+async fn there_at(
+    settings_path: &Path,
+    chosen: &Path,
+) -> Result<(bool, BTreeSet<String>), WenlanError> {
     let folder = folder_for(&Scope::Library, &chosen.to_string_lossy());
-    blocking(move || ids_in(&folder)).await
+    let settings_path = settings_path.to_path_buf();
+    blocking(move || {
+        let file = read_space_file(&folder)?;
+        let any = !There::look(&folder, file.as_ref()).all().is_empty();
+        Ok((any, strangers_in(&settings_path, &folder, file.as_ref())?))
+    })
+    .await
 }
 
 async fn blocking<T: Send + 'static>(
@@ -54,29 +174,31 @@ async fn blocking<T: Send + 'static>(
         .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))?
 }
 
-/// Whether `chosen` holds a library this computer belongs to, or did.
-pub async fn knows_library(settings_path: &Path, chosen: &Path) -> Result<bool, WenlanError> {
-    Ok(read_settings(settings_path)?.knows(&ids_at(chosen).await?))
+/// Whether `chosen` holds a library this computer belongs to, or did. One
+/// whose list cannot be read is not known.
+pub async fn knows_library(settings_path: &Path, chosen: &Path) -> bool {
+    let there = there_at(settings_path, chosen).await;
+    there.is_ok_and(|(any, strangers)| any && strangers.is_empty())
 }
 
-/// The person said yes to [`TwoLibraries::library`]. Counts only while that
-/// library is the one in `chosen`.
+/// The person said yes to [`TwoLibraries::library`]. Counts only for what
+/// they were asked about, and only while it is in `chosen`.
 pub async fn agree_to_library(
     settings_path: &Path,
     chosen: &Path,
     library: &str,
 ) -> Result<(), WenlanError> {
-    if !ids_at(chosen).await?.contains(library) {
+    let (_, mut strangers) = there_at(settings_path, chosen).await?;
+    strangers.retain(|id| library.split(AND).any(|asked| asked == id));
+    if strangers.is_empty() {
         return Ok(());
     }
-    change_settings(settings_path, |store| {
-        (store.met.insert(library.to_owned()), ())
-    })
+    accept(settings_path, strangers)
 }
 
 /// The library in `chosen` and the one here, when they never were one and
-/// this computer has pages. `None` when there is nothing to ask. `rules_here`
-/// is how many rules and skills this computer has, `None` while they do not
+/// both hold something. `None` when there is nothing to ask. `rules_here` is
+/// how many rules and skills this computer has, `None` while they do not
 /// travel with the library.
 pub async fn two_libraries(
     db: &MemoryDB,
@@ -84,12 +206,34 @@ pub async fn two_libraries(
     chosen: &Path,
     rules_here: Option<(usize, usize)>,
 ) -> Result<Option<TwoLibraries>, WenlanError> {
-    let ids = ids_at(chosen).await?;
-    let Some(library) = ids.first().cloned() else {
-        return Ok(None);
-    };
-    if read_settings(settings_path)?.knows(&ids) {
-        return Ok(None);
+    Ok(compare(db, settings_path, chosen, rules_here).await?.1)
+}
+
+/// [`two_libraries`] at the moment this computer starts to sync in `chosen`
+/// or already does: with nothing to ask, it belongs to that library from now
+/// on.
+pub async fn meet(
+    db: &MemoryDB,
+    settings_path: &Path,
+    chosen: &Path,
+    rules_here: Option<(usize, usize)>,
+) -> Result<Option<TwoLibraries>, WenlanError> {
+    let (strangers, question) = compare(db, settings_path, chosen, rules_here).await?;
+    if question.is_none() && !strangers.is_empty() {
+        accept(settings_path, strangers)?;
+    }
+    Ok(question)
+}
+
+async fn compare(
+    db: &MemoryDB,
+    settings_path: &Path,
+    chosen: &Path,
+    rules_here: Option<(usize, usize)>,
+) -> Result<(BTreeSet<String>, Option<TwoLibraries>), WenlanError> {
+    let (_, strangers) = there_at(settings_path, chosen).await?;
+    if strangers.is_empty() {
+        return Ok((strangers, None));
     }
     let (own_spaces, own_pages) = own_shares(settings_path)?;
     let personal: HashSet<String> = db.personal_rule_page_ids().await?.into_iter().collect();
@@ -108,24 +252,26 @@ pub async fn two_libraries(
         });
         *count = travels.count();
     }
-    if here.pages + here.archived == 0 {
-        return Ok(None);
-    }
     here.memories = memories::how_many_here(db, &own_spaces).await?;
     (here.rules, here.skills) = rules_here.unwrap_or_default();
+    if here == LibraryHolds::default() {
+        return Ok((strangers, None));
+    }
     let folder = folder_for(&Scope::Library, &chosen.to_string_lossy());
     let there = blocking(move || holds(&folder, rules_here.is_some())).await?;
     // Git brings all of it or nothing. A cloud drive may still bring the
     // pages, so there an empty look says nothing.
     let whole = crate::github_folder::library::repository_of(chosen).is_some();
     if whole && there == LibraryHolds::default() {
-        return Ok(None);
+        return Ok((strangers, None));
     }
-    Ok(Some(TwoLibraries {
+    let library = Vec::from_iter(strangers.iter().cloned()).join(&AND.to_string());
+    let question = TwoLibraries {
         library,
         here,
         there,
-    }))
+    };
+    Ok((strangers, Some(question)))
 }
 
 fn holds(folder: &Path, with_rules: bool) -> Result<LibraryHolds, WenlanError> {

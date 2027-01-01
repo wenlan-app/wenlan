@@ -32,11 +32,12 @@ use serde::{Deserialize, Serialize};
 use wenlan_types::personal_rules::PersonalRuleLayer;
 use wenlan_types::shared_space::{NotSynced, NotSyncedKind, NotSyncedWhy};
 
+use super::meeting::open_library;
 use super::version::{
     head_of, invalid, is_lost, sha256_hex, sub_dirs, version_sha, write_version_under, Versioned,
     MEMBERS_DIR, RULES_DIR,
 };
-use super::{now_ts, share_settings_at, Scope, ShareSettings, LIBRARY_KEY};
+use super::{now_ts, ShareSettings, LIBRARY_KEY};
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
 use crate::rulesync_personal::{
@@ -771,13 +772,9 @@ pub async fn exchange(
     mine: Option<&Texts>,
     kept: &BTreeSet<Part>,
 ) -> Result<Option<Texts>, WenlanError> {
-    let Some(settings) = share_settings_at(settings_path, &Scope::Library)? else {
+    let Some((settings, folder)) = open_library(settings_path)? else {
         return Ok(None);
     };
-    let folder = super::library::engine_folder(Path::new(&settings.folder));
-    if settings.read_only || !matches!(super::read_space_file(&folder), Ok(Some(_))) {
-        return Ok(None);
-    }
     super::forget_held_of_other_folder(db, &held_key(), &folder).await?;
     let mut held: AllHeld = match db.get_app_metadata(&held_key()).await? {
         Some(raw) => serde_json::from_str(&raw).unwrap_or_default(),
@@ -918,10 +915,9 @@ pub fn left_to_main_at(settings_path: &Path) -> bool {
     if super::library::page_writing_allowed_at(settings_path) {
         return false;
     }
-    let Ok(Some(settings)) = share_settings_at(settings_path, &Scope::Library) else {
+    let Ok(Some((_, folder))) = open_library(settings_path) else {
         return false;
     };
-    let folder = super::library::engine_folder(Path::new(&settings.folder));
     let Ok(Some(file)) = super::read_space_file(&folder) else {
         return false;
     };

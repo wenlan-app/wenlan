@@ -598,7 +598,7 @@ async fn first(
     if let Some(library) = together {
         agree_to_library(&settings, &folder, &library).await?;
     }
-    let which = library::which_at_first(&settings, &folder).await?;
+    let which = library::which_at_first(&settings, &folder).await;
     let sync = |which| {
         library::sync(
             &root,
@@ -620,7 +620,7 @@ async fn first(
             return Err(ServerError::Upstream(why));
         }
     }
-    if let Some(two) = crate::spaces_routes::two_libraries(state, &folder).await? {
+    if let Some(two) = crate::spaces_routes::meet(state, &folder).await? {
         return Ok(Some(FolderSyncProblem::TwoLibraries(two)));
     }
     library_with(state, &folder, since).await?;

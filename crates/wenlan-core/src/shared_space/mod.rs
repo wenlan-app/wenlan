@@ -105,7 +105,7 @@ pub mod skills;
 mod team_offer;
 mod team_skill_offer;
 pub(crate) use meeting::knows_library;
-pub use meeting::{agree_to_library, two_libraries};
+pub use meeting::{agree_to_library, meet, two_libraries, ASKS_FIRST};
 #[cfg(any(test, feature = "scratch-config"))]
 pub use received_rules::keep_received_for_test;
 pub(crate) use received_rules::project_layers as received_project_layers;
@@ -307,9 +307,10 @@ struct SettingsStore {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     library: Option<ShareSettings>,
     /// The member ids of the libraries this Wenlan once belonged to, and of
-    /// those the person said yes to (`meeting`).
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    met: BTreeSet<String>,
+    /// those the person said yes to (`meeting`). `None` in a file from before
+    /// Wenlan asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    met: Option<BTreeSet<String>>,
     /// Where the library was kept on GitHub when the person signed out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     library_before: Option<LibraryBefore>,
@@ -1007,7 +1008,7 @@ fn change_settings<T>(
     let before = library(&store);
     let (changed, out) = change(&mut store);
     if before != library(&store) {
-        store.met.extend(before);
+        store.met.get_or_insert_default().extend(before);
     }
     if changed {
         let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
@@ -1308,6 +1309,10 @@ pub struct SpaceFile {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub library: bool,
     pub members: Vec<SpaceMember>,
+    /// The ids of libraries that came together in this one and whose files
+    /// are still here (`meeting`).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub brought_in: BTreeSet<String>,
     /// The computers of a library folder, each added once by the computer
     /// itself (never rewritten, so a sync tool sees no conflicting copies).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1408,6 +1413,18 @@ pub fn ensure_space_file(
     name: &str,
     me: &SpaceMember,
 ) -> Result<SpaceFile, WenlanError> {
+    ensure_space_file_if(folder, scope, name, me, |_| Ok(()))
+}
+
+/// [`ensure_space_file`], with `check` between reading the file and writing
+/// it: an error leaves the file as it is.
+fn ensure_space_file_if(
+    folder: &Path,
+    scope: &Scope,
+    name: &str,
+    me: &SpaceMember,
+    check: impl FnOnce(&mut SpaceFile) -> Result<(), WenlanError>,
+) -> Result<SpaceFile, WenlanError> {
     use std::io::Write;
     std::fs::create_dir_all(folder)?;
     let path = folder.join(SPACE_FILE);
@@ -1422,6 +1439,7 @@ pub fn ensure_space_file(
             },
             library: matches!(scope, Scope::Library),
             members: Vec::new(),
+            brought_in: BTreeSet::new(),
             devices: Vec::new(),
             main_device: String::new(),
         },
@@ -1433,6 +1451,7 @@ pub fn ensure_space_file(
         ))
     })?;
     let before = file.clone();
+    check(&mut file)?;
     // An entry already there keeps its name: two computers of one person
     // share the id and may have different profile names, and a pass must
     // not rename them back and forth. A real rename is `rename_space_member`.
@@ -2205,7 +2224,7 @@ pub async fn sync_space(
 /// Refuses to bring two libraries together that the person was not asked
 /// about.
 async fn ask_first(db: &MemoryDB, settings_path: &Path, chosen: &Path) -> Result<(), WenlanError> {
-    match two_libraries(db, settings_path, chosen, None).await? {
+    match meet(db, settings_path, chosen, None).await? {
         Some(_) => Err(WenlanError::Conflict(meeting::ASKS_FIRST.into())),
         None => Ok(()),
     }
@@ -2237,16 +2256,15 @@ async fn run_pass(
             .await
             .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))?;
         if let Ok(Some(file)) = one {
+            if !meeting::strangers_in(settings_path, &folder, Some(&file))?.is_empty() {
+                return Ok(Err(meeting::ASKS_FIRST.to_string().into()));
+            }
             let ids: Vec<&str> = file.members.iter().map(|m| m.id.as_str()).collect();
             if let Some(id) = ids
                 .iter()
                 .min()
                 .filter(|_| !ids.contains(&settings.member_id.as_str()))
             {
-                let chosen = Path::new(&settings.folder);
-                if let Err(asks) = ask_first(db, settings_path, chosen).await {
-                    return Ok(Err(asks.to_string().into()));
-                }
                 log::info!("[shared_space] library: the folder holds another computer's library; joining it");
                 let id = id.to_string();
                 if let Some(now) = update_share(settings_path, scope, |settings| {
@@ -2436,6 +2454,11 @@ pub async fn sync_shared_spaces(
         if let Some(name) = person_name
             .filter(|name| *name != settings.member_name)
             .filter(|_| settings.host.is_none())
+            // It would put this computer into a library it has not met.
+            .filter(|_| {
+                !matches!(scope, Scope::Library)
+                    || meeting::open_library(settings_path).is_ok_and(|open| open.is_some())
+            })
         {
             let renamed = update_share(settings_path, &scope, |settings| {
                 settings.member_name = name.to_string();
@@ -2913,9 +2936,13 @@ async fn pass(
     let space_file = {
         let folder = folder.clone();
         let scope = scope.clone();
-        tokio::task::spawn_blocking(move || ensure_space_file(&folder, &scope, &name, &me))
-            .await
-            .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))??
+        let settings_path = settings_path.to_path_buf();
+        tokio::task::spawn_blocking(move || match scope {
+            Scope::Library => meeting::ensure_library_file(&settings_path, &folder, &me),
+            _ => ensure_space_file(&folder, &scope, &name, &me),
+        })
+        .await
+        .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))??
     };
     let space_file = if matches!(scope, Scope::Library) {
         let folder = folder.clone();
@@ -2935,6 +2962,9 @@ async fn pass(
             .await
             .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))?
     };
+    if matches!(scope, Scope::Library) {
+        meeting::still_no_strangers(settings_path, &folder).await?;
+    }
     let team_host = matches!(scope, Scope::Space(_)) && settings.hosted;
     if !team_host {
         local.retain(|id, _| !rulesync_team::is_master_page(id));
@@ -3070,7 +3100,15 @@ async fn pass(
         // The library's memories go the same way, before its pages: a page
         // taken here cites them, and a citation of a memory that is here
         // links to it.
-        memories::sync(db, settings, &ctx.folder, &ctx.own_spaces, &mut counts).await?;
+        memories::sync(
+            db,
+            settings,
+            settings_path,
+            &ctx.folder,
+            &ctx.own_spaces,
+            &mut counts,
+        )
+        .await?;
     }
     let total = ids.len();
     let progress = Progress::start(settings_path, &key, total);

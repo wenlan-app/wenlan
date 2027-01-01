@@ -57,11 +57,11 @@ pub struct LibraryHolds {
     pub arriving: bool,
 }
 
-/// The library here, which has pages, and one in another place, that never
-/// were one. They come together only after the person says so.
+/// The library here and one in another place that never were one, and both
+/// hold something. They come together only after the person says so.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TwoLibraries {
-    /// The id of the one there. A yes counts for this one only.
+    /// Names the one there. A yes counts for this one only.
     pub library: String,
     pub here: LibraryHolds,
     pub there: LibraryHolds,
@@ -115,7 +115,7 @@ pub struct SharedFolder {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_id: Option<String>,
     pub members: Vec<SharedMember>,
-    /// A library that never met the one here, which has pages too: the person
+    /// A library that never met the one here, which holds something too: the person
     /// says yes before they come together. Only the person is told.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub two_libraries: Option<TwoLibraries>,

@@ -171,6 +171,18 @@ impl From<GithubError> for End {
     }
 }
 
+/// The ids of the libraries this `space.json` is the list of, none when it
+/// is no whole list.
+fn ids_of(list: impl AsRef<[u8]>) -> BTreeSet<String> {
+    let list = serde_json::from_slice::<SpaceFile>(list.as_ref());
+    let (members, brought_in) = list.map_or_else(
+        |_| Default::default(),
+        |list| (list.members, list.brought_in),
+    );
+    let members = members.into_iter().map(|member| member.id);
+    members.chain(brought_in).collect()
+}
+
 /// Make the folder and its repository the same. One pass at a time for a
 /// folder; it can take minutes on a slow line.
 pub async fn sync_folder(folder: &Folder, sign_in: &Arc<GithubSignIn>, wanted: Wanted<'_>) -> Pass {
@@ -678,7 +690,11 @@ impl Here {
             }
         }
         if let (Holds::Library, Some(theirs)) = (self.holds, &theirs) {
-            let (here, there) = (self.library_at("HEAD"), self.library_at(theirs));
+            let (mut here, there) = (self.library_at("HEAD"), self.library_at(theirs));
+            // What is written here and not in a commit yet counts too: two
+            // computers may have started in one empty repository.
+            let list = self.dir.join(library::SYNC_DATA).join(SPACE_FILE);
+            here.extend(std::fs::read(list).ok().map(ids_of).unwrap_or_default());
             if !here.is_empty() && !there.is_empty() && here.is_disjoint(&there) {
                 // Another library took its place. Nothing of this one goes
                 // there.
@@ -1227,9 +1243,7 @@ impl Here {
     fn library_at(&self, commit: &str) -> BTreeSet<String> {
         let list = format!("{commit}:{}/{}", library::SYNC_DATA, SPACE_FILE);
         let list = self.run(&["cat-file", "blob", &list]).ok();
-        let list = list.and_then(|list| serde_json::from_str::<SpaceFile>(&list).ok());
-        let members = list.into_iter().flat_map(|list| list.members);
-        members.map(|member| member.id).collect()
+        list.map(ids_of).unwrap_or_default()
     }
 
     fn names_of(&self, commit: &str) -> Result<Vec<String>, End> {
