@@ -307,8 +307,19 @@ async fn going_back_keeps_which_tools_are_on_and_can_be_undone() {
         .into_iter()
         .find(|backup| backup.before_restore)
         .unwrap();
-    restore(&places, &kept, NOON + DAY + 1).await.unwrap();
+    // In the same second it would write over what the first one set aside.
+    let error = restore(&places, &kept, NOON + DAY).await.unwrap_err();
+    assert!(error.to_string().contains("nothing was changed"), "{error}");
+    assert_eq!(read(&kept.dir.join("pages/a-page.md")), "a later edit");
+    let second = restore(&places, &kept, NOON + DAY + 1).await.unwrap();
     assert_eq!(read(&places.pages.join("a-page.md")), "a later edit");
+
+    // Nor is a folder whose record can't be read taken for a free one.
+    let aside = second.before_restore;
+    put(&aside.join(RECORD_FILE), "cut of");
+    let error = restore(&places, &kept, NOON + DAY + 1).await.unwrap_err();
+    assert!(error.to_string().contains("nothing was changed"), "{error}");
+    assert_eq!(read(&aside.join("pages/a-page.md")), "as it was");
 }
 
 #[tokio::test]
@@ -503,12 +514,11 @@ async fn a_failed_swap_puts_every_part_back() {
     let mut library = Library::new().await;
     let backup = library.take(NOON).await.unwrap();
     library.damage();
-    let places = library.places.clone();
-    // A file where the kept database's folder goes stops the swap late.
-    let kept = places
-        .backups
-        .join(format!("{BEFORE_RESTORE}{}", stamp(NOON + DAY)));
-    put(&kept.join("data/memorydb"), "in the way");
+    // No folder can be moved into itself, and this one is the last to go.
+    let places = Places {
+        backups: library.places.data.join("files-mirror/backups"),
+        ..library.places.clone()
+    };
     let error = restore(&places, &backup, NOON + DAY).await.unwrap_err();
     assert!(error.to_string().contains("as it was"), "{error}");
     assert_eq!(read(&places.pages.join("a-page.md")), "scrambled");

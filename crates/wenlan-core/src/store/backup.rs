@@ -804,6 +804,15 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
             .collect(),
     });
     let before = places.backups.join(&started.before_restore);
+    if !resumed && exists(&before) {
+        // Two in one second, as when the clocks go back. Whatever is in that
+        // folder, and also when its record can't be read, it is an earlier
+        // one's: only the restore that began it goes on with it.
+        return Err(invalid(
+            "another restore set its copy aside in this same second, so nothing was changed. \
+             Run the command again.",
+        ));
+    }
 
     // A part's staged copy sits next to the place it goes, so putting it
     // there is one rename.
