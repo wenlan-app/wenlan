@@ -74,8 +74,10 @@ export default function TeamSection() {
   // Nothing read is not the same as no team: a team this computer is on must
   // not look left, and starting one is not offered over it. Only the list of
   // shares is read again by itself, so the other two are asked for here.
+  // An older "no team" does not count once a read fails: one may have been
+  // joined in another window since.
   const reads = [status, shares, memberships].map(notRead);
-  const unread = reads.includes("unavailable");
+  const unread = reads.includes("unavailable") || [status, shares, memberships].some((read) => read.isError);
   useEffect(() => {
     if (!unread) return;
     const again = setInterval(() => {
@@ -169,10 +171,10 @@ export default function TeamSection() {
   // mentions them. Three ways, one row each: join, start one here, or run
   // one on a box nobody sits at.
   if (!hosting && joined.length === 0) {
-    if (unread) return <p className="team-off" role="status">{t("team.settings.unread")}</p>;
     return (
       <>
-        <SettingsGroup className="mem-fade-up">
+        {/* An open dialog stays, with what was typed in it. */}
+        {unread ? <p className="team-off" role="status">{t("team.settings.unread")}</p> : <SettingsGroup className="mem-fade-up">
           {joinRow(t("team.settings.joinTitle"))}
           <SettingRow
             title={t("team.start.title")}
@@ -184,7 +186,7 @@ export default function TeamSection() {
             description={t("team.settings.boxHint")}
             control={<Button onClick={() => setOnServer(true)}>{t("team.settings.boxAction")}</Button>}
           />
-        </SettingsGroup>
+        </SettingsGroup>}
         {joinDialog}
         {startDialog}
         {onServer && (

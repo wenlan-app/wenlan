@@ -66,6 +66,30 @@ describe("TeamSection", () => {
     vi.useRealTimers();
   });
 
+  it("UX-SIGN-15: an earlier no team is not offered as one once Wenlan stops answering, and what is being typed stays", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      vi.mocked(teamStatus).mockResolvedValue({ members: [], spaces: [], listening: null });
+      renderSection();
+      await user.click(await screen.findByRole("button", { name: "Paste invite link…" }));
+      await user.type(await screen.findByLabelText("Invite link"), "https://wenlan.acme");
+      vi.mocked(listShares).mockRejectedValue(new Error("not now"));
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(await screen.findByText("Couldn't read your team just now. Wenlan keeps trying.")).toBeInTheDocument();
+      const offer = (name: string) => screen.queryByRole("button", { name, hidden: true });
+      expect(offer("Paste invite link…")).toBeNull();
+      expect(offer("Start…")).toBeNull();
+      expect(screen.getByLabelText("Invite link")).toHaveValue("https://wenlan.acme");
+      vi.mocked(listShares).mockResolvedValue([]);
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      await vi.waitFor(() => expect(offer("Start…")).not.toBeNull());
+      expect(screen.queryByText(/Couldn't read your team/)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("walks through a server in the app: address, the command for it, then the owner's link", async () => {
     vi.mocked(teamStatus).mockResolvedValue({ members: [], spaces: [], listening: null });
     renderSection();
