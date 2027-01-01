@@ -10,6 +10,7 @@ use anyhow::{bail, Result};
 use std::collections::HashSet;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
+use wenlan_core::folder_check;
 use wenlan_core::repo_wiki::{self, PublishTarget};
 use wenlan_core::rulesync_settings::parse_jsonc_value;
 use wenlan_types::folder_space::{self, FolderSpaceHint};
@@ -363,11 +364,12 @@ fn daily_command(binding: &RepoWikiBinding, agent: RepoWikiAgent) -> Option<Stri
             .all(|c| plain(c) || " ()&'+,@=~#".contains(c))
             .then(|| format!("\"{value}\""))
     };
-    // Bash eats a backslash; every Windows shell takes a slash in a path.
-    let root = if cfg!(windows) {
-        binding.repo_root.replace('\\', "/")
-    } else {
+    // Bash eats a backslash; every Windows shell takes a slash in a path. Only
+    // a Windows path starts with anything but a slash.
+    let root = if binding.repo_root.starts_with('/') {
         binding.repo_root.clone()
+    } else {
+        folder_check::plain_path(binding.repo_root.clone()).replace('\\', "/")
     };
     Some(format!(
         "wenlan repo bind --space {} --repo {} --daily {DAILY_HOUR} --agent {}",
@@ -840,11 +842,11 @@ mod tests {
             Some("wenlan repo bind --space \"Acme API\" --repo \"/My code/api\" --daily 9 --agent codex")
         );
         assert_eq!(command(binding("a$b", "/src/api", true)), None);
-        let backslash = command(binding("acme-api", "C:\\src\\api", true));
-        if cfg!(windows) {
-            assert!(backslash.unwrap().contains(" --repo C:/src/api "));
-        } else {
-            assert_eq!(backslash, None);
+        assert_eq!(command(binding("acme-api", "/src/a\\b", true)), None);
+        // As Windows spells a folder, and as Wenlan reads it there.
+        for root in [r"C:\src\api", r"\\?\C:\src\api"] {
+            let command = command(binding("acme-api", root, true)).unwrap();
+            assert!(command.contains(" --repo C:/src/api "), "{command}");
         }
         assert_eq!(command(binding("acme-api", "/src/api", false)), None);
     }

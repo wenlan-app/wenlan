@@ -453,9 +453,17 @@ fn ux_cli_5_a_capture_in_someone_else_s_repository_makes_no_space() {
         .all(|(route, _)| route != "POST /api/spaces"));
 }
 
+/// The repository as a printed command names it.
+fn named_root(repo: &Path) -> String {
+    let root = top(repo).to_string_lossy().into_owned();
+    match root.strip_prefix(r"\\?\") {
+        Some(plain) => plain.replace('\\', "/"),
+        None => root,
+    }
+}
+
 /// With nobody to ask, a first publish leaves the daily run off and names the
 /// command beside the reply. A later publish and a quiet one say nothing.
-#[cfg(unix)]
 #[test]
 fn ux_cli_5_a_first_publish_with_nobody_to_ask_names_the_daily_command() {
     let result = json!({"status": "pr_opened", "pages": 2, "left_out": 0, "at": 0,
@@ -480,19 +488,19 @@ fn ux_cli_5_a_first_publish_with_nobody_to_ask_names_the_daily_command() {
             tie,
             ("POST /api/spaces/acme-api/wiki/publish", result.to_string()),
         ]);
-        // Only Codex is installed, so the command names Codex.
+        // Claude Code is looked for first, and only looked for, never run.
         let bin = home.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
-        for (name, program) in [("git", "git"), ("codex", "true")] {
-            let program = which::which(program).unwrap();
-            std::os::unix::fs::symlink(program, bin.join(name)).unwrap();
-        }
+        let claude = format!("claude{}", std::env::consts::EXE_SUFFIX);
+        std::fs::copy(which::which("git").unwrap(), bin.join(claude)).unwrap();
+        let path = std::env::var_os("PATH").unwrap();
+        let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path)));
         let output = Command::cargo_bin("wenlan")
             .unwrap()
             .env("WENLAN_NO_AUTOSTART", "1")
             .env("WENLAN_HOST", &host)
             .env("HOME", &home)
-            .env("PATH", &bin)
+            .env("PATH", path.unwrap())
             .env_remove("WENLAN_SPACE")
             .env_remove("WENLAN_DEFAULT_SPACE")
             .current_dir(&repo)
@@ -507,8 +515,8 @@ fn ux_cli_5_a_first_publish_with_nobody_to_ask_names_the_daily_command() {
             "{extra:?} stdout: {stdout}\nstderr: {stderr}"
         );
         let line = format!(
-            "No daily pull request. To turn it on, run: wenlan repo bind --space acme-api --repo {} --daily 9 --agent codex\n",
-            top(&repo).display()
+            "No daily pull request. To turn it on, run: wenlan repo bind --space acme-api --repo {} --daily 9 --agent claude\n",
+            named_root(&repo)
         );
         assert_eq!(stderr.contains(&line), named, "{extra:?} {stderr}");
         assert!(!stdout.contains("--daily"), "{extra:?} {stdout}");
