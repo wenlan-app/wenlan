@@ -177,6 +177,17 @@ describe("Connections settings layout", () => {
     expect(roster[0].enabled).toBe(true);
   });
 
+  it("says a tool that is switched off is turned off, not connected", async () => {
+    mocks.listAgents.mockResolvedValue([agent("codex", { enabled: false })]);
+    mocks.detectMcpClients.mockResolvedValue([client("codex_cli", "ChatGPT / Codex", true)]);
+    const { container } = renderSection();
+    const toggle = await screen.findByRole("button", { name: "Disconnect ChatGPT / Codex" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    const row = container.querySelector("[data-connection-row]")!;
+    expect(row).toHaveTextContent("Turned off");
+    expect(row).not.toHaveTextContent(/Connected|used/);
+  });
+
   it("only turns a tool on when all that is left of it here is its config", async () => {
     mocks.listAgents.mockResolvedValue([agent("codex", { enabled: false })]);
     mocks.detectMcpClients.mockResolvedValue([

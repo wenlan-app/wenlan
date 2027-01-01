@@ -228,7 +228,7 @@ export function useShownTeamRules(showStore: boolean, side: TeamGroup | null) {
   const failed = !holds && (side?.hosted ? host.failed || host.unread : read.failed);
   const answered = (side?.hosted ? host.settled : read.settled) && host.offersSettled;
   return {
-    team, offers, received, holds, failed,
+    team, offers, received, holds, failed, syncOff: failed && !!side?.hosted && host.syncOff,
     loading: !holds && !failed && !answered,
     // Known to have none: an offers list that could not be read may still hold one.
     none: !holds && !failed && answered && !host.offersFailed,
@@ -270,7 +270,7 @@ export function teamSharedPlaces(shared: TeamRulesShared | undefined, group: Pic
 /** The team's Rules this computer hosts, and whether that is known yet:
  *  `settled` once the team's status (and, when hosting, its Rules) has
  *  answered; `failed` when the Rules could not be read. */
-function useHostTeamRulesState(showStore: boolean): { team: TeamRulesShared | undefined; hosting: boolean; settled: boolean; failed: boolean; noTeam: boolean; retry: () => void;
+function useHostTeamRulesState(showStore: boolean): { team: TeamRulesShared | undefined; hosting: boolean; settled: boolean; failed: boolean; syncOff: boolean; noTeam: boolean; retry: () => void;
   offers: TeamRulesHostProposal[] | undefined; offersSettled: boolean; offersFailed: boolean; unread: boolean; offersUnread: boolean } {
   const host = useTeamStatus({ enabled: showStore });
   // Only the computer that hosts the team keeps its Rules pages; a team
@@ -294,6 +294,8 @@ function useHostTeamRulesState(showStore: boolean): { team: TeamRulesShared | un
     hosting: showStore && hosting,
     settled: !showStore || (statusSettled && (!hosting || shared.data !== undefined || shared.isError)),
     failed: showStore && hosting && shared.isError && shared.data === undefined,
+    // The daemon refused because tool sync is off: trying again can't help.
+    syncOff: shared.error instanceof TeamRulesShareError && shared.error.code === "sync_off",
     retry: () => void (host.isError ? host.refetch() : shared.refetch()),
     // The status has answered (now or earlier) and no team is hosted here.
     noTeam: statusSettled && !hosting,
@@ -1151,7 +1153,7 @@ export function useTeamRuleShare(showStore: boolean) {
     onShare={(space) => share(sharing.from, sharing.heading, sharing.text, space, sharing.team)} /> : null;
   /** The notice in a rule's tab: only the tab it came from shows it. */
   const noticeIn = (tileKey: string): ReactNode => notice?.from === tileKey ? noticeView : null;
-  return { team, settled: host.settled, failed: host.failed, offers: host.offers, offersSettled: host.offersSettled, offersFailed: host.offersFailed, unread: host.unread, offersUnread: host.offersUnread,
+  return { team, settled: host.settled, failed: host.failed, offers: host.offers, syncOff: host.syncOff, offersSettled: host.offersSettled, offersFailed: host.offersFailed, unread: host.unread, offersUnread: host.offersUnread,
     actionsFor, noticeView, noticeIn, dialog, clearNotice: () => setNotice(null) };
 }
 
@@ -1253,7 +1255,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   return <>
     {status}
     {teamShare.noticeView}
-    {teamShare.offersFailed && <CommandText className="rules-received-line" i18nKey="rulesSetup.store.teamOffer.listFailed" command="wenlan team rules proposals" />}
+    {teamShare.offersFailed && !(side && teamShare.syncOff) && <CommandText className="rules-received-line" i18nKey="rulesSetup.store.teamOffer.listFailed" command="wenlan team rules proposals" />}
     {entries.length > 0 && <section className="skills-list rules-tiles" aria-label={t("sidebar.rules")}>
       <TileSearch value={query} onChange={setQuery} label={t("rulesSetup.store.search")} />
       {ownTiles && <ToolFilterChips all={ruleTotal(entries)} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.store.filterLabel")}

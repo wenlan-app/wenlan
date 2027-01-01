@@ -214,7 +214,12 @@ export function PrimaryNavigation({
               key={page.id}
               onDragEnd={() => setDraggedPin(null)}
               onDragOver={(event) => { if (draggedPin && draggedPin !== page.id) event.preventDefault(); }}
-              onDragStart={(event) => { setDraggedPin(page.id); event.dataTransfer.effectAllowed = "move"; }}
+              onDragStart={(event) => {
+                setDraggedPin(page.id);
+                event.dataTransfer.effectAllowed = "move";
+                // The Linux app's web view never drops a drag that carries nothing.
+                event.dataTransfer.setData("application/x-wenlan-star", page.id);
+              }}
               onDrop={(event) => {
                 event.preventDefault();
                 if (draggedPin) {

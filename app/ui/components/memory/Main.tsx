@@ -530,9 +530,15 @@ export default function Main({
   // or editor of one wiki survives into the other.
   const [exampleWorkspaceEpoch, setExampleWorkspaceEpoch] = useState(0);
   const exampleSwitchPendingRef = useRef(false);
-  const dismissSearch = () => {
-    pendingDraftSearchCancelRef.current?.();
+  // Withdrawn first: cancelling also reports the save as refused, and only a
+  // save that was really refused lets the waiting words search.
+  const withdrawDraftSearch = () => {
+    const cancel = pendingDraftSearchCancelRef.current;
     pendingDraftSearchCancelRef.current = null;
+    cancel?.();
+  };
+  const dismissSearch = () => {
+    withdrawDraftSearch();
     setPendingDraftSearchQuery(null);
     if (query) setQuery("");
     setMobileSearchOpen(false);
@@ -1274,22 +1280,22 @@ export default function Main({
       return;
     }
     if (!query && nextQuery && needsFlush) {
-      pendingDraftSearchCancelRef.current?.();
+      withdrawDraftSearch();
       setPendingDraftSearchQuery(nextQuery);
       pendingDraftSearchCancelRef.current = afterNavigationGuards(() => {
         pendingDraftSearchCancelRef.current = null;
         setQuery(nextQuery);
         setPendingDraftSearchQuery(null);
       }, () => {
-        pendingDraftSearchCancelRef.current = null;
+        // Search opens over the page, so an edit that couldn't be saved stays there.
+        if (pendingDraftSearchCancelRef.current) applySearchQuery(nextQuery);
       });
       return;
     }
     applySearchQuery(nextQuery);
   };
   const applySearchQuery = (nextQuery: string) => {
-    pendingDraftSearchCancelRef.current?.();
-    pendingDraftSearchCancelRef.current = null;
+    withdrawDraftSearch();
     setPendingDraftSearchQuery(null);
     setQuery(nextQuery);
   };
