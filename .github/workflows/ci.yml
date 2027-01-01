@@ -1685,6 +1685,12 @@ jobs:
                      | select(.name == "wenlan-types")
                      | .source // "PATH"')
           [[ "$SOURCE" == "PATH" ]] || { echo "ERROR: wenlan-mcp must use path dep for wenlan-types"; exit 1; }
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@3235f8901fd37ffed0052b276cec25a362fb82e9 # v2
+        with:
+          tool: cargo-deny@0.22.3
+      - name: Crates, licences and sources allowed by deny.toml
+        run: cargo deny --locked check bans licenses sources
 
   # Compile the affected Linux workspace-lib inventory once, then fan the
   # self-contained nextest archive out to five runners. Filterset test-name

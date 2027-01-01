@@ -1684,6 +1684,7 @@ class SuiteOutputTests(unittest.TestCase):
             "Cargo.lock": (False, True),
             "rust-toolchain.toml": (False, True),
             "clippy.toml": (False, True),
+            "deny.toml": (False, True),
             "crates/wenlan-core/Cargo.toml": (False, True),
             "crates/wenlan-core/build.rs": (True, True),
             "crates/wenlan-core/native/bridge.cpp": (False, True),

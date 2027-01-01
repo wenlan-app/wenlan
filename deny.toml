@@ -1,0 +1,57 @@
+# cargo-deny: which crates, licences and sources the Rust workspace may use.
+# Run: cargo deny check bans licenses sources
+# CI runs that in the lint job. Known vulnerabilities (`cargo deny check advisories`)
+# are left out on purpose: a new advisory would turn every open PR red.
+
+[graph]
+all-features = true
+# Debug builds of the desktop app only, never shipped; its repository states no licence.
+exclude = ["https://github.com/P3GLEG/tauri-plugin-mcp#0.3.1"]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+deny = [
+    # wenlan-core stays framework-agnostic (AGENTS.md, "Repository invariants"):
+    # only the HTTP daemon and the MCP server may use Axum, only the desktop app Tauri.
+    { crate = "axum", wrappers = ["wenlan-server", "wenlan-mcp"] },
+    { crate = "tauri", wrappers = [
+        "wenlan-app",
+        "tauri-plugin-clipboard-x",
+        "tauri-plugin-deep-link",
+        "tauri-plugin-dialog",
+        "tauri-plugin-fs",
+        "tauri-plugin-global-shortcut",
+        "tauri-plugin-notification",
+        "tauri-plugin-shell",
+        "tauri-plugin-single-instance",
+        "tauri-plugin-updater",
+    ] },
+]
+
+[licenses]
+version = 2
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-1-Clause",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+# The desktop app is AGPL-3.0-only by choice (README, "License").
+exceptions = [{ crate = "wenlan-app", allow = ["AGPL-3.0-only"] }]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
