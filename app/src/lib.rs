@@ -1708,7 +1708,7 @@ pub fn run() {
                 // Initialize local state (activities, config, file sources)
                 let paths = {
                     let mut state = init_state.write().await;
-                    match state.initialize_local().await {
+                    match state.initialize_local() {
                         Ok(paths) => paths,
                         Err(e) => {
                             log::error!("Failed to initialize local state: {}", e);
