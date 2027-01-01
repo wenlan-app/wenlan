@@ -67822,8 +67822,8 @@ pub(crate) fn compute_memory_delta_summary(
 pub const PAGE_CHANGELOG_CAP: usize = 20;
 
 /// Append a changelog entry to a JSON array string. The person's own changes
-/// stay: file and manual edits, and edits they asked for whose entry carries
-/// their words as rule evidence. Of all others the newest `cap` stay. The
+/// stay: file and manual edits, also those from another of their computers,
+/// and edits they asked for whose entry carries their words as rule evidence. Of all others the newest `cap` stay. The
 /// person's own don't count towards `cap`, so however many there are, they
 /// never push a newer change out of the history (UX-HIST-1).
 ///
@@ -67840,7 +67840,7 @@ pub fn append_changelog_entry(
     entries.push(entry);
 
     let persons = |entry: &serde_json::Value| match entry["edited_by"].as_str() {
-        Some("fs_edit" | "manual_edit") => true,
+        Some("fs_edit" | "manual_edit" | crate::shared_space::OWN_DEVICE_PERSON) => true,
         Some(crate::post_write::PERSON_ASKED) => entry["person_asked"]
             .as_str()
             .is_some_and(|words| !words.trim().is_empty()),

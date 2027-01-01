@@ -71,12 +71,15 @@ async fn ux_hist_1_an_ai_edit_stays_listed_among_many_person_edits() {
     for _ in 0..25 {
         edit_with_changelog(&db, "many", "manual_edit").await;
     }
-    for (version, by) in [
-        (27, "agent_refresh"),
-        (28, "agent_refresh"),
-        (29, "citation_backfill"),
-        (30, "manual_edit"),
-    ] {
+    let own = [
+        "manual_edit",
+        "fs_edit",
+        crate::shared_space::OWN_DEVICE_PERSON,
+    ];
+    let edits = ["agent_refresh", "agent_refresh", "citation_backfill"]
+        .into_iter()
+        .chain(own.into_iter().cycle().take(66));
+    for (version, by) in (27..).zip(edits) {
         edit_with_changelog(&db, "many", by).await;
         let history = history_from_stored_changelog(&db, "many").await;
         for ai in [27, 28].into_iter().filter(|ai| *ai <= version) {
