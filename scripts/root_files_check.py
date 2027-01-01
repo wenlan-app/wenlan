@@ -20,7 +20,7 @@ ALLOWED = {
         .release-please-manifest.json CHANGELOG.md install.sh release-please-config.json
         version.txt""",
     "a Rust tool reads it here": """
-        .cargo .config Cargo.lock Cargo.toml clippy.toml rust-toolchain.toml""",
+        .cargo .config Cargo.lock Cargo.toml clippy.toml deny.toml rust-toolchain.toml""",
     "a web tool reads it here": """
         index.html package.json playwright.config.ts pnpm-lock.yaml tsconfig.json
         vite.config.ts vitest.config.ts""",

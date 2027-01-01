@@ -1154,13 +1154,17 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   is opened there again; if the same paragraph changed meanwhile it asks. A
   change from elsewhere never takes the caret out of the text (both proposed
   by an agent, 2026-12-30, not yet settled by the maintainer). Lines added
-  directly above and below one paragraph count as the same paragraph and ask. A memory
+  directly above and below one paragraph count as the same paragraph and ask. It also
+  asks when a line that appears twice leaves open where a change belongs, and when both
+  changes would meet in one code block, fenced or indented. A memory
   edited in its own editor is sent when its tab closes, and is still refused if the
   memory changed elsewhere (both proposed by an agent, 2026-12-31, not yet settled by
   the maintainer). Tests:
   `pageAutosave.test.ts`, `PageDetail.test.tsx`,
   `UX-SAVE-1 a tab closed right after an AI tool changed the page`,
   `UX-SAVE-1 asks about lines added on both sides of one paragraph`,
+  `UX-SAVE-1 asks when a line that appears twice leaves open where a change belongs`,
+  `UX-SAVE-1 asks when two changes would meet in one code block`,
   `sends the memory save before unload even with no read answer`.
 - **UX-SAVE-2** `shipped` When Wenlan stops and is back, an open screen reads
   again by itself what it could not load; nobody has to reload it. Proposed by
@@ -2994,9 +2998,11 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
 - **UX-SPACE-2** `shipped` Each night, a Space whose Brief changed gets
   those lines written for people, in their language, with no pull request
   numbers, version numbers, hashes or paths; until then an item shows the
-  first sentence the AI wrote. The night closes an item only when a newer
-  note in the Space says, word for word, that it is done, and records the
-  close in the Brief's history. The Brief text the AI tool wrote is kept as
+  first sentence the AI wrote. The night closes an item only when a note
+  written in the Space after that item was added says, word for word, that it
+  is done (tests `ux_space_2_a_note_older_than_the_item_never_closes_it`,
+  `ux_space_2_a_renamed_space_does_not_make_an_old_note_new`), and
+  records the close in the Brief's history. The Brief text the AI tool wrote is kept as
   it is.
   原文：同 UX-SPACE-1：選擇卡「照做，連 Brief 清理一起」，問：「照這張草圖做 Space 頁面，並讓每晚整理順便清理 Brief？」（2026-11-10 23:15Z）
 - **UX-SPACE-3** `shipped` Under the Brief are the Space's pages, with no
@@ -3227,7 +3233,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   published and skipped page counts.
 - **UX-SHARE-6** `shipped` Team-sharing failures are short, localized messages
   about reachability, permission or a changed page. They never show daemon
-  routes, filesystem paths or internal IDs.
+  routes, filesystem paths or internal IDs. The same holds for starting a team,
+  joining one, and syncing the library. A reason Wenlan has only in English
+  shows only in English; another language gets its own short line.
 - **UX-SHARE-7** `shipped` Sending a page again to the same team destination
   updates the copy the team already has; it never adds a second copy. The
   review says so, and members see the new send time. When the text is the
@@ -8288,6 +8296,10 @@ written by AI.
      free, plus 2 GB more for a model on this
      computer (no published benchmark; the 2 GB is the memory one local
      inference was measured to add on the reference Mac).
+
+  Between two items the processor is read over one second without Wenlan's own
+  use (tests `ux_quiet_1_each_item_of_a_lap_rechecks_all_of_them` and
+  `ux_quiet_1_own_use_is_measured_over_the_second_between_items`).
 
   There is no rest between items: while the computer stays free, Wenlan keeps
   going, and it stops as soon as one of these no longer holds. BOINC, KDE's

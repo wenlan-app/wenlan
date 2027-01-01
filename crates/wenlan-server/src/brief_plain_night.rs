@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use wenlan_core::brief_plain::{self, BriefPlain};
+use wenlan_core::brief_plain::{self, BriefPlain, Evidence};
 use wenlan_core::db::MemoryDB;
 use wenlan_core::llm_provider::{LlmError, LlmProvider, LlmRequest};
 use wenlan_core::read_scope::ReadScope;
@@ -38,9 +38,10 @@ async fn save(db: &MemoryDB, space_id: &str, plain: &BriefPlain) -> Result<(), S
         .map_err(|e| e.to_string())
 }
 
-/// What was written in the Space since its oldest active item, newest first:
-/// memories, and the lines of things still going on there.
-async fn evidence(db: &MemoryDB, brief: &Brief, now: i64) -> Vec<String> {
+/// The notes saved in the Space since its oldest active item, newest first. A
+/// thing's status line is left out: a model wrote it, and nothing keeps when
+/// what it says became true.
+async fn evidence(db: &MemoryDB, brief: &Brief, now: i64) -> Vec<Evidence> {
     let oldest = brief
         .active
         .iter()
@@ -49,37 +50,33 @@ async fn evidence(db: &MemoryDB, brief: &Brief, now: i64) -> Vec<String> {
         .unwrap_or(now)
         .max(now - EVIDENCE_WINDOW_SECS);
     let scope = ReadScope::Space(brief.space.clone());
-    let mut lines: Vec<(i64, String)> = Vec::new();
-    if let Ok(memories) = db
+    let Ok(memories) = db
         .list_recent_memories_scoped(
             brief_plain::MAX_EVIDENCE as i64,
             Some(oldest * 1000),
             &scope,
         )
         .await
-    {
-        for memory in memories {
+    else {
+        return Vec::new();
+    };
+    let ids: Vec<String> = memories.iter().map(|memory| memory.id.clone()).collect();
+    let saved = db.memories_saved_at(&ids).await.unwrap_or_default();
+    let mut lines: Vec<Evidence> = memories
+        .into_iter()
+        .filter_map(|memory| {
+            // Its time in the list is its last edit, and moving a note or
+            // renaming its Space counts as one.
+            let written_at = *saved.get(&memory.id).filter(|at| **at >= oldest)?;
             let text = match memory.snippet.as_deref().map(str::trim) {
                 Some(snippet) if !snippet.is_empty() => format!("{}: {snippet}", memory.title),
-                _ => memory.title.clone(),
+                _ => memory.title,
             };
-            lines.push(((memory.timestamp_ms / 1000) as i64, text));
-        }
-    }
-    if let Ok(things) = db.list_things(&scope, None).await {
-        for thing in things {
-            // A quiet thing may be a Brief item itself: it is no evidence.
-            if thing.quiet || thing.last_activity_at < oldest {
-                continue;
-            }
-            if let Some(line) = thing.status_line.filter(|line| !line.trim().is_empty()) {
-                let title = thing.title.unwrap_or_default();
-                lines.push((thing.last_activity_at, format!("{title}: {line}")));
-            }
-        }
-    }
-    lines.sort_by_key(|line| std::cmp::Reverse(line.0));
-    lines.into_iter().map(|(_, text)| text).collect()
+            Some(Evidence { written_at, text })
+        })
+        .collect();
+    lines.sort_by_key(|line| std::cmp::Reverse(line.written_at));
+    lines
 }
 
 /// Write the plain lines for one Space's Brief, closing what a newer note
@@ -198,3 +195,7 @@ pub async fn plain_once(
     }
     Ok((written, closed))
 }
+
+#[cfg(test)]
+#[path = "brief_plain_night_test.rs"]
+mod tests;

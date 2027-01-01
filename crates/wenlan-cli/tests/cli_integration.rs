@@ -1363,6 +1363,16 @@ fn top_level_help() {
         .stdout(predicate::str::contains("\n  agents ").not());
 }
 
+/// The short help fits a window of 80 by 24, with a line left for the prompt.
+#[test]
+fn ux_cli_2_the_short_help_fits_one_screen() {
+    let out = cli().arg("--help").assert().success();
+    let help = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+    let long: Vec<&str> = help.lines().filter(|l| l.chars().count() > 80).collect();
+    assert!(long.is_empty(), "{long:?}");
+    assert!(help.lines().count() < 24, "{help}");
+}
+
 /// UX-CLI-14: `open` is the first command `wenlan --help` lists.
 #[test]
 fn ux_cli_14_open_is_the_first_command_in_the_short_help() {

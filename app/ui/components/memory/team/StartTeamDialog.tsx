@@ -11,7 +11,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { getProfile, teamStart, type TeamStatus } from "../../../lib/tauri";
-import { SHARES_KEY } from "../sharing/sharing";
+import { SHARES_KEY, shareFailure } from "../sharing/sharing";
 import { TEAM_FIREWALL_KEY, TEAM_KEY } from "../sharing/team";
 import "../sharing/sharing.css";
 
@@ -53,7 +53,7 @@ export function StartTeamDialog({ status, onClose, onStarted }: {
       ]);
       onStarted();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(shareFailure(t, caught));
     } finally {
       setPending(false);
     }
