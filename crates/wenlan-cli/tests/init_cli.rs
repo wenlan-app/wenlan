@@ -455,15 +455,16 @@ fn ux_cli_5_a_capture_in_someone_else_s_repository_makes_no_space() {
 
 /// With nobody to ask, a first publish leaves the daily run off and names the
 /// command beside the reply. A later publish and a quiet one say nothing.
+#[cfg(unix)]
 #[test]
 fn ux_cli_5_a_first_publish_with_nobody_to_ask_names_the_daily_command() {
     let result = json!({"status": "pr_opened", "pages": 2, "left_out": 0, "at": 0,
         "pr_url": "https://github.com/acme/api/pull/1"});
     for (published_before, extra, named) in [
-        (false, vec![], true),
+        (false, vec!["--format", "table"], true),
         (false, vec!["--format", "json"], true),
         (false, vec!["--quiet"], false),
-        (true, vec![], false),
+        (true, vec!["--format", "table"], false),
     ] {
         let (_dir, repo, home) = repository("acme-api");
         let mut tied: serde_json::Value =
@@ -479,13 +480,37 @@ fn ux_cli_5_a_first_publish_with_nobody_to_ask_names_the_daily_command() {
             tie,
             ("POST /api/spaces/acme-api/wiki/publish", result.to_string()),
         ]);
-        let args = [vec!["repo", "publish"], extra.clone()].concat();
+        // Only Codex is installed, so the command names Codex.
+        let bin = home.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for (name, program) in [("git", "git"), ("codex", "true")] {
+            let program = which::which(program).unwrap();
+            std::os::unix::fs::symlink(program, bin.join(name)).unwrap();
+        }
+        let output = Command::cargo_bin("wenlan")
+            .unwrap()
+            .env("WENLAN_NO_AUTOSTART", "1")
+            .env("WENLAN_HOST", &host)
+            .env("HOME", &home)
+            .env("PATH", &bin)
+            .env_remove("WENLAN_SPACE")
+            .env_remove("WENLAN_DEFAULT_SPACE")
+            .current_dir(&repo)
+            .args([vec!["repo", "publish"], extra.clone()].concat())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
 
-        let (ok, stdout, stderr) = run(&host, &repo, &home, &args);
-
-        assert!(ok, "{extra:?} stdout: {stdout}\nstderr: {stderr}");
-        let line = "No daily pull request. `wenlan repo bind --daily 9` turns it on.\n";
-        assert_eq!(stderr.contains(line), named, "{extra:?} {stderr}");
+        assert!(
+            output.status.success(),
+            "{extra:?} stdout: {stdout}\nstderr: {stderr}"
+        );
+        let line = format!(
+            "No daily pull request. To turn it on, run: wenlan repo bind --space acme-api --repo {} --daily 9 --agent codex\n",
+            top(&repo).display()
+        );
+        assert_eq!(stderr.contains(&line), named, "{extra:?} {stderr}");
         assert!(!stdout.contains("--daily"), "{extra:?} {stdout}");
         assert!(
             requests

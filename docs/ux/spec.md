@@ -7496,7 +7496,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   sit under `wenlan help all`. The first `wenlan repo publish` asks
   once whether to open a pull request every day, and Enter means yes;
   with nobody to ask, the daily run stays off and the command that turns it
-  on is named. That daily run saves the wiki pages it writes without asking,
+  on is named, with the Space, the repository and an AI tool installed here. That daily run saves the wiki pages it writes without asking,
   whichever AI tool does it, unless the person set that tool to ask. Wenlan never ties a repository that is not yours without a yes;
   a repository GitHub lets you push to (your team's) counts as yours.
   Tests `ux_cli_5_the_first_save_in_your_repository_makes_its_space`,
@@ -7520,6 +7520,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   `ux_cli_5_undo_through_the_daemon_gives_the_saves_back`,
   `ux_cli_5_a_removed_project_space_leaves_its_page_files`,
   `ux_cli_5_a_first_publish_with_nobody_to_ask_names_the_daily_command`,
+  `ux_cli_5_the_daily_command_names_the_space_the_repository_and_the_tool`,
   `ux_cli_5_recall_fills_up_with_what_is_in_no_space` and
   `ux_cli_5_a_first_capture_makes_the_space_and_says_so`.
   原文：「跟空間啥的一起思考呢？」（2026-11-16 08:15Z）；「對 還有意思是指 讓他們進到 repo 後就可以下指令不用 wenlan repo 動作」（2026-11-16 08:30Z）；「那這樣 wenlan space 還有存在必要？」「還是說要怎麼整合整併」（2026-11-16 08:33Z）；「繼續推進」（2026-11-16 08:35Z）；「感覺可以」（2026-11-16，答「讓 init 多問一句『要不要每天自動開 PR』，預設是要」）；「可」（2026-11-18 06:00Z，答「組織的 repo，init 不要再多一步確認」）。
