@@ -329,8 +329,8 @@ async fn missing_vault_root_is_unavailable_and_deletes_nothing() {
 
     let moved = parent.path().join("vault-away");
     std::fs::rename(&vault, &moved).unwrap();
-    let stats = sync(&db).await;
-    assert_eq!(stats.files_found, 0);
+    let gone = handle_sync_source(State(server_state(&db)), RoutePath(SOURCE_ID.to_string()));
+    assert!(gone.await.unwrap_err().to_string().contains("not synced"));
     assert!(matches!(
         loaded_source_status(SOURCE_ID),
         SyncStatus::Unavailable(_)

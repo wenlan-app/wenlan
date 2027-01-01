@@ -33,8 +33,8 @@ use wenlan_core::sources::Source;
 use wenlan_core::WenlanError;
 
 use super::{
-    content_hash_bytes, directory_root_is_live, finalize_sync, is_google_drive_path,
-    mark_source_unavailable, BatchCounts, DirectorySyncOutcome, SyncStatsResponse,
+    content_hash_bytes, directory_root_is_live, finalize_sync, is_google_drive_path, not_there,
+    BatchCounts, DirectorySyncOutcome, NOT_THERE,
 };
 use crate::error::ServerError;
 
@@ -92,22 +92,22 @@ pub(super) async fn sync_okf_source_in_batches(
         unreadable,
     } = match scan {
         BundleScan::Unavailable => {
-            mark_source_unavailable(&id, "bundle folder is missing or unreadable");
-            return Ok(blocked_outcome());
+            return Ok(blocked(&id, NOT_THERE));
         }
         BundleScan::WenlanExport => {
-            mark_source_unavailable(
+            return Ok(blocked(
                 &id,
-                "folder is a Wenlan OKF export, which Wenlan does not import back",
-            );
-            return Ok(blocked_outcome());
+                "it is a Wenlan OKF export, which Wenlan does not take back in",
+            ));
         }
         BundleScan::Concepts(scan) => scan,
     };
     if let Some(space) = source.space.as_deref() {
         if db.get_space(space).await?.is_none() {
-            mark_source_unavailable(&id, &format!("Space '{space}' no longer exists"));
-            return Ok(blocked_outcome());
+            return Ok(blocked(
+                &id,
+                &format!("its Space '{space}' no longer exists"),
+            ));
         }
     }
 
@@ -473,20 +473,9 @@ async fn remove_concept(
     db.dequeue_document(source_id, file_key).await
 }
 
-fn blocked_outcome() -> DirectorySyncOutcome {
+fn blocked(id: &str, reason: &str) -> DirectorySyncOutcome {
     DirectorySyncOutcome {
-        stats: SyncStatsResponse {
-            files_found: 0,
-            ingested: 0,
-            skipped: 0,
-            errors: 0,
-            error_detail: None,
-            paused: None,
-            queued_files: None,
-            waiting_files: None,
-            skipped_files: Vec::new(),
-            left_out: None,
-        },
+        stats: not_there(id, reason),
         newly_queued: 0,
         queued_paths: Vec::new(),
     }
