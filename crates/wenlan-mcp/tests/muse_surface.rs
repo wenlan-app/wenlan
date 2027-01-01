@@ -223,6 +223,7 @@ async fn sidecar_as(
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_wenlan-mcp"));
     command
         .env("WENLAN_NO_AUTOSTART", "1")
+        .env(wenlan_types::sessions::DIRECTORY_SURFACE_ENV, "1")
         .env_remove("WENLAN_SPACE")
         .env_remove("WENLAN_SPACE_ID")
         .env_remove("WENLAN_DEFAULT_SPACE")

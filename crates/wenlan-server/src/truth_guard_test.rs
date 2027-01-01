@@ -822,7 +822,11 @@ fn page_readers_use_the_request_view() {
 /// that hold them. Every other AI tool reads those pages as before.
 #[tokio::test]
 async fn ux_cloud_12_a_directory_connection_reads_no_rules_page() {
-    let (state, db, _tmp) = db_state().await;
+    let (state, db, tmp) = db_state().await;
+    let pages = tmp.path().join("pages");
+    std::fs::create_dir(&pages).unwrap();
+    state.write().await.lint_config =
+        crate::state::LintServerConfig::new(vec![], Some(pages.clone()));
     let app = crate::router::build_router(state);
     db.create_space("Atlas", None, false).await.unwrap();
     db.register_agent("test-agent").await.unwrap();
@@ -923,6 +927,24 @@ async fn ux_cloud_12_a_directory_connection_reads_no_rules_page() {
         let (_, text) = call(false, method, path.into(), body).await;
         assert!(text.contains(&ids[1]), "{path} {text}");
     }
+    // A page in a folder named Rules stays left out once it is archived, and
+    // a folder record that cannot be read leaves the directory no pages.
+    let control = pages.join(".wenlan");
+    std::fs::create_dir_all(&control).unwrap();
+    for state in [
+        serde_json::json!({"schema_version": 2, "pages": {ids[0].as_str(): {"file": "Rules/plan.md", "version": 1, "last_written": ""}}}),
+        serde_json::json!({"schema_version": 2, "pages": {}, "archived_from": {ids[0].as_str(): "Rules/plan.md"}}),
+    ] {
+        std::fs::write(control.join("state.json"), state.to_string()).unwrap();
+        let (status, text) = call(true, "GET", format!("/api/pages/{}", ids[0]), "").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{state} {text}");
+    }
+    std::fs::write(control.join("state.json"), "damaged").unwrap();
+    let (status, text) = call(true, "GET", format!("/api/pages/{}", ids[0]), "").await;
+    assert!(!status.is_success() && !text.contains("May"), "{text}");
+    let (status, _) = call(false, "GET", format!("/api/pages/{}", ids[0]), "").await;
+    assert!(status.is_success());
+    std::fs::remove_file(control.join("state.json")).unwrap();
     // A row limit is filled past the pages left out.
     let (_, text) = call(
         true,

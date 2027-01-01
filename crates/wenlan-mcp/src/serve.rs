@@ -201,6 +201,13 @@ pub async fn run_serve_with_profile_and_parent_shutdown(
 
     if let Some(space) = connector_space {
         let profile_name = tool_profile.wire_name();
+        // An older daemon would answer a directory connection in full.
+        let surfaces: &[&str] =
+            if std::env::var_os(wenlan_types::sessions::DIRECTORY_SURFACE_ENV).is_some() {
+                crate::tools::muse_surface::CAPABILITIES
+            } else {
+                &[]
+            };
         // Enrollment reads this only through the same bearer gate as MCP.
         // Never put the Space pin in the public health response.
         router = router.route(
@@ -224,7 +231,7 @@ pub async fn run_serve_with_profile_and_parent_shutdown(
                             // refuses the connection with an upgrade prompt
                             // instead. Older relays ignore both fields.
                             "version": env!("CARGO_PKG_VERSION"),
-                            "surfaces": crate::tools::muse_surface::CAPABILITIES,
+                            "surfaces": surfaces,
                         })),
                     )
                 }

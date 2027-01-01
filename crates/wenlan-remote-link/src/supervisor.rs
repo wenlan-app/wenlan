@@ -1157,6 +1157,9 @@ fn configure_mcp_environment(
     command
         .env("WENLAN_REMOTE_MCP_TOKEN", profile.backend_token())
         .env("WENLAN_MCP_CACHE_DIR", cache_dir)
+        // `wenlan_types::sessions::DIRECTORY_SURFACE_ENV`: this daemon leaves
+        // out what a directory connection may not read.
+        .env("WENLAN_DIRECTORY_SURFACE", "1")
         .env("WENLAN_NO_AUTOSTART", "1");
     for (key, value) in runtime::mcp_scope_env(profile) {
         command.env(key, value);
@@ -2474,6 +2477,9 @@ mod tests {
             .expect("isolated sidecar cache");
         assert!(PathBuf::from(cache).starts_with(&config.store_dir));
         assert!(vars.iter().any(|(key, _)| key == "WENLAN_NO_AUTOSTART"));
+        assert!(vars
+            .iter()
+            .any(|(key, _)| key == "WENLAN_DIRECTORY_SURFACE"));
         assert!(!vars
             .iter()
             .any(|(key, _)| key == "HOME" || key == "OPENAI_API_KEY"));

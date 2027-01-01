@@ -1398,6 +1398,22 @@ impl KnowledgeWriter {
             .collect()
     }
 
+    /// Every page id with the file it has, or had before it was archived. An
+    /// unreadable state is an error, for a caller that leaves pages out.
+    pub fn recorded_files(&self) -> Result<Vec<(String, String)>, WenlanError> {
+        if !self.path.join(".wenlan/state.json").try_exists()? {
+            return Ok(Vec::new());
+        }
+        let root = folders::read_root(&self.path)?;
+        let state = folders::read_state_strict(&root.open_dir_nofollow(".wenlan")?)?;
+        Ok(state
+            .pages
+            .into_iter()
+            .map(|(id, page)| (id, page.file))
+            .chain(state.archived_from)
+            .collect())
+    }
+
     /// `state.json`'s SHA-256 of the bytes last written for each page, where
     /// it records one. A file whose bytes differ was edited outside Wenlan.
     pub fn page_file_digests(&self) -> HashMap<String, String> {

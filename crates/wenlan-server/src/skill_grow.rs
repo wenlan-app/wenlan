@@ -1288,7 +1288,7 @@ pub(crate) fn from_directory(headers: &HeaderMap) -> bool {
 
 /// Every page rules are read from: the saved-rules pages, each Space's own
 /// rules page, and the pages in a folder named Rules, whether or not the
-/// rules on them count today.
+/// rules on them count today and whether or not the page is archived.
 pub(crate) async fn rules_pages(state: &SharedState) -> Result<HashSet<String>, ServerError> {
     let (db, root) = db_and_page_root(state).await?;
     let mut ids: HashSet<String> = db
@@ -1304,11 +1304,14 @@ pub(crate) async fn rules_pages(state: &SharedState) -> Result<HashSet<String>, 
             .filter_map(|state| state.rules_page_id),
     );
     if let Some(root) = root {
+        let writer = wenlan_core::export::knowledge::KnowledgeWriter::new(root, &db);
+        let files = tokio::task::spawn_blocking(move || writer.recorded_files())
+            .await
+            .map_err(|error| ServerError::Internal(error.to_string()))??;
         ids.extend(
-            page_files(&db, &root)
-                .await
+            files
                 .into_iter()
-                .filter(|(_, (file, _))| skill_grow::may_be_in_rules_folder(file))
+                .filter(|(_, file)| skill_grow::may_be_in_rules_folder(file))
                 .map(|(id, _)| id),
         );
     }
