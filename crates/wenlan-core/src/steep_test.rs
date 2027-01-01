@@ -1539,6 +1539,7 @@ async fn ux_ask_8_the_tool_hears_that_a_source_was_forgotten_and_what_rested_on_
 #[tokio::test]
 async fn ux_ask_8_a_forgotten_source_does_not_look_like_one_from_another_space() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     two_source_page(&db).await;
     set_page_space(&db, "page_t", "test").await;
     let scope = ReadScope::Space("test".into());
