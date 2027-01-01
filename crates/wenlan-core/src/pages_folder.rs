@@ -293,15 +293,33 @@ fn same_tree(a: &Path, b: &Path) -> std::io::Result<bool> {
     Ok(true)
 }
 
+fn same_folders(from: &Path, to: &Path) -> std::io::Result<bool> {
+    let is_dir = |path: &Path| match std::fs::metadata(path) {
+        Ok(meta) => Ok(meta.is_dir()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    };
+    let from_is_dir = is_dir(from)?;
+    let to_is_dir = is_dir(to)?;
+    if !from_is_dir || !to_is_dir {
+        return Ok(false);
+    }
+    match same_file::is_same_file(from, to) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        result => result,
+    }
+}
+
 /// Move everything in `from` into `to`. Returns how many top-level entries
 /// moved. Safe to call again after an interruption.
 pub fn move_pages_folder(from: &Path, to: &Path) -> Result<usize, WenlanError> {
-    if matches!(
-        (std::fs::canonicalize(from), std::fs::canonicalize(to)),
-        (Ok(from), Ok(to)) if from == to
-    ) {
+    if same_folders(from, to)? {
         return Ok(0);
     }
+    move_pages_folder_contents(from, to)
+}
+
+fn move_pages_folder_contents(from: &Path, to: &Path) -> Result<usize, WenlanError> {
     std::fs::create_dir_all(to)?;
     // A copy cut short last time is incomplete by definition.
     for entry in std::fs::read_dir(to)? {
@@ -359,7 +377,7 @@ pub fn move_pages_folder(from: &Path, to: &Path) -> Result<usize, WenlanError> {
 /// What [`apply_pending_move`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MoveOutcome {
-    /// No move was asked for.
+    /// No move was asked for, or both paths name the same folder.
     None,
     /// The pages folder is now `to`.
     Moved {
@@ -380,34 +398,45 @@ pub fn apply_pending_move() -> MoveOutcome {
         return MoveOutcome::None;
     };
     let from = config.knowledge_path_or_default();
-    let result = move_pages_folder(&from, &target);
+    let result = match same_folders(&from, &target) {
+        Ok(true) => Ok(None),
+        Ok(false) => move_pages_folder_contents(&from, &target)
+            .map(Some)
+            .map_err(|error| (error, true)),
+        Err(error) => Err((WenlanError::from(error), false)),
+    };
     let outcome = match &result {
-        Ok(entries) => MoveOutcome::Moved {
+        Ok(None) => MoveOutcome::None,
+        Ok(Some(entries)) => MoveOutcome::Moved {
             from: from.clone(),
             to: target.clone(),
             entries: *entries,
         },
-        Err(error) => MoveOutcome::Failed {
+        Err((error, _)) => MoveOutcome::Failed {
             error: error.to_string(),
         },
     };
     let saved = crate::config::update_config(|config| {
         config.pending_knowledge_path = None;
         match &result {
-            Ok(_) => {
-                config.knowledge_path = Some(target.clone());
+            Ok(entries) => {
+                if entries.is_some() {
+                    config.knowledge_path = Some(target.clone());
+                }
                 config.pages_folder_move_error = None;
             }
-            Err(error) => {
+            Err((error, move_started)) => {
                 // Put back what already moved, so the pages stay in one folder.
-                if let Err(undo) = move_pages_folder(&target, &from) {
-                    log::error!(
-                        "[pages-folder] could not move pages back to {}: {undo}",
-                        from.display()
-                    );
-                    // Half the pages are in each folder. Point at the new one,
-                    // where the state file most likely went, and keep asking.
-                    config.pending_knowledge_path = Some(target.clone());
+                if *move_started {
+                    if let Err(undo) = move_pages_folder(&target, &from) {
+                        log::error!(
+                            "[pages-folder] could not move pages back to {}: {undo}",
+                            from.display()
+                        );
+                        // Half the pages are in each folder. Point at the new one,
+                        // where the state file most likely went, and keep asking.
+                        config.pending_knowledge_path = Some(target.clone());
+                    }
                 }
                 config.pages_folder_move_error = Some(error.to_string());
             }

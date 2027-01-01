@@ -85,6 +85,7 @@ reqwest = { workspace = true, features = ["blocking"] }
 # tempfile is used from eval/ runners (non-test code paths) in addition to
 # the dev-dependency usage by other modules.
 tempfile = { workspace = true }
+same-file = "1.0.6"
 fs2 = { workspace = true }
 cap-std = { workspace = true }
 cap-fs-ext = { workspace = true }
