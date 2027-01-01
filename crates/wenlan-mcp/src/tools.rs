@@ -402,9 +402,9 @@ fn startup_rules_note(lines: &[wenlan_types::skills::SkillLine]) -> Option<Strin
 const QUERY_ONLY_TOOL_NAMES: &[&str] = &["brief", "recall", "get_page_sources", "read_space_rules"];
 /// What the `daily` profile lists: reading, saving, writing and reshaping
 /// pages, the approved working rules and saving one the person asks for,
-/// listing, finding and proposing skills, writing pages on demand, and putting
-/// an earlier page version back. Left out are the review queues, health
-/// checks and repairs, entities, folders, the version list, reliance tracking
+/// listing, finding and proposing skills, writing pages on demand, and listing
+/// a page's versions and putting one back. Left out are the review queues, health
+/// checks and repairs, entities, folders, reliance tracking
 /// and the organize and research runs; a person reaches those with
 /// `wenlan connect <client> --all-tools` or `wenlan tool call` in a terminal.
 pub const DAILY_TOOL_NAMES: &[&str] = &[
@@ -500,8 +500,8 @@ const PLUGIN_INSTRUCTIONS_NOTE: &str = "\n\nThis connection lists the tools the 
 /// Added to the standard instructions under the `daily` profile, so the AI
 /// tool knows the list it sees is not all of Wenlan.
 const DAILY_INSTRUCTIONS_NOTE: &str = "\n\nThis connection lists Wenlan's everyday tools. \
-     Wenlan has more: health checks and repairs, review queues, entities, folders, version \
-     history. With a terminal, `wenlan tool list` shows them and `wenlan tool call <name>` runs \
+     Wenlan has more: health checks and repairs, review queues, entities, folders. \
+     With a terminal, `wenlan tool list` shows them and `wenlan tool call <name>` runs \
      one; the person can list them all here with `wenlan connect <client> --all-tools`.";
 const WEB_WRITE_TOOL_NAMES: &[&str] = &[
     "brief",
