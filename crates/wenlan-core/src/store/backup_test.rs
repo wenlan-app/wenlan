@@ -482,12 +482,11 @@ async fn a_failed_swap_puts_every_part_back() {
     let mut library = Library::new().await;
     let backup = library.take(NOON).await.unwrap();
     library.damage();
-    let places = library.places.clone();
-    // A file where the kept database's folder goes stops the swap late.
-    let kept = places
-        .backups
-        .join(format!("{BEFORE_RESTORE}{}", stamp(NOON + DAY)));
-    put(&kept.join("data/memorydb"), "in the way");
+    // No folder can be moved into itself, and this one is the last to go.
+    let places = Places {
+        backups: library.places.data.join("files-mirror/backups"),
+        ..library.places.clone()
+    };
     let error = restore(&places, &backup, NOON + DAY).await.unwrap_err();
     assert!(error.to_string().contains("as it was"), "{error}");
     assert_eq!(read(&places.pages.join("a-page.md")), "scrambled");
