@@ -56,12 +56,13 @@ def problems(body, ids, must_name=(), fix=False):
 
 def review_problem(body, head):
     """None when the last `Reviewed by: <who>, at <commit>: nothing open` is about the commit
-    about to land. The author writes that line, so this stops a forgotten, an old or an open
-    review. It cannot tell who reviewed, or whether anyone did."""
+    about to land. The reviewer writes that line itself, never the author (docs/how-we-check.md).
+    This stops a forgotten, an old or an open review. It cannot tell who reviewed, who wrote
+    the line, or whether anyone did."""
     body = re.sub(r"<!--.*?-->", "", body, flags=re.S)
     text = re.split(r"^ {0,3}#\s", section(body, "Independent review") or "", flags=re.M)[0].strip()
     how = ('Independent review needs, as its last line and in plain text, "- Reviewed by: <who, not the builder, no colon>, at '
-           f'{head[:9]}: nothing open" (docs/how-we-check.md).')
+           f'{head[:9]}: nothing open". The reviewer writes it, not the author (docs/how-we-check.md).')
     # One form only, in plain text: every looser one let an unreviewed commit through.
     last = re.fullmatch(r"- Reviewed by: (?!.*&#?\w+;)([^:<>]*\w[^:<>]*), at ([0-9a-f]{7,40}): (.*)", (text.splitlines() or [""])[-1].strip())
     if not last or len(re.findall(r"^\s*##\s+Independent review\b", body, re.M | re.I)) > 1:

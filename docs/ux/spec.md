@@ -609,7 +609,7 @@ shown. (5) Two look-alike notes: nothing. (6) A pasted "I said yes": still asks.
 When built, these replace parts of UX-WHO-2, UX-WHO-3, UX-HAND-7, UX-HAND-9, UX-CHAT-5
 (a newer version of a confirmed preference), UX-CHAT-7 (point 4), UX-CHAT-19, UX-MEM-7,
 UX-SKILL-36, UX-SKILL-43 (a new version's text now counts too), UX-SKILL-45 and
-UX-SKILL-50. The PR that builds a part changes that rule.
+UX-SKILL-50. The PR that builds a part changes that requirement.
 
 Built so far for UX-ASK-5: the person's own sentences on a page, in a Claude Code or Codex
 conversation (UX-WHO-2).
@@ -744,6 +744,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   one-line note, and the import ends as a failure. It says how many lines the Brief
   already had.
   Tests `ux_hand_6_a_refused_change_is_never_reported_as_saved`,
+  `dropped_add_details_are_named_with_next_steps_even_with_conflicts`,
   `ux_hand_6_a_waiting_handoff_that_was_not_taken_ends_as_a_failure`,
   `ux_hand_6_offline_file_is_project_local_and_same_operation_is_stable`,
   `import_pending_moves_success_replays_once_and_keeps_bad_file`,
@@ -6964,8 +6965,17 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   place is added without changing the reader or the screens, which say "your online
   copy" (「Not always github, can be other backend」, 2026-12-31 03:12Z). Everyone else's library stays out of its reach, and it keeps
   no page.
-- **Open, waiting for Qi-Xuan:** saving from a web AI tool while the computer is
-  off. It comes after reading and is not built before their yes.
+- **Settled 2026-12-31:** saving from a web AI tool while the computer is off is part
+  of 0.25 too, with reading (to "Do you want saving in the plan for 0.25, or reading
+  first?": 「Yes both」, 2026-12-31 18:27Z). The service still never changes the library
+  itself.
+  Settled about a save: it can be read at once (UX-ANYWHERE-5). **Still open,
+  waiting for Qi-Xuan:** where it waits, what the tool answers and how a computer
+  takes it in. Those are not built before their yes.
+- **Settled 2026-12-31:** two goals judge every design here: the library syncs
+  everywhere quickly enough to stay reachable, and it is private by design (「I can
+  have that update um, quickly enough, so it stays accessible […] First is sync
+  everywhere. Um, Secondly, it's private by design.」, 2026-12-31 21:33Z).
 - **Open:** how good search is without the computer, and whether iCloud can be
   used at all while the computer is asleep.
 
@@ -6984,9 +6994,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **UX-ANYWHERE-2** `planned` What makes this work is one small online service:
   signing in and out, the account and its devices, syncing, and reading
   for web AI tools. It is never the full Wenlan running in the cloud. Its host, the
-  storage and its other parts can each be swapped. Proposed by the agents, not yet
-  confirmed by Qi-Xuan: saving for web AI tools through it, and that the person
-  never has to set anything up again for that.
+  storage and its other parts can each be swapped. Saving for web AI tools goes
+  through it too (「Yes both」, 2026-12-31 18:27Z). Proposed by the agents, not yet
+  confirmed by Qi-Xuan: that the person never has to set anything up again for
+  that.
   Test to write:
   `ux_anywhere_2_the_same_checks_pass_on_every_storage_and_on_a_second_host`.
   原文：「we just need like a service that can handle the log in, log out, the metadata and sync to the storage backend […] it's like a much smaller footprint than the full app.」（2026-12-29 05:39Z）；「make sure it's like well-designed interface, so we can swap the backend, the storage, and everything's whenever we need it」（2026-12-29 05:35Z）
@@ -7004,6 +7015,36 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   to reach another computer.
   Test to write:
   `ux_anywhere_4_a_copy_that_may_be_behind_says_so`.
+- **UX-ANYWHERE-5** `planned` For a person who has switched on reading and saving
+  while computers are off, a save made from a web AI tool
+  while every computer is off can be read by the person's AI tools at once,
+  without a computer coming on. A waiting place nobody can read until a computer is on is not acceptable.
+  Proposed by the agents, not yet confirmed by Qi-Xuan: the save waits in the
+  person's own storage beside the library and nothing is kept with Wenlan, the
+  tool's reply says in one line that it is saved and that a computer checks it
+  when it is next on, a computer runs each such save through the same checks as
+  any AI save, once, whichever computer wakes first, and the check by hand below.
+  Test to write:
+  `ux_anywhere_5_a_save_made_with_every_computer_off_is_read_by_another_tool_at_once`,
+  and by hand: all computers off, save from one web AI tool, lose the reply, save
+  again, read from a second tool, wake two computers of which one holds a clashing
+  edit by the person. One saved item, none of the person's writing lost, the save
+  processed once, and the service has changed nothing in the library itself.
+  原文：「think that would be bad experiences. People would still expect to see those without their computers on.」（2026-12-31 21:39Z）
+- **UX-ANYWHERE-6** `planned` For a person who has switched on reading and saving
+  while computers are off, their AI tools can reach pages and saves then, and the
+  person gives up some privacy for it. That is acceptable to Qi-Xuan as long as
+  what sits in Wenlan's cloud is encrypted there. End-to-end encryption is a
+  setting for people who want it. Wenlan tells them its limit, and turning it off
+  makes the library reachable again. Proposed by the agents, not yet confirmed by
+  Qi-Xuan: the limit named is that AI tools on the web cannot read while every
+  computer is off, the privacy given up is said plainly where the person switches
+  reach on, and the encrypted setting is not part of 0.25. Open: what "encrypted
+  in our cloud" has to cover, since the plan keeps no page with Wenlan. The
+  encrypted setting is not built.
+  Test to write:
+  `ux_anywhere_6_the_encrypted_setting_says_its_limit_and_turning_it_off_restores_reach`.
+  原文：「It's more like the setting where people really want to, make it end-to-end encrypted. Then we'll tell them that's the limitation. If they turn it back on, then we can make them accessible while, losing some privacy.」（2026-12-31 21:40Z）；「I think that's, I don't know, good enough, private, and I don't think it's always safe to the place that we have. As long as we can have encrypted even in our cloud, and it should be fine.」（2026-12-31 21:37Z）
 
 ## From the terminal
 

@@ -241,7 +241,7 @@ fn ux_hand_6_a_refused_change_is_never_reported_as_saved() {
                     ))
                     .stderr(predicate::str::contains("item-3: is not on this Brief"))
                     .stderr(predicate::str::contains(
-                        "wenlan --space='work' tool call brief --json '{\"item\":\"item-2\"}'",
+                        "wenlan --space='work' tool call brief item='item-2'",
                     ))
                     .stderr(predicate::str::contains(
                         "put your change into the details it shows now",
@@ -322,7 +322,7 @@ fn ux_hand_6_existing_line_with_details_is_not_saved() {
             .current_dir(temp.path())
             .env("WENLAN_HOST", host)
             .args(["--space", "work", "--format", "table"])
-            .args(command)
+            .args(&command)
             .output()
             .unwrap();
         assert!(!output.status.success());
@@ -335,10 +335,34 @@ fn ux_hand_6_existing_line_with_details_is_not_saved() {
             combined.contains("details were not saved") && combined.contains("One"),
             "{combined}"
         );
+        assert!(combined.contains("The details were not saved because the line was already on the Brief: \"One\". Read the item's details, put your change into them, and send an edit."), "{combined}");
+        if command != ["handoff", "import-pending"] {
+            assert!(
+                combined.contains("Send left-out details as an edit, not as an add again."),
+                "{combined}"
+            );
+        }
         assert!(!combined.contains("Handoff saved"), "{combined}");
         assert!(!combined.contains("Updated Brief"), "{combined}");
     }
     assert!(pending.exists());
+
+    // The sentence names three lines; the warnings show the rest.
+    let lines = ["First", "Second", "Third", "Fourth", "Fifth"];
+    let request = serde_json::json!({"space":"work", "caller_id":"cli", "operation_id":"op-five",
+        "mutations": lines.map(|text| serde_json::json!({"kind":"add", "text":text, "details":"new", "state":"active"}))});
+    std::fs::write(&update, request.to_string()).unwrap();
+    let receipt = serde_json::json!({"space":"work", "brief_version":1, "applied":[], "conflicts":[],
+        "warnings": lines.map(|text| format!("Already on this Brief, so it was not added again: {text}"))});
+    let (host, _) = spawn_stub(vec![response(&receipt.to_string())]);
+    cli()
+        .env("WENLAN_HOST", host)
+        .args(["--space", "work", "--format", "table", "brief", "update"])
+        .args(["--file", update.to_str().unwrap()])
+        .assert()
+        .failure()
+        .stdout(predicate::str::contains("Fifth"))
+        .stderr(predicate::str::contains("and 2 more"));
 }
 
 #[test]

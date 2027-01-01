@@ -24,13 +24,16 @@
 #                                       build folders now
 #   scripts/dev-channel.sh nightly      once a night (2-5 AM): run the product
 #                                       check on the last release and on main's
-#                                       build, in the background
+#                                       build, in the background; at any other hour
+#                                       once merges are held for a release and its
+#                                       last change is live
 #   scripts/dev-channel.sh release-check  before a release: compare main's build
 #                                       with the last release (about an hour and a half;
 #                                       not from midnight until the nightly one ends);
 #                                       `release-check release` compares that branch's
 #                                       build. Run it in the background: a time limit
-#                                       that stops it mid-build frees the lock too early
+#                                       that stops it mid-build frees the lock too early.
+#                                       Not from an AI tool: its team checks are refused
 #
 # Live testing happens in the browser at http://localhost:7878/, not in the
 # desktop app.
@@ -91,7 +94,8 @@
 # others. `touch ~/.wenlan-dev/previews.off` turns previews off.
 #
 # Nightly product check: after each `update` the watcher also runs `nightly`.
-# Once a day, between 2 and 5 AM local time, it starts
+# Once a day, between 2 and 5 AM local time, and at any other hour while merges are
+# held for a release that has no result yet, it starts
 # scripts/product-check.sh from main's own copy (so a PR can't change its own
 # checks) on main's live build: once on a fresh setup and once on a copy of
 # your setup that never writes the real folders. The result goes to the Wenlan
@@ -1502,8 +1506,15 @@ same_library() {
 # release's published build and then on main's build, which gets the result. With
 # `release` it is that branch's build, made here for the check only: main stays live.
 cmd_release_check() {
-  local line=${1:-main} bin sha last out before embed made missing same=()
+  local line=${1:-main} bin sha last out before embed made missing name same=()
   [[ $line == main || $line == release ]] || die "a release is made from main or release, not from $line"
+  # The check makes practice teams, and Wenlan refuses that from an AI tool's shell
+  # (AI_TOOL_SHELLS in wenlan-cli), so say so now, not after 45 minutes.
+  for name in CLAUDECODE CODEX_SANDBOX CODEX_CI CURSOR_AGENT GEMINI_CLI; do
+    [[ -n ${!name:-} ]] || continue
+    [[ $line == main ]] || die "an AI tool runs this ($name is set), so its team checks would all be refused; start this from a terminal window you opened yourself (the nightly check compares main only)"
+    die "an AI tool runs this ($name is set), so its team checks would all be refused; the nightly check at 2 AM makes the same comparison, or start this from a terminal window you opened yourself"
+  done
   [[ $line == main ]] || { require_macos; require_tools; }
   # The build itself, not the link: main may be updated during the hour.
   bin="$BUILDS/$(link_name current)"
@@ -1583,31 +1594,77 @@ cmd_nightly_check() {
     ${web[@]+"${web[@]}"} ${since[@]+"${since[@]}"}
 }
 
+# GitHub's answer about this repository's $1, through `gh` when it is there. Fails without one.
+github_says() {
+  local query gh text=""
+  query="repos/$(printf '%s\n' "$REPO_URL" | sed -e 's|.*github\.com[:/]||' -e 's|\.git$||')/$1"
+  gh=$(find_gh)
+  [[ -z $gh ]] || text=$(limited 20 "$gh" api "$query" 2>/dev/null) || text=""
+  [[ -n $text ]] || text=$(curl -fsS -m 20 "https://api.github.com/$query" 2>/dev/null) || return 1
+  printf '%s' "$text"
+}
+
+# Whether merges are held for a release now (the `merge-hold` label says "Held until
+# <UTC time> for v<version>", docs/RELEASING.md) and commit $1 has no comparison with the
+# last release yet: a second one could only turn a good result bad. No answer is no.
+release_waits_for() {
+  local label marks
+  label=$(github_says labels/merge-hold) && marks=$(github_says "commits/$1/statuses?per_page=100") || return 1
+  /usr/bin/python3 -c '
+import datetime, json, re, sys
+found = re.fullmatch(r"Held until (\d{4}-\d\d-\d\dT\d\d:\d\d)Z for v\d+\.\d+\.\d+", json.loads(sys.argv[1])["description"])
+now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M")
+done = any(s["context"] == "product-check/release" and " since v" in (s["description"] or "") for s in json.loads(sys.argv[2]))
+sys.exit(not (found and now < found[1] and not done))' "$label" "$marks" 2>/dev/null
+}
+
+# Whether a product check runs now, or may: they share ports, and between its two halves
+# a check holds no lock. Four hours is longer than one takes.
+check_is_busy() {
+  kill -0 "$(cat "$HOME/wenlan-real-copy/product-check/running" 2>/dev/null)" 2>/dev/null \
+    || [[ -n $(find "$DEV_ROOT/product-check" -mindepth 1 -maxdepth 2 \( -name started -o -name 'release.*' \) -mmin -240 2>/dev/null) ]]
+}
+
+# Whether the build of commit $1 holds what main holds now.
+is_main_now() {
+  git -C "$SRC" fetch --quiet origin main || return 1
+  (cd "$SRC" && git show "origin/main:scripts/release_stop.py" | python3 - --base origin/main --is-current "$1") 2>/dev/null
+}
+
 # Starts tonight's product check once, between 2 and 5 AM, in a session of its
-# own so it outlives the watcher's run. WENLAN_DEV_NIGHTLY_HOUR (for tests)
-# replaces the clock's hour.
+# own so it outlives the watcher's run. A release does not wait for the night: while
+# merges are held for one, the same check starts at any hour for main's last build, until
+# there is a result. WENLAN_DEV_NIGHTLY_HOUR (for tests) replaces the clock's hour.
 cmd_nightly() {
   local hour day out bin build sha tries _ missing
   [[ -f $DEV_ROOT/product-check.off ]] && return 0
   hour="${WENLAN_DEV_NIGHTLY_HOUR:-$(date +%H)}"
   hour=$((10#$hour))
-  ((hour >= 2 && hour < 5)) || return 0
+  # The build itself, not the link: main may be updated while the check runs.
+  build=$(link_name current)
+  # Between midnight and 2 AM a release waits for the nightly check.
+  ((hour >= 2)) && ! check_is_busy || return 0
   day=$(date +%Y-%m-%d)
+  ((hour < 5)) || day="release-$build"
   out="$DEV_ROOT/product-check/$day"
   # Done for tonight once a check has really started (it writes `started` itself,
   # in its own session). A start that died with the watcher's run is tried
   # again on the next round, three times at most.
-  [[ -e $out/started ]] && return 0
+  [[ -e $out/started && $day != release-* ]] && return 0
   tries=$(cat "$out/tries" 2>/dev/null || echo 0)
   ((tries < 3)) || return 0
-  # The build itself, not the link: main may be updated while the check runs.
-  build=$(link_name current)
   bin="$BUILDS/$build"
   [[ -x $bin/wenlan-server && -f $SRC/scripts/product-check.sh ]] || { say "nightly: no main build or check script yet"; return 0; }
   # The commit of the build being checked: the source tree may already be on a
   # newer main that did not build.
   sha=$(git -C "$SRC" rev-parse --verify --quiet "$build^{commit}" 2>/dev/null || true)
   [[ -n $sha ]] || { say "nightly: cannot tell which commit $build is"; return 0; }
+  # For a release only main's last change counts; `swap` puts it live.
+  if [[ $day == release-* ]]; then
+    release_waits_for "$sha" && is_main_now "$sha" || return 0
+    # A check from hours ago that left no result makes room for a new one.
+    [[ ! -e $out/started ]] || { chmod -R u+w "$out" && rm -rf "$out" && tries=0; }
+  fi
   mkdir -p "$out/check/scripts"
   echo $((tries + 1)) >"$out/tries"
   if ! check_scripts "$sha" "$out/check/scripts"; then
