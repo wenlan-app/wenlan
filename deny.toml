@@ -66,14 +66,14 @@ exceptions = [
     # The desktop app is AGPL-3.0-only by choice (README, "License").
     { crate = "wenlan-app", allow = ["AGPL-3.0-only"] },
     { crate = "libfuzzer-sys", allow = ["NCSA"] },
-    { crate = "tauri-plugin-mcp", allow = ["LicenseRef-none-stated"] },
+    { crate = "tauri-plugin-mcp", allow = ["LicenseRef-not-declared"] },
 ]
 
-# Its repository states no licence. Named here so that it stays visible; only
-# this crate may be without one.
+# Its crate declares no licence and ships no licence text; its README says MIT.
+# Named here so that it stays visible; only the app uses it.
 [[licenses.clarify]]
 crate = "tauri-plugin-mcp"
-expression = "LicenseRef-none-stated"
+expression = "LicenseRef-not-declared"
 license-files = []
 
 [sources]
