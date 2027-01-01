@@ -2327,7 +2327,7 @@ async fn ux_who_15_a_decision_nobody_named_is_asked_about_once() {
         r#"{"replaced": []}"#,
     ] {
         db.note_unnamed_decision("new").await.unwrap();
-        assert_eq!(super::waiting(&db).await.unwrap().decisions, 1);
+        assert_eq!(waiting_once_looked(&db).await.decisions, 1);
         let asked = super::telling(|_| {}, super::check_next_in_chat(&db, &model(answer), None))
             .await
             .unwrap();
@@ -3952,7 +3952,7 @@ async fn ux_ask_10_only_newer_word_on_the_same_thing_drops_a_fact() {
         old_store_page(&db, "We use Redis for the queue [1].\n\nMore to com.\n").await;
         check_all(&db, &in_turn(&[])).await;
         save(&db, "fact", "We use Postgres for the queue.", kind, None).await;
-        assert_eq!(super::waiting(&db).await.unwrap().pages, 1);
+        assert_eq!(waiting_once_looked(&db).await.pages, 1);
         tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
         if newer {
             save(&db, "back", "We use Redis for the queue.", "fact", None).await;

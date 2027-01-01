@@ -2203,6 +2203,14 @@ jobs:
           $ortDll = (Resolve-Path (Join-Path $ortDir "onnxruntime.dll")).Path
           "ORT_DYLIB_PATH=$ortDll" | Out-File -FilePath $env:GITHUB_ENV -Append
           (Split-Path -Parent $ortDll) | Out-File -FilePath $env:GITHUB_PATH -Append
+      # Windows keeps temporary files on C:, the slow disk of a hosted machine.
+      # Every test that opens its own library writes there.
+      - name: Keep temporary files on the fast disk (Windows)
+        if: matrix.os == 'windows-2022'
+        shell: bash
+        run: |
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       # nextest runs tests as separate processes in parallel; ~2x faster
       # than `cargo test` on multi-core runners. Install on both platforms.
       - name: Install cargo-nextest
