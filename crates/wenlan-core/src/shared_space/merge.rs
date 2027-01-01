@@ -12,6 +12,14 @@ pub fn merge3(base: &str, ours: &str, theirs: &str) -> Option<String> {
     merge3_by(base, ours, theirs, region)
 }
 
+/// Joins edits, keeping `theirs` where both changed the same lines.
+pub fn merge3_winner(base: &str, ours: &str, theirs: &str) -> String {
+    merge3_by(base, ours, theirs, |base, ours, theirs| {
+        region(base, ours, theirs).or_else(|| Some(theirs.to_vec()))
+    })
+    .expect("every region can be joined")
+}
+
 /// [`merge3`] for a list of rules, where two edits that each only added lines
 /// in one place are both kept. `None` also where putting one after the other
 /// could change what a line belongs to (a heading or a sub-item).
@@ -57,15 +65,15 @@ fn both_new_rules<'a>(
     }
 }
 
-type Region = for<'a> fn(&[&'a str], &[&'a str], &[&'a str]) -> Option<Vec<&'a str>>;
-
-fn merge3_by(base: &str, ours: &str, theirs: &str, region: Region) -> Option<String> {
-    if ours == theirs || theirs == base {
-        return Some(ours.to_string());
-    }
-    if ours == base {
-        return Some(theirs.to_string());
-    }
+pub(super) fn merge3_pair<F>(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    mut choose: F,
+) -> Option<(String, String)>
+where
+    F: for<'a> FnMut(&[&'a str], &[&'a str], &[&'a str]) -> Option<(Vec<&'a str>, Vec<&'a str>)>,
+{
     let base: Vec<&str> = base.split('\n').collect();
     let ours: Vec<&str> = ours.split('\n').collect();
     let theirs: Vec<&str> = theirs.split('\n').collect();
@@ -75,27 +83,48 @@ fn merge3_by(base: &str, ours: &str, theirs: &str, region: Region) -> Option<Str
     let in_theirs: HashMap<usize, usize> = crate::authorship::lcs_pairs(&base, &theirs)
         .into_iter()
         .collect();
-    let mut out: Vec<&str> = Vec::new();
+    let (mut joined, mut suggested) = (Vec::new(), Vec::new());
     let (mut b, mut o, mut t) = (0, 0, 0);
     loop {
-        // The next base line both sides kept, after where each side is.
         let stable = (b..base.len()).find_map(|k| {
             let (ko, kt) = (*in_ours.get(&k)?, *in_theirs.get(&k)?);
             (ko >= o && kt >= t).then_some((k, ko, kt))
         });
         let (bk, ok, tk) = stable.unwrap_or((base.len(), ours.len(), theirs.len()));
-        out.extend(region(&base[b..bk], &ours[o..ok], &theirs[t..tk])?);
-        let Some((k, ko, kt)) = stable else {
-            break;
-        };
-        out.push(base[k]);
+        let (a, b1) = choose(&base[b..bk], &ours[o..ok], &theirs[t..tk])?;
+        joined.extend(a);
+        suggested.extend(b1);
+        let Some((k, ko, kt)) = stable else { break };
+        joined.push(base[k]);
+        suggested.push(base[k]);
         (b, o, t) = (k + 1, ko + 1, kt + 1);
     }
-    Some(out.join("\n"))
+    Some((joined.join("\n"), suggested.join("\n")))
+}
+
+fn merge3_by<F>(base: &str, ours: &str, theirs: &str, mut choose: F) -> Option<String>
+where
+    F: for<'a> FnMut(&[&'a str], &[&'a str], &[&'a str]) -> Option<Vec<&'a str>>,
+{
+    if ours == theirs || theirs == base {
+        return Some(ours.to_string());
+    }
+    if ours == base {
+        return Some(theirs.to_string());
+    }
+    merge3_pair(base, ours, theirs, |base, ours, theirs| {
+        let lines = choose(base, ours, theirs)?;
+        Some((lines.clone(), lines))
+    })
+    .map(|(joined, _)| joined)
 }
 
 /// One region between lines both sides kept.
-fn region<'a>(base: &[&'a str], ours: &[&'a str], theirs: &[&'a str]) -> Option<Vec<&'a str>> {
+pub(super) fn region<'a>(
+    base: &[&'a str],
+    ours: &[&'a str],
+    theirs: &[&'a str],
+) -> Option<Vec<&'a str>> {
     if ours == theirs || theirs == base {
         Some(ours.to_vec())
     } else if ours == base {

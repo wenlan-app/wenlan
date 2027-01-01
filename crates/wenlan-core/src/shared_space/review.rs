@@ -89,6 +89,24 @@ fn in_current_stay(
         .is_none_or(|stay| stay.is_some() && *stay == version.meta.stay)
 }
 
+/// What a losing version's suggestion asks of the page as it stands now: the
+/// lines both changed, where the page still has the joined text. `None` when
+/// that leaves nothing to ask.
+fn suggestion_body(proposal: &PageVersion, history: &[PageVersion], page: &Page) -> Option<String> {
+    let losing = history
+        .iter()
+        .find(|v| Some(&v.sha) == proposal.meta.parent.as_ref())?;
+    let winning = history
+        .iter()
+        .find(|v| proposal.meta.merged.first() == Some(&v.sha))?;
+    let joined = match super::together(history, losing, winning, true) {
+        super::Together::Merged(joined) | super::Together::Suggestion(joined, _) => joined,
+        _ => return None,
+    };
+    let body = super::merge::merge3_winner(&joined.body, &proposal.page.body, &page.content);
+    (body != page.content).then_some(body)
+}
+
 impl Pass<'_> {
     /// Shares the AI tools' cards, stages the others' proposals, and writes
     /// a decision for each card decided here. Runs after the page steps, so
@@ -310,6 +328,56 @@ impl Pass<'_> {
             }
         }
 
+        if self.library {
+            for (page_id, list) in &proposals {
+                let Some(shas) = decided.get_mut(page_id) else {
+                    continue;
+                };
+                let parents: HashSet<_> = list
+                    .iter()
+                    .filter(|p| !p.meta.locked && shas.contains(&p.sha))
+                    .filter_map(|p| p.meta.parent.clone())
+                    .collect();
+                shas.extend(
+                    list.iter()
+                        .filter(|p| {
+                            !p.meta.locked
+                                && p.meta.parent.as_ref().is_some_and(|p| parents.contains(p))
+                        })
+                        .map(|p| p.sha.clone()),
+                );
+            }
+            let staged: Vec<_> = review.staged.clone().into_iter().collect();
+            for (sha, card) in staged {
+                let Some(proposal) = proposals
+                    .get(&card.page)
+                    .and_then(|list| list.iter().find(|p| p.sha == sha && !p.meta.locked))
+                else {
+                    continue;
+                };
+                let decided = decided
+                    .get(&card.page)
+                    .is_some_and(|shas| shas.contains(&sha));
+                // A card the person reworded here is left as they made it.
+                let reworded = match &card.id {
+                    Some(id) => (self.db.staged_card_body(id).await?)
+                        .is_some_and(|body| version::body_digest(&body) != card.digest),
+                    None => false,
+                };
+                let page = self.db.get_page(&card.page).await?;
+                let history = pages.get(&card.page).map(Vec::as_slice).unwrap_or_default();
+                let obsolete = page
+                    .as_ref()
+                    .is_none_or(|page| suggestion_body(proposal, history, page).is_none());
+                if decided || (obsolete && !reworded) {
+                    if let Some(id) = &card.id {
+                        self.close_card(id).await?;
+                    }
+                    review.staged.remove(&sha);
+                }
+            }
+        }
+
         let open = if self.settings.hosted {
             self.db.open_shared_page_cards(&self.space).await?
         } else {
@@ -406,18 +474,6 @@ impl Pass<'_> {
                 if !self.space_pages.contains_key(page_id) {
                     continue;
                 }
-                let newest = list
-                    .iter()
-                    .filter(|proposal| {
-                        in_current_stay(&stays, page_id, proposal)
-                            && !self.refused.contains(&proposal.sha)
-                            && !decided
-                                .get(page_id)
-                                .is_some_and(|shas| shas.contains(&proposal.sha))
-                            && !mine.contains(proposal.sha.as_str())
-                    })
-                    .max_by(|a, b| (&a.meta.ts, &a.sha).cmp(&(&b.meta.ts, &b.sha)));
-                let Some(proposal) = newest else { continue };
                 let page = if self.settings.hosted {
                     self.reload_hosted(page_id).await?
                 } else {
@@ -426,9 +482,31 @@ impl Pass<'_> {
                 let Some(page) = page else {
                     continue;
                 };
-                if page.status != "active" || !page.review_required {
+                if page.status != "active" {
                     continue;
                 }
+                let history = pages.get(page_id).map(Vec::as_slice).unwrap_or_default();
+                let newest = list
+                    .iter()
+                    .filter(|proposal| {
+                        (page.review_required || (self.library && !proposal.meta.locked))
+                            && (proposal.meta.locked
+                                || !self.library
+                                || suggestion_body(proposal, history, &page).is_some())
+                            && in_current_stay(&stays, page_id, proposal)
+                            && !self.refused.contains(&proposal.sha)
+                            && !decided
+                                .get(page_id)
+                                .is_some_and(|shas| shas.contains(&proposal.sha))
+                            && !mine.contains(proposal.sha.as_str())
+                    })
+                    .max_by(|a, b| (&a.meta.ts, &a.sha).cmp(&(&b.meta.ts, &b.sha)));
+                let Some(proposal) = newest else { continue };
+                let mut staged_proposal = proposal.clone();
+                if self.library && !proposal.meta.locked {
+                    staged_proposal.page.body = suggestion_body(proposal, history, &page).unwrap();
+                }
+                let digest = version::body_digest(&staged_proposal.page.body);
                 let shown = review.staged.get(&proposal.sha).cloned();
                 let card_id = match &shown {
                     // Still the card it was staged as, over the page as it
@@ -448,20 +526,19 @@ impl Pass<'_> {
                 if let Some(id) = &card_id {
                     // A card the person reworded here is left as they made it.
                     let body = self.db.staged_card_body(id).await?;
-                    if body
-                        .is_none_or(|body| version::body_digest(&body) != proposal.meta.body_digest)
-                    {
+                    if body.is_none_or(|body| {
+                        version::body_digest(&body) != shown.as_ref().unwrap().digest
+                    }) {
                         continue;
                     }
                 }
-                let history = pages.get(page_id).map(Vec::as_slice).unwrap_or_default();
-                if let Some(id) = self.stage(&page, proposal, history).await? {
+                if let Some(id) = self.stage(&page, &staged_proposal, history).await? {
                     changes.push((
                         proposal.sha.clone(),
                         Card {
                             page: page.id.clone(),
                             id: Some(id),
-                            digest: proposal.meta.body_digest.clone(),
+                            digest,
                             at: Some(page.version),
                             stay: proposal.meta.stay.clone(),
                         },
@@ -551,6 +628,42 @@ impl Pass<'_> {
                     .unwrap_or_else(|| agent.to_string())
             }),
         }
+    }
+
+    /// Keeps a losing version as a suggestion.
+    pub(super) async fn propose_losing_version(
+        &self,
+        page_id: &str,
+        losing: &PageVersion,
+        winning: &PageVersion,
+        joined: &super::Merged,
+        suggested: &str,
+    ) -> Result<(), WenlanError> {
+        let mut file = PageFile::new(&joined.title, suggested);
+        file.id = Some(page_id.to_string());
+        file.kind = PageKind::Page;
+        file.citations = joined.citations.clone();
+        let meta = VersionMeta {
+            parent: Some(losing.sha.clone()),
+            merged: vec![winning.sha.clone()],
+            body_digest: version::body_digest(suggested),
+            author: losing.meta.author.clone(),
+            ts: losing.meta.ts.clone(),
+            archived: false,
+            locked: false,
+            proposal: true,
+            decides: None,
+            device: None,
+            stay: None,
+        };
+        self.write_kind(
+            &meta.author.member,
+            version::PROPOSALS_DIR,
+            page_id,
+            version::render(&file, &meta),
+        )
+        .await?;
+        Ok(())
     }
 
     /// Writes `body` as a proposal for `page`, made over `head`.

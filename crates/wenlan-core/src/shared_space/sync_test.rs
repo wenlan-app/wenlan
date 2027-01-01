@@ -120,6 +120,22 @@ impl Member {
         content: &str,
         space: WriteSpaceTarget,
     ) -> String {
+        self.write_by("unknown", title, content, space).await
+    }
+
+    /// A page the person's AI tool made.
+    async fn ai_write(&self, title: &str, content: &str) -> String {
+        self.write_by("codex", title, content, WriteSpaceTarget::Uncategorized)
+            .await
+    }
+
+    async fn write_by(
+        &self,
+        actor: &str,
+        title: &str,
+        content: &str,
+        space: WriteSpaceTarget,
+    ) -> String {
         crate::post_write::create_page(
             &self.db,
             CreateConceptRequest {
@@ -132,7 +148,7 @@ impl Member {
                 creation_kind: Some("authored".to_string()),
                 workspace: None,
             },
-            "unknown",
+            actor,
             None,
         )
         .await
@@ -1760,9 +1776,7 @@ pub(super) async fn lib_settle(a: &Member, b: &Member, folder: &Path) {
     panic!("the two computers did not settle");
 }
 
-/// An AI tool edited the page after the person typed in it, so nobody can say
-/// whose the whole text is. It stays in the page's history here, the page says
-/// so once, and no copy is made that others could read.
+/// A person's line typed before an AI edit stays available after a conflict.
 #[tokio::test]
 async fn ux_sign_9_a_line_typed_before_an_ai_edit_stays_in_the_history_and_is_told() {
     for theirs in ["Rice with herbs.\nCake.", "Rice.\nCake.\nCoffee."] {
@@ -1787,10 +1801,12 @@ async fn ux_sign_9_a_line_typed_before_an_ai_edit_stays_in_the_history_and_is_to
 
         let told = a.db.get_page_changelog(&id).await.unwrap();
         let told: Vec<serde_json::Value> = serde_json::from_str(&told).unwrap();
-        assert_eq!(
-            told.last().unwrap()["concurrent_with"],
-            serde_json::json!(lost)
-        );
+        if theirs.contains("Coffee") {
+            assert_eq!(
+                told.last().unwrap()["concurrent_with"],
+                serde_json::json!(lost)
+            );
+        }
         // The page names the person's other computer by this.
         let of = |version: i64| told.iter().find(|entry| entry["version"] == version);
         assert_eq!(of(lost + 1).unwrap()["edited_by"], "own_device", "{told:?}");
@@ -1798,7 +1814,26 @@ async fn ux_sign_9_a_line_typed_before_an_ai_edit_stays_in_the_history_and_is_to
         let kept = history.iter().find(|row| row.version == lost).unwrap();
         assert!(kept.content.contains("Person line."));
         for member in [&a, &b] {
-            assert_eq!(member.content(&id).await, theirs);
+            let cards = open_cards(member).await;
+            if theirs.contains("Coffee") {
+                assert_eq!(member.content(&id).await, theirs);
+                assert_eq!(cards.len(), 1);
+                assert_eq!(
+                    member
+                        .db
+                        .staged_card_body(&cards[0].0)
+                        .await
+                        .unwrap()
+                        .as_deref(),
+                    Some("Rice.\nCake.\nPerson line.\nAI line.")
+                );
+            } else {
+                assert_eq!(
+                    member.content(&id).await,
+                    "Rice with herbs.\nCake.\nPerson line.\nAI line."
+                );
+                assert!(cards.is_empty());
+            }
             let pages = member
                 .db
                 .list_pages_by_space("active", None, 1_000_000, 0)
@@ -1806,6 +1841,295 @@ async fn ux_sign_9_a_line_typed_before_an_ai_edit_stays_in_the_history_and_is_to
                 .unwrap();
             assert_eq!(pages.len(), 1, "{pages:?}");
         }
+    }
+}
+
+#[tokio::test]
+async fn ux_anywhere_12_person_wins_and_the_ai_edit_is_one_suggestion() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(folder.path()).await;
+    let id = a.ai_write("Menu", "Rice.").await;
+    lib_settle(&a, &b, folder.path()).await;
+    a.ai_edit(&id, "Soup.").await;
+    b.edit(&id, "Salad.").await;
+    lib_settle(&a, &b, folder.path()).await;
+    let read = version::read_folder(&library::engine_folder(folder.path()));
+    let proposals = &read.proposals[&id];
+    assert_eq!(proposals.len(), 1);
+    assert_eq!(proposals[0].page.body, "Soup.");
+    let losing = read.pages[&id]
+        .iter()
+        .find(|version| Some(&version.sha) == proposals[0].meta.parent.as_ref())
+        .unwrap();
+    assert_eq!(proposals[0].meta.author, losing.meta.author);
+    assert_eq!(proposals[0].meta.ts, losing.meta.ts);
+    assert_eq!(proposals[0].meta.merged.len(), 1);
+    assert!(read.pages[&id]
+        .iter()
+        .any(|version| version.sha == proposals[0].meta.merged[0]));
+    assert!(!proposals[0].meta.locked);
+    assert_eq!(proposals[0].meta.device, None);
+    assert_eq!(proposals[0].meta.stay, None);
+    let sha = proposals[0].sha.clone();
+    for member in [&a, &b] {
+        assert_eq!(member.content(&id).await, "Salad.");
+        let cards = open_cards(member).await;
+        assert_eq!(cards.len(), 1);
+        assert_eq!(
+            member
+                .db
+                .staged_card_body(&cards[0].0)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("Soup.")
+        );
+    }
+    lib_settle(&a, &b, folder.path()).await;
+    let read = version::read_folder(&library::engine_folder(folder.path()));
+    assert_eq!(read.proposals[&id].len(), 1);
+    assert_eq!(read.proposals[&id][0].sha, sha);
+}
+
+#[tokio::test]
+async fn ux_anywhere_12_newer_ai_wins_the_clash_and_other_lines_join() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(folder.path()).await;
+    let id = a.ai_write("Menu", "Rice.\nCake.\nTea.").await;
+    lib_settle(&a, &b, folder.path()).await;
+    a.ai_edit(&id, "Soup.\nCake.\nCoffee.").await;
+    tick().await;
+    b.ai_edit(&id, "Salad.\nCake.\nTea.").await;
+    lib_settle(&a, &b, folder.path()).await;
+    let read = version::read_folder(&library::engine_folder(folder.path()));
+    assert_eq!(read.proposals[&id][0].page.body, "Soup.\nCake.\nCoffee.");
+    for member in [&a, &b] {
+        assert_eq!(member.content(&id).await, "Salad.\nCake.\nCoffee.");
+        let cards = open_cards(member).await;
+        assert_eq!(cards.len(), 1);
+        assert_eq!(
+            member
+                .db
+                .staged_card_body(&cards[0].0)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("Soup.\nCake.\nCoffee.")
+        );
+    }
+}
+
+#[tokio::test]
+async fn ux_anywhere_12_different_lines_join_without_a_suggestion() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(folder.path()).await;
+    let id = a.ai_write("Menu", "Rice.\nCake.\nTea.").await;
+    lib_settle(&a, &b, folder.path()).await;
+    a.ai_edit(&id, "Soup.\nCake.\nTea.").await;
+    b.edit(&id, "Rice.\nCake.\nCoffee.").await;
+    lib_settle(&a, &b, folder.path()).await;
+    for member in [&a, &b] {
+        assert_eq!(member.content(&id).await, "Soup.\nCake.\nCoffee.");
+        assert!(open_cards(member).await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn ux_anywhere_12_a_decision_reaches_both_computers() {
+    for accept in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, b) = library_pair(folder.path()).await;
+        let id = a.ai_write("Menu", "Rice.").await;
+        lib_settle(&a, &b, folder.path()).await;
+        a.ai_edit(&id, "Soup.").await;
+        b.edit(&id, "Salad.").await;
+        lib_settle(&a, &b, folder.path()).await;
+        let card = &open_cards(&a).await[0].0;
+        if accept {
+            crate::post_write::accept_pending_revision(&a.db, card, "wenlan-app")
+                .await
+                .unwrap();
+        } else {
+            crate::post_write::dismiss_pending_revision(&a.db, card, "wenlan-app")
+                .await
+                .unwrap();
+        }
+        lib_settle(&a, &b, folder.path()).await;
+        lib_settle(&a, &b, folder.path()).await;
+        for member in [&a, &b] {
+            assert!(open_cards(member).await.is_empty());
+            assert_eq!(
+                member.content(&id).await,
+                if accept { "Soup." } else { "Salad." }
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn ux_anywhere_12_a_new_suggestion_waits_for_the_open_card() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(folder.path()).await;
+    let id = a.ai_write("Menu", "Rice.").await;
+    lib_settle(&a, &b, folder.path()).await;
+    let first = ai_proposes(&a, &id, "Pie.").await;
+    a.ai_edit(&id, "Soup.").await;
+    b.edit(&id, "Salad.").await;
+    lib_settle(&a, &b, folder.path()).await;
+    assert_eq!(open_cards(&a).await.len(), 1);
+    crate::post_write::dismiss_pending_revision(&a.db, &first, "wenlan-app")
+        .await
+        .unwrap();
+    lib_settle(&a, &b, folder.path()).await;
+    for member in [&a, &b] {
+        let cards = open_cards(member).await;
+        assert_eq!(cards.len(), 1);
+        assert_eq!(
+            member
+                .db
+                .staged_card_body(&cards[0].0)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("Soup.")
+        );
+    }
+}
+
+#[tokio::test]
+async fn ux_anywhere_12_no_base_or_clashing_sources_gives_notice() {
+    use crate::store::format::page::{Citation, Locator};
+    let folder = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(folder.path()).await;
+    let id = a.ai_write("Menu", "Rice.").await;
+    lib_settle(&a, &b, folder.path()).await;
+    let read = version::read_folder(&library::engine_folder(folder.path()));
+    let base = read.pages[&id][0].clone();
+    let mut mine = base.clone();
+    mine.sha = "mine".into();
+    mine.meta.author.kind = AuthorKind::Ai;
+    mine.meta.parent = None;
+    mine.meta.merged.clear();
+    mine.page.body = "Soup.".into();
+    let mut winner = base.clone();
+    winner.sha = "winner".into();
+    winner.meta.parent = None;
+    winner.meta.merged.clear();
+    winner.page.body = "Salad.".into();
+    assert!(matches!(
+        together(&[], &mine, &winner, true),
+        Together::Notice
+    ));
+    mine.meta.parent = Some(base.sha.clone());
+    winner.meta.parent = Some(base.sha.clone());
+    mine.page.citations.push(Citation {
+        marker: 1,
+        label: "A".into(),
+        locator: Locator::Other("a".into()),
+    });
+    winner.page.citations.push(Citation {
+        marker: 1,
+        label: "B".into(),
+        locator: Locator::Other("b".into()),
+    });
+    assert!(matches!(
+        together(&[base], &mine, &winner, true),
+        Together::Notice
+    ));
+}
+
+#[tokio::test]
+async fn ux_anywhere_12_accept_keeps_later_lines_on_either_computer() {
+    for edit_a in [true, false] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, b) = library_pair(folder.path()).await;
+        let id = a.ai_write("Menu", "Rice.\nCake.").await;
+        lib_settle(&a, &b, folder.path()).await;
+        a.ai_edit(&id, "Soup.\nCake.").await;
+        b.edit(&id, "Salad.\nCake.").await;
+        lib_settle(&a, &b, folder.path()).await;
+        let editor = if edit_a { &a } else { &b };
+        editor.edit(&id, "Salad.\nCake.\nTea.").await;
+        lib_settle(&a, &b, folder.path()).await;
+        let card = &open_cards(&a).await[0].0;
+        crate::post_write::accept_pending_revision(&a.db, card, "wenlan-app")
+            .await
+            .unwrap();
+        lib_settle(&a, &b, folder.path()).await;
+        for member in [&a, &b] {
+            assert_eq!(member.content(&id).await, "Soup.\nCake.\nTea.");
+            assert!(open_cards(member).await.is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn ux_anywhere_12_rewording_the_clash_closes_the_card() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(folder.path()).await;
+    let id = a.ai_write("Menu", "Rice.\nCake.").await;
+    lib_settle(&a, &b, folder.path()).await;
+    a.ai_edit(&id, "Soup.\nCake.").await;
+    b.edit(&id, "Salad.\nCake.").await;
+    lib_settle(&a, &b, folder.path()).await;
+    assert_eq!(open_cards(&a).await.len(), 1);
+    b.edit(&id, "Noodles.\nCake.").await;
+    lib_settle(&a, &b, folder.path()).await;
+    for member in [&a, &b] {
+        assert_eq!(member.content(&id).await, "Noodles.\nCake.");
+        assert!(open_cards(member).await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn ux_anywhere_12_archived_winner_keeps_the_other_added_line() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(folder.path()).await;
+    let id = a.ai_write("Menu", "Rice.\nCake.").await;
+    lib_settle(&a, &b, folder.path()).await;
+    a.ai_edit(&id, "Soup.\nCake.\nTea.").await;
+    b.edit(&id, "Salad.\nCake.").await;
+    b.archive(&id).await;
+    let me = a.library_member_id();
+    b.lib_sync(folder.path(), Some(&me)).await.unwrap();
+    a.lib_sync(folder.path(), None).await.unwrap();
+    lib_settle(&a, &b, folder.path()).await;
+    for member in [&a, &b] {
+        let page = member.page(&id).await.unwrap();
+        assert_eq!(page.status, "archived");
+        assert_eq!(page.content, "Salad.\nCake.\nTea.");
+    }
+}
+
+#[tokio::test]
+async fn ux_anywhere_12_person_line_survives_a_later_ai_edit() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(folder.path()).await;
+    let id = a.ai_write("Menu", "Rice.\nCake.\nTea.").await;
+    lib_settle(&a, &b, folder.path()).await;
+    a.edit(&id, "Noodles.\nCake.\nTea.").await;
+    a.lib_sync(folder.path(), None).await.unwrap();
+    a.ai_edit(&id, "Noodles.\nCake.\nJuice.").await;
+    a.lib_sync(folder.path(), None).await.unwrap();
+    tick().await;
+    b.ai_edit(&id, "Soup.\nCake.\nTea.").await;
+    let me = a.library_member_id();
+    b.lib_sync(folder.path(), Some(&me)).await.unwrap();
+    a.lib_sync(folder.path(), None).await.unwrap();
+    lib_settle(&a, &b, folder.path()).await;
+    for member in [&a, &b] {
+        assert_eq!(member.content(&id).await, "Noodles.\nCake.\nJuice.");
+        let cards = open_cards(member).await;
+        assert_eq!(cards.len(), 1);
+        assert_eq!(
+            member
+                .db
+                .staged_card_body(&cards[0].0)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("Soup.\nCake.\nJuice.")
+        );
     }
 }
 

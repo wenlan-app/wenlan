@@ -3673,6 +3673,10 @@ impl Pass<'_> {
             kept.meta.locked = locked_together(versions, mine, head.winner);
             (&kept != head.winner).then_some(kept)
         });
+        if let (Together::Suggestion(merged, suggested), Some(mine)) = (&together, mine) {
+            self.propose_losing_version(&page.id, mine, head.winner, merged, suggested)
+                .await?;
+        }
         let applied = self
             .apply_version(page, kept.as_ref().unwrap_or(head.winner))
             .await?;
@@ -3681,11 +3685,25 @@ impl Pass<'_> {
             if lost {
                 let merged = match (&together, mine) {
                     // Archived with both texts already.
-                    (Together::Merged(_), _) if head.winner.meta.archived => true,
+                    (Together::Merged(merged), _) if head.winner.meta.archived => !merged.notice,
                     (Together::Merged(merged), Some(mine)) => {
                         let writer = writer_edited_by(&mine.meta.author, &self.settings.member_id);
                         self.write_merged(&page.id, applied.at, merged, &writer)
                             .await?
+                            && !merged.notice
+                    }
+                    (Together::Suggestion(merged, _), Some(mine)) => {
+                        if !head.winner.meta.archived
+                            && (merged.body != head.winner.page.body
+                                || merged.title != head.winner.page.title
+                                || merged.citations != head.winner.page.citations)
+                        {
+                            let writer =
+                                writer_edited_by(&mine.meta.author, &self.settings.member_id);
+                            self.write_merged(&page.id, applied.at, merged, &writer)
+                                .await?;
+                        }
+                        false
                     }
                     (Together::Both, Some(mine)) => {
                         let beside = kept.as_ref().unwrap_or(head.winner);
@@ -5184,11 +5202,12 @@ pub(crate) fn free_name(taken: &HashSet<String>, wanted: &str, who: &str) -> Str
 /// What becomes of an edit made here at the same time as the head, which
 /// won over it.
 enum Together {
-    /// Not two people's edits of the text (an AI tool's, an archive): the
-    /// head is taken and the person told.
+    /// The head is taken and the person told.
     Notice,
     /// Both edits, put together.
     Merged(Merged),
+    /// The joined text and the losing AI version as a suggestion.
+    Suggestion(Merged, String),
     /// Both changed the same lines: the edit here stays as a second page.
     Both,
 }
@@ -5197,6 +5216,7 @@ struct Merged {
     title: String,
     body: String,
     citations: Vec<crate::store::format::page::Citation>,
+    notice: bool,
 }
 
 /// `winner` with what `mine` changed and it did not: the Space, and, when
@@ -5228,7 +5248,7 @@ fn with_edit_here(
             );
         }
     }
-    if let Together::Merged(merged) = together {
+    if let Together::Merged(merged) | Together::Suggestion(merged, _) = together {
         if winner.meta.archived {
             kept.page.title = merged.title.clone();
             kept.page.body = merged.body.clone();
@@ -5257,6 +5277,7 @@ fn together(
 ) -> Together {
     use version::Versioned;
     let people = mine.by_person() && winner.by_person();
+    let ai_mine = library && mine.meta.author.kind == AuthorKind::Ai;
     // Deleted for good: the edit stays in the page archived here, never as a
     // page of its own.
     if mine.is_delete_marker()
@@ -5273,7 +5294,9 @@ fn together(
         library && mine.page.title == winner.page.title && mine.page.body == winner.page.body;
     let base = common_base(versions, mine, winner).or(alike.then_some(winner));
     let Some(base) = base else {
-        return if people {
+        return if ai_mine {
+            Together::Notice
+        } else if library || people {
             Together::Both
         } else {
             Together::Notice
@@ -5284,35 +5307,118 @@ fn together(
     };
     // An archive alone that lost: the person is told the page is back.
     if (mine.meta.archived && same_text(mine))
-        || (!people && !same_text(mine) && !same_text(winner))
+        || (!library && !people && !same_text(mine) && !same_text(winner))
     {
         return Together::Notice;
     }
+    let mut title_clash = false;
     let title = match pick(&base.page.title, &mine.page.title, &winner.page.title) {
         Some(title) => title.to_string(),
-        // Only the titles differ: one page, with the head's.
+        // A title clash keeps the head's title.
+        None if ai_mine => {
+            title_clash = true;
+            winner.page.title.clone()
+        }
         None if mine.page.body == winner.page.body => winner.page.title.clone(),
         None => return Together::Both,
-    };
-    let Some(body) = merge::merge3(&base.page.body, &mine.page.body, &winner.page.body) else {
-        return Together::Both;
     };
     // The sources of both; a number each gave a different source cannot
     // be told apart in the text.
     let mut citations = winner.page.citations.clone();
     for citation in &mine.page.citations {
         match citations.iter().find(|kept| kept.marker == citation.marker) {
-            Some(kept) if kept.locator != citation.locator => return Together::Both,
+            Some(kept) if kept.locator != citation.locator => {
+                return if ai_mine {
+                    Together::Notice
+                } else {
+                    Together::Both
+                };
+            }
             Some(_) => {}
             None => citations.push(citation.clone()),
         }
     }
     citations.sort_by_key(|citation| citation.marker);
-    Together::Merged(Merged {
+    let mut clash = false;
+    let (body, suggested) = if ai_mine {
+        let winner_is_person = winner.meta.author.kind == AuthorKind::Person;
+        let mine_person = person_before(versions, mine, base);
+        let winner_person = person_before(versions, winner, base);
+        let Some(pair) = merge::merge3_pair(
+            &base.page.body,
+            &mine.page.body,
+            &winner.page.body,
+            |base, mine, winner| {
+                if let Some(lines) = merge::region(base, mine, winner) {
+                    return Some((lines.clone(), lines));
+                }
+                clash = true;
+                let mine_is_person = person_region(mine_person, base, mine);
+                let winner_is_person =
+                    winner_is_person || person_region(winner_person, base, winner);
+                if mine_is_person && winner_is_person {
+                    return None;
+                }
+                if mine_is_person {
+                    Some((mine.to_vec(), winner.to_vec()))
+                } else {
+                    Some((winner.to_vec(), mine.to_vec()))
+                }
+            },
+        ) else {
+            return Together::Both;
+        };
+        pair
+    } else {
+        let Some(body) = merge::merge3(&base.page.body, &mine.page.body, &winner.page.body) else {
+            return Together::Both;
+        };
+        (body.clone(), body)
+    };
+    let merged = Merged {
         title,
         body,
         citations,
-    })
+        notice: title_clash,
+    };
+    if clash {
+        Together::Suggestion(merged, suggested)
+    } else {
+        Together::Merged(merged)
+    }
+}
+
+/// The newest version a person wrote on `side`'s line after `base`.
+fn person_before<'a>(
+    versions: &'a [PageVersion],
+    side: &'a PageVersion,
+    base: &PageVersion,
+) -> Option<&'a PageVersion> {
+    let mut at = side;
+    let mut person = None;
+    for _ in 0..=versions.len() {
+        if at.sha == base.sha {
+            return person;
+        }
+        if person.is_none() && at.meta.author.kind == AuthorKind::Person {
+            person = Some(at);
+        }
+        at = versions
+            .iter()
+            .find(|version| Some(&version.sha) == at.meta.parent.as_ref())?;
+    }
+    None
+}
+
+/// Whether `side`'s lines of a region are as `person` left them.
+fn person_region(person: Option<&PageVersion>, base: &[&str], side: &[&str]) -> bool {
+    let Some(person) = person else { return false };
+    let lines: Vec<_> = person.page.body.split('\n').collect();
+    if side.is_empty() {
+        base.iter().all(|line| !lines.contains(line))
+    } else {
+        lines.windows(side.len()).any(|window| window == side)
+    }
 }
 
 /// Whether the page is locked after `mine` and `winner`, made at the same

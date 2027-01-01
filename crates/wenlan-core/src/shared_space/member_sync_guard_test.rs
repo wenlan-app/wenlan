@@ -302,7 +302,10 @@ fn hosted_pass_and_review_database_calls_match_the_guarded_inventory() {
             "open_shared_page_cards",
             "open_page_cards",
             "get_page",
+            // The third: a personal library only, never hosted.
             "get_page",
+            "get_page",
+            "staged_card_body",
             "staged_card_body",
             "staged_card_body",
             "set_app_metadata",

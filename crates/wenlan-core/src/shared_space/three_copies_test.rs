@@ -136,6 +136,31 @@ async fn snapshot(members: &[Member]) -> Vec<(Pages, Pages)> {
     result
 }
 
+fn undecided_proposals(folder: &Path) -> BTreeMap<String, Vec<String>> {
+    let read = version::read_folder(&super::library::engine_folder(folder));
+    read.proposals
+        .into_iter()
+        .map(|(id, proposals)| {
+            let bodies = proposals
+                .into_iter()
+                .filter(|proposal| {
+                    !read.decisions.get(&id).is_some_and(|decisions| {
+                        decisions.iter().any(|decision| {
+                            decision
+                                .meta
+                                .decides
+                                .as_ref()
+                                .is_some_and(|decision| decision.proposal == proposal.sha)
+                        })
+                    })
+                })
+                .map(|proposal| proposal.page.body)
+                .collect();
+            (id, bodies)
+        })
+        .collect()
+}
+
 fn check(failures: &mut Vec<String>, name: &str, run: impl FnOnce()) {
     if let Err(error) = std::panic::catch_unwind(AssertUnwindSafe(run)) {
         let message = error
@@ -528,6 +553,7 @@ async fn run_seed(
             }
         }
     });
+    let proposals = undecided_proposals(folder.path());
     check(&mut failures, "person lines", || {
         for (copy, (active, archived)) in states.iter().enumerate() {
             for (id, record) in &model {
@@ -539,7 +565,15 @@ async fn run_seed(
                         active
                             .iter()
                             .chain(archived)
-                            .any(|(_, _, text)| text.lines().any(|got| got == line)),
+                            .any(|(_, _, text)| text.lines().any(|got| got == line))
+                            || active.iter().chain(archived).any(|(page_id, _, _)| {
+                                page_id == id
+                                    && proposals.get(id).is_some_and(|bodies| {
+                                        bodies
+                                            .iter()
+                                            .any(|body| body.lines().any(|got| got == line))
+                                    })
+                            }),
                         "copy {} page {id} missing person line {line:?}",
                         copy + 1
                     );
@@ -652,7 +686,8 @@ async fn settle(members: &[Member], folder: &Path, person: &str, writers: &mut W
     panic!("did not settle in 12 rounds");
 }
 
-async fn assert_line_on_every_copy(members: &[Member], line: &str) {
+async fn assert_line_on_every_copy(members: &[Member], folder: &Path, line: &str) {
+    let proposals = undecided_proposals(folder);
     for (copy, member) in members.iter().enumerate() {
         let active = pages(member, "active").await;
         let archived = pages(member, "archived").await;
@@ -660,7 +695,10 @@ async fn assert_line_on_every_copy(members: &[Member], line: &str) {
             active
                 .iter()
                 .chain(&archived)
-                .any(|(_, _, body)| body.lines().any(|got| got == line)),
+                .any(|(id, _, body)| body.lines().any(|got| got == line)
+                    || proposals.get(id).is_some_and(|bodies| bodies
+                        .iter()
+                        .any(|body| body.lines().any(|got| got == line)))),
             "copy {} lost {line:?}",
             copy + 1
         );
@@ -668,7 +706,6 @@ async fn assert_line_on_every_copy(members: &[Member], line: &str) {
 }
 
 #[tokio::test]
-#[ignore = "UX-ANYWHERE-12: the line stays only in the page's history until the losing side becomes a suggestion"]
 async fn person_line_under_a_later_ai_edit_is_not_lost() {
     let folder = tempfile::tempdir().unwrap();
     let (members, person, mut writers, id) = fixed_copies(2, folder.path()).await;
@@ -703,12 +740,11 @@ async fn person_line_under_a_later_ai_edit_is_not_lost() {
         .iter()
         .any(|entry| entry.content.lines().any(|got| got == line));
     println!("line on copies: {line_on_copies:?}; in copy A history: {line_in_a_history}");
-    assert_line_on_every_copy(&members, line).await;
+    assert_line_on_every_copy(&members, folder.path(), line).await;
     assert!(line_in_a_history, "copy A's page history lost {line:?}");
 }
 
 #[tokio::test]
-#[ignore = "UX-ANYWHERE-12: the line stays only in the page's history until the losing side becomes a suggestion"]
 async fn person_line_under_a_later_ai_edit_survives_delete_and_restore() {
     let folder = tempfile::tempdir().unwrap();
     let (members, person, mut writers, id) = fixed_copies(3, folder.path()).await;
@@ -731,7 +767,7 @@ async fn person_line_under_a_later_ai_edit_survives_delete_and_restore() {
     sync_one(&members[1], folder.path(), Some(&person), &mut writers).await;
     members[1].restore(&id).await;
     settle(&members, folder.path(), &person, &mut writers).await;
-    assert_line_on_every_copy(&members, line).await;
+    assert_line_on_every_copy(&members, folder.path(), line).await;
 }
 
 #[tokio::test]
@@ -818,7 +854,7 @@ async fn person_line_on_a_page_archived_before_sync_is_not_lost() {
     sync_one(&members[1], folder.path(), Some(&person), &mut writers).await;
     sync_one(&members[0], folder.path(), Some(&person), &mut writers).await;
     settle(&members, folder.path(), &person, &mut writers).await;
-    assert_line_on_every_copy(&members, line).await;
+    assert_line_on_every_copy(&members, folder.path(), line).await;
 }
 
 #[tokio::test]
@@ -849,7 +885,7 @@ async fn person_line_survives_archives_on_both_copies_and_restore() {
     assert_eq!(after_share, folder_files(folder.path()));
     members[1].restore(&id).await;
     settle(&members, folder.path(), &person, &mut writers).await;
-    assert_line_on_every_copy(&members, line).await;
+    assert_line_on_every_copy(&members, folder.path(), line).await;
 }
 
 #[tokio::test]
@@ -874,7 +910,7 @@ async fn conflicting_person_line_on_a_page_archived_before_sync_is_not_lost() {
         .device_id;
     assert_eq!(winner.meta.device.as_deref(), Some(other_device.as_str()));
     settle(&members, folder.path(), &person, &mut writers).await;
-    assert_line_on_every_copy(&members, line).await;
+    assert_line_on_every_copy(&members, folder.path(), line).await;
 }
 
 #[tokio::test]
@@ -934,25 +970,16 @@ async fn ai_change_to_person_line_preserves_it_on_all_copies() {
 }
 
 const SEEDS: &[u64] = &[1, 9, 11];
-const AI_EDIT: &str = "UX-ANYWHERE-12, an AI edit on top of the person's line lost";
 const DELETED: &str = "D150, deleted for good elsewhere";
 const REBUILT: &str = "the computer that wrote the line was rebuilt before it could join it";
 const JOINED: &str = "another computer that once held the line marks it as joined";
 const KNOWN: &[(u64, &str, &str)] = &[
-    (2, AI_EDIT, "person lines"),
-    (10, AI_EDIT, "person lines"),
     (12, DELETED, "person lines"),
-    (14, AI_EDIT, "person lines"),
-    (17, AI_EDIT, "person lines"),
+    (17, REBUILT, "person lines"),
     (18, REBUILT, "person lines"),
     (20, JOINED, "person lines"),
-    (25, AI_EDIT, "person lines"),
-    (26, AI_EDIT, "person lines"),
     (27, DELETED, "person lines"),
-    (28, AI_EDIT, "person lines"),
-    (29, AI_EDIT, "person lines"),
     (32, DELETED, "person lines"),
-    (34, AI_EDIT, "person lines"),
     (35, DELETED, "person lines"),
     (39, DELETED, "person lines"),
 ];

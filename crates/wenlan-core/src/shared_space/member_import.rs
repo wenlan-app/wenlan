@@ -64,7 +64,7 @@ impl Pass<'_> {
                 version: mine,
                 name: &self.settings.member_name,
             },
-            Together::Notice => MemberSyncConflict::Notice,
+            Together::Notice | Together::Suggestion(..) => MemberSyncConflict::Notice,
         });
         // A lock kept over the head's is shared next pass.
         let locked = lost.map_or(head.meta.locked, |(mine, _)| {
