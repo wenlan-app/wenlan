@@ -1920,6 +1920,20 @@ describe("new sidebar page change line", () => {
     expect(await screen.findByText(/You and Ben edited this page at the same time/)).toBeVisible();
   });
 
+  it("ux_sign_9 says once that another of the person's computers won, and opens what was here", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(REVISIONS_KEY, { ...revisions, entries: [
+      { version: 3, at: editedAt, edited_by: "own_device_person", concurrent_with: 2 },
+      { version: 2, at: editedAt, edited_by: "agent_refresh" },
+    ] });
+    renderWithQuery(<PageDetail {...props} />, client);
+    const line = /Edited on two of your computers at once/;
+    expect(await screen.findByText(line)).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "See this computer's" }));
+    expect(await screen.findByRole("dialog")).toBeVisible();
+    expect(screen.queryByText(line)).not.toBeInTheDocument();
+  });
+
   it("keeps stating it after the page is recorded as opened and the view rerenders", async () => {
     opened();
     const { rerender } = setup();

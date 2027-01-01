@@ -2788,9 +2788,7 @@ export default function PageDetail({
   const ownPageShare = pageShare(shares.data, page.id);
   const spaceOfPageShare = page.space ? spaceShare(shares.data, page.space) : undefined;
   const pageSharedLine = spaceOfPageShare ?? ownPageShare;
-  const concurrentEdit = pageSharedLine
-    ? unseenConcurrentEdit(page.id, page.version, pageRevisions?.entries)
-    : undefined;
+  const concurrentEdit = unseenConcurrentEdit(page.id, page.version, pageRevisions?.entries);
   const concurrentWriter = concurrentEdit ? sharedWriter(concurrentEdit.edited_by, shares.data, t) : null;
   const closeConcurrentEdit = () => {
     if (concurrentEdit) markConcurrentEditSeen(page.id, concurrentEdit.version);
@@ -3552,8 +3550,8 @@ export default function PageDetail({
         )}
 
 
-        {pageSharedLine && <div className="page-detail-shared-line">
-          {concurrentEdit && concurrentWriter
+        {(pageSharedLine || concurrentEdit) && <div className="page-detail-shared-line">
+          {concurrentEdit
             ? <ConcurrentEditLine
                 name={concurrentWriter}
                 onSeeMine={() => {
@@ -3563,7 +3561,7 @@ export default function PageDetail({
                 }}
                 onDismiss={closeConcurrentEdit}
               />
-            : <SharedWithLine share={pageSharedLine} onOpen={() => setSharingOpen(true)} />}
+            : pageSharedLine && <SharedWithLine share={pageSharedLine} onOpen={() => setSharingOpen(true)} />}
         </div>}
 
         {/* An archived page is read only, so its review items wait until it is restored. */}

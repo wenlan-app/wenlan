@@ -64,8 +64,7 @@ impl Pass<'_> {
                 version: mine,
                 name: &self.settings.member_name,
             },
-            // Only the library keeps what was typed under an AI edit.
-            Together::Notice | Together::Typed(_) => MemberSyncConflict::Notice,
+            Together::Notice => MemberSyncConflict::Notice,
         });
         // A lock kept over the head's is shared next pass.
         let locked = lost.map_or(head.meta.locked, |(mine, _)| {
