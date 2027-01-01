@@ -619,10 +619,6 @@ struct RHeld {
     /// it was sent, as in a power cut, these say what the person has changed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     before: Vec<String>,
-    /// It went with every other rule here at once. That says nothing about
-    /// the library's, so it is never sent as removed.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    gone: bool,
 }
 
 type AllHeld = BTreeMap<String, RHeld>;
@@ -747,9 +743,9 @@ fn apart(mine: &str, leaves: &[&RuleVersion], held: Option<&RHeld>) -> Step {
 ///
 /// `mine` is `None` when Wenlan keeps no rules here yet, or its record of
 /// them is lost: then the library's are taken, and nothing counts as removed.
-/// When the last rule here is gone, no removal goes out until there is a rule
-/// here again: one taken out looks the same as one lost. The library's rules
-/// come back then, or once anything changes on another computer. The parts in `kept` are left
+/// When every rule is gone at once, nothing moves either way until there is a
+/// rule here again, and the person is told: a lost file looks the same as a
+/// rule taken out. The parts in `kept` are left
 /// as they are on both sides.
 pub async fn exchange(
     db: &MemoryDB,
@@ -787,16 +783,26 @@ pub async fn exchange(
     take.map(Some)
 }
 
-/// Whether nothing is left here of the rules there were.
+/// Whether there were rules here and none is left.
 fn emptied(mine: &Texts, held: &AllHeld) -> bool {
     let left = mine
         .iter()
-        .any(|(part, text)| *part != Part::Undone && !text.trim().is_empty());
+        .any(|(part, text)| *part != Part::Undone && holds_rules(text));
     let undone = Part::Undone.id();
-    let had = held
-        .iter()
-        .any(|(id, held)| **id != undone && !held.text.trim().is_empty());
-    !left && had
+    !left
+        && held
+            .iter()
+            .any(|(id, held)| *id != undone && holds_rules(&held.text))
+}
+
+/// Whether the text holds a line other than blanks and bare headings.
+pub fn holds_rules(text: &str) -> bool {
+    text.lines().map(str::trim).any(|line| {
+        let rest = line.trim_start_matches('#');
+        !line.is_empty()
+            && !(rest.len() < line.len()
+                && (rest.is_empty() || rest.starts_with(char::is_whitespace)))
+    })
 }
 
 fn pass(
@@ -813,53 +819,25 @@ fn pass(
         held.clear();
     }
     let mine = mine.unwrap_or(&none);
-    let parts: BTreeSet<&Part> = mine
-        .keys()
-        .chain(read.parts.keys())
-        .filter(|part| !read.unread.contains(part) && !kept.contains(part))
-        .collect();
-    let tip = |part: &Part| match read.parts.get(part) {
-        Some(versions) => tip_of(part, versions).1,
-        None => Some(String::new()),
-    };
-    // All gone at once: the library's come back once anything changes on
-    // another computer or a rule is written here.
-    let mut come_back = true;
     if emptied(mine, held) {
         log::warn!("[shared_space] every rule here is gone at once; none is removed elsewhere");
-        come_back = parts.iter().any(|part| {
-            let known = held.get(&part.id()).map_or("", |held| &held.text);
-            **part != Part::Undone && tip(part).is_some_and(|tip| tip != known)
+        stay.push(NotSynced {
+            kind: NotSyncedKind::Rules,
+            name: String::new(),
+            why: NotSyncedWhy::AllGone,
         });
-        for (id, held) in held.iter_mut() {
-            held.gone = *id != Part::Undone.id() && !held.text.trim().is_empty();
-        }
+        return Ok(Texts::new());
     }
+    let parts: BTreeSet<&Part> = mine.keys().chain(read.parts.keys()).collect();
     let mut take = Texts::new();
     for part in parts {
+        if read.unread.contains(part) || kept.contains(part) {
+            continue;
+        }
         let versions = read.parts.get(part).map(Vec::as_slice).unwrap_or_default();
         let text = mine.get(part).map(String::as_str).unwrap_or_default();
         let id = part.id();
-        let found;
-        let mut last = held.get(&id);
-        if last.is_some_and(|last| last.gone) {
-            if text.is_empty() && !come_back && tip(part).is_none_or(|tip| !tip.is_empty()) {
-                continue;
-            }
-            // What is here now came back from a version, or is new.
-            found = versions
-                .iter()
-                .filter(|version| !text.is_empty() && version.file.text == text)
-                .max_by(|a, b| a.file.at.cmp(&b.file.at))
-                .map(|version| RHeld {
-                    sha: version.sha.clone(),
-                    text: text.to_owned(),
-                    before: Vec::new(),
-                    gone: false,
-                });
-            last = found.as_ref();
-        }
-        let next = step(part, text, versions, last);
+        let next = step(part, text, versions, held.get(&id));
         let result = next
             .write
             .as_ref()
@@ -917,7 +895,6 @@ fn pass(
                     sha,
                     text: text.to_owned(),
                     before,
-                    gone: false,
                 },
             );
         }

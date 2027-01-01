@@ -359,6 +359,7 @@ fn named(item: &NotSynced) -> String {
         Unsupported => "something Wenlan can't sync",
         NeedsAnswer => "an edit in an AI tool's rules waits for you: `wenlan rules review`",
         NotWritten => "couldn't be saved here; Wenlan tries again",
+        AllGone => "every rule here is gone, so nothing was removed there",
     };
     format!("{what} ({why})")
 }

@@ -7994,9 +7994,10 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   stay. When both changed which AI tools a rule is for, what either
   added or took out counts, and a sync never gives it to a tool the person did
   not choose; when no tool is left, each computer keeps its own until the person makes them the same. While a text of rules holds what looks like a key or hidden characters,
-  that text is not sent or taken, and a computer that suddenly has no rules
-  deletes none elsewhere, however few there were. It gets them back once anything
-  changes on another computer or a rule is written here.
+  that text is not sent or taken. A computer that suddenly has no rules, however
+  few there were, deletes none elsewhere, takes none and says so in Settings and
+  `wenlan github`: a lost file looks the same as a last rule taken out. Syncing
+  goes on once there is a rule there again.
   原文：「Yes, but I mean, pages/skills/rules, if they sync the gdrive, how is it different than wenlan's account」（2026-12-27 16:44Z）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
 - **UX-SIGN-13** `shipped` The skills the person gives every AI tool come along
   with the library, and so does a change to one. A plain skill goes to the AI

@@ -250,12 +250,15 @@ pub enum NotSyncedWhy {
     /// It came from another computer and could not be written here. Wenlan
     /// tries again.
     NotWritten,
+    /// Every rule here was gone at once, so none is removed elsewhere and none
+    /// comes until there is a rule here again.
+    AllGone,
 }
 
 impl NotSyncedWhy {
     /// It is on another computer and not here yet; the others are only here.
     pub fn to_come(self) -> bool {
-        matches!(self, Self::NeedsAnswer | Self::NotWritten)
+        matches!(self, Self::NeedsAnswer | Self::NotWritten | Self::AllGone)
     }
 }
 

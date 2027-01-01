@@ -1913,7 +1913,7 @@ export interface NotSynced {
   kind: "picture" | "rules" | "skill";
   /** A file, a skill, or which rules: `shared`, `tool-<tool>`, `when-<name>`; none for all that came from another computer. */
   name?: string;
-  why: "too_large" | "no_room" | "not_from_wenlan" | "looks_like_key" | "hidden_characters" | "not_text" | "unsupported" | "needs_answer" | "not_written";
+  why: "too_large" | "no_room" | "not_from_wenlan" | "looks_like_key" | "hidden_characters" | "not_text" | "unsupported" | "needs_answer" | "not_written" | "all_gone";
 }
 
 /** What a folder shares, before joining it. */
