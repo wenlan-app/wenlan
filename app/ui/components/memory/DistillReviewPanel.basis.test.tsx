@@ -180,16 +180,17 @@ describe("DistillReviewPanel source updates", () => {
     renderPanel();
     await screen.findByRole("region", { name: "Source updates" });
 
-    // 1 revision + 1 contradiction + (44 decisions + 49 stale + 8 source updates) pages.
-    await waitFor(() => expect(screen.getByText(/to decide$/).textContent).toBe("103 to decide"));
+    // 1 revision + 1 contradiction + (44 decisions + 8 source updates) pages.
+    // The 49 pages that are only out of date count nowhere (UX-REVIEW-2).
+    await waitFor(() => expect(screen.getByText(/to decide$/).textContent).toBe("54 to decide"));
     const chip = (name: string) => {
       const el = screen.getByRole("button", { name: new RegExp(`^${name}\\s*\\d+\\+?$`) });
       return el.textContent!.replace(name, "").trim();
     };
     const chipNumbers = ["Revisions", "Conflicts", "Pages"].map((n) => Number(chip(n)));
-    expect(chipNumbers).toEqual([1, 1, 101]);
-    expect(chip("All")).toBe("103");
-    expect(chipNumbers.reduce((a, b) => a + b, 0)).toBe(103);
+    expect(chipNumbers).toEqual([1, 1, 52]);
+    expect(chip("All")).toBe("54");
+    expect(chipNumbers.reduce((a, b) => a + b, 0)).toBe(54);
 
     // Each heading counts its own rows, and the Pages chip is their sum.
     // The count span is aria-hidden, so the heading's name is its title alone.
@@ -199,9 +200,11 @@ describe("DistillReviewPanel source updates", () => {
     };
     expect(screen.getAllByRole("button", { name: "Review Page merge" })).toHaveLength(44);
     expect(heading("Pages")).toBe(44);
-    expect(heading("Pages with new sources")).toBe(49);
     expect(heading("Source updates")).toBe(8);
-    expect(44 + 49 + 8).toBe(chipNumbers[2]);
+    expect(44 + 8).toBe(chipNumbers[2]);
+    // No heading for the out-of-date pages: one quiet line with the true total.
+    expect(screen.queryByRole("heading", { name: "Pages with new sources" })).toBeNull();
+    expect(screen.getByText("49 pages may be out of date.")).toBeInTheDocument();
     // No "+" anywhere: the daemon reported the true total.
     expect(screen.queryByText(/\d+\+/)).toBeNull();
   });

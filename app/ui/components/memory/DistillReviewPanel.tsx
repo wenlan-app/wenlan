@@ -495,6 +495,8 @@ export default function DistillReviewPanel({
   const [resolvedStaleIds, setResolvedStaleIds] = useState<ReadonlySet<string>>(
     new Set(),
   );
+  // Out-of-date pages start as one quiet line; Show opens their cards.
+  const [staleOpen, setStaleOpen] = useState(false);
   const didLoadInitialReview = useRef(false);
   // "basis-updates" points at a group, not at one queue item.
   const focusBasisUpdates = initialReviewItemId === BASIS_UPDATES_REVIEW_ID;
@@ -566,7 +568,8 @@ export default function DistillReviewPanel({
     lastResult ?? undefined,
     t("review.untitledCluster"),
   );
-  // Compiled pages whose sources changed — actionable: approve re-distills.
+  // Compiled pages whose sources changed. Nobody's decision (UX-REVIEW-2):
+  // they count nowhere, and Show still lets a page be updated.
   const stalePageItems = (lastResult?.stale_pages ?? [])
     .filter((page) => !resolvedStaleIds.has(page.page_id))
     .map(
@@ -580,18 +583,20 @@ export default function DistillReviewPanel({
       }),
     )
     .filter((item) => !isHiddenItem(item));
-  // Stale pages still offer a real refresh decision. Candidate/topic rows
-  // remain in the distill result for Activity and never enter this sequence.
-  const actionableItems = [...decisionItems, ...stalePageItems];
+  // Candidate/topic rows remain in the distill result for Activity and never
+  // enter this sequence.
+  const actionableItems = decisionItems;
   // Out-of-date pages the daemon counted but did not list (it bounds its
-  // list). Only when the total is unknown does the count stay open with a "+".
+  // list). Only when the total is unknown does their line stay open with a "+".
   const staleUnlisted =
     lastResult?.stale_truncated === true && lastResult.stale_total != null
       ? Math.max(0, lastResult.stale_total - lastResult.stale_pages.length)
       : 0;
-  const countIsOpen =
-    queue.decisionsTruncated ||
-    (lastResult?.stale_truncated === true && lastResult.stale_total == null);
+  const staleCount = stalePageItems.length + staleUnlisted;
+  const staleCountIsOpen =
+    lastResult?.stale_truncated === true && lastResult.stale_total == null;
+  // A "+" on the decision counts comes only from the decision queue.
+  const countIsOpen = queue.decisionsTruncated;
   // Every number on this screen counts one set of rows. A chip counts all the
   // rows its filter shows, "All" is the sum of the chips, and the header shows
   // the same value as "All". Notes whose source note or code changed belong to
@@ -605,13 +610,17 @@ export default function DistillReviewPanel({
     },
     {},
   );
-  const pagesExtra = staleUnlisted + basisPending.entries.length + codeBasisPending.entries.length;
+  const pagesExtra = basisPending.entries.length + codeBasisPending.entries.length;
   if (pagesExtra > 0) sectionCounts.pages = (sectionCounts.pages ?? 0) + pagesExtra;
   const allCount = Object.values(sectionCounts).reduce((sum, n) => sum + (n ?? 0), 0);
   const allCountLabel = countIsOpen ? `${allCount}+` : String(allCount);
   const matchesFilter = (item: ReviewItem) =>
     filter === "all" || reviewItemSection(item) === filter;
-  const dialogItems = actionableItems.filter(matchesFilter);
+  // The dialog walks the list it was opened from. Queue items are never
+  // stale_page (useReviewQueue builds revisions, refinements and captures
+  // only), so the open item's kind names its list.
+  const dialogIsStale = openId?.startsWith("stale_page:") ?? false;
+  const dialogItems = dialogIsStale ? stalePageItems : actionableItems.filter(matchesFilter);
   const unsupportedProposals = queue.items.some(
     (item) => item.kind !== "capture" && !isActionableReviewItem(item),
   );
@@ -659,9 +668,9 @@ export default function DistillReviewPanel({
     ),
   }));
 
-  // Candidates and topics remain background discoveries. Stale pages still
-  // require a refresh decision; a cap warning also keeps the state cautious.
-  const stalePageWork = stalePageItems.length > 0 || lastResult?.stale_truncated === true;
+  // Candidates and topics remain background discoveries. Out-of-date pages
+  // are nobody's decision, so nothing else waiting still reads as all
+  // caught up, also when their line is there.
   const allCaughtUp =
     !queue.isLoading &&
     !queue.error &&
@@ -670,8 +679,7 @@ export default function DistillReviewPanel({
     !review.error &&
     decisionItems.length === 0 &&
     basisPending.entries.length === 0 &&
-    codeBasisPending.entries.length === 0 &&
-    !stalePageWork;
+    codeBasisPending.entries.length === 0;
 
   const refresh = () => {
     review.mutate();
@@ -871,7 +879,8 @@ export default function DistillReviewPanel({
          * generic box — see the "revisions" branch in the sections.map. No
          * auto-jump back to "all" when a filter empties; Show all is the
          * escape hatch. */}
-        {filter !== "all" && filter !== "revisions" && (sectionCounts[filter] ?? 0) === 0 && (
+        {filter !== "all" && filter !== "revisions" && (sectionCounts[filter] ?? 0) === 0 &&
+          !(filter === "pages" && staleCount > 0) && (
           <div
             style={{
               ...itemSurfaceStyle,
@@ -983,45 +992,6 @@ export default function DistillReviewPanel({
           );
         })}
 
-        {/* Stale pages share the "pages" filter with the refinement-driven
-         * pages section above. Under "all" this is unchanged (shows even at
-         * zero, via pagesCurrent); under any other filter it only renders
-         * with real items — the generic empty box covers "pages" at zero
-         * across both sources. */}
-        {lastResult &&
-          (filter === "all" || (filter === "pages" && stalePageItems.length > 0)) && (
-          <section>
-            <h2 style={sectionTitleStyle}>
-              {t("review.sectionStalePages")}
-              {stalePageItems.length > 0 && (
-                <span aria-hidden="true" style={sectionCountStyle}>
-                  {stalePageItems.length + staleUnlisted}
-                </span>
-              )}
-            </h2>
-            {lastResult.stale_truncated && (
-              <p style={{ ...secondaryTextStyle, margin: "0 0 10px", fontSize: "var(--mem-text-meta)" }}>
-                {t("review.staleTruncated")}
-              </p>
-            )}
-            {stalePageItems.length === 0 ? (
-              <p style={{ ...secondaryTextStyle, margin: 0, fontSize: "var(--mem-text-control)" }}>
-                {t("review.pagesCurrent")}
-              </p>
-            ) : (
-              <div className="grid gap-2.5">
-                {stalePageItems.map((item) => (
-                  <QueueCard
-                    key={reviewItemId(item)}
-                    item={item}
-                    onOpen={setOpenId}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
-        )}
-
         {/* Notes whose source note changed: a group of its own, under the
          * same "pages" filter as the other note work. */}
         {(filter === "all" || filter === "pages") && (
@@ -1043,6 +1013,67 @@ export default function DistillReviewPanel({
             headingStyle={sectionTitleStyle}
             countStyle={sectionCountStyle}
           />
+        )}
+
+        {/* Pages that are only out of date count nowhere (UX-REVIEW-2):
+         * one quiet line under the decisions, under All and Pages. Show
+         * opens the same cards, where a page can still be updated. */}
+        {(filter === "all" || filter === "pages") && staleCount > 0 && (
+          <div>
+            <p
+              style={{
+                ...secondaryTextStyle,
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                flexWrap: "wrap",
+                margin: 0,
+                fontSize: "var(--mem-text-meta)",
+              }}
+            >
+              <span>
+                {t("review.stalePagesLine", {
+                  // Numeric for plural selection; "1+" is more than one.
+                  count: staleCountIsOpen && staleCount === 1 ? 2 : staleCount,
+                  n: staleCountIsOpen ? `${staleCount}+` : String(staleCount),
+                })}
+              </span>
+              <button
+                type="button"
+                aria-expanded={staleOpen}
+                onClick={() => setStaleOpen((prev) => !prev)}
+                style={{
+                  fontFamily: "var(--mem-font-body)",
+                  fontSize: "var(--mem-text-meta)",
+                  color: "var(--mem-accent-indigo)",
+                  background: "none",
+                  border: "none",
+                  padding: 0,
+                  cursor: "pointer",
+                }}
+              >
+                {t(staleOpen ? "review.stalePagesHide" : "review.stalePagesShow")}
+              </button>
+            </p>
+            {staleOpen && (
+              <div style={{ marginTop: 10 }}>
+                {lastResult?.stale_truncated && (
+                  <p style={{ ...secondaryTextStyle, margin: "0 0 10px", fontSize: "var(--mem-text-meta)" }}>
+                    {t("review.staleTruncated")}
+                  </p>
+                )}
+                <div className="grid gap-2.5">
+                  {stalePageItems.map((item) => (
+                    <QueueCard
+                      key={reviewItemId(item)}
+                      item={item}
+                      onOpen={setOpenId}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         )}
 
         {/* Changelog, not category work — noise under a category filter. */}
@@ -1070,7 +1101,7 @@ export default function DistillReviewPanel({
         isResolving={queue.isResolving}
         onOpenMemory={onMemoryClick}
         onOpenPage={onPageClick}
-        decidedOnNote={basisPending.entries.length + codeBasisPending.entries.length}
+        decidedOnNote={dialogIsStale ? 0 : basisPending.entries.length + codeBasisPending.entries.length}
       />
     </div>
   );
