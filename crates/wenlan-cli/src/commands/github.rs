@@ -360,6 +360,7 @@ fn named(item: &NotSynced) -> String {
         NeedsAnswer => "an edit in an AI tool's rules waits for you: `wenlan rules review`",
         NotWritten => "couldn't be saved here; Wenlan tries again",
         AllGone => "every rule here is gone, so nothing was removed there",
+        Differs => "your other computer has another version",
     };
     format!("{what} ({why})")
 }

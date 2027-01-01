@@ -253,6 +253,9 @@ pub enum NotSyncedWhy {
     /// Every rule here was gone at once, so none is removed elsewhere and none
     /// comes until there is a rule here again.
     AllGone,
+    /// The other computer has another version and the two cannot be put
+    /// together, as when each is for other AI tools, so each keeps its own.
+    Differs,
 }
 
 impl NotSyncedWhy {

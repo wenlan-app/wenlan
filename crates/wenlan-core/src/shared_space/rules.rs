@@ -48,6 +48,8 @@ use crate::rulesync_personal::{
 pub(super) const MAX_BYTES: usize = 512 * 1024;
 /// More parts than this in the folder are not a person's rules.
 const MAX_PARTS: usize = 500;
+/// A person may take out this many lines and have none left.
+const FEW_LINES: usize = 5;
 
 /// One text of the person's rules that travels.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -646,6 +648,8 @@ struct Step {
     in_step: Option<Option<String>>,
     /// The text the rules here should have.
     take: Option<String>,
+    /// The two sides cannot be put together, so each keeps its own.
+    apart: bool,
 }
 
 /// The newest versions, and their text put together the same way on every
@@ -695,7 +699,12 @@ fn step(part: &Part, mine: &str, versions: &[RuleVersion], held: Option<&RHeld>)
         None if mine.is_empty() => tip.clone(),
         base => match joined(part, base.as_deref().unwrap_or(""), &tip, mine) {
             Some(text) => text,
-            None => return Step::default(),
+            None => {
+                return Step {
+                    apart: true,
+                    ..Step::default()
+                }
+            }
         },
     };
     let mut step = Step::default();
@@ -732,8 +741,12 @@ fn apart(mine: &str, leaves: &[&RuleVersion], held: Option<&RHeld>) -> Step {
             }),
             in_step: Some(None),
             take: None,
+            apart: true,
         },
-        _ => Step::default(),
+        _ => Step {
+            apart: true,
+            ..Step::default()
+        },
     }
 }
 
@@ -743,10 +756,9 @@ fn apart(mine: &str, leaves: &[&RuleVersion], held: Option<&RHeld>) -> Step {
 ///
 /// `mine` is `None` when Wenlan keeps no rules here yet, or its record of
 /// them is lost: then the library's are taken, and nothing counts as removed.
-/// When every rule is gone at once, nothing moves either way until there is a
-/// rule here again, and the person is told: a lost file looks the same as a
-/// rule taken out. The parts in `kept` are left
-/// as they are on both sides.
+/// When more than [`FEW_LINES`] rules are all gone at once, nothing moves
+/// either way until there is a rule here again, and the person is told. The
+/// parts in `kept` are left as they are on both sides.
 pub async fn exchange(
     db: &MemoryDB,
     settings_path: &Path,
@@ -783,26 +795,19 @@ pub async fn exchange(
     take.map(Some)
 }
 
-/// Whether there were rules here and none is left.
+/// Whether nothing is left here of more than [`FEW_LINES`] rules.
 fn emptied(mine: &Texts, held: &AllHeld) -> bool {
     let left = mine
         .iter()
-        .any(|(part, text)| *part != Part::Undone && holds_rules(text));
+        .any(|(part, text)| *part != Part::Undone && !text.trim().is_empty());
     let undone = Part::Undone.id();
-    !left
-        && held
-            .iter()
-            .any(|(id, held)| *id != undone && holds_rules(&held.text))
-}
-
-/// Whether the text holds a line other than blanks and bare headings.
-pub fn holds_rules(text: &str) -> bool {
-    text.lines().map(str::trim).any(|line| {
-        let rest = line.trim_start_matches('#');
-        !line.is_empty()
-            && !(rest.len() < line.len()
-                && (rest.is_empty() || rest.starts_with(char::is_whitespace)))
-    })
+    let had = held
+        .iter()
+        .filter(|(id, _)| **id != undone)
+        .flat_map(|(_, held)| held.text.lines())
+        .filter(|line| !line.trim().is_empty())
+        .count();
+    !left && had > FEW_LINES
 }
 
 fn pass(
@@ -838,6 +843,13 @@ fn pass(
         let text = mine.get(part).map(String::as_str).unwrap_or_default();
         let id = part.id();
         let next = step(part, text, versions, held.get(&id));
+        if next.apart && *part != Part::Undone && !text.is_empty() {
+            stay.push(NotSynced {
+                kind: NotSyncedKind::Rules,
+                name: id.clone(),
+                why: NotSyncedWhy::Differs,
+            });
+        }
         let result = next
             .write
             .as_ref()

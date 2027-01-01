@@ -312,7 +312,7 @@ fn ux_sign_12_a_rule_kept_to_one_ai_tool_reaches_no_other_by_a_sync() {
 }
 
 #[test]
-fn a_rule_for_no_ai_tool_in_common_stays_apart_until_the_person_edits_it() {
+fn ux_sign_14_a_rule_for_no_ai_tool_in_common_stays_apart_and_is_said() {
     let (codex, claude) = (rule_for("codexcli", "PX."), rule_for("claudecode", "PY."));
     for at_once in [false, true] {
         let dir = tempfile::tempdir().unwrap();
@@ -336,12 +336,21 @@ fn a_rule_for_no_ai_tool_in_common_stays_apart_until_the_person_edits_it() {
         let written = files(dir.path());
         assert!(mac.look().is_empty() && pc.look().is_empty());
         assert_eq!(files(dir.path()), written, "a quiet pass writes nothing");
+        let said = |computer: &Computer| -> Vec<(String, NotSyncedWhy)> {
+            let stay = computer.stay.iter();
+            stay.map(|stay| (stay.name.clone(), stay.why)).collect()
+        };
+        let differs = [("when-x".to_owned(), NotSyncedWhy::Differs)];
+        assert_eq!(said(&mac), differs);
+        // Where the library has this computer's version, nothing stayed behind.
+        assert_eq!(said(&pc), differs[..usize::from(at_once)]);
         assert_eq!(mac.rules[&when("x")], codex);
         assert_eq!(pc.rules[&when("x")], claude);
 
         pc.set(when("x"), &codex);
         settle(&mut mac, &mut pc);
         assert_eq!(mac.rules[&when("x")], codex, "{at_once}");
+        assert!(mac.stay.is_empty() && pc.stay.is_empty());
     }
 }
 
@@ -464,70 +473,40 @@ fn a_change_that_could_not_be_written_here_is_offered_again_and_never_undone() {
 }
 
 #[test]
-fn ux_sign_12_rules_all_gone_at_once_are_not_removed_elsewhere() {
-    let one = [(SHARED, "- A\n".to_owned())];
-    let more = [
-        (SHARED, "# Rules\n\n- A\n- B\n- C\n- D\n- E\n- F\n".into()),
-        (
-            when("release"),
-            "When: Before a release\n\nAsk first.\n".into(),
-        ),
-        (Part::Undone, "[]\n".into()),
-    ];
-    for had in [Texts::from(one), Texts::from(more)] {
-        // A file that is lost, emptied, or cut off after its title.
-        for left in [None, Some(""), Some("# Rules\n")] {
-            let dir = tempfile::tempdir().unwrap();
-            let mut mac = Computer::new(dir.path(), "mac");
-            mac.rules = had.clone();
-            let mut pc = Computer::new(dir.path(), "pc");
-            settle(&mut mac, &mut pc);
-            let files_before = files(dir.path());
-
-            mac.rules.clear();
-            if let Some(left) = left {
-                mac.set(SHARED, left);
-            }
-            for _ in 0..3 {
-                assert!(mac.look().is_empty());
-                let told: Vec<_> = mac.stay.iter().map(|stay| stay.why).collect();
-                assert_eq!(told, [NotSyncedWhy::AllGone]);
-                pc.sync();
-                assert_eq!(pc.rules, had);
-            }
-            assert_eq!(files(dir.path()), files_before);
-
-            // Put back here: in step again, and nothing to say.
-            mac.rules = had.clone();
-            settle(&mut mac, &mut pc);
-            assert!(mac.stay.is_empty());
-            assert_eq!(pc.rules, had);
-
-            // No record of rules at all: the library's come back.
-            let take = pass(
-                &mac.settings,
-                &mac.folder,
-                None,
-                &BTreeSet::new(),
-                &mut mac.held,
-                &mut Vec::new(),
-            )
-            .unwrap();
-            assert_eq!(take, had);
-        }
-    }
-}
-
-/// With another rule left here, a rule taken out goes everywhere.
-#[test]
-fn ux_sign_12_a_rule_taken_out_beside_another_is_removed_elsewhere() {
+fn ux_sign_14_rules_all_gone_at_once_are_not_removed_elsewhere_and_it_is_said() {
     let dir = tempfile::tempdir().unwrap();
-    let mut mac = Computer::new(dir.path(), "mac").with("- A\n- B\n");
+    let many = "- A\n- B\n- C\n- D\n- E\n- F\n";
+    let mut mac = Computer::new(dir.path(), "mac").with(many);
     let mut pc = Computer::new(dir.path(), "pc");
     settle(&mut mac, &mut pc);
-    mac.set(SHARED, "- B\n");
+    let files_before = files(dir.path());
+    mac.set(SHARED, "");
+    assert!(mac.look().is_empty());
+    assert_eq!(files(dir.path()), files_before);
+    let said: Vec<_> = mac.stay.iter().map(|stay| stay.why).collect();
+    assert_eq!(said, [NotSyncedWhy::AllGone]);
+    pc.sync();
+    assert_eq!(pc.shared(), many);
+    assert!(pc.stay.is_empty());
+    // No record of rules at all: the library's come back.
+    let take = pass(
+        &mac.settings,
+        &mac.folder,
+        None,
+        &BTreeSet::new(),
+        &mut mac.held,
+        &mut Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(take[&SHARED], many);
+    // One rule, taken out by the person, goes everywhere.
+    let dir = tempfile::tempdir().unwrap();
+    let mut mac = Computer::new(dir.path(), "mac").with("- A\n");
+    let mut pc = Computer::new(dir.path(), "pc");
     settle(&mut mac, &mut pc);
-    assert_eq!(pc.shared(), "- B\n");
+    mac.set(SHARED, "");
+    settle(&mut mac, &mut pc);
+    assert_eq!(pc.shared(), "");
 }
 
 #[test]

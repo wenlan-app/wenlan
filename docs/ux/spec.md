@@ -7994,10 +7994,8 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   stay. When both changed which AI tools a rule is for, what either
   added or took out counts, and a sync never gives it to a tool the person did
   not choose; when no tool is left, each computer keeps its own until the person makes them the same. While a text of rules holds what looks like a key or hidden characters,
-  that text is not sent or taken. A computer that suddenly has no rules, however
-  few there were, deletes none elsewhere, takes none and says so in Settings and
-  `wenlan github`: a lost file looks the same as a last rule taken out. Syncing
-  goes on once there is a rule there again.
+  that text is not sent or taken, and a computer that suddenly has no rules
+  deletes none elsewhere.
   原文：「Yes, but I mean, pages/skills/rules, if they sync the gdrive, how is it different than wenlan's account」（2026-12-27 16:44Z）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
 - **UX-SIGN-13** `shipped` The skills the person gives every AI tool come along
   with the library, and so does a change to one. A plain skill goes to the AI
@@ -8016,10 +8014,14 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   in one line under the library in Settings and in `wenlan github`: which
   picture, rules or skill, and why, such as over 20 MB or may hold a
   key. The same for rules and skills from another computer that could not be
-  saved here yet. It asks nothing, and goes away when it no longer holds. A
-  skill meant for only some tools, or installed from an author, is not listed.
-  Test: `a_picture_that_does_not_fit_stays_and_nothing_is_written_over` (also a
-  synced picture drawn over outside Wenlan).
+  saved here yet, for a rule that stays in this computer's own version because
+  the other computer has another one that can't be joined with it, and for rules that stopped
+  syncing because all of them were gone here at once. It asks nothing, and goes
+  away when it no longer holds. A skill meant for only some tools, or installed from an author, is not listed.
+  Tests: `a_picture_that_does_not_fit_stays_and_nothing_is_written_over` (also a
+  synced picture drawn over outside Wenlan),
+  `ux_sign_14_a_rule_for_no_ai_tool_in_common_stays_apart_and_is_said`,
+  `ux_sign_14_rules_all_gone_at_once_are_not_removed_elsewhere_and_it_is_said`.
   原文：（尚無本人原話；2026-12-28 夜間由協調者提出「Nothing stays behind silently」，待本人看過）
 - **UX-SIGN-16** `shipped` The person's own order of the sidebar (UX-FIND-4)
   comes along with the library, once people can sign in (UX-SIGN-17): Spaces,

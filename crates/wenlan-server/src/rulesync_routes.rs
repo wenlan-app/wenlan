@@ -11620,7 +11620,15 @@ fn promote_keeping_rules(
     Ok(())
 }
 
-use wenlan_core::shared_space::rules::holds_rules;
+/// Whether the text holds a line other than blanks and bare headings.
+fn holds_rules(text: &str) -> bool {
+    text.lines().map(str::trim).any(|line| {
+        let rest = line.trim_start_matches('#');
+        !line.is_empty()
+            && !(rest.len() < line.len()
+                && (rest.is_empty() || rest.starts_with(char::is_whitespace)))
+    })
+}
 
 /// What each answer to a rule edit would do: whether keeping it in its tool
 /// releases the file, and whether using it in all tools empties the shared
