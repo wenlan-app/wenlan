@@ -1511,8 +1511,8 @@ export default function PageDetail({
   }, [fixNowNotice, pageId, setFixNowFor, t]);
   const undoSource = useCallback(async (id: string, run: FixSourceRun) => {
     // Not known what was put back: every corrected source is named.
-    const { left } = await undoFixPageSource(id, run.version).catch(async () => ({ left: (await run.answer)?.corrected ?? [] }));
-    const problem = fixSourceUndoProblem(left, t, i18n.language);
+    const undone = await undoFixPageSource(id, run.version).catch(async () => ({ left: (await run.answer)?.corrected ?? [] }));
+    const problem = fixSourceUndoProblem(undone, t, i18n.language);
     if (problem) toast.error(problem);
     void queryClient.invalidateQueries({ queryKey: ["pages"] });
   }, [i18n.language, queryClient, t]);

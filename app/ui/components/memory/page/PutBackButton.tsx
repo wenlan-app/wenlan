@@ -63,8 +63,8 @@ export function PutBackButton({ pageId, item, onDone }: Props) {
       // A Fix now may have corrected where the words came from: back too, as
       // its own Undo does. Nothing to put back for any other change.
       if (current && item.kind === "ai_edit" && item.version != null) {
-        void undoFixPageSource(pageId, item.version).then(({ left }) => {
-          const problem = fixSourceUndoProblem(left, t, i18n.language);
+        void undoFixPageSource(pageId, item.version).then((undone) => {
+          const problem = fixSourceUndoProblem(undone, t, i18n.language);
           if (problem) toast.error(problem);
         }).catch(() => undefined);
       }

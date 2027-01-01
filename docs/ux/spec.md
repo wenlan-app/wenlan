@@ -1394,16 +1394,16 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   page says that they still say the old thing. If the source could not be
   corrected, the fix on the page stands and the page says so. If Wenlan was
   stopped halfway, Undo changes nothing, names what to look at and says that
-  this may not be all, so pages that use these should be looked at too. Whatever
-  shows an Undo must say that once it is connected, also when there is nothing to
-  name; today only the part underneath exists and marks it in its answer
+  this may not be all, so pages that use these should be looked at too. The app
+  and the terminal say that after Undo, also when there is nothing to name
   (proposed by the agents, not yet confirmed by Qi-Xuan).
   Qi-Xuan, 2026-12-31: "The source like memories, file, page, and many more can
   be fixed quickly", then "yes" to this behaviour (that the fix stands when
   its source could not be corrected is the agents' own addition).
   Tests: `ux_who_19_the_memory_behind_the_sentence_is_corrected_and_one_undo_brings_it_back`,
   `ux_who_19_source_page_is_corrected_and_undone_exactly`,
-  `ux_who_19_one_undo_puts_back_the_other_pages` and
+  `ux_who_19_one_undo_puts_back_the_other_pages`,
+  `ux_who_19_an_undo_after_a_stop_says_the_list_may_not_be_all` and
   `ux_who_19_the_strip_says_what_else_was_fixed_and_one_undo_puts_all_back`.
 - **UX-WHO-4** `shipped` Info → This sentence shows the source-check reason for
   the sentence under the cursor and lets the person ask AI to recheck only that

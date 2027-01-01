@@ -1637,6 +1637,9 @@ pub struct FixSourceReport {
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct UndoFixSourceReport {
     pub left: Vec<FixSourceItem>,
+    /// The fix was stopped halfway: `left` may not be all, even when empty.
+    #[serde(default)]
+    pub left_may_be_incomplete: bool,
 }
 
 /// Why `POST /api/pages/{id}/fix` wrote nothing, sent as `code` in the error

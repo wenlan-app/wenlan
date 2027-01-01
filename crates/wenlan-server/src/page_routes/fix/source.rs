@@ -212,6 +212,7 @@ pub async fn handle_undo_fix_page_source(
             source_correction::undo_source_correction(&db, &undo_id, page_root.as_deref()).await?;
         Ok(UndoFixSourceReport {
             left: left(undone.left),
+            left_may_be_incomplete: undone.left_may_be_incomplete,
         })
     })
     .await

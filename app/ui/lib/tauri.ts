@@ -6114,8 +6114,14 @@ export async function fixPageSource(
 
 /** Puts back what {@link fixPageSource} corrected for the fix that made
  * `version`; answers what it could not put back. */
-export async function undoFixPageSource(id: string, version: number): Promise<{ left: FixSourceItem[] }> {
-  return invoke<{ left: FixSourceItem[] }>("undo_fix_page_source", { id, request: { version } });
+export interface UndoFixSourceReport {
+  left: FixSourceItem[];
+  /** The fix was stopped halfway: `left` may not be all, even when empty. */
+  left_may_be_incomplete?: boolean;
+}
+
+export async function undoFixPageSource(id: string, version: number): Promise<UndoFixSourceReport> {
+  return invoke<UndoFixSourceReport>("undo_fix_page_source", { id, request: { version } });
 }
 
 /** @deprecated Use {@link updatePage} instead. */

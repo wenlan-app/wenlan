@@ -675,12 +675,15 @@ async fn undo(
                 Ok(Some(source)) if !source.left.is_empty() => format!(
                     "warning: The page is back as it was, but this couldn't be put back: {}{}\n",
                     super::fix::source_names(&source.left),
-                    if source.left.iter().any(|left| left.why.as_deref() == Some("stopped")) {
-                        ". Wenlan was stopped during the fix, so check pages that use it too."
+                    if source.left_may_be_incomplete {
+                        ". Wenlan was stopped during the fix, so this may not be all. Check pages that use it too."
                     } else {
                         ""
                     }
                 ),
+                Ok(Some(source)) if source.left_may_be_incomplete => {
+                    "warning: The page is back as it was. Wenlan was stopped during the fix, so something else may have changed too. Check pages that say the same.\n".into()
+                }
                 // Only the person may put a source back. Whether this was a
                 // Fix now is not known here, so the line says "if".
                 Ok(None) if by_ai => {

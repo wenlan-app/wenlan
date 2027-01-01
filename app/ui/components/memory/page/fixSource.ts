@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { TFunction } from "i18next";
-import type { FixSourceItem, FixSourceReport } from "../../../lib/tauri";
+import type { FixSourceItem, FixSourceReport, UndoFixSourceReport } from "../../../lib/tauri";
 
 /**
  * The second half of Fix now: after the sentence is right on the page, the
@@ -57,9 +57,9 @@ export function fixSourceLines(report: FixSourceReport | null | undefined, t: TF
 }
 
 /** Said after Undo when a source could not be put back; null when all was. */
-export function fixSourceUndoProblem(left: readonly FixSourceItem[], t: TFunction, language: string): string | null {
-  if (!left.length) return null;
-  const failed = t("pageDetail.fixNow.source.undoFailed", { titles: named(left, t, language) });
+export function fixSourceUndoProblem({ left, left_may_be_incomplete: more }: UndoFixSourceReport, t: TFunction, language: string): string | null {
   // Stopped halfway, the fix may have reached more than what is named.
-  return left.some(({ why }) => why === "stopped") ? `${failed} ${t("pageDetail.fixNow.source.undoStopped")}` : failed;
+  if (!left.length) return more ? t("pageDetail.fixNow.source.undoStoppedUnnamed") : null;
+  const failed = t("pageDetail.fixNow.source.undoFailed", { titles: named(left, t, language) });
+  return more ? `${failed} ${t("pageDetail.fixNow.source.undoStopped")}` : failed;
 }
