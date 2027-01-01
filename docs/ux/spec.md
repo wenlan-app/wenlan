@@ -7409,7 +7409,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     as `acme/wenlan` in the company's GitHub, never inside a person's.
   Tests to write: `ux_anywhere_26_a_page_not_sent_is_nowhere_in_the_teams_place`,
   `ux_anywhere_26_the_persons_shared_copy_holds_nothing_of_a_team`,
-  `ux_anywhere_26_the_daily_backup_holds_the_teams_pages`.
+  `ux_cli_22_the_backup_holds_the_teams_pages`.
   原文：「and the team dir structure, what about a person and a team at the same time」（2027-01-01 06:23Z）
 
 - **UX-ANYWHERE-27** `planned` A person can read their memories as files on their own
