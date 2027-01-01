@@ -4764,38 +4764,56 @@ fn ux_quiet_1_low_battery_holds_back_work_on_this_computer_but_not_a_cloud_model
 }
 
 #[test]
-fn ux_quiet_1_each_item_of_a_lap_rechecks_the_person_heat_and_power() {
-    let away = HostActivitySnapshot::Observed {
-        thermal_state: 0,
-        idle_for: Duration::from_secs(600),
+fn ux_quiet_1_each_item_of_a_lap_rechecks_all_of_them() {
+    let on_device = Some(wenlan_core::refinery::EverydaySource::OnDevice);
+    let cloud = Some(wenlan_core::refinery::EverydaySource::Anthropic);
+    let seen = |thermal_state, idle| HostActivitySnapshot::Observed {
+        thermal_state,
+        idle_for: Duration::from_secs(idle),
     };
-    assert!(ambient_item_may_start(away, false, true));
+    let away = seen(0, 600);
+    let free = |gib: u64| ResourceSnapshot {
+        cpu_usage_percent: 0.0,
+        available_memory_bytes: gib * GIB,
+        total_memory_bytes: 16 * GIB,
+    };
+    assert!(ambient_item_may_start(away, false, on_device, free(8)));
     // The person came back between two items.
     assert!(!ambient_item_may_start(
-        HostActivitySnapshot::Observed {
-            thermal_state: 0,
-            idle_for: Duration::from_secs(5),
-        },
+        seen(0, 5),
         false,
-        true,
+        on_device,
+        free(8)
     ));
     // The computer warmed up to "fair" mid-lap.
     assert!(!ambient_item_may_start(
-        HostActivitySnapshot::Observed {
-            thermal_state: 1,
-            idle_for: Duration::from_secs(600),
-        },
+        seen(1, 600),
         false,
-        true,
+        on_device,
+        free(8)
     ));
     // The battery ran low mid-lap: a local model stops, a cloud model goes on.
-    assert!(!ambient_item_may_start(away, true, true));
-    assert!(ambient_item_may_start(away, true, false));
+    assert!(!ambient_item_may_start(away, true, on_device, free(8)));
+    assert!(ambient_item_may_start(away, true, cloud, free(8)));
+    // Another program took the memory mid-lap. A model on this computer needs
+    // more of it than a cloud model does.
+    assert!(!ambient_item_may_start(away, false, on_device, free(4)));
+    assert!(ambient_item_may_start(away, false, cloud, free(4)));
+    assert!(!ambient_item_may_start(away, false, cloud, free(2)));
+    // Another program got busy mid-lap. Wenlan's own use does not count.
+    let busy = |percent| ResourceSnapshot {
+        cpu_usage_percent: percent,
+        ..free(8)
+    };
+    assert!(!ambient_item_may_start(away, false, cloud, busy(60.0)));
+    let own_only = others_cpu_percent(60.0, 480.0, 8);
+    assert!(ambient_item_may_start(away, false, cloud, busy(own_only)));
     // Telemetry that should exist but failed counts as "not safe".
     assert!(!ambient_item_may_start(
         HostActivitySnapshot::Unavailable,
         false,
-        true
+        on_device,
+        free(8)
     ));
 }
 
@@ -5342,4 +5360,24 @@ fn the_idle_round_still_waits_for_its_quiet_period_after_a_rearm() {
         ),
         None
     );
+}
+
+/// The one second between two items measures Wenlan's own use in that second,
+/// on every system, so its own work never looks like another program's.
+#[tokio::test]
+async fn ux_quiet_1_own_use_is_measured_over_the_second_between_items() {
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let spinning = std::sync::Arc::clone(&stop);
+    let worker = std::thread::spawn(move || {
+        while !spinning.load(std::sync::atomic::Ordering::Relaxed) {
+            std::hint::spin_loop();
+        }
+    });
+    let (system, own) = read_second().await;
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    worker.join().unwrap();
+    // One thread working all second is near 100; a busy test machine may give
+    // it less. Since the computer started, this process used next to nothing.
+    assert!(own > 20.0, "own use was read as {own}");
+    assert!(!system.cpus().is_empty());
 }

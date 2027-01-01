@@ -175,7 +175,6 @@ export function PrimaryNavigation({
     const listed = recentPages.filter(page => !pinnedPages.some(pin => pin.id === page.id));
     // None of them left means the window shows the other side now.
     const kept = clicked?.rows.flatMap(id => listed.find(page => page.id === id) ?? []) ?? [];
-    if (kept.length > 0 && kept.length === clicked?.rows.length) return kept;
     const available = listed.filter(page => !clicked?.rows.includes(page.id) && !isPageOpen?.(page.id));
     return [...kept, ...available].slice(0, SIDEBAR_RECENT_SHOWN);
   };
@@ -215,7 +214,12 @@ export function PrimaryNavigation({
               key={page.id}
               onDragEnd={() => setDraggedPin(null)}
               onDragOver={(event) => { if (draggedPin && draggedPin !== page.id) event.preventDefault(); }}
-              onDragStart={(event) => { setDraggedPin(page.id); event.dataTransfer.effectAllowed = "move"; }}
+              onDragStart={(event) => {
+                setDraggedPin(page.id);
+                event.dataTransfer.effectAllowed = "move";
+                // The Linux app's web view never drops a drag that carries nothing.
+                event.dataTransfer.setData("application/x-wenlan-star", page.id);
+              }}
               onDrop={(event) => {
                 event.preventDefault();
                 if (draggedPin) {
@@ -275,7 +279,7 @@ export function PrimaryNavigation({
               data-section={page.section}
               key={`${page.kind ?? "page"}:${page.id}`}
               onClick={() => {
-                if (newSidebar) setClicked({ id: page.id, rows: recent.map(row => row.id) });
+                if (newSidebar) setClicked({ id: page.id, rows: recent.filter(row => row.id === page.id || !isPageOpen?.(row.id)).map(row => row.id) });
                 if (isPage) onOpenPinnedPage(page.id); else onOpenRecent?.(page);
               }}
               title={page.title}

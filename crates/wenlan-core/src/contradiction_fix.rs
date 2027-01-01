@@ -1995,7 +1995,7 @@ fn not_for_it(facts: &SpaceFacts, page: &Page) -> bool {
         || page.status != "active"
         || !crate::truth_contract::TruthGrant::Automatic
             .for_tool()
-            .allows_page(&page.content)
+            .allows(page)
 }
 
 /// Put the pages of a decision that just took another one's place ahead of all
@@ -2121,7 +2121,7 @@ pub async fn waiting_for(
         if let Some(page) = db.get_page(&page_id).await? {
             if !crate::truth_contract::TruthGrant::Automatic
                 .for_tool()
-                .allows_page(&page.content)
+                .allows(&page)
             {
                 continue;
             }

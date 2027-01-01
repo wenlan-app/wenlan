@@ -866,6 +866,7 @@ pub async fn handle_rename_knowledge_folder(
         view.require_pages(&db, &db.draft_ids_in_folder(&folder).await?)
             .await?;
     }
+    wenlan_core::export::knowledge::remember_rules_folder_pages(&db, &root).await?;
     let projection_write = db.begin_page_projection_write();
     let from = folder.clone();
     let wanted = name.clone();
@@ -1060,6 +1061,7 @@ pub async fn handle_delete_knowledge_folder(
             format!("“{folder}” is still there: something in it changed or could not be moved yet. Pages already archived stay in Archived pages. Try again in a moment."),
         )
     };
+    knowledge::remember_rules_folder_pages(&db, &root).await?;
     let under = format!("{folder}/");
     let mut archived_pages = 0;
     let mut archived = Vec::new();

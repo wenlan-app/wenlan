@@ -118,8 +118,10 @@ These apply in every session, cloud included.
 
 The goal is a PR merged within 30 minutes of its last push. Do not add a native
 (desktop app, Windows, macOS) check to every PR, and do not raise a limit to get a PR
-through: `.github/ci-time-budget.txt` waits for the maintainer's yes. The rest is in
-`docs/test-layers.md`.
+through: `.github/ci-time-budget.txt` waits for the maintainer's yes. One finished push,
+not several: test and review locally first, and put small changes on one subject in one
+PR. We get 20 machines; 45 PRs in seven hours (2027-01-01) slowed every merge. The rest
+is in `docs/test-layers.md`.
 
 ## Writing changes
 
@@ -151,7 +153,7 @@ through: `.github/ci-time-budget.txt` waits for the maintainer's yes. The rest i
 
 ## Repository invariants
 
-- `wenlan-core` stays framework-agnostic: no Tauri or Axum dependencies.
+- `wenlan-core` stays framework-agnostic: no Tauri or Axum (`deny.toml`; CI refuses them).
 - `wenlan-types` stays lightweight: its production dependencies are only `anyhow`,
   `serde`, and `serde_json`. Shared wire shapes live there; do not add `chrono`,
   `tokio`, or other heavy dependencies.
@@ -201,7 +203,7 @@ can merge around the checks and the queue as an admin: never do, unless the main
 says yes to that one merge. The
 independent reviewer adds the `needs-maintainer` label when a PR changes direction or
 adds an unapproved feature; only after the maintainer's yes does the agent add
-`maintainer-ok`. Never edit the rule file to get a PR through. Keep PRs small; split one that still has findings after 2 review rounds. Finished,
+`maintainer-ok`. Never edit the rule file to get a PR through. Keep PRs small; split one that still has findings after 2 review rounds; 3 at most (`docs/how-we-check.md`). Finished,
 reviewed UI lands switched on; only half-done work hides behind an off switch.
 Revert or fix a merged change the maintainer calls wrong the same day.
 

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { constants, createDecipheriv, generateKeyPairSync, privateDecrypt } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { constants, createDecipheriv, createHash, generateKeyPairSync, privateDecrypt } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { connect, ensureLibrary, MEMORIES, RULE, seal } from '../reviewer/host.mjs';
+import { connect, ensureLibrary, installRelease, MEMORIES, RULE, seal } from '../reviewer/host.mjs';
 
 test('only the private key opens the sealed login', () => {
   const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048,
@@ -79,5 +80,35 @@ test('enrollment is tried once, and not at all with an unusable key', async () =
     assert.equal(saved.space, '*');
     assert.equal(saved.write_enabled, true);
     assert(!(await readFile(join(root, 'login.sealed'), 'utf8')).includes('password'));
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('every start takes the newest release and a bad one leaves the old one running', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'reviewer-release-'));
+  try {
+    const release = async (tag, digest) => {
+      await writeFile(join(root, 'wenlan-server'), tag);
+      const archive = execFileSync('tar', ['-czf', '-', '-C', root, 'wenlan-server']);
+      digest ??= `sha256:${createHash('sha256').update(archive).digest('hex')}`;
+      const asset = { name: 'wenlan-linux-x64.tar.gz', digest, browser_download_url: 'https://example.test/archive' };
+      const fetcher = async url => {
+        fetcher.calls.push(url);
+        return url === asset.browser_download_url ? new Response(archive) : Response.json({ tag_name: tag, assets: [asset] });
+      };
+      fetcher.calls = [];
+      return fetcher;
+    };
+    const running = () => readFile(join(root, 'bin', 'wenlan-server'), 'utf8');
+
+    await assert.rejects(installRelease(root, await release('v1', 'sha256:wrong')), /checksum mismatch/);
+    const first = await release('v1');
+    await installRelease(root, first);
+    await installRelease(root, first);
+    assert.equal(first.calls.filter(url => url.endsWith('/archive')).length, 1);
+    await installRelease(root, await release('v2'));
+    assert.equal(await running(), 'v2');
+    await installRelease(root, await release('v3', 'sha256:wrong'));
+    await installRelease(root, async () => new Response('', { status: 503 }));
+    assert.equal(await running(), 'v2');
   } finally { await rm(root, { recursive: true, force: true }); }
 });

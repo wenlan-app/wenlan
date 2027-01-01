@@ -506,6 +506,63 @@ async fn ux_ask_9_only_pages_written_since_the_mark_are_looked_at() {
     assert!(read(9, ReadScope::Space("other".into())).await.is_empty());
 }
 
+/// A full changelog drops its oldest AI entries and keeps the person's. A
+/// dropped AI edit is still listed in its place, with its text and how much
+/// it changed.
+#[tokio::test]
+async fn ux_hist_1_an_ai_edit_the_changelog_dropped_is_still_listed() {
+    let (db, _dir) = test_db().await;
+    page(&db, "n", "Log", "Day 1.").await;
+    for day in 2..=26 {
+        let by = if day % 2 == 0 {
+            "agent_refresh"
+        } else {
+            "manual_edit"
+        };
+        edit(&db, "n", &format!("Day 1. Day {day}."), by).await;
+    }
+    let mut entries = changelog(&db, "n").await;
+    entries.retain(|entry| entry.version > 10 || entry.version % 2 == 1);
+    entries.retain(|entry| entry.version != 1);
+    assert_eq!(entries.len(), crate::db::PAGE_CHANGELOG_CAP);
+
+    let note = db.get_page("n").await.unwrap().unwrap();
+    let history = build_page_history(&db, &note, &mut entries, &HashSet::new(), true, None)
+        .await
+        .unwrap();
+    let versions: Vec<_> = history.iter().filter_map(|item| item.version).collect();
+    assert_eq!(versions, (1..=26).rev().collect::<Vec<_>>(), "{history:#?}");
+    let old = history.iter().find(|item| item.version == Some(4)).unwrap();
+    assert_eq!(old.kind, PageHistoryKind::AiEdit);
+    assert_eq!(old.edited_by.as_deref(), Some("agent_refresh"));
+    assert_eq!(old.text.as_deref(), Some("Day 1. Day 4."));
+    assert_eq!(old.changed_sentences, Some(1));
+    assert_eq!(entries.len(), 20, "the raw log is as it was");
+
+    // A page published from a draft keeps no version 1. Where it began is
+    // the person's, and is not listed as an AI edit.
+    exec(&db, "DELETE FROM page_history WHERE version = 1").await;
+    exec(
+        &db,
+        "UPDATE page_history SET edited_by = 'publish' WHERE version = 2",
+    )
+    .await;
+    let history = build_page_history(&db, &note, &mut entries, &HashSet::new(), false, None)
+        .await
+        .unwrap();
+    let versions: Vec<_> = history.iter().filter_map(|item| item.version).collect();
+    assert_eq!(versions, (3..=26).rev().collect::<Vec<_>>());
+}
+
+/// A rename reaches a team member as a rename, so their screen can leave it
+/// out as the owner's does.
+#[test]
+fn ux_hist_1_a_member_is_told_a_rename_is_a_rename() {
+    for by in ["title_rename", "space_move"] {
+        assert_eq!(crate::member_view::writer(by).as_deref(), Some(by));
+    }
+}
+
 #[tokio::test]
 async fn a_forgotten_decision_leaves_the_page_history() {
     let (db, _dir) = test_db().await;

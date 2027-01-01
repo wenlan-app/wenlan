@@ -139,6 +139,9 @@ impl Computer<'_> {
     }
 
     async fn library(&self) {
+        let settings = self.data.join(shared_space::SETTINGS_FILE);
+        let met = shared_space::meet(&self.db, &settings, &self.folder(), Default::default()).await;
+        met.unwrap();
         Box::pin(shared_space::sync_space(
             &self.db,
             SyncTarget {
@@ -154,6 +157,19 @@ impl Computer<'_> {
         ))
         .await
         .unwrap();
+    }
+
+    /// The person brings the library here and the one on GitHub together.
+    async fn says_yes(&self) {
+        let pass = self.pass().await;
+        assert!(matches!(pass, Pass::Same { .. }), "{pass:?}");
+        let (settings, folder) = (self.data.join(shared_space::SETTINGS_FILE), self.folder());
+        let two =
+            shared_space::two_libraries(&self.db, &settings, &folder, Default::default()).await;
+        let library = two.unwrap().expect("they never met").library;
+        shared_space::agree_to_library(&settings, &folder, &library)
+            .await
+            .unwrap();
     }
 
     /// What the daemon does by itself: take in, compare, send.
@@ -258,6 +274,7 @@ async fn ux_sign_9_the_library_is_there_on_the_second_computer() {
     let desktop = world.computer("desktop").await;
     let recipe = desktop.write("Bread", "Flour, water, salt.").await;
     desktop.prepare().await.unwrap();
+    desktop.says_yes().await;
     desktop.sync().await;
     laptop.sync().await;
     assert_eq!(desktop.read(&plan).await.as_deref(), Some("Tokyo first."));
@@ -290,6 +307,15 @@ async fn ux_sign_9_edits_on_both_computers_come_together() {
     laptop.library().await;
     desktop.library().await;
     laptop.sync().await;
+    // The second one stops, and starts again from what GitHub has when the
+    // person asks for it.
+    assert_eq!(
+        desktop.pass().await,
+        Pass::Stopped(FolderSyncProblem::TakenBackOnGithub)
+    );
+    let pass = desktop.pass_over(Which::New).await;
+    assert!(matches!(pass, Pass::Same { .. }), "{pass:?}");
+    desktop.says_yes().await;
     desktop.sync().await;
     laptop.sync().await;
     assert_eq!(laptop.read(&bread).await.as_deref(), Some("Flour."));
@@ -490,6 +516,39 @@ async fn ux_sign_9_a_lock_left_by_a_power_cut_stops_nothing() {
     laptop.edit(&plan, "After all.").await;
     laptop.sync().await;
     assert!(world.text("Pages/Trips/Japan.md").contains("After all."));
+}
+
+/// Git 2.54 finds damage in an empty lock, and the whole copy was fetched again.
+#[tokio::test]
+async fn ux_sign_9_a_lock_in_the_way_is_no_damage() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    let plan = laptop.write("Japan", "Day 0.").await;
+    laptop.sync().await;
+    laptop.edit(&plan, "Day 1.").await;
+    laptop.sync().await;
+    let folder = laptop.folder();
+    let lock = folder.join(".git/refs/heads/main.lock");
+    std::fs::write(&lock, "").unwrap();
+    let broken = || {
+        let said = "git update-ref: fatal: update_ref failed for ref 'refs/heads/main': cannot \
+                    lock ref 'refs/heads/main': Unable to create \
+                    '/x/.git/refs/heads/main.lock': File exists.";
+        is_broken(&folder, &End::Failed(said.into()))
+    };
+    assert!(!broken());
+    // A page that is damaged too is still found.
+    let names = git(&folder, &["ls-tree", "-r", "--name-only", "HEAD~1"]);
+    let path = names.lines().find(|path| path.ends_with(".wlv")).unwrap();
+    let sha = git(&folder, &["rev-parse", &format!("HEAD:{path}")]);
+    let object = folder.join(format!(".git/objects/{}/{}", &sha[..2], &sha[2..]));
+    let whole = std::fs::read(&object).unwrap();
+    std::fs::remove_file(&object).unwrap();
+    assert!(broken(), "gone");
+    std::fs::write(&object, &whole[..whole.len() / 2]).unwrap();
+    assert!(broken(), "cut off");
+    std::fs::write(&object, whole).unwrap();
+    assert!(!broken());
 }
 
 /// It would take the place of the good one on GitHub, and the page would not
@@ -796,4 +855,150 @@ async fn ux_sign_9_a_page_brings_its_pictures() {
     assert_eq!(std::fs::read(&there).unwrap(), boat);
     laptop.sync().await;
     assert_eq!(std::fs::read(sent(&laptop)).unwrap(), boat);
+}
+
+/// Nothing is sent before the person was asked, also when this computer kept
+/// a copy of the repository, or another library took the place of this one.
+#[tokio::test]
+async fn ux_anywhere_14_nothing_is_sent_to_a_library_this_computer_does_not_belong_to() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    laptop.write("Japan", "Tokyo first.").await;
+    laptop.sync().await;
+    let settings = laptop.data.join(shared_space::SETTINGS_FILE);
+    let folder = laptop.folder();
+    let first = || which_at_first(&settings, &folder);
+    assert_eq!(first().await, Which::Here, "its own library");
+    // A power cut left its list empty: GitHub has the whole one.
+    let list = folder.join(SYNC_DATA).join(SPACE_FILE);
+    let whole = std::fs::read(&list).unwrap();
+    std::fs::write(&list, "").unwrap();
+    assert_eq!(first().await, Which::New);
+    std::fs::write(&list, whole).unwrap();
+
+    // Another library in the same repository, made by someone who emptied it.
+    let elsewhere = World::new().await;
+    let phone = elsewhere.computer("phone").await;
+    phone.write("Chess", "Openings.").await;
+    phone.sync().await;
+    let hand = tempfile::tempdir().unwrap();
+    git(hand.path(), &["clone", "-q", &world.url(), "one"]);
+    git(hand.path(), &["clone", "-q", &elsewhere.url(), "two"]);
+    let (one, two) = (hand.path().join("one"), hand.path().join("two"));
+    std::fs::remove_dir_all(one.join(SYNC_DATA)).unwrap();
+    std::fs::rename(two.join(SYNC_DATA), one.join(SYNC_DATA)).unwrap();
+    git(&one, &["add", "-A"]);
+    git(&one, &["commit", "-q", "-m", "another library"]);
+    git(&one, &["push", "-q"]);
+    let there = world.on_github();
+    laptop.write("Private", "Only here.").await;
+    laptop.library().await;
+    assert_eq!(
+        laptop.pass().await,
+        Pass::Stopped(FolderSyncProblem::TakenBackOnGithub)
+    );
+    assert_eq!(world.on_github(), there);
+
+    // What it kept and never sent stays here too, once it is not known any
+    // more which library the copy was.
+    std::fs::remove_file(&settings).unwrap();
+    assert_eq!(first().await, Which::New);
+    let pass = laptop.pass_over(Which::New).await;
+    assert!(matches!(pass, Pass::Same { sent: 0, .. }), "{pass:?}");
+    assert_eq!(world.on_github(), there);
+}
+
+/// Two computers with pages start in the same empty repository at once: the
+/// second one has its library written here, and in no commit yet.
+#[tokio::test]
+async fn ux_anywhere_14_two_that_start_at_once_in_an_empty_repository_are_asked() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    let phone = world.computer("phone").await;
+    for computer in [&laptop, &phone] {
+        let pass = computer.pass().await;
+        assert!(matches!(pass, Pass::Same { .. }), "{pass:?}");
+    }
+    laptop.write("Japan", "Tokyo first.").await;
+    laptop.sync().await;
+    let there = world.on_github();
+    phone.write("Private", "Only here.").await;
+    phone.library().await;
+    assert_eq!(
+        phone.pass().await,
+        Pass::Stopped(FolderSyncProblem::TakenBackOnGithub)
+    );
+    assert_eq!(world.on_github(), there);
+}
+
+/// The first thing that goes to an empty repository is the list that names
+/// this computer. A computer that is second by a moment sends nothing and
+/// sees the other library.
+#[tokio::test]
+async fn ux_anywhere_14_github_takes_the_name_of_one_before_any_page_is_sent() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    let phone = world.computer("phone").await;
+    laptop.write("Japan", "Tokyo first.").await;
+    phone.write("Private", "Only here.").await;
+    for computer in [&laptop, &phone] {
+        let pass = computer.pass().await;
+        assert!(matches!(pass, Pass::Same { .. }), "{pass:?}");
+    }
+    let begin = async |computer: &Computer| {
+        let settings = computer.data.join(shared_space::SETTINGS_FILE);
+        let (sign_in, url) = (&world.sign_in, world.url());
+        ended(
+            begin_from(
+                &computer.data,
+                REPO,
+                &settings,
+                "Alex",
+                sign_in,
+                url,
+                // Asked before each step: no pass of the library can start yet.
+                &|| {
+                    let share = shared_space::share_settings_at(&settings, &Scope::Library);
+                    assert!(
+                        share.unwrap().is_none(),
+                        "it is on before GitHub took its name"
+                    );
+                    true
+                },
+            )
+            .await,
+        )
+    };
+    let pass = begin(&laptop).await;
+    assert!(matches!(pass, Pass::Same { .. }), "{pass:?}");
+    let there = world.on_github();
+    assert!(there.iter().any(|name| name.ends_with(SPACE_FILE)));
+    assert!(!there.iter().any(|name| name.contains("/members/")));
+
+    let taken = Pass::Stopped(FolderSyncProblem::TakenBackOnGithub);
+    assert_eq!(begin(&phone).await, taken);
+    assert_eq!(world.on_github(), there);
+    let settings = phone.data.join(shared_space::SETTINGS_FILE);
+    let library = Scope::Library;
+    let share = || shared_space::share_settings_at(&settings, &library).unwrap();
+    assert!(share().is_none(), "it is not on");
+
+    // The laptop goes offline before it sent a page: its name is enough.
+    let pass = phone.pass_over(Which::New).await;
+    assert!(matches!(pass, Pass::Same { .. }), "{pass:?}");
+    let two =
+        shared_space::two_libraries(&phone.db, &settings, &phone.folder(), Default::default())
+            .await;
+    let two = two.unwrap().expect("another computer is in the list");
+    assert!(two.there.arriving && two.there.pages == 0, "{two:?}");
+    assert_eq!(world.on_github(), there);
+
+    laptop.sync().await;
+    phone.says_yes().await;
+    phone.sync().await;
+    laptop.sync().await;
+    for computer in [&laptop, &phone] {
+        let pages = computer.db.list_pages("active", 100, 0).await.unwrap();
+        assert_eq!(pages.len(), 2);
+    }
 }

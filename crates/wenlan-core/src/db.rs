@@ -883,6 +883,19 @@ fn all_ids_match_scope(
         })
 }
 
+fn each_id_matches_a_scope(
+    ids: &[String],
+    owners: &HashMap<String, Option<String>>,
+    scopes: &[ReadScope],
+) -> bool {
+    !ids.is_empty()
+        && ids.iter().all(|id| {
+            owners
+                .get(id)
+                .is_some_and(|space| scopes.iter().any(|scope| scope.matches(space.as_deref())))
+        })
+}
+
 #[derive(Clone, serde::Serialize)]
 pub struct MigrationProgress {
     pub current: usize,
@@ -37479,6 +37492,7 @@ impl MemoryDB {
             created_at: i64,
             version: i64,
             content: String,
+            model_named: bool,
         }
 
         let head = {
@@ -37488,7 +37502,10 @@ impl MemoryDB {
                     "SELECT source, title, structured_fields, source_text, memory_type,
                             space, source_agent, confidence, confirmed, stability,
                             pending_revision, last_modified, supersede_mode,
-                            COALESCE(created_at, last_modified), version, content
+                            COALESCE(created_at, last_modified), version, content,
+                            EXISTS (SELECT 1 FROM enrichment_steps step
+                                    WHERE step.source_id = ?1 AND step.step_name = 'title_enrich'
+                                      AND step.status = 'ok' AND step.input_version IS NOT NULL)
                      FROM memories
                      WHERE source_id = ?1 AND source != 'episode' AND chunk_index = 0
                      LIMIT 1",
@@ -37528,12 +37545,22 @@ impl MemoryDB {
                 created_at: row.get(13).unwrap_or(0),
                 version: row.get(14).unwrap_or(1),
                 content: row.get(15).unwrap_or_default(),
+                model_named: row.get::<i64>(16).unwrap_or(0) != 0,
             }
         };
         let next_version = head.version.saturating_add(1);
         let mutation_timestamp = chrono::Utc::now()
             .timestamp()
             .max(head.last_modified.saturating_add(1));
+        let title = match new_content {
+            Some(content) if head.source == "memory" => crate::sources::title_after_edit(
+                &head.title,
+                &head.content,
+                content,
+                head.model_named,
+            ),
+            _ => head.title.clone(),
+        };
 
         let content_embedding = new_content
             .map(|content| {
@@ -37732,7 +37759,7 @@ impl MemoryDB {
                     .execute(
                         "UPDATE memories
                          SET content = ?1, embedding = vector32(?2), word_count = ?3,
-                             is_open_question = 0,
+                             is_open_question = 0, title = ?5,
                              authored_content = CASE
                                WHEN authored_content IS NOT NULL
                                  OR (source = 'memory' AND substr(source_id, 1, 7) = 'manual_')
@@ -37742,7 +37769,8 @@ impl MemoryDB {
                             content,
                             embedding,
                             content.split_whitespace().count() as i64,
-                            source_id
+                            source_id,
+                            title.as_str()
                         ],
                     )
                     .await
@@ -37809,7 +37837,7 @@ impl MemoryDB {
                                     derivation.episode_id,
                                     derivation.verbatim,
                                     source_id,
-                                    head.title,
+                                    title,
                                     head.last_modified,
                                     effective_memory_type,
                                     effective_space,
@@ -49337,13 +49365,26 @@ impl MemoryDB {
                     return Err(WenlanError::NotFound(format!("No exact pending revision: {id}")));
                 }
                 Self::guard_pending_revision_body(&conn, id, &target_source_id, &edit.expected_content).await?;
+                let title: String = {
+                    let mut rows = conn.query(
+                        "SELECT title FROM memories
+                         WHERE source='memory' AND source_id=?1 AND chunk_index=0 AND pending_revision=1",
+                        libsql::params![id],
+                    ).await.map_err(|e| WenlanError::VectorDb(format!("accept edited revision title: {e}")))?;
+                    rows.next().await
+                        .map_err(|e| WenlanError::VectorDb(format!("accept edited revision title: {e}")))?
+                        .and_then(|row| row.get(0).ok())
+                        .unwrap_or_default()
+                };
+                // Names are made only for memories already in force, never for a waiting change.
+                let title = crate::sources::title_after_edit(&title, &edit.expected_content, &edit.content, false);
                 conn.execute(
                     "UPDATE memories SET content=?1, embedding=vector32(?2), word_count=?3,
-                        is_open_question=0, authored_content=CASE WHEN authored_content IS NOT NULL
+                        is_open_question=0, title=?5, authored_content=CASE WHEN authored_content IS NOT NULL
                             OR substr(source_id,1,7)='manual_' THEN ?1 ELSE authored_content END
                      WHERE source='memory' AND source_id=?4 AND chunk_index=0 AND pending_revision=1",
                     libsql::params![edit.content.as_str(), embedding.as_deref().unwrap(),
-                        edit.content.split_whitespace().count() as i64, id],
+                        edit.content.split_whitespace().count() as i64, id, title],
                 ).await.map_err(|e| WenlanError::VectorDb(format!("accept edited revision: {e}")))?;
                 conn.execute(
                     "DELETE FROM memories WHERE source='memory' AND source_id=?1 AND chunk_index>0",
@@ -55292,6 +55333,38 @@ impl MemoryDB {
         Ok(items)
     }
 
+    /// When each of these memories was first saved, in Unix seconds. An edit,
+    /// a move or a renamed Space moves `last_modified`, never this.
+    pub async fn memories_saved_at(
+        &self,
+        source_ids: &[String],
+    ) -> Result<std::collections::HashMap<String, i64>, WenlanError> {
+        let ids = serde_json::to_string(source_ids)
+            .map_err(|e| WenlanError::VectorDb(format!("memories_saved_at ids: {e}")))?;
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT source_id, created_at FROM memories
+                  WHERE source = 'memory' AND chunk_index = 0 AND created_at IS NOT NULL
+                    AND source_id IN (SELECT value FROM json_each(?1))",
+                [ids],
+            )
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("memories_saved_at: {e}")))?;
+        let mut saved = std::collections::HashMap::new();
+        while let Some(row) = rows
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("memories_saved_at row: {e}")))?
+        {
+            saved.insert(
+                row.get(0).unwrap_or_default(),
+                row.get::<i64>(1).unwrap_or(0),
+            );
+        }
+        Ok(saved)
+    }
+
     /// Return up to `limit` most-recently-modified *unconfirmed* memories,
     /// ordered newest first.
     ///
@@ -55931,6 +56004,7 @@ impl MemoryDB {
 
             let batch_start = activities.len();
             let mut kept_in = Vec::new();
+            let across = scopes.len();
             for (mut activity, ids) in raw {
                 if activities.len() >= limit {
                     break;
@@ -55938,10 +56012,11 @@ impl MemoryDB {
                 let Some(at) = scopes
                     .iter()
                     .position(|scope| global || all_ids_match_scope(&ids, &owners, scope))
+                    // One event in several of the asked Spaces, and in no other.
+                    .or_else(|| each_id_matches_a_scope(&ids, &owners, scopes).then_some(across))
                 else {
                     continue;
                 };
-                let scope = &scopes[at];
                 kept_in.push(at);
 
                 if actions.is_some() {
@@ -55949,15 +56024,17 @@ impl MemoryDB {
                     continue;
                 }
                 let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-                let (scope_sql, scope_value) = match scope {
-                    ReadScope::Space(space) => {
+                let (scope_sql, scope_value) = match scopes.get(at) {
+                    Some(ReadScope::Space(space)) => {
                         ("AND space = ?", Some(libsql::Value::Text(space.clone())))
                     }
-                    ReadScope::Uncategorized => (
+                    Some(ReadScope::Uncategorized) => (
                         "AND (space IS NULL OR space = '00000000-0000-4000-8000-000000000001')",
                         None,
                     ),
-                    ReadScope::Global => unreachable!(),
+                    Some(ReadScope::Global) => unreachable!(),
+                    // Every id was just found in one of the asked Spaces.
+                    None => ("", None),
                 };
                 let title_sql = format!(
                     "SELECT DISTINCT title FROM memories
@@ -56001,7 +56078,7 @@ impl MemoryDB {
                     // Opens are read per Space: each event in the Space it matched.
                     let mut slots: Vec<Option<AgentActivityRow>> =
                         activities.drain(batch_start..).map(Some).collect();
-                    for (at, scope) in scopes.iter().enumerate() {
+                    for at in 0..=across {
                         let picked: Vec<usize> = (0..slots.len())
                             .filter(|slot| kept_in[*slot] == at)
                             .collect();
@@ -56012,7 +56089,7 @@ impl MemoryDB {
                             .iter()
                             .filter_map(|slot| slots[*slot].take())
                             .collect();
-                        resolve_activity_opens(&conn, &mut group, Some(scope)).await?;
+                        resolve_activity_opens(&conn, &mut group, scopes.get(at)).await?;
                         for (slot, row) in picked.into_iter().zip(group) {
                             slots[slot] = Some(row);
                         }
@@ -58910,6 +58987,16 @@ impl MemoryDB {
                 return Err(error);
             }
         };
+        // UX-FIND-13, decided once from the page as it was before this
+        // write: a line Wenlan took from the old body follows the new one,
+        // and a generated rewrite (a steep write carries its sources)
+        // fills a page that had no line. A summary somebody wrote stays,
+        // and a hand edit gives a page without one no line it did not ask
+        // for. A summary sent with the body still lands over this below.
+        let refresh_summary = summary_follows == Some(true)
+            || (summary_follows.is_none()
+                && (basis.steep_sources.is_some()
+                    || matches!(link_reason, "distill" | "re_distill" | "page_growth")));
         let affected = if let Some(cl) = changelog {
             // Changelog-aware variant: write changelog atomically with content.
             let mut sql = if user_forced {
@@ -59302,7 +59389,7 @@ impl MemoryDB {
                 "update_page_content embedding: {error}"
             )));
         }
-        if summary_follows {
+        if refresh_summary {
             if let Err(error) =
                 page_summary_backfill::set_summary_from_body(&conn, id, content).await
             {
@@ -62390,7 +62477,7 @@ impl MemoryDB {
                                 }
                                 Err(_) => 1.0,
                             };
-                            if !grant.allows_page(&page.content) {
+                            if !grant.allows(&page) {
                                 continue;
                             }
                             let id = page.id.clone();
@@ -62433,7 +62520,7 @@ impl MemoryDB {
                 &mut vector_results,
                 chunk_hits
                     .into_iter()
-                    .filter(|(_, _, page)| grant.allows_page(&page.content))
+                    .filter(|(_, _, page)| grant.allows(page))
                     .collect(),
                 fetch_limit as usize,
             );
@@ -62488,7 +62575,7 @@ impl MemoryDB {
                     };
                     match Self::row_to_page(&row) {
                         Ok(page) => {
-                            if !grant.allows_page(&page.content) {
+                            if !grant.allows(&page) {
                                 continue;
                             }
                             let id = page.id.clone();
@@ -65039,7 +65126,7 @@ impl MemoryDB {
             .map_err(|e| WenlanError::VectorDb(e.to_string()))?
         {
             let page = Self::row_to_page(&row)?;
-            if grant.allows_page(&page.content) {
+            if grant.allows(&page) {
                 result.push(page);
             }
         }
@@ -65222,31 +65309,6 @@ impl MemoryDB {
                 other
             }
         }
-    }
-
-    /// [`Self::update_page_summary`] for the row generation a fenced refresh
-    /// just wrote: a page deleted and recreated under the same id after that
-    /// write keeps its own summary. Returns whether the summary was written.
-    pub(crate) async fn update_page_summary_at_incarnation(
-        &self,
-        page_id: &str,
-        summary: Option<&str>,
-        expected_incarnation: &str,
-    ) -> Result<bool, WenlanError> {
-        let conn = self.conn.lock().await;
-        Self::reject_page_draft_on_conn(&conn, page_id).await?;
-        let now = chrono::Utc::now().to_rfc3339();
-        let affected = conn
-            .execute(
-                "UPDATE pages SET summary = ?1, last_modified = ?2
-                 WHERE id = ?3 AND incarnation = ?4",
-                libsql::params![summary, now, page_id, expected_incarnation],
-            )
-            .await
-            .map_err(|e| {
-                WenlanError::VectorDb(format!("update_page_summary_at_incarnation: {e}"))
-            })?;
-        Ok(affected == 1)
     }
 
     /// Read the current `stale_reason` for a page without loading the rest

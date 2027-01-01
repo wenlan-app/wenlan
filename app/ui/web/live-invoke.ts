@@ -865,12 +865,13 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     post("/api/library/shared/sync", {
       folder: String(a.folder),
       member_id: a.memberId ?? null,
-    }),
+      bring_together: a.bringTogether ?? null,
+    }, AS_PERSON),
   stop_sharing_library: () => del("/api/library/shared", AS_PERSON),
   set_library_main_device: (a) =>
     post("/api/library/shared/main", { device_id: String(a.deviceId) }),
   stop_sharing_page: (a) => del(`/api/pages/${enc(String(a.id))}/shared`),
-  look_in_shared_folder: (a) => post("/api/shared/folder", { folder: String(a.folder) }),
+  look_in_shared_folder: (a) => post("/api/shared/folder", { folder: String(a.folder) }, AS_PERSON),
   // The browser has no folder dialog, so the owner's web build types a path
   // and this checks it (`GET /api/fs/folder-check`, person only). The app
   // uses its native dialog and has no such command.
@@ -1518,7 +1519,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   github_sign_in_check: () => post("/api/github/sign-in/check", {}, AS_PERSON),
   github_sign_out: () => post("/api/github/sign-out", {}, AS_PERSON),
   library_on_github: () => get("/api/library/github", AS_PERSON),
-  keep_library_on_github: (a) => post("/api/library/github", { repository: a?.repository }, AS_PERSON),
+  keep_library_on_github: (a) => post("/api/library/github", { repository: a?.repository, bring_together: a?.bringTogether ?? null }, AS_PERSON),
   sync_library_with_github: (a) => post("/api/library/github/sync", { may_delete: a?.mayDelete }, AS_PERSON),
   wenlan_account: () => get("/api/account", AS_PERSON),
   remove_account_computer: (a) => del(`/api/account/computers/${encodeURIComponent(String(a?.id))}`, AS_PERSON),
@@ -1656,7 +1657,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     requireSourcePreview();
     return http("POST", `/api/skills/spaces/${enc(String(a.spaceId))}/undo`, undefined, AS_PERSON);
   },
-  list_skill_suggestions: () => get("/api/skills/suggestions", AS_PERSON),
+  list_skill_suggestions: () => get("/api/skills/suggestions?with_applied=true", AS_PERSON),
   apply_skill_suggestion: (a) => {
     requireSourcePreview();
     return http("POST", `/api/skills/suggestions/${enc(String(a.suggestionId))}/apply`, undefined, AS_PERSON);

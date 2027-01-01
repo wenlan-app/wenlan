@@ -77,7 +77,7 @@ import {
 import { hopBack, popHop, pushHop, setPendingJump } from "../../lib/pageMap/doorTrail";
 import { mixOver, useGraphPalette } from "../../lib/graph/palette";
 import { applyOutlineEdit, editableText, type MovePlace, type OutlineEdit } from "../../lib/pageMap/outlineEdits";
-import CanvasNode, { DIMMED_OPACITY, underlineInk, type CanvasNodeData } from "./canvas/CanvasNode";
+import CanvasNode, { DIMMED_OPACITY, MapMenuOpen, underlineInk, type CanvasNodeData } from "./canvas/CanvasNode";
 import SpineEdge, { SAME_PAGE_MARGIN } from "./canvas/SpineEdge";
 import "./canvas/pageCanvasApply.css";
 
@@ -2700,6 +2700,11 @@ function PageCanvasInner({
     for (const e of map?.edges ?? []) {
       if (e.status === "dismissed") continue;
       if (!rendered.has(e.from_node) || !rendered.has(e.to_node)) continue;
+      // A guessed line comes with a guessed box, so keeping the box keeps it.
+      const ends = [byId.get(e.from_node)?.node, byId.get(e.to_node)?.node];
+      const guessed = e.status === "suggested" && ends.some((n) => n?.status === "suggested");
+      // Once kept, the tree's own line already joins a box to its parent.
+      if (!guessed && !e.label && ends[1]?.parent_id === e.from_node) continue;
       edges.push({
         id: e.id,
         source: e.from_node,
@@ -2709,7 +2714,7 @@ function PageCanvasInner({
         style: {
           stroke: palette.bridge,
           strokeWidth: 1,
-          strokeDasharray: "4 3",
+          ...(guessed ? { strokeDasharray: "4 3" } : {}),
         },
       });
     }
@@ -2979,6 +2984,7 @@ function PageCanvasInner({
           )) surfaceRef.current?.focus({ preventScroll: true });
         }}
       >
+        <MapMenuOpen.Provider value={menu !== null}>
         <ReactFlow
           nodes={displayNodes}
           edges={rfEdges}
@@ -3055,6 +3061,7 @@ function PageCanvasInner({
             )}
           </Controls>
         </ReactFlow>
+        </MapMenuOpen.Provider>
         {menu && menuItems.length > 0 && (
           <ContextMenu
             menuRef={menuElementRef}

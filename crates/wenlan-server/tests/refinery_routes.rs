@@ -5,6 +5,8 @@
 //! Tests: list filtering, typed payload decode, empty queue,
 //! reject happy + default agent + 404 + 422.
 
+mod common;
+
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
 use sha2::{Digest as _, Sha256};
@@ -12,7 +14,6 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use tower::ServiceExt;
 use wenlan_core::db::MemoryDB;
-use wenlan_core::events::NoopEmitter;
 use wenlan_core::sources::RawDocument;
 use wenlan_server::maintenance_coordinator::MaintenanceCoordinator;
 use wenlan_server::router::{build_router, AppRouter};
@@ -51,9 +52,7 @@ async fn test_app_with_coordinator() -> (
     MaintenanceCoordinator,
 ) {
     let dir = tempfile::tempdir().unwrap();
-    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
-        .await
-        .unwrap();
+    let db = common::open_test_db(dir.path()).await;
     let db_arc = Arc::new(db);
     let state = ServerState {
         db: Some(db_arc.clone()),

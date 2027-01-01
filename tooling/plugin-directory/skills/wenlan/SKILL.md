@@ -77,5 +77,6 @@ Only when the person asks for a page.
 
 ## Delete a memory
 
-Find it with `recall`, show the person its text, and call `forget` only after they
-say yes to that one. Never delete several at once.
+When the person asks to delete one, find it with `recall`, show them its text, then
+call `forget`. Their request is the yes, so don't ask again. Ask which one only when
+several could be meant. Never delete several at once.

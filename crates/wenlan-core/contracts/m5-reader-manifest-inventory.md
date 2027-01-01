@@ -121,7 +121,8 @@ The scan of section "How `page_bearing` was determined" matched on response
 marked `yes` regardless of where those bytes came from. Thirty-four rows were
 demoted here on 2026-07-28; pre-merge review then returned two of them to
 page-bearing and the provenance re-audit returned twelve more (both reversal
-sections below), leaving **20**. Each remaining bullet was traced from handler
+sections below), leaving **20**. The two pending-revision readers followed on
+2026-12-31, leaving **18**. Each remaining bullet was traced from handler
 to the SQL or core function it actually reads, and cites the data-source line
 rather than the response type.
 
@@ -140,10 +141,8 @@ What actually holds up the memories-backed demotions is narrower and has to be
 checked per row: the revision card is written with `pending_revision = 1`, and
 the ordinary memory readers filter it out. `list_memories_scoped`
 (`db.rs:28545`) and `get_memories_by_source_ids_scoped` (`db.rs:28834`) both
-carry `AND pending_revision = 0`; the two pending-revision readers require
-`EXISTS (SELECT 1 FROM memories target WHERE target.source_id =
-revision.supersedes …)` (`db.rs:35595`, `db.rs:35454`), which a `page_…` id
-does not satisfy. So a demotion is sound only where the reader carries that
+carry `AND pending_revision = 0`. The two pending-revision readers return the
+card itself, so they are page-bearing. So a demotion is sound only where the reader carries that
 filter — **the question is the provenance of the bytes, not the name of the
 table.**
 
@@ -155,7 +154,7 @@ title and full body. It is now page-bearing.
 Audit status, stated plainly: this section listed 32 source-traced demotions and
 `GET /ws/updates` carries a 33rd, demoted higher up for a different reason. All
 **33** were re-checked under the provenance question on 2026-07-28. **Twelve
-were wrong and are reversed below; 21 stand**, 20 of them still listed here. The
+were wrong and are reversed below; 21 stood**, 18 of them still listed here. The
 twelve failed the same way: asking which table the handler reads returns
 `memories`, which is true and decides nothing, because `stage_page_revision_card`
 (`post_write.rs:3060`) writes a full copy of a human-owned page *into* `memories`,
@@ -179,10 +178,6 @@ The "26 under-audited" follow-up this paragraph used to carry is closed.
   `config_to_response(&cfg)` (`config_routes.rs:15`, `config_routes.rs:116`).
 - **`GET /api/decisions`.** `list_memories_scoped` (`db.rs:28498`) reads
   `memories` joined to `enrichment_steps`.
-- **`GET /api/memory/pending-revision/{source_id}`.**
-  `get_pending_revision_for_scoped` (`db.rs:35448`) selects `FROM memories`.
-- **`GET /api/memory/pending-revisions`.** `list_pending_revisions_scoped`
-  (`db.rs:35589`) selects `FROM memories`.
 - **`GET /api/memory/rejections`.** `handle_get_rejections`
   (`memory_routes.rs:1404`) calls `get_rejections` (`db.rs:41112`), which
   selects `FROM rejected_memories`.
@@ -654,8 +649,8 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `DELETE` | `/api/memory/observations/{id}` | main | no | not_applicable | `none` | — | no prose fields |
 | `PUT` | `/api/memory/observations/{id}` | main | no | not_applicable | `none` | — | no prose fields |
 | `PUT` | `/api/memory/observations/{id}/confirm` | main | no | not_applicable | `none` | — | no prose fields |
-| `GET` | `/api/memory/pending-revision/{source_id}` | main | no | not_applicable | `none` | — | DEMOTED — proof in the inventory doc |
-| `GET` | `/api/memory/pending-revisions` | main | no | not_applicable | `none` | — | DEMOTED — proof in the inventory doc |
+| `GET` | `/api/memory/pending-revision/{source_id}` | main | yes | automatic | `none` | `handle_get_pending_revision` | a waiting page change holds the page title and body; refused by its id |
+| `GET` | `/api/memory/pending-revisions` | main | yes | automatic | `none` | `handle_list_pending_revisions` | waiting page changes hold page titles and bodies; stopped pages left out |
 | `GET` | `/api/memory/pinned` | main | yes | automatic | `none` | `handle_list_pinned_memories` | MemoryItem.title/content via dismissed pinned card |
 | `GET` | `/api/memory/recent` | main | yes | automatic | `none` | `handle_recent_memories` | RecentActivityItem.title/snippet via revision card |
 | `POST` | `/api/memory/reclassify/{source_id}` | main | no | not_applicable | `none` | — | no prose fields |
@@ -899,7 +894,7 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `PUT` | `/api/profile` | main | no | not_applicable | `none` | — | no prose fields |
 | `GET` | `/api/profile/narrative` | main | no | not_applicable | `none` | — | DEMOTED — proof in the inventory doc |
 | `POST` | `/api/profile/narrative/regenerate` | main | no | not_applicable | `none` | — | DEMOTED — proof in the inventory doc |
-| `GET` | `/api/refinery/queue` | main | no | not_applicable | `none` | — | validated query/header Space filters research dispute/classification payloads; legacy generic proposals remain global; no Wenlan Page prose |
+| `GET` | `/api/refinery/queue` | main | yes | automatic | `none` | `handle_list_refinements` | proposal rows name pages by title; stopped pages left out |
 | `GET` | `/api/refinery/queue` | repair | no | not_applicable | `none` | `handle_list_repair_queue` | validated durable repair review row only |
 | `POST` | `/api/refinery/queue/{id}/accept` | main | no | not_applicable | `none` | — | no prose fields |
 | `POST` | `/api/refinery/queue/{id}/reject` | main | no | not_applicable | `none` | — | no prose fields |
@@ -1655,6 +1650,7 @@ carrying the authority of agreement.
 | `core/repair.rs::projection_page_row_from_snapshot` | `private` | no | no | — | `core/repair.rs::projection_page_receipt_sql` |
 | `core/repair_plan/deterministic.rs::resolve_current` | `pub(crate)` | yes | no | — | `core/repair_plan/deterministic.rs::resolve_duplicate_page_titles`, `core/repair_plan/deterministic.rs::resolve_orphan_links`, `core/repair_plan/deterministic.rs::resolve_source_pages` |
 | `core/repair_plan/deterministic.rs::target_still_actionable` | `pub(super)` | no | no | — | `core/repair_plan/deterministic.rs::renamed_page_title_still_actionable`, `core/repair_plan/deterministic.rs::resolve_orphan_links`, `core/repair_plan/deterministic.rs::resolve_source_pages` |
+| `core/shared_space/meeting.rs::compare` | `private` | yes | no | — | `core/db.rs::list_pages_by_space` |
 | `core/shared_space/mod.rs::export_page` | `private` | no | no | — | `core/db/scoped_pages.rs::shared_page_stay_token` |
 | `core/shared_space/mod.rs::export_tombstone` | `private` | yes | no | — | `core/db/scoped_pages.rs::shared_folder_pages` |
 | `core/shared_space/mod.rs::pass` | `private` | yes | no | — | `core/db.rs::list_pages_by_space`, `core/db/scoped_pages.rs::shared_folder_pages` |
@@ -2028,7 +2024,7 @@ carrying the authority of agreement.
 | `server/steep_routes.rs::handle_steep_worklist` | `pub` | no | no | — | `core/steep.rs::waiting_page_ids` |
 | `server/team_routes.rs::rename_space` | `pub(crate)` | no | no | `server/spaces_routes.rs::handle_update_space`, `server/team_routes.rs::handle_host_space` | `core/export/knowledge.rs::rewrite_space_files` |
 | `server/team_routes.rs::team_file` | `private` | no | no | — | `server/team_routes.rs::hosted_folder_pages` |
-| `server/team_routes.rs::team_files` | `private` | no | no | — | `server/team_routes.rs::hosted_folder_pages` |
+| `server/team_routes.rs::team_files` | `private` | yes | no | — | `server/team_routes.rs::hosted_folder_pages` |
 | `server/things_intake.rs::connect_old_night_points` | `pub` | no | **yes** | `server/things_routes.rs::handle_connect_night_points` | `core/db/night_links.rs::night_topics` |
 | `server/things_intake.rs::dream_with` | `pub` | no | **yes** | `server/things_intake.rs::dream_once` | `core/db/night_links.rs::night_topics` |
 | `server/things_routes.rs::handle_get_thing` | `pub` | no | no | — | `core/db/things.rs::get_thing_detail` |
@@ -2205,6 +2201,7 @@ carrying the authority of agreement.
 | `core/source_correction.rs::put_page_back` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/source_correction.rs::save_page` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/source_correction.rs::source` | `private` | no | no | `cli/commands/service.rs::is_shutdown_disconnect`, `mcp/client.rs::unreachable`, `server/refinery_routes.rs::bound_repair_review_ids`, `server/repair_read_routes.rs::handle_get_repair_recovery`, `server/repair_read_routes.rs::handle_list_repair_queue`, `server/repair_read_routes.rs::repair_context`, `server/repair_read_routes.rs::validate_bound_review_with_status`, `server/repair_routes.rs::validate_handoff`, `server/repair_routes.rs::validate_manifest_scope_binding` | `core/db.rs::get_page` |
+| `core/source_correction.rs::stopped_halfway` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/source_correction.rs::undo_source_correction` | `pub` | no | no | — | `core/db/page_basis.rs::confirm_corrected_bases` |
 | `core/sources/page_watcher.rs::archive_deleted_pages` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/sources/page_watcher.rs::bring_back_archived_page` | `private` | no | no | — | `core/db.rs::get_page` |

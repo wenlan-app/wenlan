@@ -20,6 +20,8 @@ struct GrowModel {
     fail_on: Option<String>,
     /// Pages of this Space answer with GENERAL_QUOTE marked general.
     general_in: Option<String>,
+    /// Further quotes those pages answer with, general as well.
+    more: Vec<&'static str>,
 }
 
 impl GrowModel {
@@ -28,6 +30,7 @@ impl GrowModel {
             prompts: Mutex::new(Vec::new()),
             fail_on: None,
             general_in: None,
+            more: Vec::new(),
         }
     }
 
@@ -36,6 +39,7 @@ impl GrowModel {
             prompts: Mutex::new(Vec::new()),
             fail_on: Some(space.to_string()),
             general_in: None,
+            more: Vec::new(),
         }
     }
 
@@ -63,9 +67,13 @@ impl LlmProvider for GrowModel {
                     .as_deref()
                     .is_some_and(|space| prompt.contains(&format!("{space:?}"))) =>
             {
-                Ok(format!(
-                    r#"{{"lines":[{{"kind":"rule","page":"P0","quote":{GENERAL_QUOTE:?},"general":true}}]}}"#
-                ))
+                let quotes = std::iter::once(&GENERAL_QUOTE).chain(&self.more);
+                let lines: Vec<_> = quotes
+                    .map(|quote| {
+                        format!(r#"{{"kind":"rule","page":"P0","quote":{quote:?},"general":true}}"#)
+                    })
+                    .collect();
+                Ok(format!(r#"{{"lines":[{}]}}"#, lines.join(",")))
             }
             Some("skills_from_library") => Ok(format!(
                 r#"{{"lines":[{{"kind":"rule","text":{RULE_TEXT:?},"page":"P0","quote":{SOURCE_QUOTE:?}}}]}}"#
@@ -846,6 +854,15 @@ async fn existing_skill_suggestions_are_person_only_positional_and_undo_conflict
         reason: "A newer decision changes the landing procedure.".into(),
         source_rule_id: "rule-1".into(),
         source_page: "Release process".into(),
+        applied: false,
+    };
+    let listed = |with_applied: bool| {
+        let asked = with_applied.then(|| ("with_applied".to_string(), "true".to_string()));
+        handle_suggestions(
+            axum::extract::State(scratch.shared.clone()),
+            person_headers(),
+            axum::extract::Query(asked.into_iter().collect()),
+        )
     };
     scratch
         .db
@@ -880,6 +897,24 @@ async fn existing_skill_suggestions_are_person_only_positional_and_undo_conflict
     assert!(after.contains("Explanation: Merge directly to main."));
     assert!(after.contains("- Use the merge queue because required checks run there."));
 
+    // UX-SKILL-3: after leaving the page the change is still there to undo,
+    // until the skill changes again or 14 days pass.
+    let after_apply = listed(true).await.unwrap().0;
+    assert_eq!(after_apply.len(), 1);
+    assert!(after_apply[0].applied);
+    assert!(listed(false).await.unwrap().0.is_empty());
+    std::fs::write(&file, "changed since").unwrap();
+    assert!(listed(true).await.unwrap().0.is_empty());
+    std::fs::write(&file, &after).unwrap();
+    let backup = folder.join("SKILL.md.wenlan-before-replace-line");
+    let kept = std::fs::File::options().write(true).open(&backup).unwrap();
+    let days = |n: u64| std::time::SystemTime::now() - std::time::Duration::from_secs(n * 86_400);
+    kept.set_modified(days(15)).unwrap();
+    assert!(listed(true).await.unwrap().0.is_empty());
+    kept.set_modified(days(13)).unwrap();
+    assert_eq!(listed(true).await.unwrap().0.len(), 1);
+    drop(kept);
+
     let undone = handle_undo_suggestion(
         axum::extract::State(scratch.shared.clone()),
         person_headers(),
@@ -890,6 +925,7 @@ async fn existing_skill_suggestions_are_person_only_positional_and_undo_conflict
     .0;
     assert!(!undone.applied && !undone.undo_available);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+    assert!(listed(true).await.unwrap().0.is_empty());
 
     let mut dismissed = suggestion.clone();
     dismissed.id = "dismiss-me".into();
@@ -5317,6 +5353,364 @@ async fn skill_grow_person_page_accept_applies_with_history_and_ai_accept_waits(
     )
     .await;
     assert!(!rules.to_string().contains(GENERAL_QUOTE));
+}
+
+const NIGHT: &str = "Use isolated test data before writing pages.";
+
+async fn shared_rules(scratch: &Scratch) -> String {
+    page_rule_api(
+        scratch,
+        "POST",
+        "/api/rules/personal/show",
+        serde_json::json!({"layer":{"kind":"shared"}}),
+        None,
+    )
+    .await
+    .1["text"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+async fn rules_of(scratch: &Scratch, space: &str) -> SpaceRulesState {
+    let rules = scratch.db.space_rules_state(space).await.unwrap();
+    rules.unwrap()
+}
+
+/// An accepted Space whose page holds one line, `GENERAL_QUOTE`, that the
+/// shared rules hold too. Gives the Space's id.
+async fn space_with_one_shared_line(scratch: &Scratch) -> String {
+    sync_rules_files_locked(&scratch.db, Some(&scratch.pages), &scratch.skill_dirs()).await;
+    assert!(crate::rulesync_routes::personal_rules::page_rules_merged().unwrap());
+    let space = scratch
+        .db
+        .create_space("Habits", None, false)
+        .await
+        .unwrap();
+    create_person_page(
+        &scratch.db,
+        &scratch.pages,
+        "Habits",
+        "Working agreements",
+        &format!("{GENERAL_QUOTE}\n\n{NIGHT}"),
+    )
+    .await;
+    let mut model = GrowModel::new();
+    model.general_in = Some("Habits".into());
+    assert_eq!(refresh(scratch, &model).await.suggestions, 1);
+    let accept = format!(
+        "/api/skills/spaces/{}/accept?this_space_only=true",
+        space.id
+    );
+    let (status, answer) =
+        page_rule_api(scratch, "POST", &accept, serde_json::Value::Null, None).await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{answer}");
+    let shared = shared_rules(scratch).await;
+    assert!(shared.contains(GENERAL_QUOTE), "{shared}");
+    assert!(!shared.contains(NIGHT), "{shared}");
+    space.id
+}
+
+/// The night writes `NIGHT` on the page and into the shared rules, beside the
+/// line that was there or in its place.
+async fn night_adds_a_line(scratch: &Scratch, space: &str, keep_first: bool) {
+    night_writes_a_line(scratch, space, keep_first).await;
+    let shared = shared_rules(scratch).await;
+    assert!(shared.contains(NIGHT), "{shared}");
+}
+
+/// The same night, which may have to leave the shared rules for later.
+async fn night_writes_a_line(scratch: &Scratch, space: &str, keep_first: bool) {
+    let mut rules = rules_of(scratch, space).await;
+    let first = rules.lines[0].clone();
+    let mut night = first.clone();
+    night.id = "nightly-addition".into();
+    night.text = NIGHT.into();
+    night.source_quote = NIGHT.into();
+    let lines = if keep_first {
+        vec![first, night]
+    } else {
+        vec![night]
+    };
+    assert!(
+        write_maintained_rules_page(&scratch.db, Some(&scratch.pages), &mut rules, &lines)
+            .await
+            .unwrap()
+    );
+    apply_space_lines_by_wenlan(&scratch.db, Some(&scratch.pages), &mut rules).await;
+    scratch.db.set_space_rules_state(&rules).await.unwrap();
+}
+
+async fn undo_night(scratch: &Scratch, space: &str) -> (axum::http::StatusCode, serde_json::Value) {
+    let undo = format!("/api/skills/spaces/{space}/undo");
+    page_rule_api(scratch, "POST", &undo, serde_json::Value::Null, None).await
+}
+
+/// "Undo last night" takes the line off everywhere the night put it: the page,
+/// the shared rules and the files AI tools read. What was there before stays.
+#[tokio::test]
+async fn ux_skill_6_undo_of_a_night_takes_its_line_out_of_the_shared_rules() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(true).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
+    let space = space_with_one_shared_line(&scratch).await;
+    night_adds_a_line(&scratch, &space, true).await;
+
+    let (status, undone) = undo_night(&scratch, &space).await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{undone}");
+    let left = shared_rules(&scratch).await;
+    assert!(!left.contains(NIGHT), "{left}");
+    assert!(left.contains(GENERAL_QUOTE), "{left}");
+    let (_, read) = page_rule_api(
+        &scratch,
+        "GET",
+        "/api/skills/rules",
+        serde_json::Value::Null,
+        Some("codex"),
+    )
+    .await;
+    assert!(!read.to_string().contains(NIGHT), "{read}");
+}
+
+/// A second refresh on the same day gives a line whose source changed another
+/// id, or takes the line off the page again. The shared rules keep the line
+/// under the id it came with, and the Undo still finds it there.
+#[tokio::test]
+async fn ux_skill_6_undo_of_a_night_finds_a_line_a_second_refresh_changed() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    for stays_on_the_page in [true, false] {
+        let scratch = Scratch::new(true).await;
+        let _env = isolate_page_rule_store(&scratch);
+        let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
+        let space = space_with_one_shared_line(&scratch).await;
+        night_adds_a_line(&scratch, &space, true).await;
+
+        let mut rules = rules_of(&scratch, &space).await;
+        let mut lines = rules.lines.clone();
+        let night = lines.iter().position(|line| line.text == NIGHT).unwrap();
+        if stays_on_the_page {
+            lines[night].id = "same-line-new-source".into();
+        } else {
+            lines.remove(night);
+        }
+        write_maintained_rules_page(&scratch.db, Some(&scratch.pages), &mut rules, &lines)
+            .await
+            .unwrap();
+        assert!(!rules.lines.iter().any(|line| line.id == "nightly-addition"));
+        apply_space_lines_by_wenlan(&scratch.db, Some(&scratch.pages), &mut rules).await;
+        scratch.db.set_space_rules_state(&rules).await.unwrap();
+        assert!(shared_rules(&scratch).await.contains(NIGHT));
+
+        let (status, undone) = undo_night(&scratch, &space).await;
+        assert_eq!(status, axum::http::StatusCode::OK, "{undone}");
+        let left = shared_rules(&scratch).await;
+        assert!(!left.contains(NIGHT), "{stays_on_the_page}: {left}");
+        assert!(left.contains(GENERAL_QUOTE), "{left}");
+    }
+}
+
+/// A whole night, as the background runs it: the line reaches the shared rules
+/// the same night it reaches the page, and its Undo takes it off both.
+#[tokio::test]
+async fn ux_skill_6_undo_of_a_whole_night_takes_its_line_out_of_the_shared_rules() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(true).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
+    let space = space_with_one_shared_line(&scratch).await;
+    let mut rules = rules_of(&scratch, &space).await;
+    rules.input_hash.clear();
+    scratch.db.set_space_rules_state(&rules).await.unwrap();
+    let mut model = GrowModel::new();
+    model.general_in = Some("Habits".into());
+    model.more = vec![NIGHT];
+    refresh(&scratch, &model).await;
+    let rules = rules_of(&scratch, &space).await;
+    assert!(rules.lines.iter().any(|line| line.text == NIGHT));
+    assert!(shared_rules(&scratch).await.contains(NIGHT));
+
+    let (status, undone) = undo_night(&scratch, &space).await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{undone}");
+    let left = shared_rules(&scratch).await;
+    assert!(!left.contains(NIGHT), "{left}");
+    assert!(left.contains(GENERAL_QUOTE), "{left}");
+}
+
+/// The Undo only takes out of the shared rules what the night put there. A
+/// line the person took out before the night, which the night replaced on the
+/// page, comes back on the page alone.
+#[tokio::test]
+async fn ux_skill_6_undo_of_a_night_never_adds_to_the_shared_rules() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(true).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
+    let space = space_with_one_shared_line(&scratch).await;
+    let first = rules_of(&scratch, &space).await.lines[0].id.clone();
+    crate::rulesync_routes::personal_rules::page_change(
+        &person_headers(),
+        ToolFileLines::read(&scratch.db, Some(&scratch.pages))
+            .await
+            .unwrap(),
+        Default::default(),
+        [first].into(),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(!shared_rules(&scratch).await.contains(GENERAL_QUOTE));
+    night_adds_a_line(&scratch, &space, false).await;
+
+    let (status, undone) = undo_night(&scratch, &space).await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{undone}");
+    let left = shared_rules(&scratch).await;
+    assert!(!left.contains(NIGHT), "{left}");
+    assert!(!left.contains(GENERAL_QUOTE), "{left}");
+    let rules = rules_of(&scratch, &space).await;
+    assert_eq!(rules.lines[0].text, GENERAL_QUOTE);
+}
+
+/// An Undo that stops half way can be pressed again, and then finishes.
+#[tokio::test]
+async fn ux_skill_6_undo_of_a_night_can_be_finished_after_a_failure() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(true).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
+    let space = space_with_one_shared_line(&scratch).await;
+    night_adds_a_line(&scratch, &space, true).await;
+    // The last step, storing the Space's rules, fails.
+    let file = scratch.data.join("db/origin_memory.db");
+    let database = libsql::Builder::new_local(file).build().await.unwrap();
+    let connection = database.connect().unwrap();
+    connection
+        .execute(
+            "CREATE TRIGGER fail_rules BEFORE INSERT ON source_sync_state \
+             WHEN NEW.file_path LIKE 'space:%' \
+             BEGIN SELECT RAISE(FAIL, 'cannot store rules'); END",
+            (),
+        )
+        .await
+        .unwrap();
+
+    let (status, answer) = undo_night(&scratch, &space).await;
+    assert!(!status.is_success(), "{answer}");
+    assert!(!shared_rules(&scratch).await.contains(NIGHT));
+    assert!(rules_of(&scratch, &space).await.undo.is_some());
+
+    connection
+        .execute("DROP TRIGGER fail_rules", ())
+        .await
+        .unwrap();
+    let (status, undone) = undo_night(&scratch, &space).await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{undone}");
+    let rules = rules_of(&scratch, &space).await;
+    assert!(rules.undo.is_none());
+    assert!(rules.lines.iter().all(|line| line.text != NIGHT));
+    let page = scratch.db.get_page(&rules.rules_page_id.unwrap()).await;
+    assert!(!page.unwrap().unwrap().content.contains(NIGHT));
+    assert!(!shared_rules(&scratch).await.contains(NIGHT));
+}
+
+/// A night whose shared change waits for a tool's file can be undone, and the
+/// change does not come later. One that is in the shared rules already stays
+/// until that file is reviewed.
+#[tokio::test]
+async fn ux_skill_6_undo_of_a_night_works_while_its_shared_change_waits() {
+    use crate::rulesync_routes::personal_rules::{applied, removed_tool_file_for_test};
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    for waits in [true, false] {
+        let scratch = Scratch::new(true).await;
+        let _env = isolate_page_rule_store(&scratch);
+        // Nothing is rendered here; a named program keeps the real one from
+        // being fetched.
+        let _rulesync = EnvGuard::set(&[
+            ("WENLAN_RULESYNC", Path::new("1")),
+            ("WENLAN_RULESYNC_BINARY", Path::new("/bin/false")),
+        ]);
+        let space = space_with_one_shared_line(&scratch).await;
+        if waits {
+            removed_tool_file_for_test(true);
+            night_writes_a_line(&scratch, &space, true).await;
+            assert!(!shared_rules(&scratch).await.contains(NIGHT));
+        } else {
+            night_adds_a_line(&scratch, &space, true).await;
+            removed_tool_file_for_test(true);
+        }
+        let rules = rules_of(&scratch, &space).await;
+        let changes = rules.undo.clone().unwrap().shared_changes;
+        assert_eq!(changes.len(), 1);
+        assert_eq!(applied::any_applied(changes).await.unwrap(), !waits);
+
+        let (status, answer) = undo_night(&scratch, &space).await;
+        let after = rules_of(&scratch, &space).await;
+        let page = scratch.db.get_page(after.rules_page_id.as_ref().unwrap());
+        let page = page.await.unwrap().unwrap();
+        if waits {
+            assert_eq!(status, axum::http::StatusCode::OK, "{answer}");
+            assert!(!page.content.contains(NIGHT), "{}", page.content);
+            removed_tool_file_for_test(false);
+            applied::rules_tick(&scratch.shared).await;
+            assert!(!shared_rules(&scratch).await.contains(NIGHT));
+        } else {
+            assert_eq!(status, axum::http::StatusCode::CONFLICT, "{answer}");
+            assert_eq!(after, rules);
+            assert!(page.content.contains(NIGHT), "{}", page.content);
+            assert!(shared_rules(&scratch).await.contains(NIGHT));
+        }
+    }
+}
+
+/// A refused Undo changes nothing: not the page, not the shared rules, and it
+/// can still be pressed by the person.
+#[tokio::test]
+async fn ux_skill_6_undo_of_a_night_is_only_for_the_person_on_this_computer() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(true).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
+    let space = space_with_one_shared_line(&scratch).await;
+    night_adds_a_line(&scratch, &space, true).await;
+    let rules = rules_of(&scratch, &space).await;
+    let shared = shared_rules(&scratch).await;
+    let page_id = rules.rules_page_id.clone().unwrap();
+    let page = scratch.db.get_page(&page_id).await.unwrap().unwrap();
+
+    let mut headers = person_headers();
+    headers.insert(wenlan_types::SESSION_HEADER, "a-session".parse().unwrap());
+    let refused = handle_undo_space_rules(
+        State(scratch.shared.clone()),
+        headers,
+        AxumPath(space.clone()),
+    )
+    .await;
+    assert!(matches!(refused, Err(ServerError::Conflict(_))));
+    assert_eq!(rules_of(&scratch, &space).await, rules);
+    assert_eq!(shared_rules(&scratch).await, shared);
+    let now = scratch.db.get_page(&page_id).await.unwrap().unwrap();
+    assert_eq!((now.version, now.content), (page.version, page.content));
 }
 
 /// A waiting shared-rules plan made from a rules page can never apply once

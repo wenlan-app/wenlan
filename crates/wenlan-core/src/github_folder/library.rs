@@ -15,7 +15,7 @@
 //! person uses Wenlan in.
 
 use super::*;
-use crate::shared_space::{pictures, version, SPACE_FILE};
+use crate::shared_space::{self, pictures, version, SPACE_FILE};
 
 /// The folder in the data folder that holds the copies.
 pub const DIR: &str = "github-library";
@@ -63,6 +63,16 @@ pub enum Which {
     /// A new one of what GitHub has now: the person asked, because the two
     /// have no common past any more.
     New,
+}
+
+/// The copy a first time works on. A copy of a library this computer does not
+/// belong to can hold what was never sent, so only what GitHub has now is
+/// looked at then.
+pub async fn which_at_first(settings_path: &Path, folder: &Path) -> Which {
+    if crate::shared_space::knows_library(settings_path, folder).await {
+        return Which::Here;
+    }
+    Which::New
 }
 
 /// Make this computer's copy of the repository or find it, then make the two
@@ -119,6 +129,82 @@ pub(super) async fn sync_from(
     }
 }
 
+/// A repository that holds no library yet first takes only the list that names
+/// this computer. GitHub lets one of two computers that begin at the same
+/// moment through, so nothing of the other one's is ever sent: it ends with
+/// [`FolderSyncProblem::TakenBackOnGithub`] and its library is not on.
+pub async fn begin(
+    root: &Path,
+    repository: &str,
+    settings_path: &Path,
+    member_name: &str,
+    sign_in: &Arc<GithubSignIn>,
+    wanted: Wanted<'_>,
+) -> Pass {
+    let url = format!("https://github.com/{repository}.git");
+    ended(
+        begin_from(
+            root,
+            repository,
+            settings_path,
+            member_name,
+            sign_in,
+            url,
+            wanted,
+        )
+        .await,
+    )
+}
+
+pub(super) async fn begin_from(
+    root: &Path,
+    repository: &str,
+    settings_path: &Path,
+    member_name: &str,
+    sign_in: &Arc<GithubSignIn>,
+    url: String,
+    wanted: Wanted<'_>,
+) -> Result<Done, End> {
+    let folder = folder_for(root, repository).ok_or(FolderSyncProblem::NotAllowed)?;
+    let list = folder.join(SYNC_DATA).join(SPACE_FILE);
+    if list.exists() || !wanted() {
+        return Ok(Done::default());
+    }
+    let library = shared_space::Scope::Library;
+    let before = shared_space::share_settings_at(settings_path, &library)?;
+    if before
+        .as_ref()
+        .is_some_and(|now| Path::new(&now.folder) != folder)
+    {
+        return Err(End::Later("the library syncs in another folder".into()));
+    }
+    let id = shared_space::begin_library(settings_path, &folder, member_name).await?;
+    let send = || {
+        let none = MayDelete::default();
+        sync_from(
+            root,
+            repository,
+            none,
+            Which::Here,
+            sign_in,
+            url.clone(),
+            wanted,
+        )
+    };
+    let mut end = send().await;
+    if matches!(end, Err(End::Later(_))) {
+        // GitHub may have changed between the look and the sending.
+        end = send().await;
+    }
+    if end.is_ok() {
+        shared_space::join_as(settings_path, &library, &folder, member_name, Some(&id))?;
+    } else {
+        // Without its list the copy is made anew the next time.
+        let _ = std::fs::remove_file(&list);
+    }
+    end
+}
+
 /// Nobody but Wenlan uses its copy, so what the person would have to settle
 /// in a folder of their own is damage there.
 fn only_in_pieces(problem: &FolderSyncProblem) -> bool {
@@ -134,6 +220,8 @@ fn only_in_pieces(problem: &FolderSyncProblem) -> bool {
     )
 }
 
+const FSCK: [&str; 3] = ["fsck", "--no-dangling", "--no-progress"];
+
 /// Whether the pass ended because Wenlan's own copy is in pieces, as after a
 /// power cut.
 fn is_broken(folder: &Path, end: &End) -> bool {
@@ -148,9 +236,28 @@ fn is_broken(folder: &Path, end: &End) -> bool {
         // GitHub did not answer, before anything here was read.
         End::Failed(said) if said.starts_with("git ls-remote") => false,
         // Git reads all it has here, which takes a moment.
-        End::Failed(_) => finds_damage(folder, &["fsck", "--no-dangling", "--no-progress"]),
+        // Newer Git calls a lock beside a name damage. The lock goes by itself a
+        // minute later, so it counts for nothing when all else is whole. Older
+        // Git does not know the option, and minds no lock either.
+        End::Failed(_) => {
+            finds_damage(folder, &FSCK)
+                && !(holds_lock(&folder.join(".git/refs"))
+                    && said(folder, &[&FSCK[..], &["--no-references"]].concat()).is_some())
+        }
         End::Later(_) | End::Busy(_) => false,
     }
+}
+
+/// Whether a file under `refs` is a lock.
+fn holds_lock(refs: &Path) -> bool {
+    std::fs::read_dir(refs)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| match entry.file_type() {
+            Ok(kind) if kind.is_dir() => holds_lock(&entry.path()),
+            _ => entry.path().extension().is_some_and(|it| it == "lock"),
+        })
 }
 
 /// Whether Git ends this look with an error. A full disk is no damage, nor is

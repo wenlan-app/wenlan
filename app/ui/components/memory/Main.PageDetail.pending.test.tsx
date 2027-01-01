@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { PARKED_SIDES_STORAGE_KEY, rememberCurrentView } from "../../lib/currentView";
+import { BACK_STORAGE_KEY, PARKED_SIDES_STORAGE_KEY, rememberBack, rememberCurrentView } from "../../lib/currentView";
 import { forgetLoadedExperiments } from "../../lib/experiments";
 import { setExampleWikiActive } from "../../lib/exampleWiki/mode";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -1109,6 +1109,18 @@ describe("Main published PageDetail navigation guards", () => {
     await pickSide(user, "Private");
     await waitFor(() => expect(primaryTabs()).toHaveLength(1));
   }));
+
+  it("UX-HOME-8: one press of Back moves to another screen after a refresh when the page between was deleted", async () => {
+    // Activity, then Home, then a page deleted since, and Home showing again:
+    // dropping that page must not leave Home as the nearest screen behind Home.
+    rememberCurrentView({ kind: "home" });
+    rememberBack([{ kind: "activity" }, { kind: "home" }, { kind: "page", pageId: "page-two" }]);
+    vi.mocked(listPages).mockResolvedValue([{ ...listed("page-one", "one.md"), space: null }] as never);
+    const { user } = renderMain({});
+    await waitFor(() => expect(sessionStorage.getItem(BACK_STORAGE_KEY)).not.toContain("page-two"));
+    await user.click(screen.getByRole("button", { name: i18n.t("main.back") }));
+    expect(await screen.findByTestId("activity-feed")).toBeInTheDocument();
+  });
 
   it("a team gone since a refresh keeps no tabs, and shows none on Private", () => sideTest(async () => {
     const first = await tabsOnBothSides();

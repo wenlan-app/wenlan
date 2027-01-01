@@ -279,6 +279,30 @@ fn ux_cli_12_connect_from_an_ai_session_does_not_sync_and_says_who_can() {
     assert_eq!(requests.len(), 2);
 }
 
+/// An AI tool's own shell counts as an AI session when it gives no name and
+/// no session.
+#[cfg(unix)]
+#[test]
+fn ux_cli_12_connect_from_an_ai_tools_shell_does_not_sync() {
+    for shell in ["CLAUDECODE", "CODEX_CI", "CURSOR_AGENT", "GEMINI_CLI"] {
+        let state = tempfile::tempdir().unwrap();
+        let (base, requests) = spawn_stub(connect_routes(true, None));
+
+        connected_cursor_cli(state.path(), &base, None)
+            .env(shell, "1")
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("`wenlan rules sync`"));
+
+        assert!(
+            requests
+                .try_iter()
+                .all(|(route, _)| route != "POST /api/rules/setup/sync"),
+            "{shell}"
+        );
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn ux_cli_12_connect_keeps_the_adopt_note_when_nothing_was_brought_in() {
@@ -2461,6 +2485,57 @@ fn typed_in_a_terminal(cmd: &Command, dir: &Path, typed: &str) -> String {
         .unwrap();
     let output = child.wait_with_output().unwrap();
     String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// UX-CLI-11: no to a rule change an AI tool suggested turns it down, the same
+/// way No does on the Rules page. Enter leaves it waiting.
+#[cfg(target_os = "linux")]
+#[test]
+fn ux_cli_11_no_in_the_terminal_sends_the_refusal() {
+    use wenlan_types::rulesync::RulesReviewList;
+    for (typed, said, refused) in [
+        ("no\n", "Turned down. Your rules are unchanged.", 1),
+        ("\n", "Nothing was changed.", 0),
+    ] {
+        let state = tempfile::tempdir().unwrap();
+        let data = state.path().join("unused-data-root");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("person.key"), "a".repeat(64)).unwrap();
+        let mut review = serde_json::to_value(RulesReviewList::default()).unwrap();
+        review["items"] = json!([{
+            "id": "plan123", "answers": [], "kind": "personal_plan",
+            "plan": {
+                "id": "plan123", "expires_at": 0, "proposer": "codex", "blocked_tools": [],
+                "changes": [{
+                    "layer": {"kind": "shared"}, "before": "", "after": "Be brief.\n",
+                    "diff": "+ Be brief.\n", "affected_tools": ["codexcli"],
+                }],
+            },
+        }]);
+        let (base, received) = spawn_stub(vec![
+            (
+                "GET /api/rules/setup/review?with_also=true",
+                review.to_string(),
+            ),
+            ("POST /api/rules/personal/merge-pages", "null".into()),
+        ]);
+        let mut cmd = personal_rules_cli(state.path());
+        cmd.env("WENLAN_HOST", base)
+            .env("WENLAN_RULESYNC", "1")
+            .args(["rules", "review", "plan123"]);
+        let text = typed_in_a_terminal(&cmd, state.path(), typed);
+        assert!(text.contains("no to turn it down"), "{text}");
+        assert!(text.contains(said), "{text}");
+        let answers: Vec<_> = sent(&received)
+            .into_iter()
+            .filter(|(route, _)| route.starts_with("POST "))
+            .collect();
+        assert_eq!(answers.len(), refused, "{answers:?}");
+        for (route, body) in answers {
+            assert_eq!(route, "POST /api/rules/personal/merge-pages");
+            assert_eq!(body["plan_id"], "plan123");
+        }
+    }
 }
 
 /// UX-SKILL-50: the reply to an AI tool's save prints `wenlan rules review

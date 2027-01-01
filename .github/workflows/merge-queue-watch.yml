@@ -15,6 +15,10 @@ name: Merge Queue Watch
 # queue later. Until 2026-12-26 every queue run had its own watcher job, which
 # used about a tenth of our machine time.
 #
+# A queue run still going after an hour gets one comment on its pull request,
+# which reaches the session that opened it. On 2027-01-01 the queue crawled for
+# three hours before a person noticed.
+#
 # Nothing is checked out: a waiting run can start after the queue has deleted
 # the branch it was made for. scripts/merge-queue-watch.test.py runs the step.
 
@@ -25,6 +29,7 @@ on:
 permissions:
   actions: write
   contents: read
+  pull-requests: write
 
 concurrency:
   group: merge-queue-watch
@@ -45,9 +50,10 @@ jobs:
           # next look, not turn this job red. The end time stays under GitHub's
           # six-hour job limit; a waiting watcher then takes over.
           empty=0
+          told=" "
           while [ "$SECONDS" -lt 18000 ]; do
             runs="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=merge_group&per_page=50" \
-              --jq '.workflow_runs[] | select(.status != "completed") | [.id, .head_branch] | @tsv')" \
+              --jq '.workflow_runs[] | select(.status != "completed") | [.id, .head_branch, (.created_at | fromdateiso8601)] | @tsv')" \
               || { sleep 30; continue; }
             if [ -z "$runs" ]; then
               # The run that started this watcher may not be listed yet.
@@ -57,7 +63,13 @@ jobs:
               continue
             fi
             empty=0
-            while IFS=$'\t' read -r run branch; do
+            while IFS=$'\t' read -r run branch created; do
+              minutes=$((($(date +%s) - created) / 60))
+              if [ "$minutes" -ge 60 ] && [[ "$told" != *" $run "* ]] && [[ "$branch" =~ /pr-([0-9]+)- ]]; then
+                gh api "repos/$REPO/issues/${BASH_REMATCH[1]}/comments" \
+                  -f body="The merge queue is slow: [this entry](https://github.com/$REPO/actions/runs/$run) has been testing for $minutes minutes, and an hour is the limit. Usually too many test runs share our machines (\"Machines\" in docs/test-layers.md). Whoever looks after checks and releases should look now." >/dev/null \
+                  && told="$told$run "
+              fi
               rows="$(gh api "repos/$REPO/actions/runs/$run/jobs?per_page=100&filter=latest" --paginate \
                 --jq '.jobs[] | [.name, (.conclusion // "")] | @tsv')" || continue
               failed=""

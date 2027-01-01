@@ -70,6 +70,10 @@ pub enum BriefReadState {
 pub struct BriefRelatedContext {
     pub query: String,
     pub results: Vec<SearchResult>,
+    /// The search model is not loaded, so only words were matched, not
+    /// meaning (UX-FIND-12).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub words_only: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -299,8 +303,24 @@ impl BriefUpdateReceipt {
             .collect()
     }
 
-    /// One sentence on those adds, the same in every place that reports them.
+    /// One sentence on those adds, with what to do about them, the same in
+    /// every place that reports them to a tool that can be sent somewhere.
     pub fn unsaved_add_details_message(&self, request: &BriefUpdateRequest) -> Option<String> {
+        let (fact, count) = self.unsaved_add_details_words(request)?;
+        let item = if count == 1 { "item's" } else { "items'" };
+        Some(format!(
+            "{fact} Read the {item} details, put your change into them, and send an edit."
+        ))
+    }
+
+    /// What was not saved, without words telling anyone what to do next:
+    /// the receipt of a connector that does only what its call asked.
+    pub fn unsaved_add_details_fact(&self, request: &BriefUpdateRequest) -> Option<String> {
+        self.unsaved_add_details_words(request)
+            .map(|(fact, _)| fact)
+    }
+
+    fn unsaved_add_details_words(&self, request: &BriefUpdateRequest) -> Option<(String, usize)> {
         let details = self.unsaved_add_details(request);
         if details.is_empty() {
             return None;
@@ -329,12 +349,12 @@ impl BriefUpdateReceipt {
         } else {
             "the lines were"
         };
-        let item = if details.len() == 1 {
-            "item's"
-        } else {
-            "items'"
-        };
-        Some(format!("The details were not saved because {subject} already on the Brief: {names}{remaining}. Read the {item} details, put your change into them, and send an edit."))
+        Some((
+            format!(
+                "The details were not saved because {subject} already on the Brief: {names}{remaining}."
+            ),
+            details.len(),
+        ))
     }
 }
 

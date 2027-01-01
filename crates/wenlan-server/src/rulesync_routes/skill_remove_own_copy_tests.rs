@@ -255,13 +255,21 @@ fn ux_skill_42_undoing_a_kept_copy_after_the_skill_is_held_again_leaves_nothing_
     assert!(skipped().contains(Path::new(".cursor/skills/spec")));
 
     let registry = f.setup.data.join("registry");
-    let held = [copy(&f, ".claude").display().to_string()];
+    let folders = |tool| {
+        let found = f.setup.preview_remove_skill(&registry, NAME, tool);
+        found.unwrap().unwrap()
+    };
+    let held = folders(None);
+    // As paths: on Windows the two spell the same folder with other slashes.
+    let paths = |found: &[String]| found.iter().map(PathBuf::from).collect::<Vec<_>>();
+    assert_eq!(paths(&held), [copy(&f, ".claude")]);
     let first = f
         .setup
         .remove_adopted_skill(NAME, true, Some(&held))
         .unwrap()
         .unwrap();
-    let own = [copy(&f, ".cursor").display().to_string()];
+    let own = folders(Some("cursor"));
+    assert_eq!(paths(&own), [copy(&f, ".cursor")]);
     let second = f
         .setup
         .remove_local_skill(&registry, NAME, Some("cursor"), false, Some(&own))

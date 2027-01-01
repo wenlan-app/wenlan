@@ -342,7 +342,7 @@ fn named(item: &NotSynced) -> String {
         NotSyncedKind::Picture => name,
         NotSyncedKind::Skill => format!("the skill {name}"),
         NotSyncedKind::Rules => match name.split_once('-') {
-            _ if name.is_empty() => "rules from your other computer".into(),
+            _ if name.is_empty() => "rules in your library".into(),
             Some(("tool", tool)) => format!("your rules for {tool}"),
             Some(("when", rule)) => format!("the rule {rule}"),
             _ => "your shared rules".into(),
@@ -359,6 +359,8 @@ fn named(item: &NotSynced) -> String {
         Unsupported => "something Wenlan can't sync",
         NeedsAnswer => "an edit in an AI tool's rules waits for you: `wenlan rules review`",
         NotWritten => "couldn't be saved here; Wenlan tries again",
+        AllGone => "your rules here are gone, so the library keeps its own",
+        Differs => "your other computer has another version",
     };
     format!("{what} ({why})")
 }
@@ -466,6 +468,12 @@ fn why(problem: &FolderSyncProblem, repository: &str) -> String {
         ),
         TooLarge { file } => format!("{} is larger than GitHub takes.", one_line(file)),
         SendRefused { said } => format!("GitHub did not take the change: {}", one_line(said)),
+        TwoLibraries(_) => {
+            "It holds a library of its own, and this computer has things of its own too. \
+                            Nothing was sent. `wenlan github library` asks you before the two \
+                            come together."
+                .into()
+        }
         KeepsChanging { file } => format!(
             "{} changes all the time. Leave it out with a .gitignore file.",
             one_line(file)
