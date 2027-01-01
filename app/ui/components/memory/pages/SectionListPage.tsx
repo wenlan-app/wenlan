@@ -707,7 +707,7 @@ export function SectionListPage({
                         type="button"
                         className="section-list-page"
                         aria-label={t("pages.overview.openPage", { title: rowTitle })}
-                        title={rowTitle}
+                        title={menu ? undefined : rowTitle}
                         onClick={() => openRow(page)}
                         onContextMenu={(event) => { event.preventDefault(); openMenuAt(page, event.currentTarget, event.clientX, event.clientY); }}
                         onKeyDown={(event) => {
