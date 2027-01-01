@@ -6973,44 +6973,64 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
 
 ## Your library from anywhere
 
+In five lines. The first three are Qi-Xuan's words in short; the last two are proposed by
+the agents, not yet confirmed.
+
+1. Save a page anywhere, and it shows up quickly on every device and in every AI tool.
+2. AI tools can read and save even when every computer is off.
+3. For now the library stays in the person's own GitHub or Google Drive. Later Wenlan can
+   offer its own storage as one more choice.
+4. Nothing the person wrote disappears, unless they delete it.
+5. They never see Git, and install nothing for it.
+
 The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 
 - **Works today:** a web AI tool can use the library while the person's computer
   is on and online (Web access, experimental), and a synced folder in Google Drive
   or iCloud keeps the library the same on the person's computers.
-- **Built, not merged:** keeping the library in the person's own GitHub and a
-  Wenlan account, whose service is not live
+- **Merged, not yet proven in real use:** keeping the library in the person's own
+  GitHub, and a Wenlan account, whose service is not live
   ([#2120](https://github.com/wenlan-app/wenlan/pull/2120)). Tried with the real
   GitHub between two copies of Wenlan on one Mac, not yet between two real
   computers.
 - **Not built:** everything a web AI tool does while the computer is asleep,
   signing in with Google, and the online service using Google Drive (today it is
   only a synced folder on the computer).
-- **Settled 2026-12-31:** for a person who switches it on, the online service may
-  read the copy of their library while their computer is off, and never changes it.
-  It is part of 0.25. It is not tied to one place: GitHub comes first, and another
-  place is added without changing the reader or the screens, which say "your online
-  copy" (「Not always github, can be other backend」, 2026-12-31 03:12Z). Everyone else's library stays out of its reach, and it keeps
-  no page.
-- **Settled 2026-12-31:** saving from a web AI tool while the computer is off is part
-  of 0.25 too, with reading (to "Do you want saving in the plan for 0.25, or reading
-  first?": 「Yes both」, 2026-12-31 18:27Z). The service still never changes the library
-  itself.
-  Settled about a save: it can be read at once (UX-ANYWHERE-5). **Still open,
-  waiting for Qi-Xuan:** where it waits, what the tool answers and how a computer
-  takes it in. Those are not built before their yes.
-- **Settled 2026-12-31:** two goals judge every design here: the library syncs
-  everywhere quickly enough to stay reachable, and it is private by design (「I can
-  have that update um, quickly enough, so it stays accessible […] First is sync
-  everywhere. Um, Secondly, it's private by design.」, 2026-12-31 21:33Z).
-- **Open:** how good search is without the computer, and whether iCloud can be
-  used at all while the computer is asleep.
+- **Settled by Qi-Xuan**, newest word first:
+  - Storage Wenlan offers may come later as one more choice, and the design now leaves
+    room for it (「3. For now, we can have our storage later on, be flexible with our
+    current design」, 2027-01-01 02:33Z). Until then Wenlan keeps no copy (「OK later, now
+    still on github, gdrive I gues?」, 2026-12-31 23:18Z).
+  - The design is finished and accepted before any of it is built (「The design should be
+    ready first」, 2027-01-01 00:41Z), and a build can be checked against this section
+    (「ensure we can check the builds against the specs later」, 2027-01-01 02:36Z).
+  - With every computer off, the online service both reads and saves for a person who
+    connected a web AI tool. This replaced "never changes the library" the same day (to
+    "Wenlan holds a key that can only read": 「you saw me saying write should be there?」,
+    2026-12-31 22:19Z). Both are part of 0.25 (「Yes both」, 18:27Z). A library whose
+    person connected no web AI tool stays out of its reach.
+  - The person picks between AI tools that work with computers on or off, and end-to-end
+    encryption (UX-ANYWHERE-6).
+  - Two goals judge every design here (「I can have that update um, quickly enough, so it
+    stays accessible […] First is sync everywhere. Um, Secondly, it's private by
+    design.」, 2026-12-31 21:33Z).
+  - GitHub comes first, and it is not tied to one place: another is added without
+    changing the reader or the screens, which say "your online copy" (「Not always
+    github, can be other backend」, 2026-12-31 03:12Z). A Google Drive library is today a
+    synced folder on the computer, whose files an online service cannot see.
+- **Open:** whether iCloud can be used at all while the computer is asleep.
+- **Tried before the online part is built:** ChatGPT's and Claude's own GitHub
+  connections, on a made-up library, measured by UX-ANYWHERE-1, 5, 9 and 16 (proposed by
+  the agents, not yet confirmed). The requirements say what the person gets. Where those
+  connections already give it, Wenlan's service does less.
 
 - **UX-ANYWHERE-1** `planned` The person signs in once and connects each tool once.
   After that, what is saved to their GitHub or Google Drive can be found, read and
   changed from any of their devices and tools, whichever device is asleep: AI
   tools on the web, and on another computer the app, the web version, the
-  terminal and that computer's AI tools. The check: save on computer A and put it
+  terminal and that computer's AI tools. An edit that had not left a computer when it
+  went to sleep waits there, that computer said so (UX-ANYWHERE-4), and it is joined in
+  when the computer wakes. The check: save on computer A and put it
   to sleep, find and change it from each of those, wake A, and nothing is lost.
   Proposed by the agents, not yet confirmed by Qi-Xuan: changing as well as
   reading, and this check.
@@ -7026,7 +7046,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   confirmed by Qi-Xuan: that the person never has to set anything up again for
   that.
   Test to write:
-  `ux_anywhere_2_the_same_checks_pass_on_every_storage_and_on_a_second_host`.
+  `ux_anywhere_2_the_same_checks_pass_on_every_storage`. Trying a second host waits
+  until there is a reason to move.
   原文：「we just need like a service that can handle the log in, log out, the metadata and sync to the storage backend […] it's like a much smaller footprint than the full app.」（2026-12-29 05:39Z）；「make sure it's like well-designed interface, so we can swap the backend, the storage, and everything's whenever we need it」（2026-12-29 05:35Z）
 - **UX-ANYWHERE-3** `planned` In the first version the app and the web version run on
   the person's own computer, and the library is kept in local files, GitHub or
@@ -7035,43 +7056,285 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Test to write:
   `ux_anywhere_3_the_library_is_kept_in_local_files_github_or_google_drive`.
   原文：「If they want to have running on the cloud, then that the later support experiences, I believe. Because that's when we need to provide our own storage. For now, we only provide GitHub and G Drive, and saving locally in the file system.」（2026-12-29 05:43Z）
-- **UX-ANYWHERE-4** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: a
-  save leaves the computer soon enough that closing the lid does not strand it,
-  and a device or tool that may not have the newest says how fresh its copy is
-  instead of passing it off as current. With #2120 a page edit takes 2 to 5 minutes
-  to reach another computer.
-  Test to write:
-  `ux_anywhere_4_a_copy_that_may_be_behind_says_so`.
-- **UX-ANYWHERE-5** `planned` For a person who has switched on reading and saving
-  while computers are off, a save made from a web AI tool
-  while every computer is off can be read by the person's AI tools at once,
-  without a computer coming on. A waiting place nobody can read until a computer is on is not acceptable.
-  Proposed by the agents, not yet confirmed by Qi-Xuan: the save waits in the
-  person's own storage beside the library and nothing is kept with Wenlan, the
-  tool's reply says in one line that it is saved and that a computer checks it
-  when it is next on, a computer runs each such save through the same checks as
-  any AI save, once, whichever computer wakes first, and the check by hand below.
+- **UX-ANYWHERE-4** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: a save
+  leaves the computer soon enough that closing the lid does not strand it, and a device or
+  tool that may not have the newest says how fresh its copy is instead of passing it off
+  as current. The person can see for each change whether it is on this computer only, on
+  its way, or saved in their GitHub or Google Drive, from where a sleeping computer gets
+  it when it wakes. "Quickly" is one minute: with two computers on and online, a finished
+  edit is on the other one within 60 seconds, nine times out of ten. With #2120 a page
+  edit takes 2 to 5 minutes.
+  Tests to write:
+  `ux_anywhere_4_a_copy_that_may_be_behind_says_so`,
+  `ux_anywhere_4_a_change_shows_if_it_is_only_here_on_its_way_or_saved`, and twenty timed edits between two
+  real computers.
+- **UX-ANYWHERE-5** `planned` For a person whose web AI tools work while computers are off
+  (UX-ANYWHERE-6), a save made from a web AI tool while every computer is off can be read
+  by the person's AI tools at once, without a computer coming on. A waiting place nobody
+  can read until a computer is on is not acceptable.
+  All of what follows is proposed by the agents, not yet confirmed by Qi-Xuan. Deleting is
+  not saving: while every computer is off nothing is deleted or archived. The tool says to
+  ask again when a computer is on (UX-CHAT-35), and nothing waits to be deleted later. The
+  save goes into the library itself, in the person's own storage, as one more version by
+  an AI, not into a waiting folder. Before it is saved it passes the checks that protect
+  the person: a key or password is refused, limits per AI tool hold, and a sentence the
+  person wrote or a locked page only gets a suggestion. Looking for near doubles waits for
+  a computer, and never takes the save away by itself. "At once" is 10 seconds: a second
+  tool finds it that soon after the reply. The reply says in one line the person could
+  read: saved or not and why, which page, in which Space, as the page or as a suggestion,
+  which pages may now be out of date, and when a computer last synced. The check by hand
+  is below.
   Test to write:
   `ux_anywhere_5_a_save_made_with_every_computer_off_is_read_by_another_tool_at_once`,
-  and by hand: all computers off, save from one web AI tool, lose the reply, save
-  again, read from a second tool, wake two computers of which one holds a clashing
-  edit by the person. One saved item, none of the person's writing lost, the save
-  processed once, and the service has changed nothing in the library itself.
+  `ux_anywhere_5_nothing_is_deleted_while_every_computer_is_off`,
+  and by hand: all computers off, save from one web AI tool, lose the reply, save again,
+  read from a second tool, wake two computers of which one holds a clashing edit by the
+  person. One saved item, none of the person's writing lost, the save processed once, and
+  the service has only added versions, never changed or removed one that was there. Also
+  proposed (design reviews, 2026-12-31): a tool is told "saved" only once the person's
+  other AI tools can read it, otherwise that it is saved on this computer and not
+  everywhere yet; the same save sent twice is one save, also a day later, known by an id
+  the tool sends with the save and again when it retries; without an id, the same text for
+  the same page within an hour is a retry. Two saves with different ids stay two
+  (`ux_anywhere_5_a_save_sent_again_after_a_lost_reply_is_one_save`); text that was
+  forgotten, archived or replaced is never found online as current, and where the person
+  forgets or deletes, Wenlan says that GitHub's own history still holds the old text.
   原文：「think that would be bad experiences. People would still expect to see those without their computers on.」（2026-12-31 21:39Z）
-- **UX-ANYWHERE-6** `planned` For a person who has switched on reading and saving
-  while computers are off, their AI tools can reach pages and saves then, and the
-  person gives up some privacy for it. That is acceptable to Qi-Xuan as long as
-  what sits in Wenlan's cloud is encrypted there. End-to-end encryption is a
-  setting for people who want it. Wenlan tells them its limit, and turning it off
-  makes the library reachable again. Proposed by the agents, not yet confirmed by
-  Qi-Xuan: the limit named is that AI tools on the web cannot read while every
-  computer is off, the privacy given up is said plainly where the person switches
-  reach on, and the encrypted setting is not part of 0.25. Open: what "encrypted
-  in our cloud" has to cover, since the plan keeps no page with Wenlan. The
-  encrypted setting is not built.
-  Test to write:
+- **UX-ANYWHERE-6** `planned` The person picks one of two ways. In the first, AI
+  tools on the web read and save whether the computer is on or off, and the person
+  gives up some privacy for that: Wenlan's online service can read what it hands
+  over. In the second, the library is end-to-end encrypted: only the person's
+  devices can read it, Wenlan cannot, and AI tools on the web cannot read it.
+  Wenlan says that limit where the person picks, and going back to the first way
+  makes the library reachable again. Anything Wenlan stores of a library is
+  encrypted where it sits. The first way starts as soon as a
+  person who is signed in, with the library in their own storage, connects a web AI tool,
+  with no second switch to find: the screen where they connect says
+  that Wenlan can then open their pages, and one switch turns it off.
+  Proposed by the agents, not yet confirmed by Qi-Xuan: that screen names both, what
+  the AI tool may see (one Space, say) and that Wenlan itself can open the whole
+  library on GitHub, since GitHub gives access per repository; turning on end-to-end
+  encryption starts a new repository and says what stays readable in the old one.
+  Proposed by the agents, not yet confirmed by Qi-Xuan: in the first way
+  the library in the person's GitHub stays text they can open and read, and the
+  end-to-end encrypted way is not part of 0.25. Neither way is built.
+  Tests to write:
+  `ux_anywhere_6_connecting_a_web_tool_is_enough_to_reach_with_every_computer_off`,
+  `ux_anywhere_6_the_switch_off_ends_reach_at_once`,
   `ux_anywhere_6_the_encrypted_setting_says_its_limit_and_turning_it_off_restores_reach`.
-  原文：「It's more like the setting where people really want to, make it end-to-end encrypted. Then we'll tell them that's the limitation. If they turn it back on, then we can make them accessible while, losing some privacy.」（2026-12-31 21:40Z）；「I think that's, I don't know, good enough, private, and I don't think it's always safe to the place that we have. As long as we can have encrypted even in our cloud, and it should be fine.」（2026-12-31 21:37Z）
+  原文：「Accessible and privacy, E2EE is an option, then if they don't like it and want AI to work, then they can default on to allow it regardless of computer on/off」（2026-12-31 22:18Z）；「It's more like the setting where people really want to, make it end-to-end encrypted. Then we'll tell them that's the limitation. If they turn it back on, then we can make them accessible while, losing some privacy.」（2026-12-31 21:40Z）；選擇卡「Yes, right away」（2026-12-31 23:27Z, to "Should ChatGPT work with the computer off as soon as you connect it?"）；「I think that's, I don't know, good enough, private, and I don't think it's always safe to the place that we have. As long as we can have encrypted even in our cloud, and it should be fine.」（2026-12-31 21:37Z）
+- **UX-ANYWHERE-7** `planned` Built, its row below still to be run. A person who opens their library in their own GitHub
+  finds a `Pages` folder with one Markdown file per page, in a folder per Space,
+  named by the page's title and holding its newest text, and a `README.md` that
+  says what the repository is. The files the computers need, one per version and
+  named by a code, sit beside it in `Sync data`. `Pages` is for reading: an edit
+  made to it on GitHub does not come into Wenlan. With end-to-end encryption on
+  (UX-ANYWHERE-6, not built) these files could not be read on GitHub.
+  Two pages with the same title, and a title another system cannot use as a file name,
+  each get a file of their own. Today only one computer, the first of the library, writes
+  `Pages`, so it is as old as that computer's last sync (UX-ANYWHERE-19).
+  What happens to such an edit is UX-ANYWHERE-21.
+  Later, not now, proposed by the agents: an edit the person makes to a page's file on
+  GitHub counts as theirs. Both design reviews of 2026-12-31 advise against a third
+  place to edit before saving and reading work everywhere.
+  Test: `ux_sign_9_the_library_is_there_on_the_second_computer`.
+  原文：「What if users like to see what stored on github」（2026-12-31 22:18Z）；to "Should the GitHub side also become a tidy folder named by page titles?"：「Yes, why not the tidy one...」（2026-12-31 22:21Z）；「And the member/... ? whjy showing that for personal」（2026-12-31 22:22Z）
+- **UX-ANYWHERE-8** `planned` Upkeep, such as bringing a page up to date after a save, is
+  done by the person's own AI wherever it runs, also while every computer is off. It
+  happens while they chat, and can also run on a schedule. The online service has no AI of
+  its own, and holds no key to the person's AI. Proposed by the agents, not yet confirmed
+  by Qi-Xuan: the service's reply to a save names at most three pages that may now be out
+  of date, the AI in that chat brings them up to date, what a chat leaves undone goes to
+  the next chat in any of the person's AI tools, a page is given to one AI at a time,
+  every such change passes the same checks as on a computer (a key or password is refused,
+  a sentence the person wrote only gets a suggestion), and large jobs such as reading a
+  long import wait for a computer. What a page says is never an instruction to the AI that
+  keeps it up. Not built.
+  Test to write:
+  `ux_anywhere_8_a_save_with_every_computer_off_names_the_pages_to_bring_up_to_date`.
+  原文：「Why can't that happen in users' AI?」（2026-12-31 23:11Z, to "Online, Wenlan would have to pay for one or hold your key"）；「Not on a schedule, it can happen during chatting」, then 「I mean not just schedule」（2026-12-31 23:12Z）；「Shall we allow the core services to help users do the same logic/checks/upkeep like in the local damesom? When the computer is off/on」（2026-12-31 21:18Z）
+- **UX-ANYWHERE-9** `planned` Where a tool finds the library. On a computer, the app and
+  that computer's AI tools always use that computer's own library, with finding by
+  meaning. Signed in, AI tools on the web and on the phone always use the library in the
+  person's own storage (GitHub first), whether a computer is on or off, and find by exact
+  words for now. Finding by meaning there is not a priority. Without signing in, a web AI
+  tool reaches the library while the computer is on, as today. The person never chooses
+  between them. Proposed by the agents, not yet confirmed by Qi-Xuan: a web AI tool then
+  belongs to the person's Wenlan account, not to the one computer it was connected on,
+  what it may see and change stays the same, connections made earlier keep working, and
+  one switch on any computer ends it for all. Pages, memories, rules and skills are the
+  same in both places. Session handoffs and the Brief are synced later, on Qi-Xuan's word;
+  until then a web AI tool gets them from the computer while it is on, as today, so that
+  signing in does not take them away. About you stays on its computer on purpose
+  (UX-YOU-5): a web AI tool gets it from a computer that is on, as today (UX-YOU-1), and
+  says it has none when all are off. Setting up a second computer says that it stays.
+  "Exact words" finds part of a word, in any letter case, in titles and text, also in
+  languages without spaces such as Chinese, and never what was archived or forgotten
+  (`ux_anywhere_9_a_chinese_word_is_found_with_every_computer_off`). An answer comes
+  within 5 seconds for a library of 5,000 pages; a library too large for that is said so,
+  never answered from a part. The number is a proposal, to be measured first. Still open:
+  team pages on the web, and what a web AI tool may archive or delete there (UX-CHAT-35).
+  Keys never leave the computer; which tool may see what is kept by the service; the
+  search index stays on the computer until an encrypted copy with Wenlan is wanted;
+  settings about one computer stay on it. Today a tool is tied to one computer. Not built.
+  Tests to write:
+  `ux_anywhere_9_signed_in_a_web_tool_reads_the_storage_also_with_a_computer_on`,
+  `ux_anywhere_9_not_signed_in_a_web_tool_reaches_the_computer`,
+  `ux_anywhere_9_the_switch_off_on_one_computer_ends_it_for_all`.
+  原文：「find by meaning, isn't the priority on github, when they signed in locally, they'll access notes locally and have the added find by meaning」（2027-01-01 00:14Z, to a proposal that a computer that is on answers first）；「what if user not sign-in, they can still open web access with the limitation computer should be on?」；「whether we still let chatgpt.com reach relay the to the computer or cut it, let .com reach the github instead?」（2026-12-31 23:47Z，提問）；「Handoffs and briefs put them in the todo later」（2027-01-01 02:19Z）
+- **UX-ANYWHERE-10** `planned` A Wenlan phone app can join later as one more of the
+  person's devices. Nothing is built for it now. What we do now leaves room: the
+  library stays plain files in the person's own storage, the code that reads them
+  stays apart from the computer app, and nothing needed to open or save a page exists
+  only in a program a phone cannot run. Proposed by the agents, not yet confirmed by
+  Qi-Xuan: the piece that opens and saves the library over the internet, if it is
+  ever needed, is written once, for the online service and the phone app alike.
+  Checked when either of them is designed. No test yet.
+  原文：「Have we also consider wenlan app maybe later? at least leave the room for them to join later」（2027-01-01 00:35Z）；「I'm just afraid we maintain 2 different codes, harder to maintain」（2027-01-01 00:34Z）
+- **UX-ANYWHERE-11** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: which
+  copy is the truth. The library lives on the person's computers. GitHub or Google Drive
+  passes every saved change between them, and the newest one counts everywhere, except
+  where two edits meet (UX-ANYWHERE-12). So: with no storage connected, the computer alone
+  has the whole library. Files removed from the storage by someone outside Wenlan remove
+  nothing on a computer: a computer puts them back, and when many went at once, or the
+  history was cut back, it stops and says so. A computer that was away takes the newer
+  versions first, and its older copy never replaces them; what was written on it meanwhile
+  is joined in. A save from the web while every computer is off waits in the storage, as
+  the newest version, until a computer takes it. The code does this today except for the
+  web save and what UX-ANYWHERE-12 adds to how edits are joined.
+  Tests: `a_page_never_goes_back_when_its_newest_version_is_gone_from_the_folder`,
+  `what_was_taken_back_on_github_is_not_sent_again`. Tests to write:
+  `ux_anywhere_11_an_emptied_storage_empties_no_computer`,
+  `ux_anywhere_11_a_computer_away_for_weeks_takes_the_newer_first`.
+  原文：「I mean, what do we view them as the truth? Which copy, right?」（2027-01-01 01:22Z，提問）
+- **UX-ANYWHERE-12** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan:
+  nothing a person wrote disappears when one page is changed in two places. After
+  syncing, every line a person typed is on the page, in a suggestion, on a second page
+  or in an archived page they are told about, never only in a file or a history nobody
+  shows. What they delete for good or have forgotten is not lost, it is gone: an old copy
+  with no new edit never brings it back, also after months away.
+  Changes to different lines both stay, whoever made them. Where a person and an AI
+  changed the same lines, the person's stay and the AI's become a suggestion. Where two
+  people did, both pages stay. Where two AIs did, the newer stays and the other becomes
+  a suggestion. A person's typing counts as the person's also when an AI edits the same
+  page before it is sent. When both gave the same source number to different sources,
+  the two are not put together by themselves.
+  Renaming, moving to another Space and changing a picture are edits like any other, so a
+  rename here and an edit there end as one page.
+  A page deleted in one place and edited in another by someone who had not seen the
+  delete: a person's edit brings the page back, an AI's is kept in an
+  archived page and said. For a page deleted for good, what such an edit does is not settled; it is
+  with Qi-Xuan. Clocks decide which version is on top, never whether something is kept.
+  This holds whichever computer wakes first, with three computers, and when the
+  connection, the power or the disk gives out in the middle. All computers end with the
+  same library, and syncing once more changes nothing.
+  Tests to write:
+  `ux_anywhere_12_edits_to_different_lines_both_stay`,
+  `ux_anywhere_12_an_ai_that_loses_a_line_leaves_a_suggestion`,
+  `ux_anywhere_12_an_edit_that_never_saw_the_delete_is_kept`,
+  `ux_anywhere_12_a_wrong_clock_loses_nothing`,
+  `ux_anywhere_12_three_copies_with_random_edits_lose_nothing` (pages, memories, rules,
+  skills, pictures and order, with power cuts, full disks and lost replies), and the
+  same by hand on two real computers.
+  原文：「I believe we should follow Obsidian's panel, and I'm desperate for beta tested library which provide the functionality, the mature like syncing, conflicts resolution」（2027-01-01 01:27Z, voice-typed: "pattern", "battle-tested"）
+- **UX-ANYWHERE-13** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: a
+  person who keeps the library on GitHub never needs to know Git. The words commit,
+  push, pull, branch, merge and token do not appear in Wenlan's screens, terminal or AI
+  tool replies about the library, and nothing has to be installed for it. Repository may
+  appear, since that is what GitHub calls the place. Today a computer without Git is
+  told to install it.
+  Test to write:
+  `ux_anywhere_13_a_computer_without_git_syncs`.
+  原文：「Thought that it's a tool only for the development. […] But I'm open to that.」（2027-01-01 01:44Z）
+- **UX-ANYWHERE-14** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: when
+  a computer that already has pages connects to a library that also has pages, Wenlan says
+  once what will come together, before anything is sent: how many pages, memories, rules
+  and skills on each side, and the place they go to. The person says yes or keeps them
+  apart. A computer with no pages of its own is asked nothing.
+  Tests to write:
+  `ux_anywhere_14_two_libraries_come_together_only_after_a_yes`,
+  `ux_anywhere_14_an_empty_computer_is_asked_nothing`.
+- **UX-ANYWHERE-15** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: the
+  person sees what AI tools saved while every computer was off, with which tool and
+  when, and can undo each one. Undo keeps what was written after it. Accepting a
+  suggestion changes only the lines it is about, on the page as it is then.
+  Tests to write:
+  `ux_anywhere_15_a_save_from_the_web_is_listed_and_undone`,
+  `ux_anywhere_15_accepting_a_suggestion_keeps_later_edits`.
+- **UX-ANYWHERE-16** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: what
+  the online service may do. It can open only the one place the library is kept in, never
+  the person's other files there. Limits set per AI tool, such as one Space or reading
+  only, hold with computers off too, for titles and numbers of pages as well as text.
+  Turning it off ends its access with the next request, at GitHub as well. Before it goes
+  live, the privacy page says what it can open, what it keeps and for how long.
+  Tests to write:
+  `ux_anywhere_16_a_tool_limited_to_one_space_gets_no_other`,
+  `ux_anywhere_16_the_switch_off_takes_the_access_back`.
+- **UX-ANYWHERE-17** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan:
+  moving the library to another place, or stopping, loses nothing. The new place holds
+  every page, memory, rule, skill and picture the old one did, compared file by file,
+  before the old one is left. A computer that was off during the move is told, and its
+  unsent edits come along. After stopping, every computer has the whole library and
+  Wenlan says what stays in the old place. A later place, storage
+  from Wenlan included, is added the same way.
+  Tests to write:
+  `ux_anywhere_17_a_computer_asleep_during_the_move_loses_nothing`,
+  `ux_anywhere_17_stopping_leaves_the_whole_library_on_each_computer`.
+- **UX-ANYWHERE-18** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: an
+  older Wenlan beside a newer one loses nothing. The library carries a format number that
+  releases already read (0.24.10 does): when an older one could lose text, the number goes up, and the older one refuses and sends nothing until it is updated, while
+  the library stays usable on it. 0.24.10 says which format it reads; releases after it
+  say to update.
+  Test to write:
+  `ux_anywhere_18_an_older_wenlan_that_could_lose_text_sends_nothing`.
+- **UX-ANYWHERE-19** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: no
+  computer is special. Nothing waits for one particular computer: whichever is on joins
+  edits, writes the readable `Pages` and lets the person's AI keep pages up, one AI at a
+  time per page. Today the first computer of a library does the last two alone.
+  Test to write:
+  `ux_anywhere_19_everything_goes_on_with_the_first_computer_off`.
+- **UX-ANYWHERE-20** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: a
+  lost computer or account does not end the library. The person sees their computers and
+  connected AI tools in one list and removes one from any of the others; Wenlan
+  refuses it the next time it asks. Wenlan
+  on it then stops syncing. What was already on it stays there, and whoever has the
+  computer can still use its GitHub sign-in until that is ended in GitHub's settings:
+  Wenlan says both and links there. With the
+  only computer gone, signing in on a new one brings back everything that had been sent.
+  With the GitHub account gone, the library is whole on each computer and can be kept in
+  a new place. Wenlan never starts a second, empty library without saying so.
+  Tests to write:
+  `ux_anywhere_20_a_removed_computer_gets_nothing_more`,
+  `ux_anywhere_20_a_new_computer_brings_the_library_back`.
+- **UX-ANYWHERE-21** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: an
+  edit made to a page's file on GitHub is not written over without a word. It is kept
+  aside and the person is told. Today the next sync writes over it, and the `README.md`
+  there says that `Pages` is for reading.
+  Test to write:
+  `ux_anywhere_21_an_edit_made_on_github_is_kept_aside_and_said`.
+
+### How a build is checked against this section
+
+A requirement marked `planned` here becomes `shipped` only when its row has passed on the
+build that ships. Who checks did not build it ([how we check](../how-we-check.md)). A row
+that could not be run is `unchecked`, never a pass. 7 is built already. "First" is what 0.25 needs, "Later" has its own OK.
+
+|Requirement|When|Runs by itself on every change|Tried by hand before it counts|
+|---|---|---|---|
+|12 nothing lost|First|random edits on three copies, 200 runs, every kind of item|two real computers, one of them Windows, both offline, then together|
+|11, 18, 19 which copy, old and new, no special computer|First|the tests named there|the same two computers, one on 0.24.10|
+|13 nothing to install, no Git words|First|a run with no Git on the computer; the word list against our texts|a Mac without developer tools, and Windows|
+|14, 15 joining libraries, seeing and undoing|First|the tests named there|the screens walked on a copy of real data|
+|4 quickly|First|a copy that is behind says so|twenty timed edits between two computers on home internet, 18 within 60 seconds|
+|7 readable on GitHub|First|the file names and texts|the repository opened in a browser|
+|21 an edit made on GitHub|Later|the test named there|a file changed in the browser|
+|1, 5, 9 reach with computers off|First|the tests named there, on a made-up library of 5,000 pages|two real AI tools on the web, all computers off: save in one, read in the other, one of them in Chinese|
+|6, 16 private, and what the service may open|First|the limits and the switch|the access list at GitHub before and after switching off; the privacy page read against the code|
+|8 upkeep by the person's AI|First|the pages named after a save|one real chat|
+|20 a lost computer or account|First|the tests named there|one of two computers removed from the other|
+|2, 3, 17 another place, moving, leaving|Later, with Google Drive|the same tests on each place we offer|a move between two places with a computer asleep|
+|6 end-to-end encryption|Later|the test named there|set when it is designed, with what happens when the key is lost|
+|10 room for a phone app|Later|none|read by a reviewer when the service is designed|
 
 ## From the terminal
 
@@ -7768,6 +8031,14 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   which team this computer is on, Settings says so and keeps trying. It never
   shows that as off or as no team, and offers nothing to start over it.
   原文：（尚無本人原話；2026-12-28 夜間檢查發現，待本人看過）
+- **UX-SIGN-18** `planned` The place where a person signs in says what they get from
+  it, for themselves and for a team, before it asks how. Proposed by the agents, not
+  yet confirmed by Qi-Xuan, the words: for one person "Your pages in every AI app, on
+  any computer, even with this one off", shown only once that works (UX-ANYWHERE-6),
+  and until then what is there today; for a team "Your team's pages, in your own AI
+  apps. Your own pages stay private".
+  Test to write: `ux_sign_18_the_sign_in_screen_says_what_signing_in_gives`.
+  原文：「We should be clear what the sign-in benefits communication to our users」（2026-12-31 23:35Z）；「Sure, people clear what the sign-in help for both personal and team?」（2026-12-31 23:35Z）
 - **UX-SIGN-17** `shipped` Nobody is asked to sign in before Wenlan's account
   service is live. Until then the bottom row is Settings alone, Settings has
   Sync, with the cloud folder, where Account will be, and the terminal and AI
