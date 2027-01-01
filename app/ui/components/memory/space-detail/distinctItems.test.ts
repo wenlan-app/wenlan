@@ -13,6 +13,7 @@ describe("distinctItems", () => {
     expect(distinctItems(lines("Rye is dense", "Docs next"), "Wire the oven\nRye is dense")).toEqual(lines("Docs next"));
     expect(distinctItems(lines("Rye is dense.", "Docs next"), "- Wire the oven\n- Rye is dense")).toEqual(lines("Docs next"));
     expect(distinctItems(lines("Rye is dense", "Docs next"), "1. Wire the oven\n2. Rye is dense")).toEqual(lines("Docs next"));
+    expect(distinctItems(lines("Compare rye vs. wheat", "他說「停。」"), "Compare rye vs. wheat\n他說「停。」")).toEqual([]);
   });
 
   it("keeps a short item that is only part of a summary sentence", () => {

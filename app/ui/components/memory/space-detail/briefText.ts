@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// A sentence ends at . ! ? followed by space, except after "e.g." and "i.e.".
-// CJK marks need no space after them.
-
 const CJK = /[぀-ヿ㐀-䶿一-鿿가-힯]/;
 
 // The cleaner removes a reference (PR number, commit id, branch, worktree or
@@ -255,7 +252,7 @@ function holeCount(text: string): number {
  * stays a line: AI tools often write a summary as lines or bullets, and run
  * together they read as one broken sentence (UX-SPACE-1).
  */
-function sentences(text: string): Array<[string, string, string]> {
+export function sentences(text: string): Array<[string, string, string]> {
   const chars = Array.from(text);
   const out: Array<[string, string, string]> = [];
   let body = "";
@@ -275,8 +272,13 @@ function sentences(text: string): Array<[string, string, string]> {
       i += 1;
       continue;
     }
-    const term = c === "\n" ? "" : c;
+    let term = c === "\n" ? "" : c;
     i += 1;
+    // "！！" and "。」" end one sentence, not two.
+    while ("。！？".includes(c) && i < chars.length && "。！？」』”’）)】》".includes(chars[i] as string)) {
+      term += chars[i];
+      i += 1;
+    }
     let after = "";
     while (i < chars.length && /\s/.test(chars[i] as string)) {
       after += chars[i];
@@ -383,16 +385,14 @@ function cleanSentences(text: string, count = Infinity): string {
   let out = "";
   let kept = 0;
   for (const [body, term, after] of sentences(input)) {
-    // A closing mark left over ("」") belongs to the sentence before it.
-    const hasWords = /[\p{L}\p{N}]/u.test(body);
-    if (kept === count && hasWords) break;
+    if (kept === count) break;
     // A heading keeps its words, not its marks, and is no sentence.
     const named = body.replace(HEADING, "");
     const cleaned = cleanSentence(named);
     if (cleaned.trim() === "") continue;
-    if (hasWords && named === body) kept += 1;
+    if (/[\p{L}\p{N}]/u.test(body) && named === body) kept += 1;
     out += cleaned + term;
-    if (after === "" && term !== "" && !"。！？".includes(term)) out += " ";
+    if (after === "" && term !== "" && !/^[。！？]/.test(term)) out += " ";
     out += after;
   }
   return out.trim();

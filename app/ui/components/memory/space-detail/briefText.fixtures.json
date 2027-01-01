@@ -174,6 +174,7 @@
   ["Left to do:\n1. Water\n2. Weed", "Left to do:\n1. Water\n2. Weed"],
   ["修好了登入（Windows 還沒）\n接下來寫文件", "修好了登入（Windows 還沒）\n接下來寫文件"],
   ["他說「停。」\n然後我們停了。", "他說「停。」\n然後我們停了。"],
+  ["修好了！！\n下一步？！再下一步", "修好了！！\n下一步？！再下一步"],
   ["登入改用 OAuth\n接下來寫文件", "登入改用 OAuth\n接下來寫文件"],
   ["로그인 수정\n문서 작성", "로그인 수정\n문서 작성"],
   ["Fixed the login bug.\n\nUpdated the docs (#1234).", "Fixed the login bug.\nUpdated the docs."]

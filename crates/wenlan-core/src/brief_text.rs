@@ -473,6 +473,15 @@ fn sentences(text: &str) -> Vec<(String, String, String)> {
             term.push(c);
         }
         i += 1;
+        // "！！" and "。」" end one sentence, not two.
+        while matches!(c, '。' | '！' | '？')
+            && chars
+                .get(i)
+                .is_some_and(|c| "。！？」』”’）)】》".contains(*c))
+        {
+            term.push(chars[i]);
+            i += 1;
+        }
         let mut after = String::new();
         let mut line_ends = c == '\n';
         while i < chars.len() && chars[i].is_whitespace() {
@@ -646,9 +655,7 @@ fn clean_sentences(text: &str, count: usize) -> String {
     let mut out = String::new();
     let mut kept = 0;
     for (body, term, after) in sentences(&text) {
-        // A closing mark left over ("」") belongs to the sentence before it.
-        let has_words = body.chars().any(char::is_alphanumeric);
-        if kept == count && has_words {
+        if kept == count {
             break;
         }
         // A heading keeps its words, not its marks, and is no sentence.
@@ -657,12 +664,12 @@ fn clean_sentences(text: &str, count: usize) -> String {
         if cleaned.trim().is_empty() {
             continue;
         }
-        if has_words && named.len() == body.len() {
+        if body.chars().any(char::is_alphanumeric) && named.len() == body.len() {
             kept += 1;
         }
         out.push_str(&cleaned);
         out.push_str(&term);
-        if after.is_empty() && !term.is_empty() && !matches!(term.as_str(), "。" | "！" | "？") {
+        if after.is_empty() && !term.is_empty() && !term.starts_with(['。', '！', '？']) {
             out.push(' ');
         }
         out.push_str(&after);
@@ -744,6 +751,8 @@ mod tests {
                 "修正都合併了。Windows 簽章還沒好！",
             ),
             ("One sentence only.", "One sentence only."),
+            ("修好了！！\n下一步\n再下一步", "修好了！！\n下一步"),
+            ("Fixed x\nDone y\n```\ncargo test", "Fixed x\nDone y"),
             (
                 "他說「停。」\n然後我們停了。\n接著回家。",
                 "他說「停。」\n然後我們停了。",

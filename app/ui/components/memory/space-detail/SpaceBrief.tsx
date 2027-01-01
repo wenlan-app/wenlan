@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { sentences } from "./briefText";
 import { getSpaceBrief } from "../../../lib/tauri";
 import { relativeMs } from "../page/format";
 import "./space-brief.css";
@@ -14,7 +15,7 @@ export const BRIEF_REFRESH_MS = 5_000;
 export function distinctItems<T extends { readonly line: string }>(items: readonly T[], summary: string | null): T[] {
   const norm = (text: string) => text.replace(/^\s*(?:[-*•]|[0-9]+[.)])\s+/, "").replace(/\s+/g, " ").trim().toLowerCase().replace(/[.。]+$/, "");
   // Dropped only when it equals a whole sentence or line the summary already says.
-  const said = new Set((summary ?? "").split(/\n|(?<=(?<!^\s*[0-9]+)[.!?。！？])[^\S\n]+|(?<=[。！？])/m).map(norm).filter(Boolean));
+  const said = new Set(sentences(summary ?? "").map(([body, mark]) => norm(body + mark)).filter(Boolean));
   const seen = new Set<string>();
   return items.filter((item) => {
     const key = norm(item.line);
