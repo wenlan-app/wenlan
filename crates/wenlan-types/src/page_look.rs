@@ -43,7 +43,14 @@ pub struct PageLook {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageLookVersion {
     pub id: i64,
+    /// When it was saved (unix seconds).
     pub kept_at: i64,
+    /// When it last stopped being shown (unix milliseconds, so a look put
+    /// back and replaced inside one second still orders the way it
+    /// happened). `None` while it is showing, and for a version kept before
+    /// this was recorded; those order by `kept_at` instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown_until: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
     pub active: bool,
@@ -52,7 +59,8 @@ pub struct PageLookVersion {
 }
 
 /// `GET /api/pages/{id}/look`: the page's active look (none when the page has
-/// none) and every kept version, newest first.
+/// none) and every kept version, the one showing first, then the one shown
+/// most recently.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct PageLookResponse {
     pub look: Option<PageLook>,
@@ -97,8 +105,9 @@ pub struct RemovePageLookResponse {
 /// `POST /api/pages/{id}/look/restore`: make an earlier version the look.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RestorePageLookRequest {
-    /// The version to bring back. Omitted: the newest version that is not
-    /// active.
+    /// The version to bring back. Omitted: the version shown most recently
+    /// that is not active: the one the look showing now replaced, or the
+    /// one last taken off.
     #[serde(default)]
     pub id: Option<i64>,
 }

@@ -1,5 +1,48 @@
 # Changelog
 
+## [0.24.10](https://github.com/wenlan-app/wenlan/compare/v0.24.9...v0.24.10) (2027-01-01)
+
+
+### Features
+
+* **server:** one list says who may make each change ([#2345](https://github.com/wenlan-app/wenlan/issues/2345)) ([7105e7a](https://github.com/wenlan-app/wenlan/commit/7105e7a01c1c5db45bdda4ce0644e329e7d74c4a))
+
+
+### Bug Fixes
+
+* **account:** the library comes back by itself, also when GitHub could not be reached ([#2339](https://github.com/wenlan-app/wenlan/issues/2339)) ([4eb9aef](https://github.com/wenlan-app/wenlan/commit/4eb9aef65f6f206973009a692bb5edca3c5b5e72))
+* **app:** a chat turn among similar memories is called a conversation, and a page opens on its look again ([#2351](https://github.com/wenlan-app/wenlan/issues/2351)) ([d1297fa](https://github.com/wenlan-app/wenlan/commit/d1297fa98dc68573cc1d2b22313f15a5ef71a4d3))
+* **app:** an edited memory is saved when its tab closes ([#2331](https://github.com/wenlan-app/wenlan/issues/2331)) ([d3abc6d](https://github.com/wenlan-app/wenlan/commit/d3abc6d871ce647973729606e63936a6accbd73d))
+* **app:** Back in Memories by project, and after a refresh, goes where you came from ([#2350](https://github.com/wenlan-app/wenlan/issues/2350)) ([225f171](https://github.com/wenlan-app/wenlan/commit/225f1715923104469ef056b42c356ba0a95729e0))
+* check for a forgotten source inside the write ([6d84141](https://github.com/wenlan-app/wenlan/commit/6d84141aca383b3cf7d4eb78efe1f1a6b718e3a3))
+* **cli:** a refused handoff is never reported as saved ([#2337](https://github.com/wenlan-app/wenlan/issues/2337)) ([4190ed6](https://github.com/wenlan-app/wenlan/commit/4190ed659dab1a1fa856a207a5010a77bc4ed421))
+* **cli:** a reply says what actually changed ([#2335](https://github.com/wenlan-app/wenlan/issues/2335)) ([4be5cc0](https://github.com/wenlan-app/wenlan/commit/4be5cc02512108761feb50a090f95bd1f0ba95df))
+* **core:** a title on Home is kept whole, not cut at 40 characters ([#2358](https://github.com/wenlan-app/wenlan/issues/2358)) ([e9d8af0](https://github.com/wenlan-app/wenlan/commit/e9d8af0fd1e89f8119af4971126ba1705f378e7d))
+* **core:** forgetting a chat or file while it is taken in does not bring it back ([#2366](https://github.com/wenlan-app/wenlan/issues/2366)) ([6d84141](https://github.com/wenlan-app/wenlan/commit/6d84141aca383b3cf7d4eb78efe1f1a6b718e3a3))
+* **history:** an older change shows what changed, not the whole text ([#2374](https://github.com/wenlan-app/wenlan/issues/2374)) ([7906690](https://github.com/wenlan-app/wenlan/commit/790669026fa5d92b4526f4998d8455e96d261558))
+* **map:** a link written above the first heading is drawn on the mind map ([#2360](https://github.com/wenlan-app/wenlan/issues/2360)) ([4db4473](https://github.com/wenlan-app/wenlan/commit/4db447361c97d871084f8e8cee99ce7dd6f89a4a))
+* **mcp:** a refused skill read keeps the version last read ([#2346](https://github.com/wenlan-app/wenlan/issues/2346)) ([9647c55](https://github.com/wenlan-app/wenlan/commit/9647c55f61a4923466def142c70aff175420214c))
+* **mcp:** the handoff reply names details that were not saved ([#2368](https://github.com/wenlan-app/wenlan/issues/2368)) ([3bca537](https://github.com/wenlan-app/wenlan/commit/3bca537b5cde8c21fdd4663e765fd84145c3d9fb))
+* **plugin:** the directory plugin no longer asks for the person's exact words ([#2343](https://github.com/wenlan-app/wenlan/issues/2343)) ([9fae21b](https://github.com/wenlan-app/wenlan/commit/9fae21be2097fe94fd3fcd6c320ad5e43074e890))
+* **rules:** a yes that can't count keeps the change waiting and says why ([#2372](https://github.com/wenlan-app/wenlan/issues/2372)) ([646f066](https://github.com/wenlan-app/wenlan/commit/646f066d7c0291ecf0c03e95ff0b0d40b0aecb90))
+* **search:** a search with no tool name is no longer credited to the tool it filters by ([#2330](https://github.com/wenlan-app/wenlan/issues/2330)) ([8c6fb66](https://github.com/wenlan-app/wenlan/commit/8c6fb66b156a684838180d77680c97bdeed0b163))
+* **skills:** a tool whose folder is gone no longer holds a skill change back ([#2367](https://github.com/wenlan-app/wenlan/issues/2367)) ([3ba7dd4](https://github.com/wenlan-app/wenlan/commit/3ba7dd4333e0a595717cc86496eb482d9f499e8c))
+* **space:** a Space's Brief is two sentences and says when the last handoff was ([#2363](https://github.com/wenlan-app/wenlan/issues/2363)) ([1e413c9](https://github.com/wenlan-app/wenlan/commit/1e413c91af84b1f373daeb7674a72d430ce139e6))
+* **steep:** an asked-for pass stops when the computer is warm or short of memory (UX-QUIET-1) ([#2361](https://github.com/wenlan-app/wenlan/issues/2361)) ([854abe6](https://github.com/wenlan-app/wenlan/commit/854abe69d701c38cc11ee45fa2798cc8bc73d0e8))
+* **sync:** a library you replaced or stopped stays away after a restart ([57e9cce](https://github.com/wenlan-app/wenlan/commit/57e9ccefdf7466f539961cf3e136da0c6b49b79b))
+* **sync:** a library you replaced stays away after a restart ([#2353](https://github.com/wenlan-app/wenlan/issues/2353)) ([57e9cce](https://github.com/wenlan-app/wenlan/commit/57e9ccefdf7466f539961cf3e136da0c6b49b79b))
+* **sync:** an edited picture is named, the right stop command, and Settings fits a phone ([#2316](https://github.com/wenlan-app/wenlan/issues/2316)) ([64920a5](https://github.com/wenlan-app/wenlan/commit/64920a55855aa51d6ebf44267509938cf944efdd))
+* **things:** a single request that changed a file is not dropped as a quick question (UX-THING-1) ([#2362](https://github.com/wenlan-app/wenlan/issues/2362)) ([582e066](https://github.com/wenlan-app/wenlan/commit/582e066f042eb09f684b79d58ff10c144484390b))
+* **ui:** a page's history lists no renames or moves ([#2354](https://github.com/wenlan-app/wenlan/issues/2354)) ([17a5bd9](https://github.com/wenlan-app/wenlan/commit/17a5bd961a139cc89c3c908cc9c038757ed126dc))
+* **ui:** a refresh keeps the pages open in the right-hand group ([#2380](https://github.com/wenlan-app/wenlan/issues/2380)) ([1838fba](https://github.com/wenlan-app/wenlan/commit/1838fbae797670a2b6508a2113613810f85a655d))
+* **ui:** a refresh keeps the pages open in the right-hand group (UX-HOME-8) ([1838fba](https://github.com/wenlan-app/wenlan/commit/1838fbae797670a2b6508a2113613810f85a655d))
+* **ui:** a starred page dragged down moves, and can reach the last place ([#2369](https://github.com/wenlan-app/wenlan/issues/2369)) ([d81ce90](https://github.com/wenlan-app/wenlan/commit/d81ce900a4627231a252096f1bd458d468c12ac7))
+
+
+### Performance Improvements
+
+* **mcp:** the other list replies carry no indentation either ([#2336](https://github.com/wenlan-app/wenlan/issues/2336)) ([89cd6f5](https://github.com/wenlan-app/wenlan/commit/89cd6f5616e8a40e74c37d970c6fedfea979e45a))
+
 ## [0.24.9](https://github.com/wenlan-app/wenlan/compare/v0.24.8...v0.24.9) (2026-12-31)
 
 
