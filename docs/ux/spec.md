@@ -7310,17 +7310,21 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   everything kept beside it is saved too.
   Renaming a page and changing a picture, in Wenlan or in another program, are edits like any other, so a
   rename here and an edit there end as one page.
-  Only words, titles and pictures are put together. What decides whether an AI tool reads, follows or believes
-  something is not: its Space, the line `#not-for-ai-tools`, the AI tools it is for, when a rule applies, what kind of
-  memory it is, a lock, a memory on hold, archived and deleted for good. For pages, memories, rules and skills alike, such a change counts, and what
+  Only words, titles and pictures are put together. Nothing else is, since it can decide whether an AI tool reads, follows or believes
+  something: its Space and folder, the line `#not-for-ai-tools`, the AI tools it is for, when a rule applies, how a skill may be
+  started, what kind of memory it is, an open question, a lock, a hold, archived, deleted for good, and whatever is added later. Only the order in the sidebar, an
+  icon, a look and a pin are free of this. For pages, memories, rules and skills alike, such a change counts, and what
   someone, a person or an AI tool, wrote elsewhere without having seen it is never put into the changed one. It is kept whole in the
   archive as one of its own, on every computer. Wenlan says so once, shows both, and the person puts it in, brings it back
   or deletes it. Until then no AI tool reads it and no rule in it applies. So a page moved to another Space never
   brings along words written in the old one, and a page deleted for good stays deleted while the new words are kept (that the page stays
   deleted and the new words are kept in the archive: agreed by Qi-Xuan, 2027-01-01 08:53Z, 「Sure」; that the archived one is
   the whole version, and the same way for every such change: added by the agents). When two computers each changed
-  one of these, the newer counts and the other is kept the same way; only which AI tools a rule is for is put together as
-  UX-SIGN-12 says.
+  one of these, the newer counts and the other is kept the same way, but deleted for good counts against everything. Only the AI tools a rule is for are put together as
+  UX-SIGN-12 says, when its words are the same on both.
+  Two edits put together never give an AI tool an instruction that neither of them gave. A correction replaces the memory as it was
+  then, never words written there without knowing of it, and a recap is read only by an AI tool that might read what it quotes, as it was then.
+  A picture changed in another program stays as it was on pages when more than one Space shows it, and Wenlan says so.
   Text and what decides who may read it arrive together or not at all, also when the power goes in between. An AI tool reads
   an earlier version only when it may read the page today and might read that version then. A person's yes to a memory counts
   for the words it was given to, never for words put together later.
@@ -7347,6 +7351,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_anywhere_12_a_moved_pages_history_stays_with_its_space`,
   `ux_anywhere_12_no_ai_tool_reads_what_never_saw_the_change`,
   `ux_anywhere_12_a_yes_counts_only_for_its_words`,
+  `ux_anywhere_12_two_edits_never_make_a_new_instruction`,
+  `ux_anywhere_12_a_correction_hides_only_what_it_saw`,
   `ux_anywhere_12_a_vault_note_edited_on_the_second_computer_arrives`,
   `ux_anywhere_12_three_copies_with_random_edits_lose_nothing` (pages, memories, rules,
   skills, pictures and order, with power cuts, full disks and lost replies), and the
@@ -8423,7 +8429,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   only where Wenlan writes their rules. When both sides changed, both changes
   stay. When both changed which AI tools a rule is for, what either
   added or took out counts, and a sync never gives it to a tool the person did
-  not choose; when no tool is left, each computer keeps its own until the person makes them the same (planned: the newer counts and the other is kept in the archive, UX-ANYWHERE-12). While a text of rules holds what looks like a key or hidden characters,
+  not choose; when no tool is left, each computer keeps its own until the person makes them the same (planned: the newer counts and the other is kept in the archive, also when the words differ, UX-ANYWHERE-12). While a text of rules holds what looks like a key or hidden characters,
   that text is not sent or taken, and a computer that suddenly has no rules
   deletes none elsewhere.
   原文：「Yes, but I mean, pages/skills/rules, if they sync the gdrive, how is it different than wenlan's account」（2026-12-27 16:44Z）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
