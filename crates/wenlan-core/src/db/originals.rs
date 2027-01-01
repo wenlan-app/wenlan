@@ -156,6 +156,15 @@ impl MemoryDB {
         )
         .await
         .map_err(db_error("insert original"))?;
+        // A conversation already left out as a small chore is offered again, so
+        // what it just kept shows under a thing (UX-ART-4).
+        conn.execute(
+            "UPDATE conversation_labels SET work = 1, grouped_at = NULL
+              WHERE tool = ?1 AND external_id = ?2 AND work = 0 AND title <> ''",
+            libsql::params![record.vendor.as_str(), record.conversation_id.as_str()],
+        )
+        .await
+        .map_err(db_error("offer conversation of original"))?;
         Ok(())
     }
 

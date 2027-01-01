@@ -2853,7 +2853,8 @@ Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問
   or a diagram you keep building on, it keeps it in Wenlan without being asked.
   Throwaway sketches are not kept. A text drawing (ASCII) counts. A
   conversation that kept a diagram always goes into a thing, so the diagram
-  shows under it.
+  shows under it, also when it kept it after the conversation was left out
+  (test `ux_art_4_a_diagram_kept_later_brings_its_conversation_back`).
   原文：有用的图自己存：画出计划、流程、架构，或你接着用的图，AI 自己存；随手小草图不存。eli5 的 ASCII 图也算。（2026-11-08 22:26）
 
 ## Material cards on a page

@@ -222,7 +222,11 @@ impl MemoryDB {
             "INSERT INTO conversation_labels
                 (session_id, tool, external_id, last_at, work, title, about, status, space,
                  labeled_at, touched)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             VALUES (?1, ?2, ?3, ?4,
+                     ?5 OR (?6 <> '' AND EXISTS
+                         (SELECT 1 FROM originals o
+                           WHERE o.vendor = ?2 AND o.conversation_id = ?3)),
+                     ?6, ?7, ?8, ?9, ?10, ?11)
              ON CONFLICT(session_id) DO UPDATE SET
                 last_at = excluded.last_at, work = excluded.work, title = excluded.title,
                 about = excluded.about, status = excluded.status, space = excluded.space,

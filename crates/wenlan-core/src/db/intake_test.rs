@@ -372,6 +372,23 @@ async fn ux_thing_1_a_left_out_chore_that_grows_into_work_is_offered_again() {
     assert_eq!(pending[0].title, "Release 0.21");
 }
 
+/// A diagram this conversation's AI kept.
+fn diagram_of(conv: &FoundConversation, now: i64) -> crate::db::originals::OriginalRecord {
+    crate::db::originals::OriginalRecord {
+        page_id: "page_diagram".into(),
+        vendor: conv.tool.clone(),
+        conversation_id: conv.external_id.clone(),
+        artifact_id: "diagram".into(),
+        kind: "svg".into(),
+        title: Some("Release flow".into()),
+        file_path: "originals/claude-code/drew/diagram.svg".into(),
+        conversation_url: String::new(),
+        written_at: None,
+        imported_at: now,
+        replaces: None,
+    }
+}
+
 /// The grouping model may leave out a small chore, but never one whose AI
 /// kept a diagram: it gets a thing of its own, once.
 #[tokio::test]
@@ -387,21 +404,7 @@ async fn ux_art_4_a_left_out_conversation_that_kept_a_diagram_gets_its_own_thing
             .await
             .unwrap();
     }
-    db.insert_original(&crate::db::originals::OriginalRecord {
-        page_id: "page_diagram".into(),
-        vendor: drew.tool.clone(),
-        conversation_id: drew.external_id.clone(),
-        artifact_id: "diagram".into(),
-        kind: "svg".into(),
-        title: Some("Release flow".into()),
-        file_path: "originals/claude-code/drew/diagram.svg".into(),
-        conversation_url: String::new(),
-        written_at: None,
-        imported_at: now,
-        replaces: None,
-    })
-    .await
-    .unwrap();
+    db.insert_original(&diagram_of(&drew, now)).await.unwrap();
 
     let pending = db.intake_pending(50).await.unwrap();
     let grouping = Grouping {
@@ -430,6 +433,42 @@ async fn ux_art_4_a_left_out_conversation_that_kept_a_diagram_gets_its_own_thing
         .await
         .unwrap();
     assert!(db.intake_pending(50).await.unwrap().is_empty());
+}
+
+/// A diagram kept after the conversation was left out, or in one read as no
+/// work, still brings the conversation back to be given a thing.
+#[tokio::test]
+async fn ux_art_4_a_diagram_kept_later_brings_its_conversation_back() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    let drew = found("drew", now - 3_600);
+    db.record_conversation_label(&drew, &work("Release flow", "Talked"), None)
+        .await
+        .unwrap();
+    let pending = db.intake_pending(50).await.unwrap();
+    let left_out = Grouping {
+        left_out: vec![0],
+        ..Default::default()
+    };
+    db.apply_intake_grouping(&pending, &[], &left_out)
+        .await
+        .unwrap();
+    assert!(db.intake_pending(50).await.unwrap().is_empty());
+
+    db.insert_original(&diagram_of(&drew, now)).await.unwrap();
+    // The next reading calls it no work; the diagram still counts.
+    let mut chore = work("Release flow", "Talked");
+    chore.work = false;
+    db.record_conversation_label(&drew, &chore, None)
+        .await
+        .unwrap();
+    let pending = db.intake_pending(50).await.unwrap();
+    assert_eq!(pending.len(), 1);
+    db.apply_intake_grouping(&pending, &[], &left_out)
+        .await
+        .unwrap();
+    let own = db.session_things(&pending[0].session_id).await.unwrap();
+    assert_eq!(own[0].title.as_deref(), Some("Release flow"));
 }
 
 #[tokio::test]
