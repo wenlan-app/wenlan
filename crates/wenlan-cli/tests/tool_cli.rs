@@ -923,3 +923,49 @@ fn with_no_terminal_a_page_request_is_not_the_persons() {
     let said = common::in_terminal(&command, &["undo"], "");
     assert!(!said.contains("requires auth"), "{said}");
 }
+
+#[test]
+fn ux_cli_18_json_receipts_carry_the_undo() {
+    let page = text(&json!({ "page": { "id": "page_a", "title": "Install notes", "version": 1 }, "sources": [] }).to_string());
+    let archived = "Page page_a archived.\nUndo wenlan undo abc123";
+    let forgotten = "Memory forgotten: it can be restored\nUndo wenlan undo def456";
+    let mut written = text("Refreshed page page_a");
+    written["_meta"] = json!({"wenlan/updated": {"count": 1, "items": [{
+        "kind": "page", "title": "Install notes", "action": "updated", "from": "Terminal",
+        "sent_to": [], "undo_code": "ghi789"
+    }]}});
+    for (replies, args, said, code) in [
+        (
+            vec![page.clone(), text(archived)],
+            &["pages", "delete", "page_a", "--yes"][..],
+            archived,
+            "abc123",
+        ),
+        (
+            vec![text(forgotten)],
+            &["memories", "forget", "mem_1", "--yes"][..],
+            forgotten,
+            "def456",
+        ),
+        (
+            vec![page, written],
+            &["pages", "write", "page_a"][..],
+            "Refreshed page page_a",
+            "ghi789",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mcp = stand_in(dir.path(), &replies);
+        let output = cli(&mcp)
+            .args(["--format", "json"])
+            .args(args)
+            .write_stdin("Body.\n")
+            .output()
+            .unwrap();
+        let shown: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            shown,
+            json!({ "text": said, "undo": format!("wenlan undo {code}") })
+        );
+    }
+}

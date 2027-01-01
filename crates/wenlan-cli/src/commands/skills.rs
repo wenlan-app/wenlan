@@ -2229,14 +2229,16 @@ async fn import(
     })
 }
 
+fn removal_undo(removed: &SkillRemoveResponse) -> Option<String> {
+    let id = removed.undo_id.as_deref()?;
+    Some(wenlan_types::undo::undo_code("rules", id, 0))
+}
+
 fn removed_for_a_person(removed: &SkillRemoveResponse, base: &str) -> String {
     let name = one_line(&removed.removed);
     let mut item = skill_receipt(&name, Some("removed"), &[], base);
-    if let Some(id) = &removed.undo_id {
-        item.set_undo(
-            &super::receipt::opener(base),
-            wenlan_types::undo::undo_code("rules", id, 0),
-        );
+    if let Some(code) = removal_undo(removed) {
+        item.set_undo(&super::receipt::opener(base), code);
     }
     let mut out = format!("{}\n", super::receipt::text(vec![item]));
     if removed.undo_id.is_none() && removed.folders.is_empty() && removed.kept.is_empty() {
@@ -2580,8 +2582,9 @@ async fn remove_once(
             plan.expected_folders.as_deref(),
         )
         .await?;
-    show(format, quiet, &removed, |v| {
-        removed_for_a_person(v, client.base_url())
+    let json = super::receipt::json(&removed, client.base_url(), removal_undo(&removed))?;
+    show(format, quiet, &json, |_| {
+        removed_for_a_person(&removed, client.base_url())
     })?;
     Ok(Some(removed))
 }
@@ -4443,6 +4446,14 @@ mod tests {
              Your own copy is still in Claude Code and Cursor.\n"
                 .replace("CODE", &code)
         );
+        // UX-CLI-18: the JSON has the undo too, only where the text shows it.
+        let json = |base: &str| {
+            crate::commands::receipt::json(&removed, base, removal_undo(&removed)).unwrap()
+        };
+        let here = json("http://127.0.0.1:7878");
+        assert_eq!(here["undo"], format!("wenlan undo {code}"));
+        assert_eq!(here["undoId"], "removed:skill:1-abc");
+        assert!(json("https://wenlan.example.com").get("undo").is_none());
         // A skill Wenlan saved, over a copy the person already had.
         let own = SkillRemoveResponse {
             undo_id: None,
