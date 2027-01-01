@@ -1547,7 +1547,7 @@ export default function PageDetail({
         phase: "idle", pinned: null, error: null, draft: "",
         done: { from, to: from + after.length, before, takeKeys, inText, content: current.content, fromVersion: current.version, version: result.version },
       });
-      if (current.source_memory_ids.length) {
+      if (current.source_memory_ids.length || current.basis?.length) {
         fixSource(originPageId, { tool: fixToolShown, version: result.version, start: range.start, was: range.text, now: result.replacement, note });
       }
     } catch (error) {

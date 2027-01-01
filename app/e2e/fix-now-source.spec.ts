@@ -19,20 +19,20 @@ const REPORT: FixSourceReport = {
   pages_to_check: [{ kind: "page", id: "p-2", title: "October calendar" }],
 };
 
-function fixture(sources: string[]): WenlanPage {
+function fixture(sources: string[], basis?: WenlanPage["basis"]): WenlanPage {
   return {
     id: "fix-source-e2e", title: TITLE, summary: null, content: SOURCE, entity_id: null,
     domain: "Wenlan", space: "Wenlan", source_memory_ids: sources, version: 3, status: "active",
     creation_kind: "authored", review_status: "confirmed", created_at: "2026-12-20T12:00:00.000Z",
-    last_compiled: "2026-12-20T12:00:00.000Z", last_modified: "2026-12-20T12:00:00.000Z", user_edited: false,
+    last_compiled: "2026-12-20T12:00:00.000Z", last_modified: "2026-12-20T12:00:00.000Z", user_edited: false, basis,
   };
 }
 
 async function fixLine(page: Page, options: {
-  sources?: string[]; undoLeft?: FixSourceReport["left"]; delay?: number; report?: FixSourceReport; fail?: boolean;
+  sources?: string[]; basis?: WenlanPage["basis"]; undoLeft?: FixSourceReport["left"]; delay?: number; report?: FixSourceReport; fail?: boolean;
 } = {}) {
   const mock = await installTauriMock(page, {
-    locale: "en", rawActions: [], fixture: { ...createSpacesNavigationFixture(), pages: [fixture(options.sources ?? ["mem-1"])] },
+    locale: "en", rawActions: [], fixture: { ...createSpacesNavigationFixture(), pages: [fixture(options.sources ?? ["mem-1"], options.basis)] },
     pageScenario: { fixNowReply: REPLY, fixSource: options.report ?? REPORT, undoFixSourceLeft: options.undoLeft },
     ...(options.delay ? { delays: { fix_page_source: options.delay } } : {}),
   });
@@ -110,4 +110,12 @@ test("ux_who_19_a_page_with_no_sources_says_nothing_about_them", async ({ page }
   const mock = await fixLine(page, { sources: [] });
   await expect(page.getByTestId("fix-now-source")).toBeEmpty();
   expect(called(mock, "fix_page_source")).toEqual([]);
+});
+
+test("ux_who_19_a_page_it_relies_on_is_checked_too", async ({ page }) => {
+  const mock = await fixLine(page, {
+    sources: [],
+    basis: [{ page_id: "page-facts", title: "Offsite facts", state: "ok", from_version: 1, to_version: 1, minor_only: false }],
+  });
+  await expect.poll(() => called(mock, "fix_page_source").length).toBe(1);
 });

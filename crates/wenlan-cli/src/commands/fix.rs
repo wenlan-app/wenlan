@@ -71,20 +71,16 @@ pub async fn run(
     let by = tool_name(fixed.tool.as_deref().or(tool).unwrap_or("claude-code"));
     // The page is right already; where the words came from follows. If that
     // fails, the fix stands and the reply says so.
-    let source = if current.source_memory_ids.is_empty() {
-        None
-    } else {
-        eprintln!("Checking where this came from…");
-        let req = FixSourceRequest {
-            version: fixed.version,
-            start,
-            was: text.to_string(),
-            now: fixed.replacement.clone(),
-            note: note.to_string(),
-        };
-        Some(client.fix_page_source_as_person(&id, &req, sent).await.ok())
+    eprintln!("Checking where this came from…");
+    let req = FixSourceRequest {
+        version: fixed.version,
+        start,
+        was: text.to_string(),
+        now: fixed.replacement.clone(),
+        note: note.to_string(),
     };
-    let source_lines = source.as_ref().map(|report| source_lines(report.as_ref()));
+    let source = client.fix_page_source_as_person(&id, &req, sent).await.ok();
+    let source_lines = source_lines(source.as_ref());
     let (before, after) = lines_around(&current.content, start, end, &fixed.replacement);
     let undo = format!(
         "wenlan undo {}",
@@ -105,7 +101,7 @@ pub async fn run(
         ResolvedFormat::Table => format!(
             "Fixed \"{}\" with {by}.\nBefore: {before}\nAfter:  {after}\n{}Undo:   {undo}{}",
             super::skills::one_line(&current.title),
-            source_lines.unwrap_or_default(),
+            source_lines,
             super::receipt::opener(client.base_url())
                 .command_context()
                 .unwrap_or_default()
