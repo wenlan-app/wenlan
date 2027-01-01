@@ -3039,7 +3039,8 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   renames its folder, or a teammate renames a Space they share.
   Tests: `ux_space_6_skills_kept_for_a_renamed_space_follow_it`,
   `ux_space_6_folders_tied_to_a_renamed_space_follow_it`,
-  `ux_space_6_a_repository_tied_to_a_renamed_space_follows_it`.
+  `ux_space_6_a_repository_tied_to_a_renamed_space_follows_it`,
+  `ux_space_6_everything_that_names_a_renamed_space_follows_in_one_call`.
 
 ## Memories shared across your AI tools
 

@@ -320,9 +320,7 @@ pub(crate) async fn rename_space(
     if renaming {
         // The Space has its new name by now, so the share below follows it even
         // when this fails.
-        if let Err(error) = wenlan_core::config::follow_renamed_space(name, &space.name) {
-            tracing::warn!("[spaces] the sources, skills or folders of a renamed Space did not follow it: {error}");
-        }
+        crate::skill_registry_routes::follow_renamed_space(name, &space.name).await;
     }
     if let Some(root) = page_root.filter(|_| renaming) {
         // After the answer: a large Space has many files.

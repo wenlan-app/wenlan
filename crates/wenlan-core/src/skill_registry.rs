@@ -1555,7 +1555,11 @@ pub fn follow_renamed_space(
 /// move from one into the other, so the folder itself gets the new capitals.
 fn change_capitals(root: &Path, from: &str, to: &str) -> Result<(), RegistryError> {
     let spaces = root.join("spaces");
-    let [old, new] = [from, to].map(|name| spaces.join(crate::space_folders::folder_name(name)));
+    let folder = crate::space_folders::folder_name;
+    let [old, new] = [from, to].map(|name| spaces.join(folder(name)));
+    if folder(from).to_lowercase() != folder(to).to_lowercase() {
+        return Ok(());
+    }
     let is_new = |entry: std::fs::DirEntry| entry.path() == new;
     let listed = std::fs::read_dir(&spaces).is_ok_and(|all| all.flatten().any(is_new));
     if old == new || listed || !new.exists() {

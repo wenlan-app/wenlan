@@ -805,6 +805,35 @@ fn write_config_locked(
 mod tests {
     use super::*;
 
+    /// All three kinds follow in the one call every rename makes, and one that
+    /// can't holds up none of the others.
+    #[test]
+    fn ux_space_6_everything_that_names_a_renamed_space_follows_in_one_call() {
+        use crate::skill_registry::{import_local_fully_shown, list_installed, set_scope};
+        use wenlan_types::skill_registry::Scope;
+        let scratch = tempfile::tempdir().unwrap();
+        let [home, data, skill] = ["home", "data", "pack"].map(|name| scratch.path().join(name));
+        [&home, &data, &skill].map(|dir| std::fs::create_dir(dir).unwrap());
+        let text = "---\nname: pack\ndescription: Words.\n---\n\nDo it.\n";
+        std::fs::write(skill.join("SKILL.md"), text).unwrap();
+        import_local_fully_shown(&home, &skill, 1).unwrap();
+        let kept_for = |name: &str| Scope::Space { name: name.into() };
+        set_scope(&home, "pack", kept_for("Trips")).unwrap();
+        let folders = home.join("spaces.toml");
+        let tied = |name: &str| format!("[[mapping]]\nprefix = \"~/t\"\nspace = \"{name}\"\n");
+        std::fs::write(&folders, tied("Trips")).unwrap();
+
+        follow_in(&home, &data, &[], "Trips", "Journeys").unwrap();
+        assert_eq!(list_installed(&home)[0].scope, kept_for("Journeys"));
+        assert_eq!(std::fs::read_to_string(&folders).unwrap(), tied("Journeys"));
+
+        // A folder of that name is in the way of the skill.
+        std::fs::create_dir_all(home.join("spaces/Walks/skills/pack")).unwrap();
+        follow_in(&home, &data, &[], "Journeys", "Walks").unwrap_err();
+        assert_eq!(list_installed(&home)[0].scope, kept_for("Journeys"));
+        assert_eq!(std::fs::read_to_string(&folders).unwrap(), tied("Walks"));
+    }
+
     #[test]
     fn ux_skill_56_test_data_root_uses_the_same_scratch_root_as_config() {
         assert_eq!(default_data_root(), default_config_root());
