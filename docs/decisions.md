@@ -18,8 +18,9 @@ are in the hidden `~/.wenlan`, beside the program, and the other rules in the da
 - **Chosen:** `~/Wenlan/` with `spaces/<Space>/` holding that Space's `pages`, `memories`,
   `rules` and `skills`, the same four folders at the top for what is in no Space or counts
   everywhere, `agents` and `connectors` (never a key in them) once there are any, `USER.md` for About you, and a hidden `.wenlan/` inside it for Wenlan's own
-  files. GitHub or Drive gets the same folders. The old `~/.wenlan` shrinks to links, with
-  a copy of the program on Windows. One person has one library with Spaces.
+  files. GitHub or Drive gets the same folders. The program moves to
+  `~/.local/bin`. A new install never gets the old `~/.wenlan`, one that is there stays while
+  older tools look in it (「Sounds good」, 2027-01-01 08:20Z). One person has one library with Spaces.
 - **How:** first a version that understands both layouts and moves nothing, then one
   question and one move of everything.
 - **Why:** a person can find and open what is theirs, and a Space is one folder that can be
