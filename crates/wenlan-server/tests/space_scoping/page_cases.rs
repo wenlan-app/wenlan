@@ -161,13 +161,6 @@ pub async fn unknown_selectors_are_rejected() {
             Method::Post,
         ),
         (
-            HttpMethod::POST,
-            format!("/api/pages/{page}/fix/source/undo"),
-            Some(json!({"version":1})),
-            "/api/pages/{id}/fix/source/undo",
-            Method::Post,
-        ),
-        (
             HttpMethod::GET,
             format!("/api/pages/{page}/sources"),
             None,

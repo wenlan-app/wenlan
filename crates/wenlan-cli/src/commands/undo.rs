@@ -663,36 +663,65 @@ async fn undo(
             let Ok(earlier) = page_undo(&now.history, now.current_version, *version) else {
                 bail!("\"{}\" changed again just now, so nothing was undone. Run `wenlan undo` to see what can be undone.", one_line(&name));
             };
-            let said = Session::start_for_pages(caller)?.call_text(
-                "restore_page_version",
-                serde_json::json!({ "page_id": id, "version": earlier, "expected_version": version }),
-            )?;
-            ensure!(said.starts_with("Restored version "), "{said}");
-            let by_ai = now.history.iter().any(|item| {
-                item.version == Some(*version) && item.edited_by.as_deref() == Some("agent_refresh")
-            });
-            let source = match client.undo_fix_page_source_as_person(id, *version).await {
-                Ok(Some(source)) if !source.left.is_empty() => format!(
-                    "warning: The page is back as it was, but this couldn't be put back: {}{}\n",
-                    super::fix::source_names(&source.left),
-                    if source.left_may_be_incomplete {
-                        ". Wenlan was stopped during the fix, so this may not be all. Check pages that use it too."
-                    } else {
-                        ""
-                    }
-                ),
-                Ok(Some(source)) if source.left_may_be_incomplete => {
-                    "warning: The page is back as it was. Wenlan was stopped during the fix, so something else may have changed too. Check pages that say the same.\n".into()
-                }
-                // Only the person may put a source back. Whether this was a
-                // Fix now is not known here, so the line says "if".
-                Ok(None) if by_ai => {
+            use std::io::IsTerminal;
+            let (said, source) = if super::person_way::is_the_persons(caller)
+                && super::page_tools::confirm_is_the_persons(
+                    client.names_an_agent() || client.session().is_some(),
+                    std::io::stdin().is_terminal(),
+                    std::io::stdout().is_terminal(),
+                )
+                && client.is_local()
+                && client.person_key().await.is_some()
+            {
+                let text = now
+                    .history
+                    .iter()
+                    .find(|item| {
+                        item.version == Some(earlier) && item.kind != PageHistoryKind::SourceUpdate
+                    })
+                    .and_then(|item| item.text.as_ref())
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "Wenlan did not keep the earlier text, so nothing was undone."
+                        )
+                    })?;
+                let path = format!(
+                    "/api/memory/{}/update-page",
+                    crate::client::page_id_in_path(id)?
+                );
+                let request = serde_json::json!({
+                    "content": text, "source_memory_ids": [], "expected_version": version,
+                    "caller_id": "wenlan-cli", "operation_id": uuid::Uuid::new_v4().to_string(),
+                    "restored_from": earlier
+                });
+                let saved = client.put_back_page(&path, &request).await?;
+                ensure!(saved.ok, "Nothing was undone.");
+                let source = match saved.sources_put_back {
+                    Some(source) if !source.left.is_empty() => format!(
+                        "warning: The page is back as it was, but this couldn't be put back: {}{}\n",
+                        super::fix::source_names(&source.left),
+                        if source.left_may_be_incomplete { ". Wenlan was stopped during the fix, so this may not be all. Check pages that use it too." } else { "" }
+                    ),
+                    Some(source) if source.left_may_be_incomplete => "warning: The page is back as it was. Wenlan was stopped during the fix, so something else may have changed too. Check pages that say the same.\n".into(),
+                    _ => String::new(),
+                };
+                (format!("Restored version {earlier} of page {id}\n"), source)
+            } else {
+                let said = Session::start_for_pages(caller)?.call_text(
+                    "restore_page_version",
+                    serde_json::json!({ "page_id": id, "version": earlier, "expected_version": version }),
+                )?;
+                ensure!(said.starts_with("Restored version "), "{said}");
+                let by_ai = now.history.iter().any(|item| {
+                    item.version == Some(*version)
+                        && item.edited_by.as_deref() == Some("agent_refresh")
+                });
+                let source = if by_ai {
                     "warning: Only the page was put back. If Fix now also changed where the words came from, that stays changed.\n".into()
-                }
-                Ok(_) => String::new(),
-                Err(error) => format!(
-                    "warning: The page is back as it was, but where its words came from couldn't be checked: {error}\n"
-                ),
+                } else {
+                    String::new()
+                };
+                (said, source)
             };
             let mut item = receipt(UpdatedKind::Page, name, put_back, Some(OpenItem::Page(id)));
             item.scope = Some(format!("version {earlier}"));

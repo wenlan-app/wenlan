@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { getPageRevisions, undoFixPageSource, updatePage, type PageHistoryItem } from "../../../lib/tauri";
+import { getPageRevisions, updatePage, type PageHistoryItem } from "../../../lib/tauri";
 import { Button } from "../settings/primitives";
 import { fixSourceUndoProblem } from "./fixSource";
 import { historyTexts } from "./HistoryChangeDialog";
@@ -54,20 +54,17 @@ export function PutBackButton({ pageId, item, onDone }: Props) {
       });
       if (outcome.outcome === "failure") setRefused(outcome.message);
       if (outcome.outcome !== "saved") throw new Error(outcome.outcome);
+      if (outcome.sourcesPutBack) {
+        const problem = fixSourceUndoProblem(outcome.sourcesPutBack, t, i18n.language);
+        if (problem) toast.error(problem);
+      }
     },
     onSuccess: () => {
       for (const queryKey of [["page-revisions-text", pageId], ["page-revisions", pageId], ["page", pageId], ["page-sentences", pageId]]) {
         void queryClient.invalidateQueries({ queryKey });
       }
       onDone();
-      // A Fix now may have corrected where the words came from: back too, as
-      // its own Undo does. Nothing to put back for any other change.
-      if (current && item.kind === "ai_edit" && item.version != null) {
-        void undoFixPageSource(pageId, item.version).then((undone) => {
-          const problem = fixSourceUndoProblem(undone, t, i18n.language);
-          if (problem) toast.error(problem);
-        }).catch(() => undefined);
-      }
+
     },
     // Opened again, the change compares with the page as it is by then.
     onError: () => void queryClient.invalidateQueries({ queryKey: ["page-revisions-text", pageId], refetchType: "none" }),

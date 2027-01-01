@@ -81,10 +81,6 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
             "/api/pages/{id}/fix/source",
             post(fix::source::handle_fix_page_source),
         )
-        .route(
-            "/api/pages/{id}/fix/source/undo",
-            post(fix::source::handle_undo_fix_page_source),
-        )
         .route("/api/pages/{id}/review", post(handle_review_page))
         .route(
             "/api/pages/{id}/review-required",
@@ -2914,8 +2910,23 @@ pub async fn handle_update_page(
     PageResponse<wenlan_types::responses::ManualPageWriteResponse, MemberManualWrite>,
     ServerError,
 > {
+    tokio::spawn(async move { update_page(state, header_space, actor, id, headers, wire).await })
+        .await
+        .map_err(|error| ServerError::Internal(error.to_string()))?
+}
+
+async fn update_page(
+    state: Arc<RwLock<ServerState>>,
+    header_space: Option<String>,
+    actor: Option<crate::team_actor::ActingMember>,
+    id: String,
+    headers: HeaderMap,
+    wire: wenlan_types::requests::ManualPageEditRequest,
+) -> Result<
+    PageResponse<wenlan_types::responses::ManualPageWriteResponse, MemberManualWrite>,
+    ServerError,
+> {
     let private = actor.is_none();
-    let _rules = crate::skill_grow::RulesPageWrite::begin(&state, Some(&id)).await;
     let wenlan_types::requests::ManualPageEditRequest {
         edit: req,
         minor,
@@ -2937,6 +2948,7 @@ pub async fn handle_update_page(
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?
         .ok_or_else(|| ServerError::NotFound(format!("page {id} not found")))?;
+    let before_version = before.version;
     // A team member through the team server: only a page of the Space the
     // team gate checked, recorded as that member's hand edit (the writer a
     // desktop member's edit has when it syncs). Everything else is the same.
@@ -2966,6 +2978,15 @@ pub async fn handle_update_page(
             )));
         }
     }
+    let sources = fix::source::prepare_restore(
+        &db,
+        &id,
+        restored_from,
+        before_version,
+        private && header_space.is_none() && fix::is_local_person(&headers),
+    )
+    .await?;
+    let _rules = crate::skill_grow::RulesPageWrite::begin(&state, Some(&id)).await;
     // The body this edit was made on, when the write is fenced on it: only
     // then can a heading whose words changed be read as renamed.
     let edited_from = (req.expected_version == Some(before.version)).then_some(before.content);
@@ -3068,6 +3089,14 @@ pub async fn handle_update_page(
     match result.outcome {
         WriteOutcome::Wrote | WriteOutcome::Unchanged => {
             use wenlan_types::responses::{ManualPageWriteResponse, PageProjectionStatus};
+            let sources_put_back = if result.outcome == WriteOutcome::Wrote {
+                match sources {
+                    Some(sources) => sources.finish(&db, page_root.as_deref()).await,
+                    None => None,
+                }
+            } else {
+                None
+            };
             let (projection_status, projection_error) = match page_root {
                 Some(root) => {
                     let projected =
@@ -3093,6 +3122,7 @@ pub async fn handle_update_page(
             };
             Ok(PageResponse::for_caller(
                 ManualPageWriteResponse {
+                    sources_put_back,
                     basis_confirm: result.basis_confirm,
                     ok: true,
                     projection_status,

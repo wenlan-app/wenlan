@@ -5983,13 +5983,13 @@ export type UpdatePageFailureKind =
 export type BasisConfirmOutcome = "confirmed" | "moved_on" | "not_saved";
 
 export type UpdatePageOutcome =
-  | { outcome: "saved"; basisConfirm?: BasisConfirmOutcome; skippedTools?: SkippedTool[] }
+  | { outcome: "saved"; basisConfirm?: BasisConfirmOutcome; skippedTools?: SkippedTool[]; sourcesPutBack?: UndoFixSourceReport }
   | {
       outcome: "upgrade_required";
       reportedVersion: string;
       requiredFloor: string;
     }
-  | { outcome: "conflict"; message: string }
+  | { outcome: "conflict"; message: string; sourcesPutBack?: UndoFixSourceReport }
   | {
       outcome: "failure";
       kind: UpdatePageFailureKind;
@@ -6118,10 +6118,6 @@ export interface UndoFixSourceReport {
   left: FixSourceItem[];
   /** The fix was stopped halfway: `left` may not be all, even when empty. */
   left_may_be_incomplete?: boolean;
-}
-
-export async function undoFixPageSource(id: string, version: number): Promise<UndoFixSourceReport> {
-  return invoke<UndoFixSourceReport>("undo_fix_page_source", { id, request: { version } });
 }
 
 /** @deprecated Use {@link updatePage} instead. */

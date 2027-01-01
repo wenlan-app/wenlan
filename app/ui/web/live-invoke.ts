@@ -899,7 +899,6 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       a.request,
       AS_PERSON,
     ),
-  undo_fix_page_source: (a) => post(`/api/pages/${enc(String(a.id))}/fix/source/undo`, a.request, AS_PERSON),
   // As the app's command: `held-back` for none because Codex failed its self-test.
   get_fix_tool: () => get("/api/status")
     .then((r) => r?.fix_tool === "none" && r?.fix_codex_held_back ? "held-back" : r?.fix_tool ?? null),
@@ -1396,14 +1395,15 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
           message: "Daemon did not confirm the page update.",
         };
       }
-      return response.basis_confirm
-        ? { outcome: "saved", basisConfirm: response.basis_confirm }
-        : { outcome: "saved" };
+      return { outcome: "saved", ...(response.basis_confirm ? { basisConfirm: response.basis_confirm } : {}), ...(response.sources_put_back ? { sourcesPutBack: response.sources_put_back } : {}) };
     } catch (error) {
       if (!(error instanceof HttpError)) throw error;
       if (error.status === 409) {
+        let sourcesPutBack;
+        try { const body = JSON.parse(error.body); if (Array.isArray(body.left)) sourcesPutBack = body; } catch { /* The conflict has no source report. */ }
         return {
           outcome: "conflict",
+          ...(sourcesPutBack ? { sourcesPutBack } : {}),
           message: pageUpdateErrorMessage(
             error,
             "This page changed elsewhere.",

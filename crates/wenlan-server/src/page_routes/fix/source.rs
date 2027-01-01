@@ -3,18 +3,17 @@
 //! sentence is right on the page already; the memory or Wenlan page it came
 //! from is corrected too, by the same tool, and other pages that use it are
 //! checked after that. A failure here leaves the page's fix as it is.
-//! `…/fix/source/undo` puts back what that corrected.
 
 use super::*;
 use wenlan_core::source_correction::{self, SourceCorrection};
-use wenlan_types::requests::{FixSourceRequest, UndoFixSourceRequest};
-use wenlan_types::responses::{FixSourceItem, FixSourceReport, UndoFixSourceReport};
+use wenlan_types::requests::FixSourceRequest;
+use wenlan_types::responses::{FixSourceItem, FixSourceReport, SourcesPutBackReport};
 
 static PAGE_LOCKS: std::sync::LazyLock<
     std::sync::Mutex<std::collections::HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>,
 > = std::sync::LazyLock::new(Default::default);
 
-fn page_lock(id: &str) -> Arc<tokio::sync::Mutex<()>> {
+pub(in crate::page_routes) fn page_lock(id: &str) -> Arc<tokio::sync::Mutex<()>> {
     let mut locks = PAGE_LOCKS.lock().unwrap();
     locks.retain(|_, lock| lock.strong_count() > 0);
     if let Some(lock) = locks.get(id).and_then(std::sync::Weak::upgrade) {
@@ -28,6 +27,85 @@ fn page_lock(id: &str) -> Arc<tokio::sync::Mutex<()>> {
 /// Where the undo of a fix's sources is kept, by the page version the fix made.
 fn undo_key(id: &str, version: i64) -> String {
     format!("fix_source_undo:{id}:{version}")
+}
+
+pub(in crate::page_routes) struct RestoreSources {
+    _guard: tokio::sync::OwnedMutexGuard<()>,
+    undo_ids: Vec<String>,
+    remaining: SourcesPutBackReport,
+    person: bool,
+}
+
+pub(in crate::page_routes) async fn prepare_restore(
+    db: &wenlan_core::db::MemoryDB,
+    id: &str,
+    from: Option<i64>,
+    current: i64,
+    person: bool,
+) -> Result<Option<RestoreSources>, ServerError> {
+    let Some(from) = from.filter(|version| *version < current) else {
+        return Ok(None);
+    };
+    let guard = page_lock(id).lock_owned().await;
+    let mut undo_ids = Vec::new();
+    let mut remaining = SourcesPutBackReport::default();
+    for version in (from + 1..=current).rev() {
+        let Some(undo_id) = db.get_app_metadata(&undo_key(id, version)).await? else {
+            continue;
+        };
+        let report = source_correction::source_correction_remaining(db, &undo_id).await?;
+        let mut items = left(report.left);
+        if !person && !report.left_may_be_incomplete {
+            for item in &mut items {
+                item.why = Some("needs_the_person".into());
+            }
+        }
+        remaining.left.extend(items);
+        remaining.left_may_be_incomplete |= report.left_may_be_incomplete;
+        undo_ids.push(undo_id);
+    }
+    if remaining.left_may_be_incomplete {
+        return Err(ServerError::Structured {
+            status: axum::http::StatusCode::CONFLICT,
+            body: serde_json::to_value(&remaining)
+                .map_err(|e| ServerError::Internal(e.to_string()))?,
+        });
+    }
+    Ok(Some(RestoreSources {
+        _guard: guard,
+        undo_ids,
+        remaining,
+        person,
+    }))
+}
+
+impl RestoreSources {
+    pub(in crate::page_routes) async fn finish(
+        self,
+        db: &wenlan_core::db::MemoryDB,
+        root: Option<&std::path::Path>,
+    ) -> Option<SourcesPutBackReport> {
+        if self.undo_ids.is_empty() {
+            return None;
+        }
+        if !self.person {
+            return Some(self.remaining);
+        }
+        let mut report = SourcesPutBackReport::default();
+        for undo_id in self.undo_ids {
+            match source_correction::undo_source_correction(db, &undo_id, root).await {
+                Ok(undone) => {
+                    report.left.extend(left(undone.left));
+                    report.left_may_be_incomplete |= undone.left_may_be_incomplete;
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "sources could not be put back");
+                    report.left_may_be_incomplete = true;
+                }
+            }
+        }
+        Some(report)
+    }
 }
 
 /// POST /api/pages/{id}/fix/source
@@ -187,37 +265,6 @@ async fn page_root(state: &SharedState) -> Option<std::path::PathBuf> {
         .lint_config
         .page_root()
         .map(std::path::Path::to_path_buf)
-}
-
-/// POST /api/pages/{id}/fix/source/undo
-pub async fn handle_undo_fix_page_source(
-    State(state): State<Arc<RwLock<ServerState>>>,
-    Path(id): Path<String>,
-    crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
-    crate::team_actor::TeamActor(actor): crate::team_actor::TeamActor,
-    view: crate::truth_guard::TruthView,
-    headers: HeaderMap,
-    Json(req): Json<UndoFixSourceRequest>,
-) -> Result<Json<UndoFixSourceReport>, ServerError> {
-    only_the_person(&state, header_space.as_deref(), actor.is_some(), &headers).await?;
-    let lock = page_lock(&id);
-    let undone = tokio::spawn(async move {
-        let _guard = lock.lock().await;
-        let (db, _) = named_page(&state, &id, &view).await?;
-        let Some(undo_id) = db.get_app_metadata(&undo_key(&id, req.version)).await? else {
-            return Ok::<_, ServerError>(UndoFixSourceReport::default());
-        };
-        let page_root = page_root(&state).await;
-        let undone =
-            source_correction::undo_source_correction(&db, &undo_id, page_root.as_deref()).await?;
-        Ok(UndoFixSourceReport {
-            left: left(undone.left),
-            left_may_be_incomplete: undone.left_may_be_incomplete,
-        })
-    })
-    .await
-    .map_err(|error| ServerError::Internal(error.to_string()))??;
-    Ok(Json(undone))
 }
 
 fn left(sources: Vec<source_correction::LeftSource>) -> Vec<FixSourceItem> {

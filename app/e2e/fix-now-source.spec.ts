@@ -76,20 +76,16 @@ for (const width of [390, 1280]) {
     await page.getByTestId("fix-now-undo").click();
     await expect(page.locator(".cm-line", { hasText: LINE })).toBeVisible();
     await expect(page.getByTestId("fix-now-before")).toHaveCount(0);
-    await expect.poll(() => called(mock, "undo_fix_page_source")[0]?.args).toMatchObject({ request: { version: 4 } });
+    await expect.poll(() => called(mock, "update_page").find((call) => (call.args as { restoredFrom?: number }).restoredFrom === 3)?.args).toMatchObject({ restoredFrom: 3, content: SOURCE });
   });
 }
 
-test("ux_who_19_undo_before_the_source_answers_still_puts_the_source_back", async ({ page }) => {
-  const mock = await fixLine(page, { delay: 2500, undoLeft: [{ ...MEMORY, why: "changed_since" }] });
+test("ux_who_19_undo_waits_for_an_unfinished_source_correction", async ({ page }) => {
+  const mock = await fixLine(page, { delay: 2500 });
   await page.getByTestId("fix-now-undo").click();
-  await expect(page.locator(".cm-line", { hasText: LINE })).toBeVisible();
-  await expect.poll(() => called(mock, "undo_fix_page_source").length, { timeout: 1000 }).toBe(1);
-  await expect(page.getByText("this couldn't be put back: “Offsite is Monday, north building”")).toBeVisible();
-  // The source's own answer comes after this and is not told.
-  await page.waitForTimeout(2800);
-  await expect(page.getByText("Also fixed where it came from")).toHaveCount(0);
-  expect(called(mock, "undo_fix_page_source")).toHaveLength(1);
+  await expect(page.locator(".cm-line", { hasText: REPLY })).toBeVisible();
+  await expect.poll(() => called(mock, "update_page").filter((call) => (call.args as { restoredFrom?: number }).restoredFrom === 3).length).toBe(1);
+  await expect(page.getByText("Couldn't put this text back", { exact: false })).toBeVisible();
 });
 
 test("ux_who_19_typed_past_before_the_source_answers_it_is_told_once_with_undo", async ({ page }) => {
@@ -100,7 +96,8 @@ test("ux_who_19_typed_past_before_the_source_answers_it_is_told_once_with_undo",
   const told = page.getByText("Also fixed where it came from");
   await expect(told).toBeVisible({ timeout: 8000 });
   await page.getByRole("button", { name: "Undo", exact: true }).last().click();
-  await expect.poll(() => called(mock, "undo_fix_page_source").length).toBe(1);
+  await expect(page.getByText("The page changed after the fix, so Undo would lose newer text.")).toBeVisible();
+  expect(called(mock, "update_page").filter((call) => (call.args as { restoredFrom?: number }).restoredFrom === 3)).toHaveLength(0);
 });
 
 test("ux_who_19_closed_before_the_source_answers_it_is_told_once_with_undo", async ({ page }) => {
@@ -108,9 +105,8 @@ test("ux_who_19_closed_before_the_source_answers_it_is_told_once_with_undo", asy
   await page.getByTestId("fix-now-close").click();
   await expect(page.getByText("Also fixed where it came from")).toBeVisible();
   await page.getByRole("button", { name: "Undo", exact: true }).last().click();
-  await expect.poll(() => called(mock, "undo_fix_page_source").length).toBe(1);
-  // Only the source goes back; the page keeps the fix.
-  await expect(page.locator(".cm-line", { hasText: REPLY })).toBeVisible();
+  await expect.poll(() => called(mock, "update_page").filter((call) => (call.args as { restoredFrom?: number }).restoredFrom === 3).length).toBe(1);
+  await expect(page.locator(".cm-line", { hasText: LINE })).toBeVisible();
 });
 
 test("ux_who_19_a_source_that_could_not_be_corrected_leaves_the_fix_and_says_so", async ({ page }) => {

@@ -204,7 +204,7 @@ pub(super) struct Place<'a> {
 /// The person, in the app on this computer: the person marker (checked
 /// against the person key before routing), no AI tool name, no session, and
 /// a daemon that only listens on this computer.
-fn is_local_person(headers: &HeaderMap) -> bool {
+pub(super) fn is_local_person(headers: &HeaderMap) -> bool {
     matches!(
         crate::security::bind_scope_from_env(),
         crate::security::BindScope::Unset | crate::security::BindScope::Loopback

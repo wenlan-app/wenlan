@@ -1234,14 +1234,6 @@ pub struct FixSourceRequest {
     pub note: String,
 }
 
-/// Body for `POST /api/pages/{id}/fix/source/undo`.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct UndoFixSourceRequest {
-    /// The page version the fix made.
-    pub version: i64,
-}
-
 /// Body for `POST /api/memory/{id}/update-page` (the human save). The edit
 /// itself is an [`UpdatePageRequest`]; the extra fields are flattened in
 /// so the wire stays one flat object.

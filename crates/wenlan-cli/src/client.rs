@@ -1730,29 +1730,27 @@ impl WenlanClient {
             .context("this Wenlan can't correct sources yet")
     }
 
-    /// Put back what [`Self::fix_page_source_as_person`] corrected for the fix
-    /// that made `version`. `None` where none can have been: an older Wenlan,
-    /// or an undo that is not the person's own.
-    pub(crate) async fn undo_fix_page_source_as_person(
+    pub(crate) async fn put_back_page(
         &self,
-        id: &str,
-        version: i64,
-    ) -> Result<Option<wenlan_types::responses::UndoFixSourceReport>> {
-        use std::io::IsTerminal;
-        if !self.is_local()
-            || self.names_an_agent()
-            || self.session().is_some()
-            || self.person_key().await.is_none()
-            || !crate::commands::page_tools::confirm_is_the_persons(
-                self.names_an_agent() || self.session().is_some(),
-                std::io::stdin().is_terminal(),
-                std::io::stdout().is_terminal(),
-            )
-        {
-            return Ok(None);
+        path: &str,
+        request: &serde_json::Value,
+    ) -> Result<wenlan_types::responses::ManualPageWriteResponse> {
+        let url = format!("{}{path}", self.base_url);
+        let request = self
+            .page_request(reqwest::Method::POST, path)
+            .await?
+            .json(request);
+        let response = self.send(request, &format!("POST {url} failed")).await?;
+        if response.status() == reqwest::StatusCode::CONFLICT {
+            let body = response.text().await.unwrap_or_default();
+            if let Ok(report) =
+                serde_json::from_str::<wenlan_types::responses::SourcesPutBackReport>(&body)
+            {
+                anyhow::bail!("Nothing was changed. The source correction is still unfinished. Try again after it finishes. {}", crate::commands::fix::source_names(&report.left));
+            }
+            anyhow::bail!("Nothing was changed. The page changed; run `wenlan undo` again.");
         }
-        let req = wenlan_types::requests::UndoFixSourceRequest { version };
-        self.fix_source_as_person(id, "/undo", &req).await
+        Ok(ensure_ok(response, &url).await?.json().await?)
     }
 
     async fn fix_source_as_person<T: serde::de::DeserializeOwned>(
@@ -3770,7 +3768,7 @@ pub(crate) struct FixRefusal {
 }
 
 /// A page id that is safe in a URL path.
-fn page_id_in_path(id: &str) -> Result<&str> {
+pub(crate) fn page_id_in_path(id: &str) -> Result<&str> {
     anyhow::ensure!(
         !id.is_empty()
             && id

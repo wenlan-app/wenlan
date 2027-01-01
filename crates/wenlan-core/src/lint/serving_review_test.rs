@@ -283,7 +283,6 @@ fn route_catalog_freezes_exact_global_and_scoped_keys() {
         (Method::Post, "/api/pages/{id}/restore-version"),
         (Method::Post, "/api/pages/{id}/fix"),
         (Method::Post, "/api/pages/{id}/fix/source"),
-        (Method::Post, "/api/pages/{id}/fix/source/undo"),
         (Method::Post, "/api/pages/{id}/space"),
         (Method::Get, "/api/pages/{id}/sources"),
         (Method::Get, "/api/pages/{id}/links"),

@@ -1394,6 +1394,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   sentence came from a memory or another Wenlan page that says the same wrong
   thing, that source is corrected too, and other pages that use it are checked
   next. The page says what else was fixed, and one Undo puts all of it back.
+  Putting the page back before a fix also puts that fix's sources back when
+  the person asks, and names anything left and why. An AI tool can put the
+  page back and is told which sources remain as they were. A stopped correction
+  is found before the page or its sources are changed.
   Your own files, imported texts and old chats are left as they are, and the
   page says that they still say the old thing. If the source could not be
   corrected, the fix on the page stands and the page says so. If Wenlan was

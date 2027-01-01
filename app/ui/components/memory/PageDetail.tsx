@@ -63,7 +63,6 @@ import {
   type UpdatePageFailureKind,
   fixPageRange,
   fixPageSource,
-  undoFixPageSource,
   FixPageRangeError,
 } from "../../lib/tauri";
 // Imported from its own module, not the lib/tauri barrel: tests mock that
@@ -1509,15 +1508,9 @@ export default function PageDetail({
       : t(`pageDetail.fixNow.errors.${fixNowNotice === "changed" ? "fix_page_changed" : fixNowNotice}`));
     setFixNowFor(pageId, (entry) => entry && entry.notice ? (entry.draft ? { ...entry, notice: null } : null) : entry);
   }, [fixNowNotice, pageId, setFixNowFor, t]);
-  const undoSource = useCallback(async (id: string, run: FixSourceRun) => {
-    // Not known what was put back: every corrected source is named.
-    const undone = await undoFixPageSource(id, run.version).catch(async () => ({ left: (await run.answer)?.corrected ?? [] }));
-    const problem = fixSourceUndoProblem(undone, t, i18n.language);
-    if (problem) toast.error(problem);
-    void queryClient.invalidateQueries({ queryKey: ["pages"] });
-  }, [i18n.language, queryClient, t]);
   // The page is right already; where the sentence came from follows.
   const fixSource = useCallback((id: string, input: Parameters<typeof fixPageSource>[1]) => {
+    const done = fixNowEntry(id)?.done;
     const answer = fixPageSource(id, input).catch(() => null);
     const run: FixSourceRun = { version: input.version, answer };
     setFixNowFor(id, (entry) => (entry?.done ? { ...entry, source: run } : entry));
@@ -1539,11 +1532,22 @@ export default function PageDetail({
       const lines = fixSourceLines(report, t, i18n.language);
       if (lines.length) {
         toast(lines.join(" "), report?.corrected.length
-          ? { action: { label: t("pageDetail.fixNow.undo"), onClick: () => void undoSource(id, run) } }
+          ? { action: { label: t("pageDetail.fixNow.undo"), onClick: () => void (async () => {
+            if (!done) return;
+            if (activePageIdRef.current === id && !await flushEditor()) return void toast.error(t("pageDetail.fixNow.errors.save", fixWords));
+            const current = await getPage(id).catch(() => null);
+            const version = report?.page_version ?? done.version;
+            if (!current || current.version !== version) return void toast.error(t("pageDetail.fixNow.errors.undoChanged"));
+            const outcome = await updatePage({ id, content: done.content, expectedVersion: version, callerId: "wenlan-app", operationId: createPageOperationId(), restoredFrom: done.fromVersion }).catch(() => null);
+            if (!outcome || outcome.outcome !== "saved") return void toast.error(t(outcome?.outcome === "conflict" && outcome.sourcesPutBack ? "pageHistory.putBackFailed" : "pageDetail.fixNow.errors.undoChanged"));
+            undoneSources.add(answer);
+            if (outcome.sourcesPutBack) { const problem = fixSourceUndoProblem(outcome.sourcesPutBack, t, i18n.language); if (problem) toast.error(problem); }
+            await refreshFixedPage(id);
+          })() } }
           : undefined);
       }
     });
-  }, [i18n.language, queryClient, refreshFixedPage, setFixNowFor, t, undoSource]);
+  }, [fixWords, flushEditor, i18n.language, queryClient, refreshFixedPage, setFixNowFor, t]);
   const runFixNow = useCallback(async (from: number, to: number, note: string) => {
     const originPageId = pageId;
     if (!originPageId) return;
@@ -1627,11 +1631,14 @@ export default function PageDetail({
       return void refreshFixedPage(id);
     }
     if (outcome.outcome !== "saved") {
-      dropFixNow(id, outcome.outcome === "failure" ? { reason: outcome.message } : "undoChanged", "", done.from);
+      dropFixNow(id, outcome.outcome === "failure" ? { reason: outcome.message } : outcome.outcome === "conflict" && outcome.sourcesPutBack ? { reason: t("pageHistory.putBackFailed") } : "undoChanged", "", done.from);
       return void refreshFixedPage(id);
     }
     if (state.source) undoneSources.add(state.source.answer);
-    void undoSource(id, state.source ?? { version: done.version, answer: Promise.resolve(null) });
+    if (outcome.sourcesPutBack) {
+      const problem = fixSourceUndoProblem(outcome.sourcesPutBack, t, i18n.language);
+      if (problem) toast.error(problem);
+    }
     // The editor drawn for the old text starts with a caret after it.
     const at = done.from + done.before.length;
     lastSelectionRef.current = { pageId: id, selection: { anchor: at, head: at } };
@@ -1643,7 +1650,7 @@ export default function PageDetail({
     // Only from the page itself or the strip, never from another field.
     const free = () => fixNowKeysFree(document);
     if (activePageIdRef.current === id && free()) requestAnimationFrame(() => { if (free()) editorRef.current?.focus(); });
-  }, [dropFixNow, fixWords, flushEditor, onSelectionChange, pageId, queryClient, refetchPage, refreshFixedPage, setFixNowFor, t, undoSource]);
+  }, [dropFixNow, fixWords, flushEditor, onSelectionChange, pageId, queryClient, refetchPage, refreshFixedPage, setFixNowFor, t, i18n.language]);
   // A later save moves the page on; the old text and Undo no longer apply.
   const fixNowDone = fixNowLive?.done && page?.version === fixNowLive.done.version ? fixNowLive.done : null;
   // Pages Fix now does not change yet say so at once, as a locked one does.

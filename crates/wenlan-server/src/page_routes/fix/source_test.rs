@@ -115,7 +115,7 @@ async fn ux_who_19_a_page_it_relies_on_is_asked_about_too() {
 }
 
 #[tokio::test]
-async fn ux_who_19_only_the_person_may_correct_a_source_or_undo_it() {
+async fn ux_who_19_only_the_person_may_correct_a_source() {
     let (scratch, id) = scratch().await;
     let person = || {
         vec![
@@ -126,25 +126,12 @@ async fn ux_who_19_only_the_person_may_correct_a_source_or_undo_it() {
     let mut agent = person();
     agent.push(("x-agent-name", "claude-code".to_string()));
     let source = format!("/api/pages/{id}/fix/source");
-    let undo = format!("{source}/undo");
     let ask = serde_json::json!({"version": 1, "start": 0, "was": "a", "now": "b", "note": "c"});
-    for (uri, body) in [(&source, ask), (&undo, serde_json::json!({"version": 1}))] {
-        for headers in [vec![], agent.clone()] {
-            let (status, json) = call(&scratch.state, uri, body.clone(), &headers).await;
-            assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {json}");
-            assert_eq!(json["code"], "needs_the_person");
-        }
+    for headers in [vec![], agent] {
+        let (status, json) = call(&scratch.state, &source, ask.clone(), &headers).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
+        assert_eq!(json["code"], "needs_the_person");
     }
-    // A fix that corrected no source has nothing to put back.
-    let (status, json) = call(
-        &scratch.state,
-        &undo,
-        serde_json::json!({"version": 1}),
-        &person(),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{json}");
-    assert_eq!(json["left"], serde_json::json!([]));
 }
 
 /// The person's tool, asked about a source: always the same change.
@@ -227,6 +214,7 @@ impl LlmProvider for Corrects {
 async fn ux_who_19_the_memory_behind_the_sentence_is_corrected_and_one_undo_brings_it_back() {
     let (scratch, id) = scratch().await;
     cite(&scratch, &id).await;
+    let before = scratch.db.get_page(&id).await.unwrap().unwrap();
     let req = fixed(&scratch, &id).await;
     let correction = asked(&scratch, &id, &req).await.unwrap();
     let report = correct(&scratch.state, correction, req.version, Arc::new(Corrects))
@@ -245,10 +233,12 @@ async fn ux_who_19_the_memory_behind_the_sentence_is_corrected_and_one_undo_brin
     assert_eq!(says(new.clone()).await, FIXED);
     assert!(page.source_memory_ids.contains(&new), "{page:?}");
 
+    person_edit(&scratch, &id, &format!("{}\nLater edit.\n", page.content)).await;
+    let later = scratch.db.get_page(&id).await.unwrap().unwrap();
     let (status, json) = call(
         &scratch.state,
-        &format!("/api/pages/{id}/fix/source/undo"),
-        serde_json::json!({ "version": req.version }),
+        &format!("/api/memory/{id}/update-page"),
+        serde_json::json!({ "content": before.content, "expected_version": later.version, "restored_from": before.version }),
         &[
             (CALLER_HEADER, PERSON_CALLER_VALUE.to_string()),
             (PERSON_KEY_HEADER, crate::person_key::test_key().to_string()),
@@ -256,7 +246,7 @@ async fn ux_who_19_the_memory_behind_the_sentence_is_corrected_and_one_undo_brin
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{json}");
-    assert_eq!(json["left"], serde_json::json!([]), "{json}");
+    assert_eq!(json["sources_put_back"]["left"], serde_json::json!([]));
     assert!(scratch.db.memory_stands("mem_day").await.unwrap());
     let page = scratch.db.get_page(&id).await.unwrap().unwrap();
     assert!(
@@ -264,4 +254,83 @@ async fn ux_who_19_the_memory_behind_the_sentence_is_corrected_and_one_undo_brin
         "{page:?}"
     );
     assert!(!page.source_memory_ids.contains(&new), "{page:?}");
+}
+
+#[tokio::test]
+async fn unfinished_source_correction_keeps_the_page_and_returns_its_report() {
+    let (scratch, id) = scratch().await;
+    cite(&scratch, &id).await;
+    let before = scratch.db.get_page(&id).await.unwrap().unwrap();
+    let req = fixed(&scratch, &id).await;
+    let correction = asked(&scratch, &id, &req).await.unwrap();
+    let undo_id = correction.undo_id.clone();
+    correct(&scratch.state, correction, req.version, Arc::new(Corrects))
+        .await
+        .unwrap();
+    let key = format!("source_correction:{undo_id}");
+    let raw = scratch.db.get_app_metadata(&key).await.unwrap().unwrap();
+    let mut receipt: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    receipt["finished"] = false.into();
+    scratch
+        .db
+        .set_app_metadata(&key, &receipt.to_string())
+        .await
+        .unwrap();
+    let expected =
+        wenlan_core::source_correction::undo_source_correction(&scratch.db, &undo_id, None)
+            .await
+            .unwrap();
+    let fixed_page = scratch.db.get_page(&id).await.unwrap().unwrap();
+    let (status, json) = call(&scratch.state, &format!("/api/memory/{id}/update-page"),
+        serde_json::json!({"content": before.content, "expected_version": req.version, "restored_from": before.version}),
+        &[(CALLER_HEADER, PERSON_CALLER_VALUE.to_string()), (PERSON_KEY_HEADER, crate::person_key::test_key().to_string())]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{json}");
+    assert_eq!(
+        json["left_may_be_incomplete"],
+        expected.left_may_be_incomplete
+    );
+    assert_eq!(json["left"].as_array().unwrap().len(), expected.left.len());
+    for source in expected.left {
+        assert!(json["left"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == source.id && item["why"] == "stopped"));
+    }
+    let after = scratch.db.get_page(&id).await.unwrap().unwrap();
+    assert_eq!(
+        (after.version, after.content),
+        (fixed_page.version, fixed_page.content)
+    );
+}
+
+#[tokio::test]
+async fn tool_restores_page_and_names_sources_left_in_place() {
+    let (scratch, id) = scratch().await;
+    cite(&scratch, &id).await;
+    let before = scratch.db.get_page(&id).await.unwrap().unwrap();
+    let req = fixed(&scratch, &id).await;
+    let correction = asked(&scratch, &id, &req).await.unwrap();
+    let report = correct(&scratch.state, correction, req.version, Arc::new(Corrects))
+        .await
+        .unwrap();
+    let new = &report.corrected[0].id;
+    let (status, json) = call(&scratch.state, &format!("/api/memory/{id}/update-page"),
+        serde_json::json!({"content": before.content, "expected_version": req.version, "restored_from": before.version}),
+        &[(CALLER_HEADER, PERSON_CALLER_VALUE.to_string()), (PERSON_KEY_HEADER, crate::person_key::test_key().to_string()), ("x-agent-name", "codex".into())]).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert!(
+        json["sources_put_back"]["left"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == *new && item["why"] == "needs_the_person"),
+        "{json}"
+    );
+    assert!(scratch.db.memory_stands(new).await.unwrap());
+    assert!(!scratch.db.memory_stands("mem_day").await.unwrap());
+    assert_eq!(
+        scratch.db.get_page(&id).await.unwrap().unwrap().content,
+        before.content
+    );
 }

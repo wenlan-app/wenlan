@@ -913,6 +913,44 @@ async fn stopped_halfway(db: &MemoryDB, receipt: &Receipt) -> Result<Vec<LeftSou
     Ok(left)
 }
 
+/// Sources that remain when a page is restored without changing them.
+pub async fn source_correction_remaining(
+    db: &MemoryDB,
+    undo_id: &str,
+) -> Result<SourceCorrectionUndo, WenlanError> {
+    let _guard = CORRECTION_LOCK.lock().await;
+    let Some(receipt) = db.correction_receipt(undo_id).await? else {
+        return Ok(SourceCorrectionUndo {
+            left_may_be_incomplete: true,
+            ..Default::default()
+        });
+    };
+    if !receipt.finished {
+        return Ok(SourceCorrectionUndo {
+            left: stopped_halfway(db, &receipt).await?,
+            left_may_be_incomplete: true,
+            ..Default::default()
+        });
+    }
+    let mut left = Vec::new();
+    for entry in receipt
+        .entries
+        .iter()
+        .filter(|entry| entry.state != "undone")
+    {
+        left.push(leave(db, "memory", &entry.new_id, LeftReason::ChangedSince).await);
+    }
+    for entry in receipt.pages.iter().filter(|entry| entry.state != "undone") {
+        if let Some(page) = db.get_page(&entry.id).await? {
+            left.push(leave_page(&page, LeftReason::ChangedSince));
+        }
+    }
+    Ok(SourceCorrectionUndo {
+        left,
+        ..Default::default()
+    })
+}
+
 pub async fn undo_source_correction(
     db: &MemoryDB,
     undo_id: &str,

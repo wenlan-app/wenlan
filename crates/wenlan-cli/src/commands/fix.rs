@@ -142,7 +142,7 @@ fn source_lines(report: Option<&FixSourceReport>) -> String {
     lines
 }
 
-pub(super) fn source_names(sources: &[FixSourceItem]) -> String {
+pub(crate) fn source_names(sources: &[FixSourceItem]) -> String {
     let mut names: Vec<String> = sources
         .iter()
         .filter(|source| !source.title.trim().is_empty())

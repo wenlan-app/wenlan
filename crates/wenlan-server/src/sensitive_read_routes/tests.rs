@@ -300,7 +300,6 @@ fn canonical_matrix_freezes_exact_global_and_scoped_keys() {
         (Method::Post, "/api/pages/{id}/restore-version"),
         (Method::Post, "/api/pages/{id}/fix"),
         (Method::Post, "/api/pages/{id}/fix/source"),
-        (Method::Post, "/api/pages/{id}/fix/source/undo"),
         (Method::Post, "/api/pages/{id}/space"),
         (Method::Post, "/api/pages/drafts/{id}/publish"),
         (Method::Get, "/api/pages/{id}/sources"),

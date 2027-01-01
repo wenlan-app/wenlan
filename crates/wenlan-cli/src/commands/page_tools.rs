@@ -1100,6 +1100,7 @@ pub fn run_pages(
                 json!({ "page_id": id, "version": version, "expected_version": version_of(&current)? }),
             )?;
             if !quiet && format == ResolvedFormat::Table && text.starts_with("Restored version ") {
+                let current = read_page(&mut session, &id)?;
                 println!(
                     "{}",
                     page_receipt(

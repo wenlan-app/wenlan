@@ -1632,10 +1632,9 @@ pub struct FixSourceReport {
     pub page_version: Option<i64>,
 }
 
-/// Result of `POST /api/pages/{id}/fix/source/undo`: what could not be put
-/// back. Empty when everything was, or nothing had been corrected.
+/// Sources left in place when a page is put back.
 #[derive(Debug, Default, Serialize, Deserialize)]
-pub struct UndoFixSourceReport {
+pub struct SourcesPutBackReport {
     pub left: Vec<FixSourceItem>,
     /// The fix was stopped halfway: `left` may not be all, even when empty.
     #[serde(default)]
@@ -1759,6 +1758,8 @@ pub struct PageReviewRequiredResponse {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ManualPageWriteResponse {
     pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sources_put_back: Option<SourcesPutBackReport>,
     pub projection_status: PageProjectionStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub projection_error: Option<String>,
@@ -3714,6 +3715,7 @@ mod manual_page_projection_compatibility_tests {
     fn committed_save_with_pending_projection_decodes_as_saved_for_existing_clients() {
         let response = ManualPageWriteResponse {
             basis_confirm: None,
+            sources_put_back: None,
             ok: true,
             projection_status: PageProjectionStatus::Pending,
             projection_error: Some("external edit preserved".into()),

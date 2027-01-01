@@ -243,6 +243,36 @@ fn pages_rename_finds_the_page_by_title_and_sends_its_current_version() {
 }
 
 #[test]
+fn page_restore_receipt_shows_the_saved_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let mcp = stand_in(
+        dir.path(),
+        &[
+            text(
+                &json!({"page":{"id":"page_a","title":"Before", "version":2},"sources":[]})
+                    .to_string(),
+            ),
+            text("Restored version 1 of page page_a"),
+            text(
+                &json!({"page":{"id":"page_a","title":"After", "version":3},"sources":[]})
+                    .to_string(),
+            ),
+        ],
+    );
+    cli(&mcp)
+        .args(["--format", "table", "pages", "restore", "page_a", "1"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("\"After\""));
+    let sent = calls(dir.path());
+    let names: Vec<_> = sent
+        .iter()
+        .map(|call| call["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["read_page", "restore_page_version", "read_page"]);
+}
+
+#[test]
 fn pages_write_on_an_existing_page_keeps_its_sources_and_version() {
     let dir = tempfile::tempdir().unwrap();
     let mut reply = text("Refreshed page page_a\nwarning: Source missing.\nsentence_proposals: 1 (waiting)\nedits_not_applied: 1 (kept)\n- kept \"old\"; you wanted \"new\"; waits for the person as proposal sp_1\nnext_step: Review.");
@@ -860,14 +890,12 @@ fn in_the_persons_terminal_undo_puts_a_stopped_page_back() {
         ),
         ("GET /api/rules/setup/review?with_also=true", "{}".into()),
         (
-            "POST /api/pages/page_a/restore-version",
-            theirs(json!({"restored_from": 1, "write": {"ok": true, "write_outcome": "wrote"}})),
-        ),
-        (
-            "POST /api/pages/page_a/fix/source/undo",
-            theirs(json!({"left": [
+            "POST /api/memory/page_a/update-page",
+            theirs(
+                json!({"ok": true, "projection_status": "synced", "sources_put_back": {"left": [
                 {"kind": "memory", "id": "mem_a", "title": "Atlas ships Monday.", "why": "stopped"}
-            ], "left_may_be_incomplete": true})),
+            ], "left_may_be_incomplete": false}}),
+            ),
         ),
     ]);
     let mut command = cli(&mcp);
@@ -877,16 +905,13 @@ fn in_the_persons_terminal_undo_puts_a_stopped_page_back() {
     let code = wenlan_types::undo::undo_code("page", "page_a", 2);
     let said = common::in_terminal(&command, &["undo", &code], "");
     let calls: Vec<_> = requests.try_iter().map(|(line, _)| line).collect();
-    let page = calls
-        .iter()
-        .position(|line| line == "POST /api/pages/page_a/restore-version")
-        .expect("page restored");
-    let source = calls
-        .iter()
-        .position(|line| line == "POST /api/pages/page_a/fix/source/undo")
-        .expect("source restored");
-    assert!(page < source, "{calls:?}");
-    assert!(said.contains("this may not be all"), "{said}");
+    assert!(
+        calls
+            .iter()
+            .any(|line| line == "POST /api/memory/page_a/update-page"),
+        "{calls:?}"
+    );
+    assert!(said.contains("Atlas ships Monday"), "{said}");
     assert!(
         said.contains("Atlas") && said.contains("version 1"),
         "{said}"
@@ -913,8 +938,6 @@ fn ux_who_19_piped_page_undo_leaves_sources_for_a_terminal() {
         ("GET /api/pages/page_a/revisions?include=text", revisions),
         ("GET /api/activities?actions=forget,memory_restore", json!({"activities":[]}).to_string()),
         ("GET /api/rules/setup/review?with_also=true", "{}".into()),
-        // Never asked for: here so that a wrong request would be seen.
-        ("POST /api/pages/page_a/fix/source/undo", json!({"left":[]}).to_string()),
     ]);
     let code = wenlan_types::undo::undo_code("page", "page_a", 2);
     let mut command = cli(&mcp);
@@ -943,7 +966,7 @@ fn ux_who_19_piped_page_undo_leaves_sources_for_a_terminal() {
     assert!(
         !calls
             .iter()
-            .any(|line| line == "POST /api/pages/page_a/fix/source/undo"),
+            .any(|line| line == "POST /api/memory/page_a/update-page"),
         "{calls:?}"
     );
     let said = String::from_utf8_lossy(&output.stdout).to_string()
