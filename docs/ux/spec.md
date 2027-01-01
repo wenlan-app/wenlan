@@ -1186,6 +1186,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 - **UX-VIEW-4** `shipped` The mind map draws the page's own headings, items
   and the links written in the page, with nothing to accept. Memories and
   connections the AI guesses are dashed, and count only once you keep them.
+  Keeping a guessed box keeps its line too, so nothing stays dashed without a
+  way to keep it. Test `UX-VIEW-4 keeping a guessed box keeps its line too`.
   原文：心智圖直接畫出頁面自己的標題、條目和寫在頁面裡的連結，不用收下。AI 猜的記憶和關聯是虛線，你收下才算。
 - **UX-VIEW-8** `shipped` A box drawn from the page is the page. Renaming
   it, adding a line beside or under it, moving it (Option-arrow, or dragging
@@ -1932,7 +1934,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   anyone could label a call as that button, but only ChatGPT holds the
   access of a connection made from ChatGPT, so every other connection is
   refused it. One risk stays: a program on this computer running as the
-  same person can still say yes for them. Tests
+  same person can still say yes for them. The card shows everything
+  Wenlan says came of a yes, such as a server whose key stayed where it was (test
+  `ux_chat_17 Turn on shows all that Wenlan says came of it, and only Wenlan's own words count`). Tests
   `ux_chat_17_a_plain_model_call_to_the_card_tool_is_refused`,
   `ux_chat_17_a_card_call_naming_another_action_is_refused`,
   `ux_chat_17_the_card_button_call_turns_it_on`,
@@ -2833,7 +2837,8 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   In a folder, a file with a new date counts as changed, also when its size is
   the same. A folder of over 5,000 files says how many are not checked.
 - **UX-MATERIAL-3** `shipped` One dialog settles them one after another. Changed:
-  before and now, with "Still fine", "Edit the card" and "Stop tracking".
+  before and now, with "Still fine", "Edit the card" and "Stop tracking". When
+  the card has no picture, it says there is no earlier one to compare with.
   Missing: Wenlan looks nearby first and asks where it is only when it finds
   nothing. No file is ever moved, copied or changed.
 - **UX-MATERIAL-4** `shipped` The same works from an AI tool and the terminal on
@@ -2846,7 +2851,7 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   A person links nothing by hand. A folder is not used by a page that only uses
   a file with a card of its own.
 - **UX-MATERIAL-6** `shipped` A card line `Dropped: why`, or `Dropped for
-  <picked card on the same page>: why`, fades that card. Any other page that still uses the file
+  <picked card on the same page>: why`, fades that card, all of it when it has no picture. Any other page that still uses the file
   says it was dropped and why, with one button to the one picked. Where that page
   names it in its text, it says in which page, right after the name; a page that
   says for itself what came of the file shows only its own words.
@@ -2856,7 +2861,8 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   press on the name of a picture, video or sound shows or plays that one in the
   card; a file that is gone is crossed out.
 - **UX-MATERIAL-8** `shipped` A card is one way to lay a page out, not the only
-  one. An AI tool keeps the page's own layout, and saves why a card was dropped
+  one. An AI tool keeps the page's own layout (one on the web is told so too, test
+  `ux_material_8_a_web_ai_tool_is_told_to_keep_a_pages_layout`), and saves why a card was dropped
   only when the person said why. A person can add a card by hand from the "/"
   menu.
 - **UX-MATERIAL-9** `shipped` A picture, video or sound is followed wherever a

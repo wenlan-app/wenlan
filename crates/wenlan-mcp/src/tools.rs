@@ -12067,7 +12067,7 @@ fn web_write_description(name: &str) -> Option<&'static str> {
         "forget" => "Delete one memory by ID, only when the user explicitly asks to delete it. Find it with recall and show the user its text before you call this, because the app's own permission box shows only the ID. If several memories could be meant, ask which one. It leaves recall and pages but the user can restore it; a memory from the user's own note is refused. For corrections, prefer capture with the supersedes param pointing to the old memory: this preserves history. If your agent's trust level is below full, that supersedes write may stage for human review instead of taking effect immediately.",
         "ask_to_sync_rules" => "Use when the person asks what is waiting for their answer: asks them, in this app, about each rule change and skill waiting for it, or only the one with `id`. Only the person answers; you cannot answer for them. answer_rule_plan is the card's button, never yours to call.",
         "update_brief" => "Update the connected Space Brief only when the user asks to record current project status. Read brief first, then replace its summary or add, edit, move, gate, or complete items using the returned brief_version and item versions. Conflicts are reported without overwriting newer changes. Reuse operation_id when retrying the same update. Writes only reach the Space this connection is limited to.",
-        "write_page" => "Create or refresh a page. When the user asks to turn something from this conversation into a page, call write_page with a title and the content; source_memory_ids are optional. This write can replace an existing page: omit page_id to create a new page (title required), or pass page_id to refresh that page in place, which keeps its id and version history. Never delete_page and recreate a page to refresh it. Before a refresh, read_page and pass its page.version as expected_version: if the page moved on, the write is refused with nothing changed, so re-read and retry. Without expected_version, a refresh of a page the user wrote or edited is refused the same way. A page with review_required set stages every refresh as a revision card for the user to accept. To change a page's title at the user's explicit request, use rename_page; a refresh keeps the existing title. `minor: true` marks a small edit. Writes only reach the Space this connection is limited to.",
+        "write_page" => "Create or refresh a page. When the user asks to turn something from this conversation into a page, call write_page with a title and the content; source_memory_ids are optional. This write can replace an existing page: omit page_id to create a new page (title required), or pass page_id to refresh that page in place, which keeps its id and version history. Never delete_page and recreate a page to refresh it. Before a refresh, read_page and pass its page.version as expected_version: if the page moved on, the write is refused with nothing changed, so re-read and retry. Without expected_version, a refresh of a page the user wrote or edited is refused the same way. A page with review_required set stages every refresh as a revision card for the user to accept. To change a page's title at the user's explicit request, use rename_page; a refresh keeps the existing title. Keep the page's own layout. `minor: true` marks a small edit. Writes only reach the Space this connection is limited to.",
         "rename_page" => "Rename an existing page only when the user explicitly asks to change its title. Pass the page_id and expected_version from the latest read_page result; the version prevents renaming a page that changed since it was read. This keeps the page id and content and updates [[links]] to it. Do not call this to refresh content; write_page keeps an existing title when refreshing.",
         "delete_page" => "Remove a page by id only when the user explicitly asks to remove it. The page is archived, not destroyed: its history is kept and the user can restore it from the archive. A page the user wrote or edited, or locked for review, is refused. To refresh a page while preserving its id and version history, use write_page.",
         _ => return None,
@@ -12255,7 +12255,7 @@ impl WenlanMcpServer {
                 let description: String = match tool.name.as_ref() {
                     "recall" => format!("Search this shared Space for relevant pages. Matching pages are returned in supplemental_pages with their page IDs, titles, and text. General knowledge unrelated to the library does not require this tool. recall records the query and access activity in the connected library. {TEAM_CITING_RULES}"),
                     "get_page_sources" => format!("Read the available source list for a shared page. An empty list means there are no published sources in this Space. {TEAM_CITING_RULES}"),
-                    "write_page" => "Create or refresh a page in this shared Space. Before refreshing, read the page and pass its current version as expected_version. A refresh keeps existing source links and follows the page's review settings. Use shared pages as bases.".to_string(),
+                    "write_page" => "Create or refresh a page in this shared Space. Before refreshing, read the page and pass its current version as expected_version. A refresh keeps existing source links and follows the page's review settings. Keep the page's own layout. Use shared pages as bases.".to_string(),
                     _ => continue,
                 };
                 tool.description = Some(description.into());
@@ -14206,6 +14206,17 @@ mod tests {
 
     fn visible_web_write_tools(transport: TransportMode) -> Vec<Tool> {
         make_server_with_profile(transport, "web-ai", None, ToolProfile::WebWrite).visible_tools()
+    }
+
+    #[test]
+    fn ux_material_8_a_web_ai_tool_is_told_to_keep_a_pages_layout() {
+        let _env = crate::lock_state::ENV_LOCK.blocking_lock();
+        for transport in [TransportMode::Stdio, TransportMode::Http] {
+            let tools = visible_web_write_tools(transport);
+            let write_page = tools.iter().find(|tool| tool.name == "write_page");
+            let said = write_page.and_then(|tool| tool.description.as_deref());
+            assert!(said.is_some_and(|text| text.contains("Keep the page's own layout.")));
+        }
     }
 
     #[test]
