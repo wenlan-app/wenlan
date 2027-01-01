@@ -78,9 +78,13 @@ describe("shareFailure", () => {
       .toBe("This address isn't encrypted. Use one that starts with https, or a private network like Tailscale.");
     expect(refused("https://example.com is not a Wenlan team server")).toBe("No Wenlan team was found at this address. Check it for a typo.");
     expect(refused("/Users/me/Drive/Wenlan cannot be used here: it shares the whole library, not a Space or a page")).toBe("This folder holds your whole Wenlan. Choose another one.");
-    expect(refused("Wenlan may not write in its own library, so it could not finish this.")).toBe("Wenlan was not allowed to do this.");
+    for (const address of ["192.168.1.5:7878 is not a server address", "my-mac.local:7878 is not an http(s) address"])
+      expect(refused(address)).toBe("This address isn't complete. Write it like https://team.example.com or http://192.168.1.20:7878.");
+    const locked = "Wenlan may not write in its own library, so it could not finish this. Run `wenlan stop` and `wenlan start`.";
+    expect(refused(locked)).toBe(locked);
     await i18n.changeLanguage("zh-Hant");
     expect(say(`${put} returned 422 Unprocessable Entity: {"error":"the team server at https://team.example.com did not answer in time"}`)).toBe("無法連線團隊伺服器。");
+    expect(refused(locked)).toBe(i18n.t("setup.errors.permission"));
     // The service words its own reasons in English only.
     const reason = `${put} returned 422 Unprocessable Entity: {"error":"the page is in Wedding, which is shared already"}`;
     expect(say(reason)).toBe(i18n.t("pageFiles.failed"));
