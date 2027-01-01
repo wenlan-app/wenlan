@@ -910,6 +910,8 @@ fn ux_who_19_piped_page_undo_leaves_sources_for_a_terminal() {
         ("GET /api/pages/page_a/revisions?include=text", revisions),
         ("GET /api/activities?actions=forget,memory_restore", json!({"activities":[]}).to_string()),
         ("GET /api/rules/setup/review?with_also=true", "{}".into()),
+        // Never asked for: here so that a wrong request would be seen.
+        ("POST /api/pages/page_a/fix/source/undo", json!({"left":[]}).to_string()),
     ]);
     let code = wenlan_types::undo::undo_code("page", "page_a", 2);
     let mut command = cli(&mcp);
@@ -941,7 +943,9 @@ fn ux_who_19_piped_page_undo_leaves_sources_for_a_terminal() {
             .any(|line| line == "POST /api/pages/page_a/fix/source/undo"),
         "{calls:?}"
     );
-    assert!(String::from_utf8_lossy(&output.stderr).contains("Undo in a terminal"));
+    let said = String::from_utf8_lossy(&output.stdout).to_string()
+        + &String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("Only the page was put back."), "{said}");
 }
 
 /// Run with no terminal at all, as a program does, a page request is not the

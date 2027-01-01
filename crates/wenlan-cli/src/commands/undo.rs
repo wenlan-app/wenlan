@@ -668,6 +668,9 @@ async fn undo(
                 serde_json::json!({ "page_id": id, "version": earlier, "expected_version": version }),
             )?;
             ensure!(said.starts_with("Restored version "), "{said}");
+            let by_ai = now.history.iter().any(|item| {
+                item.version == Some(*version) && item.edited_by.as_deref() == Some("agent_refresh")
+            });
             use std::io::IsTerminal;
             let terminal = super::page_tools::confirm_is_the_persons(
                 caller.agent_name.is_some() || client.session().is_some(),
@@ -679,9 +682,10 @@ async fn undo(
                     "warning: The page is back as it was, but this couldn't be put back: {}\n",
                     super::fix::source_names(&source.left)
                 ),
-                Ok(None) if !terminal => {
-                    eprintln!("Run Undo in a terminal to put the sources back.");
-                    String::new()
+                // Only the person may put a source back. Whether this was a
+                // Fix now is not known here, so the line says "if".
+                Ok(None) if !terminal && by_ai => {
+                    "warning: Only the page was put back. If Fix now also changed where the words came from, that stays changed.\n".into()
                 }
                 Ok(_) => String::new(),
                 Err(error) => format!(
