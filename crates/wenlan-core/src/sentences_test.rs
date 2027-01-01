@@ -1409,6 +1409,28 @@ async fn a_page_the_person_creates_in_the_app_is_theirs_from_birth() {
 }
 
 #[tokio::test]
+async fn undoing_an_ai_restore_removes_its_restored_sentence() {
+    let (db, _dir) = test_db().await;
+    ai_page(&db, "p", None).await;
+    for text in ["Launch Monday.", "Ship Friday.", "Launch Monday."] {
+        db.update_page_content("p", text, &["mem-tokio"], "agent_refresh")
+            .await
+            .unwrap();
+    }
+    let page = db.get_page("p").await.unwrap().unwrap();
+    record_put_back(&db, "p", page.version - 2, page.version).await;
+    let rows = page_authorship(&db, &page).await.unwrap();
+    assert_eq!(rows[0].author, SentenceAuthor::Ai);
+    assert_eq!(rows[0].since_version, page.version);
+    let undone = revert_ai_write(&db, "p", page.version, None).await.unwrap();
+    assert_eq!((undone.reverted, undone.skipped), (2, 0));
+    assert_eq!(
+        db.get_page("p").await.unwrap().unwrap().content.trim(),
+        "Ship Friday."
+    );
+}
+
+#[tokio::test]
 async fn undoing_an_ai_write_puts_back_only_its_untouched_sentences_as_the_ais() {
     let (db, _dir) = test_db().await;
     let mine = page_with_my_line(&db, "p").await;
