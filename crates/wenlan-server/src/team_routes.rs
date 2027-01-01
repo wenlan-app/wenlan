@@ -320,7 +320,9 @@ pub(crate) async fn rename_space(
     if renaming {
         // The Space has its new name by now, so the share below follows it even
         // when this fails.
-        crate::skill_registry_routes::follow_renamed_space(name, &space.name).await;
+        if let Err(error) = wenlan_core::config::follow_renamed_space(name, &space.name) {
+            tracing::warn!("[spaces] the sources, skills or folders of a renamed Space did not follow it: {error}");
+        }
     }
     if let Some(root) = page_root.filter(|_| renaming) {
         // After the answer: a large Space has many files.
@@ -361,6 +363,8 @@ pub(crate) async fn rename_space(
             })
             .await?;
         }
+        // After the answer: a rules sync can take a while.
+        tokio::spawn(crate::skill_registry_routes::bring_skills_to_tools());
     }
     if let (Some(from), Some(root)) = (folder, root) {
         // The person's order of the folders inside goes with the Space's own.

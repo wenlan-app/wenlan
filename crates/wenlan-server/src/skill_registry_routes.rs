@@ -57,31 +57,19 @@ const MAX_IMPORT_NAMES: usize = 200;
 /// name cannot interleave their file swaps.
 static SKILLS_CHANGE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// A Space has a new name: what names it outside the library follows, and with
-/// rules sync on the AI tools' copies of its skills do too. What could not
-/// follow is in the log, and the rename stands.
-pub(crate) async fn follow_renamed_space(from: &str, to: &str) {
-    let (from, to) = (from.to_string(), to.to_string());
+/// With rules sync on, the AI tools get the skills as they are now. A failure
+/// is in the log, and the next sync tries again.
+pub(crate) async fn bring_skills_to_tools() {
     let _one_at_a_time = SKILLS_CHANGE_LOCK.lock().await;
-    let done = on_disk(move || {
-        if let Err(error) = rulesync_registry::with_sources_lock(|| {
-            wenlan_core::config::follow_renamed_space(&from, &to)
-        })
-        .and_then(|followed| Ok(followed?))
-        {
-            tracing::warn!("[spaces] the sources, skills or folders of a renamed Space did not follow it: {error:#}");
-        }
-        if wenlan_core::config::may_write_tool_files()
-            && wenlan_core::rulesync_personal::enabled()
-        {
-            if let Err(error) = rulesync_registry::invoke_delivery() {
-                tracing::warn!("[spaces] the AI tools still have a renamed Space's skills under its old name: {error:#}");
-            }
-        }
-    })
-    .await;
-    if let Err(error) = done {
-        tracing::warn!("[spaces] a renamed Space was not followed: {error}");
+    let done = on_disk(|| {
+        let on = wenlan_core::config::may_write_tool_files()
+            && wenlan_core::rulesync_personal::enabled();
+        on.then(rulesync_registry::invoke_delivery).transpose()
+    });
+    match done.await {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => tracing::warn!("[skills] not brought to the AI tools: {error:#}"),
+        Err(error) => tracing::warn!("[skills] not brought to the AI tools: {error}"),
     }
 }
 

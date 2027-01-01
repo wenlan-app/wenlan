@@ -822,16 +822,22 @@ mod tests {
         let folders = home.join("spaces.toml");
         let tied = |name: &str| format!("[[mapping]]\nprefix = \"~/t\"\nspace = \"{name}\"\n");
         std::fs::write(&folders, tied("Trips")).unwrap();
+        let store = data.join("repo-wiki.json");
+        let repository = r#"{"bindings":[{"space":"Trips","repo_root":"/r","folder":"wiki"}]}"#;
+        std::fs::write(&store, repository).unwrap();
+        let repository_of = |space: &str| crate::repo_wiki::binding_at(&store, space).unwrap();
 
         follow_in(&home, &data, &[], "Trips", "Journeys").unwrap();
         assert_eq!(list_installed(&home)[0].scope, kept_for("Journeys"));
         assert_eq!(std::fs::read_to_string(&folders).unwrap(), tied("Journeys"));
+        assert!(repository_of("Journeys").is_some());
 
         // A folder of that name is in the way of the skill.
         std::fs::create_dir_all(home.join("spaces/Walks/skills/pack")).unwrap();
         follow_in(&home, &data, &[], "Journeys", "Walks").unwrap_err();
         assert_eq!(list_installed(&home)[0].scope, kept_for("Journeys"));
         assert_eq!(std::fs::read_to_string(&folders).unwrap(), tied("Walks"));
+        assert!(repository_of("Walks").is_some());
     }
 
     #[test]
