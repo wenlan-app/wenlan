@@ -1249,6 +1249,9 @@ pub(crate) async fn changed_sources(
         if (memory.last_modified < compiled && !joined) || gained {
             continue;
         }
+        if db.source_correction_seen(&page.id, id).await? {
+            continue;
+        }
         let decision = memory.memory_type.as_deref() == Some("decision");
         if joined
             && !decision
@@ -1946,6 +1949,14 @@ fn not_for_it(facts: &SpaceFacts, page: &Page) -> bool {
 /// nothing or no longer stands. From here on the pages carry the decision, so
 /// a conversation that goes away loses none of them.
 pub async fn put_first(db: &MemoryDB, decision: &str) -> Result<Vec<String>, WenlanError> {
+    put_first_except(db, decision, None).await
+}
+
+pub(crate) async fn put_first_except(
+    db: &MemoryDB,
+    decision: &str,
+    excluded_page: Option<&str>,
+) -> Result<Vec<String>, WenlanError> {
     let Some(settled) = db.decision_that_replaced(decision).await? else {
         return Ok(Vec::new());
     };
@@ -1971,6 +1982,9 @@ pub async fn put_first(db: &MemoryDB, decision: &str) -> Result<Vec<String>, Wen
     }
     let mut first = Vec::new();
     for page in pages {
+        if excluded_page == Some(page.id.as_str()) {
+            continue;
+        }
         // One that cites it and is up to date followed it already.
         let followed =
             page.stale_reason.is_none() && page.source_memory_ids.iter().any(|id| id == decision);
@@ -3388,6 +3402,21 @@ fn without_marks(text: &str, code: bool) -> String {
     }
 }
 
+pub(crate) fn unique_word_span(text: &str, words: &str) -> Option<std::ops::Range<usize>> {
+    let joins = |c: char| c.is_alphanumeric() && u32::from(c) < 0x2E80;
+    let mut places = text.char_indices().map(|(at, _)| at).filter(|at| {
+        !words.is_empty()
+            && text[*at..].starts_with(words)
+            && !(words.starts_with(joins) && text[..*at].ends_with(joins))
+            && !(words.ends_with(joins) && text[*at + words.len()..].starts_with(joins))
+    });
+    let at = places.next()?;
+    if places.next().is_some() {
+        return None;
+    }
+    Some(at..at + words.len())
+}
+
 /// `sentence` with each `was` put right, and without citation marks, unless it is
 /// a line of `code`. `None`
 /// when one of them does not stand there as words of its own exactly once, so
@@ -3398,7 +3427,6 @@ fn with_changes(sentence: &str, changes: &[Change], code: bool) -> Option<String
     static LINK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"\]\([^)]*\)|\[\[[^\]]*\]\]|https?://\S+").unwrap()
     });
-    let joins = |c: char| c.is_alphanumeric() && u32::from(c) < 0x2E80;
     let whole = without_marks(sentence, code);
     // Cut inside a stretch of code: no telling a citation from its numbers.
     if whole != sentence && sentence.matches('`').count() % 2 == 1 {
@@ -3412,15 +3440,9 @@ fn with_changes(sentence: &str, changes: &[Change], code: bool) -> Option<String
     let mut spans: Vec<(usize, usize, &str)> = Vec::new();
     for change in changes {
         let was = without_marks(&change.was, code);
-        let mut places = sentence.match_indices(was.as_str()).filter(|(at, _)| {
-            let end = at + was.len();
-            let cut_left = was.starts_with(joins) && sentence[..*at].ends_with(joins);
-            let cut_right = was.ends_with(joins) && sentence[end..].starts_with(joins);
-            !was.is_empty() && !cut_left && !cut_right
-        });
-        let (at, _) = places.next()?;
-        let end = at + was.len();
-        if places.next().is_some() || links.iter().any(|l| at < l.end && l.start < end) {
+        let span = unique_word_span(&sentence, &was)?;
+        let (at, end) = (span.start, span.end);
+        if links.iter().any(|l| at < l.end && l.start < end) {
             return None;
         }
         spans.push((at, end, change.becomes.as_deref()?));
