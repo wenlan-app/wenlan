@@ -198,8 +198,8 @@ pub(super) async fn prepare_startup_state(
             m55.entity_links_inserted
         );
         // Pages distilled before the first-sentence summary rule still carry
-        // their first bullet, often an open question. Reconcile once; the
-        // pass is idempotent and skips human-edited pages.
+        // their first bullet, often an open question. Reconciled once,
+        // marker-guarded; summaries somebody wrote stay.
         match db_arc.backfill_page_summaries().await {
             Ok(0) => {}
             Ok(changed) => tracing::info!(
