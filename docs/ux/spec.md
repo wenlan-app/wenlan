@@ -2563,6 +2563,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   original words from conversations. The groups come in this order: what you're
   working on, pages, points on the map, the words said in conversations, then
   topics. Memories, the AI's own notes, have no group of their own.
+  Search also works while the open page can't be saved; the page keeps its edit.
+  Test `UX-FIND-1: searches, with the editor still open, when the page cannot be
+  saved`.
   原文：一個框，結果包含頁、圖上的點和對話裡的原話。選擇卡「一个搜寻框找全部」（2026-11-01 22:19）；分組順序「正在做的事 → 笔记 → 图上的点 → 原话」、主題留在最後，「其他都可以」（2026-11-01 23:47）
 - **UX-FIND-2** `shipped` Opening a source shows that sentence with a little
   of what came before and after, and where it is used. You can expand it to
@@ -2745,7 +2748,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   limit; they never take Recent's places. One click opens a page. Hovering one
   shows a small x to take it off, the page's menu does too, and dragging
   changes the order. Taking one off never touches the page. With nothing
-  starred there is no Starred heading.
+  starred there is no Starred heading. Test `UX-FIND-6: a starred page dragged
+  down lands below the row it is dropped on, dragged up above it`.
   Stars stay on this computer, like a page's look (UX-LOOK-6). A team's side
   shows only starred pages of that team's Spaces; the example shows none.
   原文：「甚至在想導覽頁也能讓他們自由產生」「現在說的客製化還延伸到新的導覽，比如說要搞 skills hub or agents 等等 自由發揮」（2026-11-15 08:24–08:27）「可以」「是指 `我的` 用詞不好」（2026-11-15 13:20，草圖）「不放也行」（2026-11-15 13:21，那一段不放標題）「釘選左側改成丁選。大家也可以右鍵在左側邊欄的頁面丁選」（2026-11-15 13:53）草圖 C 獲選（2026-11-17，`Fixed.dc.html`：釘選有「釘選」小標題，下面接「最近」；取代「那一段不放標題」，右鍵改在各區的列表頁）選擇卡「Yes, update them」（2026-12-23 19:46Z，問：把規則改成新左欄的樣子）
@@ -7339,10 +7343,22 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   already has pages connects to a library that also has pages, Wenlan asks the person
   once before bringing them together, and before anything is sent. It says how many pages, memories, rules
   and skills on each side, and the place they go to. The person says yes or keeps them
-  apart. A computer with no pages of its own is asked nothing.
+  apart. A computer with nothing of its own, no page, memory, rule or skill, is asked
+  nothing. Anything at all is something of its own, also what stays on that computer, as a
+  skill with a picture, and when it can't be counted nothing comes together. Another
+  computer's name in the library is enough to ask, also before any of its pages came:
+  then Wenlan says that more is still arriving, and the numbers may be missing. When two computers begin in
+  one empty GitHub repository at the same moment, the second one is asked. A cloud drive
+  can bring the other library after this computer began: from then on neither takes
+  anything of the other before the yes.
   Tests to write:
   `ux_anywhere_14_two_libraries_come_together_only_after_a_yes`,
-  `ux_anywhere_14_an_empty_computer_is_asked_nothing`.
+  `ux_anywhere_14_an_empty_computer_is_asked_nothing`,
+  `ux_anywhere_14_a_computer_with_only_rules_or_skills_is_not_an_empty_one`,
+  `ux_anywhere_14_github_takes_the_name_of_one_before_any_page_is_sent`,
+  `ux_anywhere_14_rules_that_arrive_during_a_pass_wait_for_the_next`,
+  `ux_anywhere_14_skills_that_arrive_during_a_pass_wait_for_the_next`,
+  `ux_anywhere_14_a_library_that_arrives_late_is_mixed_with_nothing_before_a_yes`.
   原文：「Promises good.」（2027-01-01 06:05Z, on the four promises of the page "How your library travels"）
 - **UX-ANYWHERE-15** `planned` The person sees what AI tools saved while every computer was off, with which tool and
   when, and can undo each one. Undo keeps what was written after it. Accepting a
@@ -7531,10 +7547,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     The names of a team's Spaces and folders do go along in the order of the sidebar.
     Tried on a made-up library on 2027-01-01 with one person: a page that was not sent was nowhere
     in the team's folder. Not tried: a second person who joins.
-  - **Missing:** on the computer that keeps a team's pages, the daily backup (UX-CLI-22) leaves out the
-    copies teammates read, with the team's rules and skills.
-    To be repaired, and going back to an older backup must not show teammates a page
-    that was taken back since. Who is in the team stays out of every backup.
+    On the computer that keeps a team's pages, the daily backup also holds the copies teammates
+    read, with the team's rules and skills. They never go back by themselves, so going back to an
+    older backup shows teammates no page that was taken back since (UX-CLI-22). Who is in the
+    team stays out of every backup.
   - **Later, a direction the agents proposed (shown to Qi-Xuan 2027-01-01 07:01Z, no answer to this part):** the team gets a private place of its own, such as
     `acme/wenlan` in the company's GitHub, never inside a person's. It has the same shape as a
     person's library (UX-ANYWHERE-25): folders for what the whole team sees, and one folder per
@@ -7543,8 +7559,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   - **Open:** whether a team Space that only some members may see gets a repository of its own,
     since GitHub lets people into a whole repository and not into one folder.
   Tests to write: `ux_anywhere_26_a_page_not_sent_is_nowhere_in_the_teams_place`,
-  `ux_anywhere_26_the_persons_shared_copy_holds_no_page_of_a_team`,
-  `ux_cli_22_the_backup_holds_the_teams_pages`.
+  `ux_anywhere_26_the_persons_shared_copy_holds_no_page_of_a_team`.
   原文：「and the team dir structure, what about a person and a team at the same time」（2027-01-01 06:23Z）
 
 - **UX-ANYWHERE-27** `planned` A person can read their memories as files on their own
@@ -8117,7 +8132,13 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   to a named one, also when a damaged library keeps Wenlan from starting. Going
   back is the person's own: it says what will happen and asks in their terminal,
   and an AI tool is told the command to pass on. What was there is kept, and the
-  receipt names the command that undoes it. Saved keys, sign-ins and settings are
+  receipt names the command that undoes it. The pages, rules and skills of a team
+  kept on this computer are in it too. They never go back by themselves, so a page
+  taken back since is never shown to teammates again. The receipt says where the older
+  copy is, and a page from it is shared again by hand for now. Who is in the team is in
+  no backup, nor are the folders of Spaces an older Wenlan hosted for a team, which name
+  everyone in them (proposed by the agents, 2027-01-01). A pages folder that overlaps one
+  a team shares gets no backup, and Wenlan says why. Saved keys, sign-ins and settings are
   in no backup and stay as they are: rules sync that was turned off stays off,
   and so does a tool that was turned off, or whose notes Wenlan was told not to
   read; memories from those notes that the backup holds come back with it.
@@ -8127,7 +8148,9 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   and says why, and a restore that stopped part way keeps the library closed
   until the same command finishes it. Seven are kept, plus any that hold more
   than twice as much as the newest, so a library that came back empty never
-  pushes out the whole ones. `wenlan status` names the last one, and why the last
+  pushes out the whole ones. When all rules, all skills or all added files are gone, the
+  newest copy that has them stays too. One file deleted among others that stay is kept
+  for the seven backups, no longer. `wenlan status` names the last one, and why the last
   try failed when it did. Tests
   `ux_cli_22_a_damaged_library_comes_back_whole_and_the_restore_can_be_undone`,
   `going_back_keeps_which_tools_are_on_and_can_be_undone`,
@@ -8139,7 +8162,8 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   `a_week_is_kept_and_a_shrunken_library_pushes_nothing_out`,
   `ux_cli_22_a_file_added_in_the_app_comes_back`,
   `ux_cli_22_added_files_are_copied_after_the_database`,
-  `the_list_says_what_there_is_and_how_to_go_back`.
+  `the_list_says_what_there_is_and_how_to_go_back`,
+  `ux_cli_22_the_backup_holds_the_teams_pages`.
   原文：card "Yes, in this order"（2026-12-24），item 3 "A daily backup you can
   restore: one copy a day, and one step to go back".
 
@@ -8338,7 +8362,12 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
 
 - **UX-HIST-1** `shipped` One history per page, with three kinds of change in
   one list: what you changed, what the AI changed, and a source it cites that
-  changed. Renames, moves and locking are not listed. Putting an earlier
+  changed. Renames, moves and locking are not listed, in the app, the terminal
+  or an AI tool. However long the history, an old change stays listed. Tests:
+  `ux_hist_1_an_ai_edit_the_changelog_dropped_is_still_listed`,
+  `ux_hist_1_a_rename_and_a_move_are_not_listed_for_an_ai_tool`,
+  `ux_hist_1_a_stopped_pages_history_leaves_out_a_rename_too`,
+  `ux_hist_1_a_member_is_told_a_rename_is_a_rename`. Putting an earlier
   version back is listed as "restored version N", and a change you asked an
   AI tool for shows your words.
   An earlier version comes back with its source links, so its numbers point to

@@ -448,6 +448,42 @@ async fn a_restore_that_stopped_part_way_is_finished_by_running_it_again() {
 }
 
 #[tokio::test]
+async fn ux_cli_22_the_backup_holds_the_teams_pages() {
+    let library = Library::new().await;
+    let places = library.places.clone();
+    let pages = places.data.join("teams/acme/library.json");
+    put(&pages, "with the page");
+    put(&places.data.join("teams/acme/rules/tone.md"), "Short.");
+    let space = "team-spaces/wedding/space.json";
+    put(&places.data.join(space), "who is in it");
+    put(&places.data.join("team.json"), "secret");
+    let backup = library.take(NOON).await.unwrap();
+    no_secret_in(&backup.dir);
+    let copy = backup.dir.join("data/teams/acme/library.json");
+    assert_eq!(read(&copy), "with the page");
+    assert!(backup.dir.join("data/teams/acme/rules/tone.md").exists());
+    // Who may read is in no backup.
+    assert!(!backup.dir.join("data/team.json").exists());
+    assert!(!backup.dir.join("data").join(space).exists());
+
+    // The page was taken back since: going back does not show it again, and
+    // what the team has today is kept too.
+    put(&pages, "the page was taken back");
+    let done = restore(&places, &backup, NOON + DAY).await.unwrap();
+    assert_eq!(done.team_copy, Some(backup.dir.join("data/teams")));
+    assert_eq!(read(&pages), "the page was taken back");
+    let kept = done.before_restore.join("data/teams/acme/library.json");
+    assert_eq!(read(&kept), "the page was taken back");
+    assert_eq!(read(&places.data.join(space)), "who is in it");
+
+    // Gone here, where nothing says any more that it was taken back.
+    std::fs::remove_dir_all(places.data.join("teams")).unwrap();
+    let done = restore(&places, &backup, NOON + 2 * DAY).await.unwrap();
+    assert!(done.team_copy.is_some());
+    assert!(!places.data.join("teams").exists());
+}
+
+#[tokio::test]
 async fn a_backup_that_cannot_be_restored_changes_nothing() {
     let mut library = Library::new().await;
     let backup = library.take(NOON).await.unwrap();
@@ -559,4 +595,74 @@ fn a_week_is_kept_and_a_shrunken_library_pushes_nothing_out() {
     assert_eq!(left.len(), 1 + KEEP + KEEP);
     assert!(left.contains(&"day-2".to_string()));
     assert!(!left.contains(&"day-9".to_string()));
+}
+
+/// The pages stay as many and every skill vanishes: the newest copy that has
+/// them stays, and only that one.
+#[test]
+fn ux_cli_22_the_last_copy_of_skills_that_vanished_is_kept() {
+    let root = tempfile::tempdir().unwrap();
+    for day in 0..12 {
+        let dir = root.path().join(format!("day-{day:02}"));
+        std::fs::create_dir(&dir).unwrap();
+        let record = Record {
+            format: FORMAT,
+            taken_at: NOON + day * DAY,
+            schema: 1,
+            pages: 100,
+            memories: 100,
+            bytes: 0,
+            parts: Vec::new(),
+            left_out: Vec::new(),
+        };
+        write_record(&dir, &record).unwrap();
+        put(&dir.join("home/rules/tone.md"), "Short.");
+        if day < 4 {
+            put(&dir.join("home/skills/plan/SKILL.md"), "Plan.");
+        } else {
+            std::fs::create_dir_all(dir.join("home/skills")).unwrap();
+        }
+    }
+    assert_eq!(prune(root.path()).unwrap(), 12 - KEEP - 1);
+    let left = list(root.path());
+    assert_eq!(left.last().unwrap().name, "day-03");
+    assert_eq!(prune(root.path()).unwrap(), 0);
+}
+
+/// What a team has here, in any layout: on another disk it is copied and seen
+/// from there, and a pages folder that overlaps it is refused.
+#[cfg(unix)]
+#[tokio::test]
+async fn ux_cli_22_a_teams_folders_never_come_in_through_the_pages() {
+    let mut library = Library::new().await;
+    let (data, home) = (library.places.data.clone(), library.places.home.clone());
+    let teams = data.join("teams");
+    let disk = home.join("disk");
+    std::fs::create_dir_all(teams.join("acme/pages")).unwrap();
+    std::fs::write(teams.join("acme/pages/one.md"), "Ours.").unwrap();
+    std::fs::rename(&teams, &disk).unwrap();
+    std::os::unix::fs::symlink(&disk, &teams).unwrap();
+    assert!(team_files(&library.places).contains(&disk.join("acme/pages/one.md")));
+    let backup = library.take(NOON).await.unwrap();
+    assert!(backup.dir.join("data/teams/acme/pages/one.md").is_file());
+
+    let pages = library.places.pages.clone();
+    for folder in [&teams, &teams.join("acme"), &disk] {
+        library.places.pages = folder.clone();
+        let error = library.take(NOON).await.unwrap_err().to_string();
+        assert!(error.contains("your pages folder"), "{error}");
+    }
+    // Nothing of a team is in the other places of Wenlan, so a pages folder
+    // someone picked there keeps its backup.
+    library.places.pages = library.places.home.join("spaces/Notes");
+    std::fs::create_dir_all(&library.places.pages).unwrap();
+    std::fs::write(library.places.pages.join("mine.md"), "Mine.").unwrap();
+    let backup = library.take(NOON + 2 * DAY).await.unwrap();
+    assert!(backup.dir.join("pages/mine.md").is_file());
+    // The older kind of shared Space, moved into the pages behind a link.
+    library.places.pages = pages.clone();
+    std::fs::create_dir_all(pages.join("old/spaces")).unwrap();
+    std::os::unix::fs::symlink(pages.join("old/spaces"), data.join("team-spaces")).unwrap();
+    let error = library.take(NOON).await.unwrap_err().to_string();
+    assert!(error.contains("your pages folder"), "{error}");
 }
