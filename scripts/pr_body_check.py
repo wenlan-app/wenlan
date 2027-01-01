@@ -24,6 +24,10 @@ ROOT = Path(__file__).resolve().parent.parent
 SAME_CAUSE = re.compile(r"^(?![^\n]*(?:<what>|<each place, or none>|<fixed here, or why not>))[ \t>*+\-\d.]*Same cause\**:\**[ \t]*searched[ \t]+[^\s<][^\n]*\balso in:?[ \t]+[^\s<]", re.M | re.I)
 
 
+# Which AI did most of the building, so who builds what is counted, not guessed.
+BUILT_BY = re.compile(r"^[ \t>*+-]*Built by:?\**:?[ \t]+\**(Terra|Muse|Claude|Luna|Sonnet|a person|automation)\b", re.M | re.I)
+
+
 def intent_ids():
     text = (ROOT / "scripts/product_check.py").read_text()
     return set(re.findall(r'\{"id": "([a-z-]+)"', text))
@@ -44,6 +48,8 @@ def problems(body, ids, must_name=(), fix=False):
                    "(" + ", ".join(sorted(ids)) + ") or the spec requirement id, or write none for internal work.")
     if not section(body, "How verified"):
         out.append("How verified is missing or empty: say what you ran and what it showed, or none and why.")
+    if not BUILT_BY.search(re.sub(r"<!--.*?-->", "", body, flags=re.S)):
+        out.append('No line says who built this: add "Built by: Terra", "Built by: Muse" or "Built by: Claude, <why neither of them>".')
     overlap = section(body, "Overlaps checked") or ""
     for number in must_name:
         if not re.search(r"(?<![\w/])#" + re.escape(str(number)) + r"(?!\w)", overlap):

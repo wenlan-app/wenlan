@@ -83,7 +83,7 @@ cc = "1"
 # keeps `save_config` off it (see `default_config_root` in wenlan-core).
 # Resolver 2 keeps a dev-dependency feature out of `cargo build`, so the
 # shipped daemon never has it.
-wenlan-core = { workspace = true, features = ["scratch-config", "test-query-observer"] }
+wenlan-core = { workspace = true, features = ["patient-folder-reads", "scratch-config", "test-query-observer"] }
 wenlan-mcp = { path = "../wenlan-mcp", features = ["in-process-test"] }
 wenlan-remote-link = { path = "../wenlan-remote-link", features = ["review-fixtures"] }
 hex = { workspace = true }

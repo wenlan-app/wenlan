@@ -1,6 +1,8 @@
 ## What this PR does
 <!-- 1-2 sentences -->
 
+Built by: <!-- Terra, Muse, or "Claude, <why neither of them>" -->
+
 ## How to test
 <!-- Steps to verify the change works -->
 

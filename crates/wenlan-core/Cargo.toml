@@ -16,6 +16,9 @@ eval-harness = []
 # into a normal build, so a shipped daemon never has it. `wenlan-core`'s own
 # tests get the same behaviour through `cfg(test)`.
 scratch-config = []
+# Test-only: a longer deadline for reading a shared folder
+# (`FOLDER_READ_WAIT` in src/folder_read.rs).
+patient-folder-reads = []
 # Test-only observation of private citation lookups from the server tests.
 test-query-observer = []
 
