@@ -80,7 +80,7 @@ pub struct UpdateSourceRequest {
     pub follow_changes: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SyncStatsResponse {
     pub files_found: usize,
     pub ingested: usize,
@@ -113,6 +113,10 @@ pub struct SyncStatsResponse {
     /// their kind or size. `skipped_files` names them, up to its cap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_out: Option<u64>,
+    /// Why nothing was looked at: the folder itself is not to be had. A sync
+    /// the person asked for says so instead of these numbers.
+    #[serde(skip)]
+    pub(crate) unavailable: Option<String>,
 }
 
 /// A file a sync read but stored nothing from.
@@ -708,6 +712,19 @@ fn directory_root_is_live(path: &std::path::Path) -> bool {
     }
 }
 
+const NOT_THERE: &str = "it is missing or can't be read";
+const WENLAN_EXPORT: &str = "it is a Wenlan OKF export, which Wenlan does not take back in";
+
+/// A source whose folder is not to be had: nothing was looked at, its files
+/// stay as Wenlan has them, and the source says why.
+fn not_there(id: &str, reason: &str) -> SyncStatsResponse {
+    mark_source_unavailable(id, reason);
+    SyncStatsResponse {
+        unavailable: Some(reason.to_string()),
+        ..Default::default()
+    }
+}
+
 /// Mark a source `Unavailable` in config because its root is missing/unreadable.
 /// Deletes nothing (root-gone != file-gone) and stamps `last_sync` so the UI
 /// shows the check happened. Auto-recovers: the next sync against a live root
@@ -836,6 +853,7 @@ async fn finalize_sync(
         waiting_files: batch_counts.map(|counts| counts.waiting_files),
         skipped_files: Vec::new(),
         left_out: None,
+        unavailable: None,
     })
 }
 
@@ -884,6 +902,13 @@ pub(crate) async fn sync_directory_source(
     if source.source_type == SourceType::Okf {
         return okf_sync::sync_okf_source(db, source, config).await;
     }
+    if okf::is_wenlan_export(&source.path) {
+        return Ok(DirectorySyncOutcome {
+            stats: not_there(&source.id, WENLAN_EXPORT),
+            newly_queued: 0,
+            queued_paths: Vec::new(),
+        });
+    }
     let id = source.id.clone();
 
     // Root-guard (§4/§5): a missing/unreadable root means "source
@@ -915,20 +940,8 @@ pub(crate) async fn sync_directory_source(
         ))
     })?;
     let Some(scan) = scan else {
-        mark_source_unavailable(&id, "source path is missing or unreadable");
         return Ok(DirectorySyncOutcome {
-            stats: SyncStatsResponse {
-                files_found: 0,
-                ingested: 0,
-                skipped: 0,
-                errors: 0,
-                error_detail: None,
-                paused: None,
-                queued_files: None,
-                waiting_files: None,
-                skipped_files: Vec::new(),
-                left_out: None,
-            },
+            stats: not_there(&id, NOT_THERE),
             newly_queued: 0,
             queued_paths: Vec::new(),
         });
@@ -1425,6 +1438,20 @@ pub async fn handle_sync_source(
     State(state): State<Arc<RwLock<ServerState>>>,
     Path(id): Path<String>,
 ) -> Result<Json<SyncStatsResponse>, ServerError> {
+    let (path, stats) = sync_named_source(state, id).await?;
+    if let Some(reason) = stats.unavailable {
+        return Err(ServerError::ValidationError(format!(
+            "{} was not synced: {reason}. What Wenlan took from it before stays.",
+            path.display()
+        )));
+    }
+    Ok(Json(stats))
+}
+
+async fn sync_named_source(
+    state: Arc<RwLock<ServerState>>,
+    id: String,
+) -> Result<(std::path::PathBuf, SyncStatsResponse), ServerError> {
     // Look up the source in config.
     let config = wenlan_core::config::load_config();
     require_unambiguous_source(&config, &id)?;
@@ -1443,27 +1470,28 @@ pub async fn handle_sync_source(
 
     if source.source_type == SourceType::Zotero {
         let _maintenance = begin_zotero_source_write(&state).await?;
-        return zotero_sync::sync_source(db, &source).await.map(Json);
+        let stats = zotero_sync::sync_source(db, &source).await?;
+        return Ok((source.path, stats));
     }
 
     if matches!(source.source_type, SourceType::Directory | SourceType::Okf) {
         // A task of its own: a caller that hangs up (Ctrl-C, a timeout) drops
         // this handler, and that must not leave a file half read.
-        return tokio::spawn(sync_and_prepare_folder(state, db, source, config))
+        let path = source.path.clone();
+        let stats = tokio::spawn(sync_and_prepare_folder(state, db, source, config))
             .await
             .map_err(|error| {
                 ServerError::Internal(format!("Reading the folder stopped early: {error}"))
-            })?
-            .map(Json);
+            })??;
+        return Ok((path, stats));
     }
 
     let quality_gate = {
         let s = state.read().await;
         s.quality_gate.clone()
     };
-    obsidian_sync::sync_obsidian_source(db, &quality_gate, &source)
-        .await
-        .map(Json)
+    let stats = obsidian_sync::sync_obsidian_source(db, &quality_gate, &source).await?;
+    Ok((source.path, stats))
 }
 
 async fn sync_and_prepare_folder(
@@ -1788,6 +1816,7 @@ mod tests {
             waiting_files: None,
             skipped_files: Vec::new(),
             left_out: None,
+            unavailable: None,
         };
         let s = serde_json::to_string(&with).unwrap();
         assert!(
@@ -2350,6 +2379,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn source_routes_directory_export_keeps_memories() {
+        let _lock = crate::TEST_DATA_DIR_LOCK
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        let _env = DataDirGuard::new();
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("note.txt");
+        std::fs::write(&file, "A saved memory.").unwrap();
+        let id = "directory-notes".to_string();
+        register_directory_source(&id, root.path());
+        let pages = wenlan_core::config::load_config().knowledge_path_or_default();
+        let (db, _db_dir) = new_test_db().await;
+        let doc = seed_document(&db, &id, &file, &pages, "A saved memory.").await;
+        std::fs::remove_file(&file).unwrap();
+        std::fs::write(root.path().join(".wenlan-okf-export.json"), "{}").unwrap();
+        let state = Arc::new(RwLock::new(ServerState {
+            db: Some(db.clone()),
+            ..ServerState::default()
+        }));
+
+        let error = handle_sync_source(State(state), Path(id.clone()))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Wenlan OKF export"), "{error}");
+        assert!(!db
+            .get_memories_by_source_id("memory", &doc)
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(db
+            .get_sync_state(&id, &file.to_string_lossy())
+            .await
+            .unwrap()
+            .is_some());
+        assert!(matches!(
+            loaded_source_status(&id),
+            SyncStatus::Unavailable(_)
+        ));
+    }
+
+    #[tokio::test]
     async fn handle_sync_source_deletes_vanished_file_under_live_root() {
         let _lock = crate::TEST_DATA_DIR_LOCK
             .get_or_init(|| tokio::sync::Mutex::new(()))
@@ -2554,15 +2626,14 @@ mod tests {
             db: Some(db.clone()),
             ..ServerState::default()
         }));
-        let Json(stats) = handle_sync_source(State(state), Path(source_id.clone()))
+        let said = handle_sync_source(State(state), Path(source_id.clone()))
             .await
-            .expect("sync against a missing root should not error");
-
-        assert_eq!(
-            stats.files_found, 0,
-            "no files scanned under a missing root"
+            .expect_err("a folder that is gone is never \"Synced\"")
+            .to_string();
+        assert!(
+            said.contains("was not synced: it is missing or can't be read"),
+            "{said}"
         );
-        assert_eq!(stats.ingested, 0);
         assert!(
             !db.get_memories_by_source_id("memory", &doc)
                 .await
@@ -2617,9 +2688,8 @@ mod tests {
             db: Some(db.clone()),
             ..ServerState::default()
         }));
-        let _ = handle_sync_source(State(state), Path(source_id.clone()))
-            .await
-            .expect("single-file sync against a missing file should not error");
+        let synced = handle_sync_source(State(state), Path(source_id.clone())).await;
+        assert!(synced.is_err(), "a file that is gone is never \"Synced\"");
 
         assert!(
             !db.get_memories_by_source_id("memory", &doc)
@@ -2678,9 +2748,8 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        let _ = handle_sync_source(State(state), Path(source_id.clone()))
-            .await
-            .expect("sync against a missing root should not error");
+        let synced = handle_sync_source(State(state), Path(source_id.clone())).await;
+        assert!(synced.is_err());
         assert!(matches!(
             loaded_source_status(&source_id),
             SyncStatus::Paused
@@ -2724,9 +2793,8 @@ mod tests {
             db: Some(db.clone()),
             ..ServerState::default()
         }));
-        let _ = handle_sync_source(State(state.clone()), Path(source_id.clone()))
-            .await
-            .expect("sync against a missing root should not error");
+        let synced = handle_sync_source(State(state.clone()), Path(source_id.clone())).await;
+        assert!(synced.is_err());
         assert!(
             matches!(loaded_source_status(&source_id), SyncStatus::Unavailable(_)),
             "root removal marks the source Unavailable"

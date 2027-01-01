@@ -156,7 +156,7 @@ export function ImportFlow({ onBusyChange, onImportAccepted, onLeave }: ImportFl
           count: result.conversations_skipped_existing,
         });
     const unreadable = unreadableChats(t, result);
-    maybeNotify("Wenlan", [outcome, unreadable, forgottenChats(t, result)].filter(Boolean).join(" · "));
+    maybeNotify("Wenlan", [outcome, unreadable, filesMissing(t, result), forgottenChats(t, result)].filter(Boolean).join(" · "));
   }, [onImportAccepted, t]);
 
   const beginImport = useCallback(async (operation: () => Promise<void>) => {
@@ -277,7 +277,7 @@ export function ImportFlow({ onBusyChange, onImportAccepted, onLeave }: ImportFl
             color: errored ? "var(--mem-status-danger-text)" : "var(--mem-text-secondary)",
           }}>
             {localAction?.kind === "reading" && (formatProgress(t, pending?.id === earlierImportRef.current ? null : pending) ?? t("chatImport.importFlow.importing"))}
-            {localAction?.kind === "done" && [formatDoneMessage(t, localAction.result, isRefining, pending), unreadableChats(t, localAction.result), forgottenChats(t, localAction.result)].filter(Boolean).join(" · ")}
+            {localAction?.kind === "done" && [formatDoneMessage(t, localAction.result, isRefining, pending), unreadableChats(t, localAction.result), filesMissing(t, localAction.result), forgottenChats(t, localAction.result)].filter(Boolean).join(" · ")}
             {localAction?.kind === "error" && (
               <>
                 <span style={{ display: "block" }}>{t("importView.importFailedTitle")}</span>
@@ -400,6 +400,13 @@ function importStageText(t: TFunction, stage: string): string {
 function forgottenChats(t: TFunction, r: ImportChatExportResponse): string {
   return r.conversations_left_out
     ? t("chatImport.importFlow.conversationsLeftOut", { count: r.conversations_left_out })
+    : "";
+}
+
+/** Chats whose files could not all be kept, if any. Their text is in. */
+function filesMissing(t: TFunction, r: ImportChatExportResponse): string {
+  return r.originals_failed
+    ? t("chatImport.importFlow.filesMissing", { count: r.originals_failed })
     : "";
 }
 

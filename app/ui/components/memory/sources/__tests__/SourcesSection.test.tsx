@@ -6,6 +6,8 @@ import * as tauri from "../../../../lib/tauri";
 import { i18n } from "../../../../i18n";
 
 vi.mock("../../../../lib/tauri");
+const toast = vi.hoisted(() => vi.fn());
+vi.mock("sonner", () => ({ toast }));
 
 function wrapper({ children }: { children: React.ReactNode }) {
   const qc = new QueryClient({
@@ -145,6 +147,19 @@ describe("SourcesSection", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Sync" }, { timeout: 4000 }));
     expect(await screen.findByRole("button", { name: "Not read in your last sync: 1" })).toBeInTheDocument();
     expect(screen.queryByText("scan.docx")).not.toBeInTheDocument();
+  });
+
+  it("UX-ADD-8 a folder that is gone is not shown as synced", async () => {
+    const row = { id: "d1", source_type: "directory" as const, path: "/docs/notes", last_sync: 1712700000, file_count: 1, memory_count: 2 };
+    vi.mocked(tauri.listRegisteredSources).mockResolvedValueOnce([{ ...row, status: "Active" }]);
+    vi.mocked(tauri.listRegisteredSources).mockResolvedValue([{ ...row, status: { Unavailable: "it is missing or can't be read" } }]);
+    vi.mocked(tauri.syncRegisteredSource).mockRejectedValueOnce(new Error("/docs/notes was not synced"));
+    render(<SourcesSection />, { wrapper });
+    fireEvent.click(await screen.findByRole("button", { name: "Sync" }));
+    expect(await screen.findByText(/Couldn't be synced/)).toBeInTheDocument();
+    // One that was imported once keeps its row, so this is all it gets.
+    expect(toast).toHaveBeenCalledWith("Could not refresh this source.");
+    expect(screen.getByRole("button", { name: "Sync" })).toBeEnabled();
   });
 
   it("shows directory sources alongside obsidian vaults", async () => {
