@@ -1144,6 +1144,40 @@ fn team_skills_test_the_background_pass_replaces_the_team_copy_and_delivers_the_
     }
 }
 
+/// The person saves their own skill with the team's name and text: each
+/// unchanged copy is theirs from then on, and stays when the team stops
+/// sharing the skill.
+#[test]
+fn team_skills_test_an_own_skill_of_the_same_text_makes_the_team_copy_theirs() {
+    let fixture = Fixture::new();
+    fixture.adopt_from_plan();
+    receive(&fixture, vec![skill("ship", SHIP)], Vec::new());
+    fixture.sync_generated(&[]);
+    let folders = placed(&fixture);
+    assert_eq!(folders.len(), 2);
+    let own = fixture.text(".claude/skills/ship/SKILL.md");
+
+    super::rulesync_registry::keep_for_test(
+        &fixture.setup,
+        "ship",
+        wenlan_types::rulesync_skill::SavedSkillScope::Shared,
+        BTreeMap::from([(PathBuf::from("SKILL.md"), own.as_bytes().to_vec())]),
+    )
+    .unwrap();
+    let synced = fixture.sync_generated(&[]);
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    assert!(cards(&fixture).is_empty(), "{:?}", cards(&fixture));
+    assert!(placed(&fixture).is_empty(), "{:?}", placed(&fixture));
+
+    receive(&fixture, Vec::new(), Vec::new());
+    let synced = fixture.sync_generated(&[]);
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    for folder in &folders {
+        let text = fixture.text(&folder.join("SKILL.md").to_string_lossy());
+        assert_eq!(text, own, "{folder:?}");
+    }
+}
+
 /// Runs the calling test again in a process of its own, whose installed
 /// skills are kept in a folder no other test reads (they are found through
 /// `WENLAN_DATA_DIR`, one per process). True in that process, where the

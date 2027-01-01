@@ -302,9 +302,8 @@ pub async fn run(
                     ResolvedFormat::Table => println!("{}", describe_publish(&result)),
                 }
             }
-            if let Some(before) = before {
-                let interactive = !quiet
-                    && matches!(format, ResolvedFormat::Table)
+            if let Some(before) = before.filter(|_| !quiet) {
+                let interactive = matches!(format, ResolvedFormat::Table)
                     && std::io::stdin().is_terminal()
                     && std::io::stdout().is_terminal();
                 super::init::offer_daily(client, &before, interactive).await?;

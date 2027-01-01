@@ -66,6 +66,26 @@ describe("TeamSection", () => {
     vi.useRealTimers();
   });
 
+  it("UX-SIGN-15: an earlier answer of no team is not shown once reads fail", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.mocked(teamStatus).mockResolvedValue({ members: [], spaces: [], listening: null });
+    renderSection();
+    expect(await screen.findByRole("button", { name: "Start…" })).toBeVisible();
+    vi.mocked(listShares).mockRejectedValue(new Error("not now"));
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(await screen.findByText("Couldn't read your team just now. Wenlan keeps trying.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Start…" })).toBeNull();
+    vi.mocked(listShares).mockResolvedValue([]);
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(await screen.findByRole("button", { name: "Start…" })).toBeVisible();
+    // A dialog the person is in stays through a failed read.
+    await userEvent.click(screen.getByRole("button", { name: "Show steps…" }));
+    vi.mocked(listShares).mockRejectedValue(new Error("not now"));
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(screen.getByPlaceholderText("https://wenlan.example.com")).toBeVisible();
+    vi.useRealTimers();
+  });
+
   it("walks through a server in the app: address, the command for it, then the owner's link", async () => {
     vi.mocked(teamStatus).mockResolvedValue({ members: [], spaces: [], listening: null });
     renderSection();
