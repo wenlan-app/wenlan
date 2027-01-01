@@ -169,12 +169,12 @@
   ["Shipped (PR #12) -", "Shipped"],
   ["localhost is down.", "localhost is down."],
   ["Edited AGENTS.md and dev-channel.sh today.", "Edited AGENTS.md and dev-channel.sh today."],
-  ["Starter is lively\nRye loaves still come out dense", "Starter is lively. Rye loaves still come out dense"],
-  ["## Where it stands\n\n- Starter is lively\n- Rye is dense", "Starter is lively. Rye is dense"],
-  ["The drip line still leaks\nnear the tap.\n\nNext is the bed.", "The drip line still leaks near the tap. Next is the bed."],
-  ["Left to do:\n1. Water\n2. Weed", "Left to do: Water. Weed"],
-  ["修好了登入\n接下來寫文件", "修好了登入。接下來寫文件"],
-  ["修好了。\n接下來寫文件。", "修好了。接下來寫文件。"],
-  ["He said \"stop.\"\nThen we stopped.", "He said \"stop.\" Then we stopped."],
-  ["# Only a heading\n# And another", "Only a heading. And another"]
+  ["Starter is lively\nRye loaves still come out dense", "Starter is lively\nRye loaves still come out dense"],
+  ["## Done\n\n- Starter is lively\n\n## Not done\n- Rye is dense", "Done\n- Starter is lively\nNot done\n- Rye is dense"],
+  ["Left to do:\n1. Water\n2. Weed", "Left to do:\n1. Water\n2. Weed"],
+  ["修好了登入（Windows 還沒）\n接下來寫文件", "修好了登入（Windows 還沒）\n接下來寫文件"],
+  ["他說「停。」\n然後我們停了。", "他說「停。」\n然後我們停了。"],
+  ["登入改用 OAuth\n接下來寫文件", "登入改用 OAuth\n接下來寫文件"],
+  ["로그인 수정\n문서 작성", "로그인 수정\n문서 작성"],
+  ["Fixed the login bug.\n\nUpdated the docs (#1234).", "Fixed the login bug.\nUpdated the docs."]
 ]

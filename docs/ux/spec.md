@@ -2966,7 +2966,7 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   words: where the work stands in a sentence or two, when an AI tool last
   handed off, and what is in progress, newest first, one line each. Three
   show; the rest fold under "N more". A summary an AI tool wrote as
-  lines or bullets reads as sentences, never run together (test
+  lines or bullets keeps its lines, never run together (test
   `ux_space_1_a_summary_keeps_its_first_two_sentences`). The Brief sits in one white panel with a thin border:
   where it stands on the left, what is in progress on the right. A Space
   with no Brief is its pages alone. No other new buttons or panels. Exception:

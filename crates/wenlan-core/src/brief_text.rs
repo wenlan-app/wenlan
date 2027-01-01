@@ -437,7 +437,9 @@ fn hole_count(text: &str) -> usize {
 
 // ---- Sentences --------------------------------------------------------------
 
-/// A sentence body, its end mark, and the space after it.
+/// A sentence body, its end mark, and the space after it. A line ends a
+/// sentence too, and stays a line: AI tools often write a summary as lines or
+/// bullets, and run together they read as one broken sentence (UX-SPACE-1).
 fn sentences(text: &str) -> Vec<(String, String, String)> {
     let chars: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
@@ -448,7 +450,13 @@ fn sentences(text: &str) -> Vec<(String, String, String)> {
         let next = chars.get(i + 1).copied();
         let abbreviation = {
             let lower = body.to_lowercase();
-            lower.ends_with("e.g") || lower.ends_with("i.e")
+            // A number that opens a line is a list mark, not a sentence.
+            let list_number =
+                !body.trim().is_empty() && body.trim().chars().all(|c| c.is_ascii_digit());
+            list_number
+                || lower.ends_with("e.g")
+                || lower.ends_with("i.e")
+                || lower.ends_with(" vs")
         };
         let ends = matches!(c, '。' | '！' | '？')
             || c == '\n'
@@ -466,9 +474,14 @@ fn sentences(text: &str) -> Vec<(String, String, String)> {
         }
         i += 1;
         let mut after = String::new();
+        let mut line_ends = c == '\n';
         while i < chars.len() && chars[i].is_whitespace() {
+            line_ends |= chars[i] == '\n';
             after.push(chars[i]);
             i += 1;
+        }
+        if line_ends {
+            after = "\n".to_string();
         }
         out.push((std::mem::take(&mut body), term, after));
     }
@@ -624,60 +637,27 @@ pub fn plain_summary(text: &str) -> String {
     clean_sentences(text, 2)
 }
 
+/// The marks that make a line a heading.
 static HEADING: LazyLock<Regex> = LazyLock::new(|| re(r"^#{1,6}\s+"));
-static LIST_MARK: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:[-*•]|[0-9]+[.)])\s+"));
-
-/// AI tools often write a summary as lines or bullets. It is shown as running
-/// text, so a line becomes its own sentence; a heading only names what
-/// follows and goes. A line that starts in lowercase carries on the one
-/// before it (a wrapped line). Keep in step with `joinLines` in briefText.ts.
-fn join_lines(text: &str) -> String {
-    let mut lines: Vec<&str> = text
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .collect();
-    if lines.len() < 2 {
-        return text.to_string();
-    }
-    if lines.iter().any(|line| !HEADING.is_match(line)) {
-        lines.retain(|line| !HEADING.is_match(line));
-    }
-    let mut out = String::new();
-    for line in lines {
-        let listed = LIST_MARK.is_match(line);
-        let line = LIST_MARK.replace(line, "");
-        let line = HEADING.replace(&line, "");
-        let before = out.trim_end_matches(['"', '\'', ')', '”', '’']);
-        if let Some(last) = before.chars().last() {
-            let carries_on = !listed && line.starts_with(|c: char| c.is_ascii_lowercase());
-            out.push_str(match last {
-                '。' | '！' | '？' | '：' | '；' | '，' | '、' => "",
-                '.' | '!' | '?' | ':' | ';' | ',' => " ",
-                _ if carries_on => " ",
-                last if is_cjk(last) => "。",
-                _ => ". ",
-            });
-        }
-        out.push_str(&line);
-    }
-    out
-}
 
 /// The first `count` sentences of `text`, cleaned.
 fn clean_sentences(text: &str, count: usize) -> String {
-    let text = UUID.replace_all(&join_lines(text), "").into_owned();
+    let text = UUID.replace_all(text, "").into_owned();
     let mut out = String::new();
     let mut kept = 0;
     for (body, term, after) in sentences(&text) {
         if kept == count {
             break;
         }
-        let cleaned = clean_sentence(&body);
+        // A heading keeps its words, not its marks, and is no sentence.
+        let named = HEADING.replace(&body, "");
+        let cleaned = clean_sentence(&named);
         if cleaned.trim().is_empty() {
             continue;
         }
-        kept += 1;
+        if named.len() == body.len() {
+            kept += 1;
+        }
         out.push_str(&cleaned);
         out.push_str(&term);
         if after.is_empty() && !term.is_empty() && !matches!(term.as_str(), "。" | "！" | "？") {
@@ -696,7 +676,7 @@ pub fn plain_fallback(text: &str, max: usize) -> String {
     let end = text
         .char_indices()
         .find(|(i, c)| {
-            matches!(c, '。' | '！' | '？')
+            matches!(c, '。' | '！' | '？' | '\n')
                 || (matches!(c, '.' | '!' | '?') && text[i + c.len_utf8()..].starts_with(' '))
         })
         .map(|(i, c)| i + c.len_utf8())
@@ -764,14 +744,18 @@ mod tests {
                 "修正都合併了。Windows 簽章還沒好！",
             ),
             ("One sentence only.", "One sentence only."),
-            // Written as lines or bullets: each line is a sentence of its own.
+            // Written as lines or bullets: every line stays a line.
             (
                 "Starter is lively\nRye loaves still come out dense\nNext is a longer proof",
-                "Starter is lively. Rye loaves still come out dense.",
+                "Starter is lively\nRye loaves still come out dense",
             ),
             (
-                "## Where it stands\n\n- Starter is lively and doubles in five hours\n- Rye is dense",
-                "Starter is lively and doubles in five hours. Rye is dense",
+                "## Done\n\n- Starter is lively\n## Not done\n- Rye is dense\n- Oven",
+                "Done\n- Starter is lively\nNot done\n- Rye is dense",
+            ),
+            (
+                "1. Water the bed\n2. Compare rye vs. wheat\n3. Weed",
+                "1. Water the bed\n2. Compare rye vs. wheat",
             ),
             ("", ""),
         ] {

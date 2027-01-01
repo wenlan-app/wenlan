@@ -251,7 +251,11 @@ function holeCount(text: string): number {
 
 // ---- Sentences --------------------------------------------------------------
 
-/** Sentences as [body, end mark, space after]. */
+/**
+ * Sentences as [body, end mark, space after]. A line ends a sentence too, and
+ * stays a line: AI tools often write a summary as lines or bullets, and run
+ * together they read as one broken sentence (UX-SPACE-1).
+ */
 function sentences(text: string): Array<[string, string, string]> {
   const chars = Array.from(text);
   const out: Array<[string, string, string]> = [];
@@ -261,7 +265,8 @@ function sentences(text: string): Array<[string, string, string]> {
     const c = chars[i] as string;
     const next = chars[i + 1];
     const lower = body.toLowerCase();
-    const abbreviation = lower.endsWith("e.g") || lower.endsWith("i.e");
+    // A number that opens a line is a list mark, not a sentence.
+    const abbreviation = /^\s*[0-9]+\s*$/.test(body) || lower.endsWith("e.g") || lower.endsWith("i.e") || lower.endsWith(" vs");
     const ends =
       "。！？".includes(c) ||
       c === "\n" ||
@@ -278,6 +283,7 @@ function sentences(text: string): Array<[string, string, string]> {
       after += chars[i];
       i += 1;
     }
+    if (c === "\n" || after.includes("\n")) after = "\n";
     out.push([body, term, after]);
     body = "";
   }
@@ -368,44 +374,21 @@ export function readableBriefSummary(text: string): string {
   return cleanSentences(text, 2);
 }
 
+/** The marks that make a line a heading. */
 const HEADING = /^#{1,6}\s+/;
-const LIST_MARK = /^(?:[-*•]|[0-9]+[.)])\s+/;
-
-/**
- * AI tools often write a summary as lines or bullets. It is shown as running
- * text, so a line becomes its own sentence; a heading only names what follows
- * and goes. A line that starts in lowercase carries on the one before it (a
- * wrapped line). Keep in step with `join_lines` in brief_text.rs.
- */
-function joinLines(text: string): string {
-  let lines = text.split("\n").map((line) => line.trim()).filter((line) => line !== "");
-  if (lines.length < 2) return text;
-  if (lines.some((line) => !HEADING.test(line))) lines = lines.filter((line) => !HEADING.test(line));
-  let out = "";
-  for (const raw of lines) {
-    const line = raw.replace(LIST_MARK, "").replace(HEADING, "");
-    const last = Array.from(out.replace(/["')”’]+$/, "")).pop();
-    if (last !== undefined) {
-      if ("。！？：；，、".includes(last)) out += "";
-      else if (".!?:;,".includes(last)) out += " ";
-      else if (!LIST_MARK.test(raw) && /^[a-z]/.test(line)) out += " ";
-      else out += CJK.test(last) ? "。" : ". ";
-    }
-    out += line;
-  }
-  return out;
-}
 
 /** The first `count` sentences of `text`, cleaned. */
 function cleanSentences(text: string, count = Infinity): string {
-  const input = joinLines(text).replace(/[ \t]?\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "");
+  const input = text.replace(/[ \t]?\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "");
   let out = "";
   let kept = 0;
   for (const [body, term, after] of sentences(input)) {
     if (kept === count) break;
-    const cleaned = cleanSentence(body);
+    // A heading keeps its words, not its marks, and is no sentence.
+    const named = body.replace(HEADING, "");
+    const cleaned = cleanSentence(named);
     if (cleaned.trim() === "") continue;
-    kept += 1;
+    if (named === body) kept += 1;
     out += cleaned + term;
     if (after === "" && term !== "" && !"。！？".includes(term)) out += " ";
     out += after;
