@@ -2041,6 +2041,7 @@ impl SkillState<Vec<u8>> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn queue_new_tool_deliveries(
         &mut self,
         home: &SkillHome,
