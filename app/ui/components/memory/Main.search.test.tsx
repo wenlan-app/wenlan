@@ -2105,6 +2105,20 @@ describe("Main search", () => {
     expect(screen.queryByTestId("page-draft-editor")).not.toBeInTheDocument();
   });
 
+  it("drops the words when search is closed while the page is still saving", async () => {
+    const flush = deferred<boolean>();
+    draftFlushMock.mockReturnValue(flush.promise);
+    const user = userEvent.setup();
+    renderMain();
+    await user.click(screen.getByRole("button", { name: "Create standalone draft" }));
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await user.type(getSearchInput(), "ar");
+    await user.click(screen.getByRole("button", { name: "Close search" }));
+    await act(async () => flush.resolve(true));
+    expect(screen.getByRole("button", { name: "Search" })).toHaveAttribute("aria-expanded", "false");
+    expect(setSearchQueryMock).not.toHaveBeenCalled();
+  });
+
   it("UX-FIND-1: searches, with the editor still open, when the page cannot be saved", async () => {
     draftFlushMock.mockResolvedValue(false);
     useSearchMock.mockImplementation(() => {
