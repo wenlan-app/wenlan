@@ -723,6 +723,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
     decision is saved as a memory when it is made, not at the handoff, and pages follow a
     changed decision on their own way (UX-HAND-7, UX-HAND-9, UX-HAND-17). It touches no
     line of another chat and writes nothing into a team Space.
+    When no AI could sum up a chat, Wenlan keeps the start of the chat itself as details;
+    those are marked as the chat's own words, so they can stay on the computer
+    (UX-ANYWHERE-31).
   - **Before the turn can end.** A reminder that comes only after the last step is too
     late in a tool whose last step already ends its turn. Each tool is tried for this,
     and where it happens the AI tool is told right after the commit or push instead.
