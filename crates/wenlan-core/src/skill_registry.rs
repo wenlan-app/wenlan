@@ -1515,6 +1515,59 @@ pub fn set_scope(root: &Path, name: &str, scope: Scope) -> Result<InstalledSkill
     Ok(record)
 }
 
+/// Every skill kept for the Space `from` is kept for `to` from now on, its new
+/// name, also in the copies Wenlan put into `tool_dirs`. One that can't move
+/// stays where it is, and the error says why.
+pub fn follow_renamed_space(
+    root: &Path,
+    tool_dirs: &[PathBuf],
+    from: &str,
+    to: &str,
+) -> Result<usize, RegistryError> {
+    change_capitals(root, from, to)?;
+    let mut followed = 0;
+    let mut failed = Vec::new();
+    for (_, record) in all_records(root) {
+        if !matches!(&record.scope, Scope::Space { name } if name == from) {
+            continue;
+        }
+        let name = &record.name;
+        let is_ours = |tool: &&PathBuf| tool.join(name).join(MANAGED_MARKER).is_file();
+        let copies: Vec<PathBuf> = tool_dirs.iter().filter(is_ours).cloned().collect();
+        let moved = set_scope(root, name, Scope::Space { name: to.into() });
+        match moved.and_then(|_| deliver(root, name, &copies)) {
+            Ok(_) => followed += 1,
+            Err(error) => failed.push(format!("{name}: {error}")),
+        }
+    }
+    // The old folder goes once nothing is left in it.
+    let skills = skills_dir(root, &Scope::Space { name: from.into() });
+    if followed > 0 && std::fs::remove_dir(&skills).is_ok() {
+        let _ = skills.parent().map(std::fs::remove_dir);
+    }
+    if failed.is_empty() {
+        return Ok(followed);
+    }
+    Err(RegistryError::Refused(failed.join("; ")))
+}
+
+/// Most Macs and Windows take `trips` and `Trips` for one folder: nothing can
+/// move from one into the other, so the folder itself gets the new capitals.
+fn change_capitals(root: &Path, from: &str, to: &str) -> Result<(), RegistryError> {
+    let spaces = root.join("spaces");
+    let folder = crate::space_folders::folder_name;
+    let [old, new] = [from, to].map(|name| spaces.join(folder(name)));
+    if folder(from).to_lowercase() != folder(to).to_lowercase() {
+        return Ok(());
+    }
+    let is_new = |entry: std::fs::DirEntry| entry.path() == new;
+    let listed = std::fs::read_dir(&spaces).is_ok_and(|all| all.flatten().any(is_new));
+    if old == new || listed || !new.exists() {
+        return Ok(());
+    }
+    std::fs::rename(&old, &new).map_err(io_err(&old))
+}
+
 /// Copy the ready copy into each tool skills folder. A same-named folder
 /// without Wenlan's marker belongs to the person: it is skipped and named in
 /// the result. Returns (written folders, skipped folders).

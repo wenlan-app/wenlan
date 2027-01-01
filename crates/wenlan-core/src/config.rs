@@ -629,8 +629,63 @@ pub fn update_config<R>(
     update_config_at(&config_path(), change)
 }
 
+/// What names a Space outside the library follows its new name: the sources
+/// that file into it, the skills kept for it, and the folders and repositories
+/// on this computer that are tied to it. Each is tried, whatever happens to
+/// the others.
+pub fn follow_renamed_space(from: &str, to: &str) -> Result<(), WenlanError> {
+    if from == to {
+        return Ok(());
+    }
+    let tools = if may_write_tool_files() {
+        let (home, config) = (dirs::home_dir(), dirs::config_dir());
+        crate::skill_registry::actions::tool_skill_dirs(home.as_deref(), config.as_deref())
+    } else {
+        Vec::new()
+    };
+    let on_this_computer = follow_in(&wenlan_home(), &data_root(), &tools, from, to);
+    rename_source_space(from, to).and(on_this_computer)
+}
+
+fn follow_in(
+    home: &std::path::Path,
+    data: &std::path::Path,
+    tools: &[PathBuf],
+    from: &str,
+    to: &str,
+) -> Result<(), WenlanError> {
+    let skills = crate::skill_registry::follow_renamed_space(home, tools, from, to)
+        .map(|_| ())
+        .map_err(|error| WenlanError::Validation(format!("skills: {error}")));
+    let folders = rename_in_spaces_file(&home.join("spaces.toml"), from, to);
+    let repositories = crate::repo_wiki::follow_renamed_space_in(data, from, to);
+    skills.and(folders).and(repositories)
+}
+
+/// The person's own `spaces.toml`, written in one step where it really is.
+fn rename_in_spaces_file(file: &std::path::Path, from: &str, to: &str) -> Result<(), WenlanError> {
+    let Ok(file) = std::fs::canonicalize(file) else {
+        return Ok(());
+    };
+    let body = std::fs::read_to_string(&file)?;
+    let Some(renamed) = wenlan_types::folder_space::with_renamed_space(&body, from, to) else {
+        return Ok(());
+    };
+    if to.contains('"') {
+        return Err(WenlanError::Validation(format!(
+            "spaces.toml can't hold the name {to}, so its folders still name {from}"
+        )));
+    }
+    let folder = file.parent().unwrap_or(&file);
+    let mut staged = tempfile::NamedTempFile::new_in(folder)?;
+    std::io::Write::write_all(&mut staged, renamed.as_bytes())?;
+    std::fs::set_permissions(staged.path(), std::fs::metadata(&file)?.permissions())?;
+    staged.persist(&file).map_err(|error| error.error)?;
+    Ok(())
+}
+
 /// Sources name the Space they file into; a renamed Space takes them along.
-pub fn rename_source_space(from: &str, to: &str) -> Result<(), WenlanError> {
+fn rename_source_space(from: &str, to: &str) -> Result<(), WenlanError> {
     let names_it = |source: &crate::sources::Source| source.space.as_deref() == Some(from);
     if from == to || !load_config().sources.iter().any(names_it) {
         return Ok(());
@@ -749,6 +804,41 @@ fn write_config_locked(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// All three kinds follow in the one call every rename makes, and one that
+    /// can't holds up none of the others.
+    #[test]
+    fn ux_space_6_everything_that_names_a_renamed_space_follows_in_one_call() {
+        use crate::skill_registry::{import_local_fully_shown, list_installed, set_scope};
+        use wenlan_types::skill_registry::Scope;
+        let scratch = tempfile::tempdir().unwrap();
+        let [home, data, skill] = ["home", "data", "pack"].map(|name| scratch.path().join(name));
+        [&home, &data, &skill].map(|dir| std::fs::create_dir(dir).unwrap());
+        let text = "---\nname: pack\ndescription: Words.\n---\n\nDo it.\n";
+        std::fs::write(skill.join("SKILL.md"), text).unwrap();
+        import_local_fully_shown(&home, &skill, 1).unwrap();
+        let kept_for = |name: &str| Scope::Space { name: name.into() };
+        set_scope(&home, "pack", kept_for("Trips")).unwrap();
+        let folders = home.join("spaces.toml");
+        let tied = |name: &str| format!("[[mapping]]\nprefix = \"~/t\"\nspace = \"{name}\"\n");
+        std::fs::write(&folders, tied("Trips")).unwrap();
+        let store = data.join("repo-wiki.json");
+        let repository = r#"{"bindings":[{"space":"Trips","repo_root":"/r","folder":"wiki"}]}"#;
+        std::fs::write(&store, repository).unwrap();
+        let repository_of = |space: &str| crate::repo_wiki::binding_at(&store, space).unwrap();
+
+        follow_in(&home, &data, &[], "Trips", "Journeys").unwrap();
+        assert_eq!(list_installed(&home)[0].scope, kept_for("Journeys"));
+        assert_eq!(std::fs::read_to_string(&folders).unwrap(), tied("Journeys"));
+        assert!(repository_of("Journeys").is_some());
+
+        // A folder of that name is in the way of the skill.
+        std::fs::create_dir_all(home.join("spaces/Walks/skills/pack")).unwrap();
+        follow_in(&home, &data, &[], "Journeys", "Walks").unwrap_err();
+        assert_eq!(list_installed(&home)[0].scope, kept_for("Journeys"));
+        assert_eq!(std::fs::read_to_string(&folders).unwrap(), tied("Walks"));
+        assert!(repository_of("Walks").is_some());
+    }
 
     #[test]
     fn ux_skill_56_test_data_root_uses_the_same_scratch_root_as_config() {
