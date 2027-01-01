@@ -564,6 +564,17 @@ impl MemoryDB {
         detail: &str,
         person: bool,
     ) -> Result<ForgetOutcome, WenlanError> {
+        Self::forget_in_transaction_except(conn, source_id, agent, detail, person, &[]).await
+    }
+
+    pub(super) async fn forget_in_transaction_except(
+        conn: &libsql::Connection,
+        source_id: &str,
+        agent: &str,
+        detail: &str,
+        person: bool,
+        excluded_pages: &[String],
+    ) -> Result<ForgetOutcome, WenlanError> {
         let rows = Self::forget_rows(conn, source_id).await?;
         if !person && rows.iter().any(|row| row.held) {
             return Err(WenlanError::Conflict(HELD_NEEDS_PERSON.into()));
@@ -605,7 +616,13 @@ impl MemoryDB {
             .await
             .map_err(db_err("forget_memory row"))?;
         }
-        Self::mark_pages_depending_on_memory_source(conn, "memory", source_id).await?;
+        Self::mark_pages_depending_on_memory_sources_except(
+            conn,
+            &[("memory".to_string(), source_id.to_string())],
+            excluded_pages,
+        )
+        .await?;
+
         Self::log_agent_activity_on_connection(
             conn,
             agent,
