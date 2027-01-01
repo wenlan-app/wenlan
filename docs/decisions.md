@@ -12,19 +12,19 @@ already public.
 
 ## 2027-01-01: One visible folder holds the library, one folder per Space
 
-Planned. Nothing has moved yet: today pages, rules, skills and About you are in the
-hidden `~/.wenlan`, beside the program.
+Planned. Nothing has moved yet: today pages, About you, saved skills and some of the rules
+are in the hidden `~/.wenlan`, beside the program, and the other rules in the data folder.
 
 - **Chosen:** `~/Wenlan/` with `spaces/<Space>/` holding that Space's `pages`, `memories`,
   `rules` and `skills`, the same four folders at the top for what is in no Space or counts
   everywhere, `USER.md` for About you, and a hidden `.wenlan/` inside it for Wenlan's own
-  files. GitHub or Drive gets the same folders. The old `~/.wenlan` shrinks to links, with
+  files. GitHub or Drive gets the same folders, without About you while that stays on its computer. The old `~/.wenlan` shrinks to links, with
   a copy of the program on Windows. One person has one library with Spaces.
 - **How:** first a version that understands both layouts and moves nothing, then one
   question and one move of everything.
 - **Why:** a person can find and open what is theirs, and a Space is one folder that can be
   looked at, copied or given to a team as a whole.
-- **Turned down:**
+- **Turned down**, by the maintainer the second, the third and the last, by the agents the others:
   - A folder per kind with the Spaces under each, the layout of today's `pages/`. One Space would be
     spread over four places.
   - `.wenlan` beside `Wenlan` in the home folder for good. It is less work, but leaves two places to
