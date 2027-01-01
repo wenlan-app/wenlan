@@ -136,12 +136,8 @@ fn accept(settings_path: &Path, ids: BTreeSet<String>) -> Result<(), WenlanError
 }
 
 /// Nothing may go in or out while a stranger is there.
-fn no_strangers(
-    settings_path: &Path,
-    folder: &Path,
-    file: Option<&SpaceFile>,
-) -> Result<(), WenlanError> {
-    if strangers_in(settings_path, folder, file)?.is_empty() {
+fn no_strangers(settings_path: &Path, there: &There) -> Result<(), WenlanError> {
+    if strangers_of(settings_path, there)?.is_empty() {
         return Ok(());
     }
     Err(WenlanError::Conflict(ASKS_FIRST.into()))
@@ -156,7 +152,7 @@ pub(super) async fn still_no_strangers(
     let (settings_path, folder) = (settings_path.to_path_buf(), folder.to_path_buf());
     blocking(move || {
         let file = read_space_file(&folder)?;
-        no_strangers(&settings_path, &folder, file.as_ref())
+        no_strangers(&settings_path, &There::look(&folder, file.as_ref()))
     })
     .await
 }
@@ -189,9 +185,11 @@ pub(super) fn ensure_library_file(
     me: &SpaceMember,
 ) -> Result<SpaceFile, WenlanError> {
     ensure_space_file_if(folder, &Scope::Library, LIBRARY_NAME, me, |file| {
-        no_strangers(settings_path, folder, Some(file))?;
+        // One look for both: what arrives after it is asked about later.
+        let there = There::look(folder, Some(file));
+        no_strangers(settings_path, &there)?;
         let listed = |id: &String| file.members.iter().any(|member| member.id == *id);
-        let files = There::look(folder, None).with_files.into_iter();
+        let files = there.with_files.into_iter();
         let more: Vec<String> = files.filter(|id| *id != me.id && !listed(id)).collect();
         file.brought_in.extend(more);
         Ok(())
@@ -206,8 +204,9 @@ async fn there_at(
     let settings_path = settings_path.to_path_buf();
     blocking(move || {
         let file = read_space_file(&folder)?;
-        let any = !There::look(&folder, file.as_ref()).all().is_empty();
-        Ok((any, strangers_in(&settings_path, &folder, file.as_ref())?))
+        let there = There::look(&folder, file.as_ref());
+        let strangers = strangers_of(&settings_path, &there)?;
+        Ok((!there.all().is_empty(), strangers))
     })
     .await
 }

@@ -7288,8 +7288,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   a computer that already has pages connects to a library that also has pages, Wenlan says
   once what will come together, before anything is sent: how many pages, memories, rules
   and skills on each side, and the place they go to. The person says yes or keeps them
-  apart. A computer with no pages of its own is asked nothing. Another computer's name in
-  the library is enough to ask, also before any of its pages came: then Wenlan says that
+  apart. A computer with nothing of its own, no page, memory, rule or skill, is asked
+  nothing. One that has no pages but rules or skills of its own is asked too. Another
+  computer's name in the library is enough to ask, also before any of its pages came: then Wenlan says that
   more is still arriving, and the numbers may be missing. When two computers begin in
   one empty GitHub repository at the same moment, the second one is asked. A cloud drive
   can bring the other library after this computer began: from then on neither takes
