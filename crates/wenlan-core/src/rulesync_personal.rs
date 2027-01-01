@@ -1928,8 +1928,8 @@ pub fn check_read_when_needed_name(name: &str) -> Result<()> {
 
 /// Where the rule's text is delivered, relative to the home folder.
 pub fn read_when_needed_path(name: &str) -> PathBuf {
-    Path::new(".wenlan")
-        .join("rules")
+    wenlan_types::places::Place::Rules
+        .in_home()
         .join(format!("{name}.md"))
 }
 
