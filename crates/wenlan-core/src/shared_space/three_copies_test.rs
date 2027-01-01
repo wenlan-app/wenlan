@@ -927,6 +927,38 @@ async fn a_page_deleted_for_good_does_not_come_back_as_a_page_of_its_own() {
     }
 }
 
+/// Nor does a copy that only holds the deleted text, in step with the version
+/// the delete took.
+#[tokio::test]
+async fn ux_anywhere_12_text_deleted_for_good_stays_gone_when_a_later_edit_wins() {
+    let folder = tempfile::tempdir().unwrap();
+    let (members, person, mut writers, id) = fixed_copies(3, folder.path()).await;
+    members[0].edit(&id, "First line.\nDeleted words.").await;
+    for at in [0, 2] {
+        sync_one(&members[at], folder.path(), Some(&person), &mut writers).await;
+    }
+    members[2].delete_for_good(&id).await;
+    for _ in 0..2 {
+        sync_one(&members[2], folder.path(), Some(&person), &mut writers).await;
+    }
+    let line = "Written by a person who did not see the delete.";
+    members[1].edit(&id, line).await;
+    sync_one(&members[1], folder.path(), Some(&person), &mut writers).await;
+    for _ in 0..3 {
+        sync_one(&members[0], folder.path(), Some(&person), &mut writers).await;
+    }
+    settle(&members, folder.path(), &person, &mut writers).await;
+    for member in &members {
+        for status in ["active", "archived"] {
+            for page in member.db.list_pages(status, 100, 0).await.unwrap() {
+                let shown = (member.name, page.content);
+                assert!(!shown.1.contains("Deleted words"), "{status}: {shown:?}");
+            }
+        }
+        assert_eq!(member.content(&id).await, line);
+    }
+}
+
 #[tokio::test]
 async fn ai_change_to_person_line_preserves_it_on_all_copies() {
     use wenlan_types::requests::UpdatePageRequest;
