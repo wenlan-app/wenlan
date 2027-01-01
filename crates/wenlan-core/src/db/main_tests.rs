@@ -30661,7 +30661,7 @@ fn changelog_fifo_trim_under_cap() {
 #[test]
 fn changelog_user_edits_never_trimmed() {
     // Push 25 plain entries + 5 protected entries.  Cap=10.
-    // Expectation: 5 protected + 5 most-recent non-protected = 10 total.
+    // Expectation: 5 protected + 10 most-recent non-protected = 15 total.
     let mut json = "[]".to_string();
     // Insert 5 protected at positions 0-4.
     for i in 0..5 {
@@ -30680,8 +30680,9 @@ fn changelog_user_edits_never_trimmed() {
         json = append_changelog_entry(&json, make_entry(&format!("plain{i}")), 10).unwrap();
     }
     let arr: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
-    // 5 protected + 5 newest plain = 10.
-    assert_eq!(arr.len(), 10, "expected 10 entries; got {}", arr.len());
+    // 5 protected + 10 newest plain = 15.
+    assert_eq!(arr.len(), 15, "expected 15 entries; got {}", arr.len());
+    assert_eq!(arr[14]["summary"], "plain24");
     // All protected still present.
     let protected_count = arr
         .iter()
@@ -30701,29 +30702,29 @@ fn changelog_keeps_person_requests_only_with_words() {
         { "edited_by": crate::post_write::PERSON_ASKED, "person_asked": "Use plain English." },
         { "edited_by": crate::post_write::PERSON_ASKED, "person_asked": " " },
     ]);
-    let out = append_changelog_entry(&existing.to_string(), make_entry("new"), 2).unwrap();
+    let out = append_changelog_entry(&existing.to_string(), make_entry("new"), 1).unwrap();
     let kept: Vec<serde_json::Value> = serde_json::from_str(&out).unwrap();
     assert_eq!(kept, vec![existing[0].clone(), make_entry("new")]);
 }
 
 #[test]
 fn changelog_cap_zero_keeps_user_edits() {
-    // cap=0: earlier non-protected entries are dropped, but the newest stays.
+    // cap=0: all non-protected should be dropped, protected retained.
     let mut json = "[]".to_string();
     json = append_changelog_entry(&json, make_protected("keep_me", "manual_edit"), 100).unwrap();
     json = append_changelog_entry(&json, make_entry("drop_me"), 100).unwrap();
     json = append_changelog_entry(&json, make_protected("keep_me2", "fs_edit"), 100).unwrap();
     // Now enforce cap=0 via one more push of a plain entry.
-    json = append_changelog_entry(&json, make_entry("newest"), 0).unwrap();
+    json = append_changelog_entry(&json, make_entry("also_dropped"), 0).unwrap();
     let arr: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
-    assert_eq!(
-        arr,
-        vec![
-            make_protected("keep_me", "manual_edit"),
-            make_protected("keep_me2", "fs_edit"),
-            make_entry("newest")
-        ]
-    );
+    // Only the 2 protected entries should survive; plain ones dropped.
+    assert_eq!(arr.len(), 2, "expected 2 protected; got {}", arr.len());
+    assert!(arr.iter().all(|e| {
+        e.get("edited_by")
+            .and_then(|v| v.as_str())
+            .map(|s| s == "manual_edit" || s == "fs_edit")
+            .unwrap_or(false)
+    }));
 }
 
 #[test]

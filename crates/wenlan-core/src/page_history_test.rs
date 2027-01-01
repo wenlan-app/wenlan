@@ -62,69 +62,35 @@ async fn history_from_stored_changelog(db: &MemoryDB, id: &str) -> Vec<PageHisto
         .unwrap()
 }
 
+/// The person's own edits never push an AI tool's out of the history, and
+/// neither does what Wenlan notes after it or a save the person makes next.
 #[tokio::test]
-async fn newest_ai_edit_survives_twenty_person_edits() {
+async fn ux_hist_1_an_ai_edit_stays_listed_among_many_person_edits() {
     let (db, _dir) = test_db().await;
-    page(&db, "newest", "Newest", "Initial text").await;
-    for _ in 0..20 {
-        edit_with_changelog(&db, "newest", "manual_edit").await;
+    page(&db, "many", "Many", "Initial text").await;
+    for _ in 0..25 {
+        edit_with_changelog(&db, "many", "manual_edit").await;
     }
-    edit_with_changelog(&db, "newest", "agent_refresh").await;
-
-    let history = history_from_stored_changelog(&db, "newest").await;
-    assert!(
-        history.iter().any(|item| {
-            item.version == Some(22)
-                && item.kind == PageHistoryKind::AiEdit
-                && item.text.as_deref() == Some("Text at version 22")
-        }),
-        "{history:#?}"
-    );
-}
-
-#[tokio::test]
-async fn undo_history_after_two_ai_edits_at_protected_cap() {
-    let (db, _dir) = test_db().await;
-    page(&db, "undo", "Undo", "Initial text").await;
-    for _ in 0..20 {
-        edit_with_changelog(&db, "undo", "manual_edit").await;
+    for (version, by) in [
+        (27, "agent_refresh"),
+        (28, "agent_refresh"),
+        (29, "citation_backfill"),
+        (30, "manual_edit"),
+    ] {
+        edit_with_changelog(&db, "many", by).await;
+        let history = history_from_stored_changelog(&db, "many").await;
+        for ai in [27, 28].into_iter().filter(|ai| *ai <= version) {
+            let text = format!("Text at version {ai}");
+            assert!(
+                history.iter().any(|item| {
+                    item.version == Some(ai)
+                        && item.kind == PageHistoryKind::AiEdit
+                        && item.text.as_deref() == Some(text.as_str())
+                }),
+                "{ai} after {version}: {history:#?}"
+            );
+        }
     }
-    let raw = db.get_page_changelog("undo").await.unwrap();
-    let entries = PageChangelogEntry::parse_changelog(&raw).unwrap();
-    assert_eq!(entries.len(), 20);
-    assert!(entries.iter().all(|entry| entry.edited_by == "manual_edit"));
-    let newest_older = |history: &[PageHistoryItem], version| {
-        history
-            .iter()
-            .filter(|item| {
-                matches!(
-                    item.kind,
-                    PageHistoryKind::PersonEdit | PageHistoryKind::AiEdit
-                )
-            })
-            .filter(|item| item.text.is_some())
-            .filter_map(|item| item.version)
-            .filter(|older| *older < version)
-            .max()
-    };
-    edit_with_changelog(&db, "undo", "agent_refresh").await;
-    let history = history_from_stored_changelog(&db, "undo").await;
-    assert_eq!(newest_older(&history, 22), Some(21));
-    assert!(
-        history
-            .iter()
-            .any(|item| item.version == Some(21)
-                && item.text.as_deref() == Some("Text at version 21"))
-    );
-
-    edit_with_changelog(&db, "undo", "agent_refresh").await;
-    let history = history_from_stored_changelog(&db, "undo").await;
-    // Version 22 is evicted to retain the second AI edit alongside all 20 person edits.
-    assert_eq!(newest_older(&history, 23), Some(21));
-    assert!(!history.iter().any(|item| item.version == Some(22)));
-    assert!(history.iter().any(|item| item.version == Some(23)
-        && item.kind == PageHistoryKind::AiEdit
-        && item.text.as_deref() == Some("Text at version 23")));
 }
 
 async fn exec(db: &MemoryDB, sql: &str) {

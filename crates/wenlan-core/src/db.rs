@@ -67701,13 +67701,11 @@ pub(crate) fn compute_memory_delta_summary(
 /// How many entries a page's changelog keeps (see [`append_changelog_entry`]).
 pub const PAGE_CHANGELOG_CAP: usize = 20;
 
-/// Append a changelog entry to a JSON array string, trimming oldest non-protected
-/// entries to stay within `cap`, while always retaining the new entry.
-///
-/// Protect file and manual edits, plus person-requested edits that carry
-/// the person's words as rule evidence.
-/// If protected entries and the new entry exceed `cap`, the final array will
-/// be longer than `cap`.
+/// Append a changelog entry to a JSON array string. The person's own changes
+/// stay: file and manual edits, and edits they asked for whose entry carries
+/// their words as rule evidence. Of all others the newest `cap` stay. The
+/// person's own don't count towards `cap`, so however many there are, they
+/// never push a newer change out of the history (UX-HIST-1).
 ///
 /// Invalid or empty `existing_json` is treated as an empty array (defensive
 /// default, not an error).
@@ -67719,31 +67717,24 @@ pub fn append_changelog_entry(
     // Parse or fall back to empty array.
     let mut entries: Vec<serde_json::Value> =
         serde_json::from_str(existing_json.trim()).unwrap_or_default();
-
-    // Push the new entry.
     entries.push(entry);
 
-    // FIFO trim with user-edit protection.
-    // Iterate from the front; drop non-protected entries until len <= cap.
-    if entries.len() > cap {
-        let mut i = 0;
-        while entries.len() > cap && i + 1 < entries.len() {
-            let protected = match entries[i].get("edited_by").and_then(|v| v.as_str()) {
-                Some("fs_edit" | "manual_edit") => true,
-                Some(crate::post_write::PERSON_ASKED) => entries[i]
-                    .get("person_asked")
-                    .and_then(|v| v.as_str())
-                    .is_some_and(|words| !words.trim().is_empty()),
-                _ => false,
-            };
-            if protected {
-                i += 1;
-            } else {
-                entries.remove(i);
-                // don't advance i — next element shifted into position i
-            }
+    let persons = |entry: &serde_json::Value| match entry["edited_by"].as_str() {
+        Some("fs_edit" | "manual_edit") => true,
+        Some(crate::post_write::PERSON_ASKED) => entry["person_asked"]
+            .as_str()
+            .is_some_and(|words| !words.trim().is_empty()),
+        _ => false,
+    };
+    let others = entries.iter().filter(|entry| !persons(entry)).count();
+    let mut drop = others.saturating_sub(cap);
+    entries.retain(|entry| {
+        if drop == 0 || persons(entry) {
+            return true;
         }
-    }
+        drop -= 1;
+        false
+    });
 
     serde_json::to_string(&entries)
         .map_err(|e| crate::error::WenlanError::VectorDb(format!("serialize changelog: {e}")))
