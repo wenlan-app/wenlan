@@ -135,6 +135,8 @@ describe("scoped dev runtime", () => {
     [".origin"],
     [".config/origin-mcp"],
     ["Wenlan/pages"],
+    ["Wenlan/memories"],
+    ["Wenlan/knowledge"],
   ])("rejects the production data directory override %s", (suffix) => {
     const home = process.env.HOME;
     expect(home).toBeTruthy();
@@ -150,6 +152,19 @@ describe("scoped dev runtime", () => {
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("refusing production");
   });
+
+  itPosix.each(["WENLAN_DEV_DATA_DIR", "WENLAN_DEV_STATE_DIR"])(
+    "rejects the library folder itself as %s",
+    (name) => {
+      const result = spawnSync("bash", ["scripts/dev-runtime.sh", "print-config"], {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...process.env, [name]: resolve(process.env.HOME!, "Wenlan") },
+      });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("refusing the library folder");
+    },
+  );
 
   itPosix.each([
     ["Library/LaunchAgents"],

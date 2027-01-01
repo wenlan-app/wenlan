@@ -22,10 +22,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-/// Relative path of the one-line file the app writes so plugin runners can
-/// find a bundle that is not in a fixed install directory.
-pub const RECORDED_MCP_PATH_REL: &str = ".wenlan/bin/wenlan-mcp.path";
-
 const RUNTIME_STEMS: [&str; 4] = ["wenlan", "wenlan-server", "wenlan-mcp", "wenlan-tray"];
 const REQUIRED_STEMS: [&str; 3] = ["wenlan", "wenlan-server", "wenlan-mcp"];
 
@@ -276,7 +272,7 @@ pub fn discover_bundle_dir(request: &DiscoverRequest<'_>) -> Option<PathBuf> {
 }
 
 fn read_recorded_mcp_path(home: &Path) -> Option<PathBuf> {
-    let text = fs::read_to_string(home.join(RECORDED_MCP_PATH_REL)).ok()?;
+    let text = fs::read_to_string(wenlan_types::places::Place::RecordedMcp.under(home)).ok()?;
     let line = text.lines().next()?.trim().trim_end_matches('\r');
     if line.is_empty() {
         None
@@ -1408,7 +1404,7 @@ mod tests {
         bundle(&app, host, "0.20.7\n");
         fs::create_dir_all(home.join(".wenlan/bin")).unwrap();
         fs::write(
-            home.join(RECORDED_MCP_PATH_REL),
+            wenlan_types::places::Place::RecordedMcp.under(&home),
             format!("{}\n", app.join("wenlan-mcp").display()),
         )
         .unwrap();

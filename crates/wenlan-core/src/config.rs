@@ -456,11 +456,12 @@ fn home_pages_root() -> PathBuf {
     Place::Pages.under(&dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")))
 }
 
-/// What a library keeps in the visible folder `Wenlan` (UX-ANYWHERE-25). Nothing
-/// is written there yet. Not the whole folder: on a Mac `~/wenlan` is the same
-/// one, and a checkout of this repository may be there.
-fn visible_library_roots(home: &std::path::Path) -> [PathBuf; 3] {
-    ["pages", "spaces", ".wenlan"].map(|part| home.join("Wenlan").join(part))
+/// The real pages folders in the home folder `home`: today's, and every part of
+/// the visible library.
+fn real_page_roots(home: &std::path::Path) -> Vec<PathBuf> {
+    let mut roots = vec![Place::Pages.under(home)];
+    roots.extend(wenlan_types::places::library_parts(home));
+    roots
 }
 
 /// The installed app's own data roots, the ones an isolated run is not.
@@ -509,12 +510,8 @@ pub fn ensure_isolated_page_root(page_root: &std::path::Path) -> Result<(), Stri
         return Ok(());
     };
     // Read-only: the real configs are consulted only for a custom pages folder.
-    let mut protected = vec![home_pages_root()];
-    protected.extend(
-        dirs::home_dir()
-            .iter()
-            .flat_map(|home| visible_library_roots(home)),
-    );
+    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+    let mut protected = real_page_roots(&home);
     for root in production_data_roots() {
         let custom = std::fs::read_to_string(root.join("config.json"))
             .ok()
@@ -1296,12 +1293,15 @@ mod tests {
     fn ux_anywhere_25_an_isolated_run_keeps_out_of_the_visible_library_too() {
         let home = tempfile::tempdir().unwrap();
         let scratch = home.path().join("scratch");
-        let protected = visible_library_roots(home.path());
+        let protected = real_page_roots(home.path());
         let library = home.path().join("Wenlan");
         for page_root in [
             library.clone(),
             library.join("pages"),
             library.join("spaces/Work/pages"),
+            library.join("memories"),
+            library.join("knowledge"),
+            home.path().join(".wenlan/pages"),
         ] {
             check_isolated_page_root(&scratch, &page_root, &protected).unwrap_err();
         }

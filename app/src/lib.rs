@@ -306,11 +306,8 @@ fn production_runtime_roots(
             home.join(".config/origin-mcp"),
             wenlan_types::places::Place::Whole.under(&home),
             home.join(".origin"),
-            // Not all of ~/Wenlan: on a Mac that is ~/wenlan too, maybe this checkout.
-            home.join("Wenlan/pages"),
-            home.join("Wenlan/spaces"),
-            home.join("Wenlan/.wenlan"),
         ]);
+        roots.extend(wenlan_types::places::library_parts(&home));
     }
     if let Some(local_app_data) = local_app_data {
         roots.extend([local_app_data.join("wenlan"), local_app_data.join("origin")]);
@@ -393,6 +390,13 @@ fn validate_debug_runtime_isolation() -> Result<(), String> {
         return Err("WENLAN_DEV_TAURI_MCP_SOCKET must not use the production socket".to_string());
     }
 
+    // The visible library itself too, but not what else is in there: on a Mac
+    // that is ~/wenlan, maybe this checkout.
+    let library = dirs::home_dir()
+        .and_then(|home| std::fs::canonicalize(home.join(wenlan_types::places::LIBRARY)).ok());
+    if library.is_some_and(|library| [&state_dir, &data_dir].contains(&&library)) {
+        return Err("WENLAN_DEV_STATE_DIR must not use the library folder".to_string());
+    }
     for protected in production_runtime_roots(dirs::home_dir(), dirs::data_local_dir()) {
         if let Ok(protected) = std::fs::canonicalize(protected) {
             if [&state_dir, &data_dir, &socket_path]

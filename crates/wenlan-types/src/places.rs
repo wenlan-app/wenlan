@@ -17,14 +17,23 @@ pub enum Place {
     SpacesFile,
     Sessions,
     BriefStatus,
+    /// Rules that an AI tool reads only when they fit.
+    Rules,
     /// The programs that the terminal and the AI tools run.
     Programs,
+    /// Where the desktop app says its own MCP program is.
+    RecordedMcp,
 }
 
 impl Place {
     /// Where it is, in the home folder `home`.
     pub fn under(self, home: &Path) -> PathBuf {
-        let whole = home.join(".wenlan");
+        home.join(self.in_home())
+    }
+
+    /// The same, as a path that starts in the home folder.
+    pub fn in_home(self) -> PathBuf {
+        let whole = PathBuf::from(".wenlan");
         match self {
             Self::Whole => whole,
             Self::Pages => whole.join("pages"),
@@ -32,9 +41,38 @@ impl Place {
             Self::SpacesFile => whole.join("spaces.toml"),
             Self::Sessions => whole.join("sessions"),
             Self::BriefStatus => whole.join("sessions").join("_status"),
+            Self::Rules => whole.join("rules"),
             Self::Programs => whole.join("bin"),
+            Self::RecordedMcp => whole.join("bin").join("wenlan-mcp.path"),
         }
     }
+}
+
+/// The visible library folder in the home folder (UX-ANYWHERE-25). Nothing is
+/// written there yet.
+pub const LIBRARY: &str = "Wenlan";
+
+/// What a library keeps in [`LIBRARY`], today's app folder `knowledge` too. A
+/// scratch run keeps out of these and not of the whole folder: on a Mac
+/// `~/wenlan` is the same one, and a checkout of this repository may be there.
+pub const IN_LIBRARY: [&str; 11] = [
+    "pages",
+    "memories",
+    "rules",
+    "skills",
+    "spaces",
+    "agents",
+    "connectors",
+    "sources",
+    "knowledge",
+    "USER.md",
+    ".wenlan",
+];
+
+/// Each of [`IN_LIBRARY`] in the home folder `home`.
+pub fn library_parts(home: &Path) -> impl Iterator<Item = PathBuf> {
+    let library = home.join(LIBRARY);
+    IN_LIBRARY.into_iter().map(move |part| library.join(part))
 }
 
 #[cfg(test)]
@@ -51,44 +89,11 @@ mod tests {
             (Place::SpacesFile, ".wenlan/spaces.toml"),
             (Place::Sessions, ".wenlan/sessions"),
             (Place::BriefStatus, ".wenlan/sessions/_status"),
+            (Place::Rules, ".wenlan/rules"),
             (Place::Programs, ".wenlan/bin"),
+            (Place::RecordedMcp, ".wenlan/bin/wenlan-mcp.path"),
         ] {
             assert_eq!(place.under(home), home.join(was), "{place:?}");
         }
-    }
-
-    /// A path put together anywhere else would be forgotten when the layout
-    /// changes.
-    #[test]
-    fn ux_anywhere_25_no_other_code_puts_these_paths_together() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let mut folders: Vec<PathBuf> = ["app/src", "crates"].map(|dir| root.join(dir)).into();
-        let (mut seen, mut found) = (0, Vec::new());
-        while let Some(folder) = folders.pop() {
-            for entry in std::fs::read_dir(folder).unwrap().flatten() {
-                let path = entry.path();
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if path.is_dir() {
-                    if !matches!(name.as_str(), "tests" | "target" | "node_modules") {
-                        folders.push(path);
-                    }
-                    continue;
-                }
-                let ours = name.ends_with(".rs") && !name.contains("test") && name != "places.rs";
-                if !ours {
-                    continue;
-                }
-                seen += 1;
-                let text = std::fs::read_to_string(&path).unwrap();
-                let code = text.split("mod tests {").next().unwrap_or_default();
-                let code = code.split_whitespace().collect::<String>();
-                let by_hand = [r#"home.join(".wenlan"#, r#"home_base().join(".wenlan"#];
-                if by_hand.iter().any(|made| code.contains(made)) {
-                    found.push(path);
-                }
-            }
-        }
-        assert!(seen > 300, "the sources were not found: {seen}");
-        assert!(found.is_empty(), "use places::Place in {found:?}");
     }
 }

@@ -1999,7 +1999,9 @@ pub(crate) fn wenlan_mcp_candidate_sources_for(
 /// before their fixed install locations, so an app run from anywhere (outside
 /// /Applications on a Mac, a custom install folder on Windows) is found instead
 /// of falling back to an `npx` download that outlasts the MCP handshake.
-const RECORDED_WENLAN_MCP_PATH_FILE: &str = wenlan_core::home_bin::RECORDED_MCP_PATH_REL;
+fn recorded_wenlan_mcp_path(home: &Path) -> PathBuf {
+    wenlan_types::places::Place::RecordedMcp.under(home)
+}
 
 /// The line recorded for `bundled`. Windows paths are written with forward
 /// slashes, which Git Bash (the runners' shell there) accepts as-is.
@@ -2046,7 +2048,7 @@ fn record_app_wenlan_mcp_path_in(
         return Ok(false);
     }
     let line = recorded_wenlan_mcp_line(&bundled, host);
-    let file = home.join(RECORDED_WENLAN_MCP_PATH_FILE);
+    let file = recorded_wenlan_mcp_path(home);
     if std::fs::read_to_string(&file).is_ok_and(|current| current.trim_end() == line) {
         return Ok(false);
     }
@@ -3885,7 +3887,7 @@ mod tests {
         let host = HostKind::current();
 
         assert!(record_app_wenlan_mcp_path_in(&home, &exe_dir, host).unwrap());
-        let recorded = std::fs::read_to_string(home.join(RECORDED_WENLAN_MCP_PATH_FILE)).unwrap();
+        let recorded = std::fs::read_to_string(recorded_wenlan_mcp_path(&home)).unwrap();
         assert_eq!(
             recorded,
             format!("{}\n", recorded_wenlan_mcp_line(&bundled, host))
@@ -3910,7 +3912,7 @@ mod tests {
         record_app_wenlan_mcp_path_in(&home, &old_dir, host).unwrap();
 
         assert!(record_app_wenlan_mcp_path_in(&home, &new_dir, host).unwrap());
-        let recorded = std::fs::read_to_string(home.join(RECORDED_WENLAN_MCP_PATH_FILE)).unwrap();
+        let recorded = std::fs::read_to_string(recorded_wenlan_mcp_path(&home)).unwrap();
         assert_eq!(
             recorded.trim_end(),
             recorded_wenlan_mcp_line(&installed_wenlan_mcp(&new_dir), host)
@@ -3930,7 +3932,7 @@ mod tests {
         std::fs::set_permissions(&bundled, std::fs::Permissions::from_mode(0o644)).unwrap();
 
         assert!(!record_app_wenlan_mcp_path_in(&home, &exe_dir, HostKind::current()).unwrap());
-        assert!(!home.join(RECORDED_WENLAN_MCP_PATH_FILE).exists());
+        assert!(!recorded_wenlan_mcp_path(&home).exists());
     }
 
     #[test]
@@ -3941,7 +3943,7 @@ mod tests {
         std::fs::create_dir_all(&exe_dir).unwrap();
 
         assert!(!record_app_wenlan_mcp_path_in(&home, &exe_dir, HostKind::current()).unwrap());
-        assert!(!home.join(RECORDED_WENLAN_MCP_PATH_FILE).exists());
+        assert!(!recorded_wenlan_mcp_path(&home).exists());
     }
 
     #[test]

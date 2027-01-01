@@ -13991,3 +13991,95 @@ fn vector_index_lookups_run_once_per_search() {
         violations.join("\n")
     );
 }
+
+/// Paths of Wenlan's own folder put together by hand in `source`. `~/.wenlan/…`
+/// in a sentence for the person is not one, and neither is the `.wenlan` a
+/// pages folder keeps its own records in.
+fn places_by_hand(path: &str, source: &str) -> Vec<String> {
+    // These two keep the records inside a pages folder or a skill.
+    let keeps_records = [
+        "crates/wenlan-core/src/space_folders.rs",
+        "crates/wenlan-core/src/skill_registry.rs",
+    ]
+    .contains(&path);
+    let parts = [
+        "pages", "sources", "spaces", "sessions", "rules", "skills", "bin",
+    ];
+    let code = strip_cfg_test_items(source);
+    code.lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with("//"))
+        .filter(|line| {
+            let whole = [
+                r#"join(".wenlan")"#,
+                r#"Path::new(".wenlan")"#,
+                r#"from(".wenlan")"#,
+            ];
+            (!keeps_records && whole.iter().any(|made| line.contains(made)))
+                || parts
+                    .iter()
+                    .any(|part| line.contains(&format!(r#"".wenlan/{part}"#)))
+        })
+        .map(|line| format!("{path}: {line}"))
+        .collect()
+}
+
+/// A path put together anywhere else would be forgotten when the layout
+/// changes.
+#[test]
+fn ux_anywhere_25_no_other_code_puts_wenlans_own_paths_together() {
+    let root = repo_root();
+    let files: Vec<String> = git_ls_files(&root, "*.rs")
+        .into_iter()
+        .filter(|path| {
+            (path.starts_with("app/src/") || path.contains("/src/"))
+                && path != "crates/wenlan-types/src/places.rs"
+                && path != "crates/wenlan-core/src/drift_guard.rs"
+                && !is_test_only_module(path)
+                && !path.ends_with("/real_setup_home.rs")
+        })
+        .collect();
+    assert!(files.len() > 300, "the sources were not found");
+    let found: Vec<String> = files
+        .iter()
+        .flat_map(|path| {
+            let source = std::fs::read_to_string(root.join(path)).expect("read Rust source");
+            places_by_hand(path, &source)
+        })
+        .collect();
+    assert_eq!(found, [""; 0], "use wenlan_types::places::Place");
+}
+
+#[test]
+fn places_by_hand_are_found_in_every_spelling() {
+    for made in [
+        r#"fn f(h: &Path) -> PathBuf { h.join(".wenlan").join("rules") }"#,
+        r#"fn f() -> PathBuf { Path::new(".wenlan").join("rules") }"#,
+        r#"fn f(h: &Path) -> PathBuf { h.join(".wenlan/spaces.toml") }"#,
+        r#"const FILE: &str = ".wenlan/bin/wenlan-mcp.path";"#,
+    ] {
+        assert_eq!(places_by_hand("x.rs", made).len(), 1, "{made}");
+    }
+    for fine in [
+        r#"fn f() { println!("~/.wenlan/bin was not changed."); }"#,
+        r#"fn f(pages: &Path) -> PathBuf { pages.join(".wenlan/state.json") }"#,
+        "#[cfg(test)]\nmod tests { fn f(h: &Path) { h.join(\".wenlan/bin\"); } }",
+    ] {
+        assert_eq!(places_by_hand("x.rs", fine), [""; 0], "{fine}");
+    }
+}
+
+/// The scripts that keep a scratch run off a real library name the same parts.
+#[test]
+fn ux_anywhere_25_the_scripts_protect_every_part_of_the_library() {
+    let root = repo_root();
+    for script in ["scripts/dev-runtime.sh", "scripts/scratch-run.py"] {
+        let text = std::fs::read_to_string(root.join(script)).expect("read the script");
+        for part in wenlan_types::places::IN_LIBRARY {
+            assert!(
+                text.contains(&format!("Wenlan/{part}\"")),
+                "{script} does not protect Wenlan/{part}"
+            );
+        }
+    }
+}
