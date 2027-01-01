@@ -7486,15 +7486,19 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     - The Brief of a Space becomes `BRIEF.md` in the folder of the Space, written by Wenlan and only for reading,
       as `sessions/_status/<Space>.md` is today. A handoff is not a file. It updates the Brief and
       leaves memories, so nothing stands beside it.
-    - Session logs of older versions, in `~/.wenlan/sessions`, are written no more, and may be
-      the only copy of what they say. They move to `.wenlan` unchanged.
+    - Session logs of older versions, in `~/.wenlan/sessions`, stay where they are. Wenlan writes them no
+      more, and people let their AI tools keep their own handoffs there.
     - Files added as a source go to `sources` at the top, and the pages' links to them follow.
     - How a page looks, maps and the settings of a Space go to `.wenlan`.
     - What belongs to one computer goes to Wenlan's data folder: `spaces.toml`, which
       names folders with code, and the undo steps of About you.
     - A connected Obsidian vault stays where it is. Wenlan's copy of its notes stays with the pages.
     - Saves that wait for Wenlan to start are taken in before the move.
-    - Anything else found in `~/.wenlan` stays there untouched, and Wenlan lists it for the person.
+    - Anything else found in `~/.wenlan` stays there untouched and keeps working, and Wenlan lists it for the person:
+      working documents their rules send there, scripts an AI tool's settings point at, and a Git history the
+      person keeps of the folder, which will show the moved pages as deleted. For such a person the old folder keeps
+      more than links.
+    - A link in the old program folder that points at another build is left as it is.
   Tests to write: `ux_anywhere_25_a_version_that_knows_both_layouts_moves_nothing`,
   `ux_anywhere_25_memories_rules_and_skills_are_never_taken_for_pages`,
   `ux_anywhere_25_one_yes_moves_everything_or_nothing`,
