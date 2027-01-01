@@ -3,7 +3,9 @@
 // query, and how a folder and its members are named on screen.
 import { useQuery } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
-import { listShares, type SharedMember, type SharedStatus, type TeamInfo } from "../../../lib/tauri";
+import { i18n } from "../../../i18n";
+import { daemonErrorMessage, listShares, type SharedMember, type SharedStatus, type TeamInfo } from "../../../lib/tauri";
+import { describeSetupError, isDaemonUnreachableError, setupErrorHeadingKey } from "../../../lib/setupErrors";
 import { teamWriter } from "./teamPeople";
 
 export const SHARES_KEY = ["shares"] as const;
@@ -141,6 +143,34 @@ export function isTeamShare(share: SharedStatus | undefined): boolean {
 export function shareOfSpace(shares: readonly SharedStatus[] | undefined, name: string): SharedStatus | undefined {
   const key = name.trim().toLocaleLowerCase();
   return shares?.find((share) => share.kind === "space" && share.target.trim().toLocaleLowerCase() === key);
+}
+
+/** An address, a folder's path, an id, or a failure in the system's own words. */
+const NOT_FOR_THE_PERSON = /[\\/{}]|[a-z0-9]_|[0-9a-f]{12}|(?:IO|DB|JSON|Embedding) error: | task: /;
+
+/** Why a sharing step failed, for the screen (UX-SHARE-1, UX-SHARE-6): not
+ *  reached, not allowed, or the service's own reason, worded by `reason`. Its
+ *  reasons are in English, so they show only there, and one that holds a
+ *  route, a path or an id shows nowhere. */
+export function shareFailure(t: TFunction, error: unknown, reason: (message: string) => string = (message) => message): string {
+  const said = daemonErrorMessage(error);
+  // In a browser, `fetch` throws a TypeError when nothing answered.
+  if (error instanceof TypeError || (said === null && isDaemonUnreachableError(error))) return t("setup.settingUp.daemonUnreachable");
+  const message = said ?? (error instanceof Error ? error.message : String(error));
+  if (/^the team server at \S+ (?:cannot|did not|answered) /.test(message)) return t("team.shareUnavailable");
+  if (/^the team server no longer accepts this member key/.test(message)) return t("sharing.linkEnded");
+  if (/^only the (?:person|team's owner) can |^the team server does not (?:let|host) /i.test(message)) return t("team.shareNotAllowed");
+  if (/^this is not an invite link|^this invite key is not valid|^this is not a member key/.test(message)) return t("sharing.notAnInvite");
+  if (/ is not encrypted: use an https:/.test(message)) return t("sharing.addressNotSafe");
+  if (/ is not (?:a server address|an http\(s\) address)$|^the server address must not hold /.test(message)) return t("sharing.addressNotWhole");
+  if (/ is not a Wenlan team server$/.test(message)) return t("sharing.noTeamThere");
+  if (/ cannot be used here: it shares the whole library/.test(message)) return t("sharing.folderHoldsLibrary");
+  if (/ cannot be used here: it shares /.test(message)) return t("sharing.alreadyShared");
+  if (i18n.language.startsWith("en") && !NOT_FOR_THE_PERSON.test(message)) return reason(message);
+  if (/^Wenlan may not write in its /.test(message)) return t("setup.errors.permission");
+  // Another try may not help these, so what kind of failure it was is still said.
+  const { kind } = describeSetupError(message);
+  return t(kind === "permission" || kind === "disk" || kind === "timeout" ? setupErrorHeadingKey(kind) : "pageFiles.failed");
 }
 
 /** Which team a shared Space belongs to: its team's id once the server has

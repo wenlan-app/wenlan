@@ -370,24 +370,11 @@ async fn sync_source_inner(
         .await
         .map_err(|e| AppError::Indexer(format!("Scan task failed: {}", e)))?
     } else {
-        // For non-local sources, use write lock so fetch_updates can mutate (token refresh)
-        let mut s = state.write().await;
-        let source = s
-            .sources
-            .get_mut(source_name)
-            .ok_or_else(|| AppError::Source {
-                source_name: source_name.to_string(),
-                message: "Source not found".to_string(),
-            })?;
-
-        if !source.is_connected().await {
-            return Err(AppError::Source {
-                source_name: source_name.to_string(),
-                message: "Source is not connected".to_string(),
-            });
-        }
-
-        source.fetch_updates().await?
+        // The local folders are the only source this app registers.
+        return Err(AppError::Source {
+            source_name: source_name.to_string(),
+            message: "Source not found".to_string(),
+        });
     };
 
     ingest_documents(docs, state).await

@@ -52,7 +52,8 @@ export function OriginalFrame({ frame, title }: { frame: NonNullable<OriginalPar
  */
 function OriginalSource({ pageId, original, onOpenMemory, onOpenPage }: {
   pageId: string;
-  original: PageOriginal | null;
+  /** Undefined while it is read. */
+  original: PageOriginal | null | undefined;
   onOpenMemory?: (sourceId: string) => void;
   onOpenPage?: (pageId: string) => void;
 }) {
@@ -64,11 +65,15 @@ function OriginalSource({ pageId, original, onOpenMemory, onOpenPage }: {
     staleTime: 30_000,
     retry: false,
   });
-  const wrote = (sessions.data ?? []).find((entry) => entry.via === "wrote")?.session;
+  if (original === undefined) return null;
+  // A later conversation may have added a note: that is not where the page is from.
+  const wrote = (sessions.data ?? []).find(({ via, session }) => via === "wrote" && (!original
+    || (session.tool === original.vendor && session.external_id === original.conversation_id)))?.session;
+  const when = original ? original.written_at ?? original.imported_at : undefined;
   if (wrote) {
     return (
       <div className="original-source" data-testid="original-source">
-        <SessionLine session={wrote} onOpen={() => setOpen(wrote)} />
+        <SessionLine session={wrote} at={when} onOpen={() => setOpen(wrote)} />
         {open && (
           <SessionCard sessionId={open.id} known={open} onClose={() => setOpen(null)}
             onOpenMemory={onOpenMemory} onOpenPage={onOpenPage} />
@@ -78,8 +83,7 @@ function OriginalSource({ pageId, original, onOpenMemory, onOpenPage }: {
   }
   if (!original) return null;
   const tool = sessionToolLabel(original.vendor);
-  const when = original.written_at ?? original.imported_at;
-  const text = [t("sessionSource.from", { tool }), formatSessionDay(when, i18n.language)].filter(Boolean).join(" · ");
+  const text = [t("sessionSource.from", { tool }), formatSessionDay(original.written_at ?? original.imported_at, i18n.language)].filter(Boolean).join(" · ");
   return (
     <div className="original-source" data-testid="original-source">
       <span className="original-source-text">{text}</span>
@@ -151,7 +155,7 @@ export function OriginalPageView({ pageId, title, content, renderMarkdown, onOpe
   });
   return (
     <div className="original-page" data-testid="original-page">
-      <OriginalSource pageId={pageId} original={original.data ?? null}
+      <OriginalSource pageId={pageId} original={original.isPending ? undefined : original.data ?? null}
         onOpenMemory={onOpenMemory} onOpenPage={onOpenPage} />
       <OriginalVersions original={original.data ?? null} where="newer" onOpenPage={onOpenPage} />
       {parts.frame ? <OriginalFrame frame={parts.frame} title={title} /> : parts.body && renderMarkdown(parts.body)}

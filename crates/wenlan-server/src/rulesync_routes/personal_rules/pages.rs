@@ -490,6 +490,36 @@ pub(crate) fn page_change_ready() -> Result<(), ServerError> {
     page_change_settled(&manifest).map_err(refuse)
 }
 
+/// Codex's rule file as a sync leaves it once it was removed outside Wenlan
+/// (`needs_review`), or after the person answered by letting go of the file.
+#[cfg(test)]
+pub(crate) fn removed_tool_file_for_test(needs_review: bool) {
+    let setup = data_only_setup();
+    let _lock = setup.lock().unwrap();
+    let mut manifest = setup.load_if_present().unwrap().unwrap();
+    let path = PathBuf::from(".codex/AGENTS.md");
+    manifest.delivered.remove(&path);
+    if needs_review {
+        manifest.backup.insert(path.clone(), Snapshot::Absent);
+        let rule = Delivery {
+            kind: Kind::Rule {
+                target: "codexcli".into(),
+                source: String::new(),
+                base: String::new(),
+                authored_ends: None,
+                line_layers: Vec::new(),
+            },
+            delivered: Snapshot::file(Vec::new()),
+            observed: Some(Snapshot::Absent),
+            reviewed: false,
+            at: 1,
+            rule_revision: None,
+        };
+        manifest.delivered.insert(path, rule);
+    }
+    setup.save(&manifest).unwrap();
+}
+
 pub(super) fn page_change_settled(manifest: &Manifest) -> Result<()> {
     settled(manifest)?;
     ensure!(

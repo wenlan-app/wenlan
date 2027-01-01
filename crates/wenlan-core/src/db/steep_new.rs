@@ -568,7 +568,10 @@ impl MemoryDB {
         self.notes_citing_where(
             probes,
             "m.content",
-            "CROSS JOIN memories m ON m.source = 'memory' AND m.source_id = c.source_id",
+            &format!(
+                "CROSS JOIN memories m ON m.source = 'memory' AND m.source_id = c.source_id AND {}",
+                super::not_forgotten("m")
+            ),
         )
         .await
     }

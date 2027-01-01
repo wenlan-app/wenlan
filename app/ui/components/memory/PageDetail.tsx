@@ -105,7 +105,7 @@ import { pageReviewNotice, type PageReviewNotice } from "./page/pageReviewNotice
 import { RailPanelTitle } from "./MemoryDetailPrimitives";
 import { PageLockedNotice, PageLockSwitch } from "./page/PageLockSwitch";
 import { AiUpdateLine } from "./page/AiUpdateLine";
-import { ThisSentence, sentenceWriterLabel } from "./page/ThisSentence";
+import { isYours, ThisSentence, sentenceWriterLabel } from "./page/ThisSentence";
 import { processCitations, stripCitationLinks } from "../../lib/pageCitations";
 import { stripLedeLabel } from "../../lib/pageLede";
 import CitationChip from "./page/CitationChip";
@@ -705,6 +705,27 @@ export default function PageDetail({
       },
     });
   };
+  // Back to the design: what was just typed is saved first, so the design shows
+  // it. A refused save stays on the text, where its message shows.
+  const backToLook = () => {
+    if (!editDirtyRef.current) {
+      pageLook.choose("look");
+      return;
+    }
+    const savedPageId = activePageIdRef.current;
+    void flushEditor().then((saved) => {
+      if (saved && activePageIdRef.current === savedPageId) pageLook.choose("look");
+    });
+  };
+  // A design that comes back never covers words that are not saved yet.
+  const restoreLook = async (id: string, version: number | null) => {
+    const showing = pageLook.mode === "look";
+    const unsaved = editDirtyRef.current && activePageIdRef.current === id;
+    if (unsaved) pageLook.choose("text");
+    await restorePageLook(id, version);
+    await pageLook.refresh();
+    if (unsaved && showing && activePageIdRef.current === id) backToLook();
+  };
   const removePageLookWithUndo = async () => {
     if (!page) return;
     const id = page.id;
@@ -715,8 +736,7 @@ export default function PageDetail({
         action: {
           label: t("pageLook.undo"),
           onClick: () => {
-            void restorePageLook(id, removedId)
-              .then(() => pageLook.refresh())
+            void restoreLook(id, removedId)
               .catch(() => toast.error(t("pageLook.restoreFailed")));
           },
         },
@@ -730,19 +750,15 @@ export default function PageDetail({
     const id = page.id;
     const shownId = pageLook.look?.id ?? null;
     try {
-      await restorePageLook(id, version);
-      await pageLook.refresh();
+      await restoreLook(id, version);
       if (activePageIdRef.current === id) {
-        // As with the pencil: what was just typed is saved, so the look shows it.
-        void flushEditor();
-        pageLook.choose("look");
+        backToLook();
       }
       toast(t("pageLook.restored"), {
         action: {
           label: t("pageLook.undo"),
           onClick: () => {
-            void (shownId === null ? removePageLook(id) : restorePageLook(id, shownId))
-              .then(() => pageLook.refresh())
+            void (shownId === null ? removePageLook(id).then(() => pageLook.refresh()) : restoreLook(id, shownId))
               .catch(() => toast.error(t("pageLook.restoreFailed")));
           },
         },
@@ -1411,7 +1427,7 @@ export default function PageDetail({
       sentences: currentSentences.map((sentence) => ({
         hash: sentence.hash,
         text: sentence.text,
-        said: sentence.author === "original" ? null : sentence.protected ? "you" : sentence.author === "ai" ? "ai" : null,
+        said: sentence.author === "original" ? null : isYours(sentence) ? "you" : sentence.author === "ai" ? "ai" : null,
         weak: sentence.weak ?? [],
       })),
       onCursorSentence: setCursorSentenceHash,
@@ -3413,9 +3429,8 @@ export default function PageDetail({
     ? <LookPencil
         editing={!pageLook.shown}
         onChange={(next) => {
-          // Back to the design: save what was just typed so the design shows it.
-          if (next === "look") void flushEditor();
-          pageLook.choose(next);
+          if (next === "look") backToLook();
+          else pageLook.choose(next);
         }}
       />
     : null;
