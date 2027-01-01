@@ -569,7 +569,7 @@ pub(super) async fn create_page_impl(
                 )
                 .await?
             {
-                if !grant.allows_page(&matched.content) {
+                if !grant.allows(&matched) {
                     return Err(WenlanError::AgentDisabled(
                         crate::truth_contract::PAGE_STOPPED.into(),
                     ));

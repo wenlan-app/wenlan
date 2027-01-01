@@ -7030,6 +7030,46 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   Proposed by the agents after the ChatGPT test chats of 2026-12-29, where one of
   two saves showed the warning; not yet confirmed by Qi-Xuan.
 
+- **UX-CLOUD-12** `planned` The Muse directory connector is the one narrower
+  exception to UX-CLOUD-1, because a directory listing is reviewed as a set of
+  tools a person can see and approve. A read-only grant reads six things (the
+  Brief, search, pages, a page, its sources, and one Space's own rules); a grant
+  the person allowed to write adds the eight writes of one Space, deletes
+  included and described as deletes. No grant there, whole library included,
+  reaches the person's personal rules, their skills, or rules for every Space,
+  and no rules ride in the connection's instructions or tell the model to follow
+  them; rules read with a tool come back labelled as the person's saved content.
+  The pages that hold rules are not among the pages it lists, finds, reads or
+  changes, nor one that held rules before, that the person archived or that is
+  still a draft, so a rule for every Space is not read that way either. A page in a folder named Rules
+  counts as one that holds rules, and still does after anyone moves it out.
+  What stays
+  readable is the library itself: a saved memory is a memory, a saved preference
+  too, also when Wenlan makes a rule of it, and a count, a title already taken or
+  the name of the page a Space's own rule is on can show that such a page exists.
+  A Wenlan too old to hold this is not connected. The question
+  that allows it, and the list of connected apps, say it came from the directory,
+  and the question says it can read saved memories, preferences included, and
+  never gets the person's rules or skills.
+  Nothing is saved unasked, and a connection limited to one Space cannot name or
+  reach another, by name or by id. The directory has its own host, and that host
+  is the whole boundary: a Muse connection a person set up themselves on the
+  relay host is untouched, their rules in the instructions and their skills
+  included, and no token, consent or login crosses between the two. Tests
+  `ux_cloud_12_a_read_only_muse_grant_reads_six_and_writes_nothing`,
+  `ux_cloud_12_a_write_muse_grant_gets_the_fourteen_and_no_owner_layer`,
+  `ux_cloud_12_a_pinned_muse_grant_cannot_name_or_reach_another_space` and
+  `ux_cloud_12_the_persons_own_muse_connection_keeps_everything`
+  (the surface over HTTP against a mock daemon), and
+  `ux_cloud_12_a_directory_connection_reads_no_rules_page` (the daemon with a
+  real library). What the person sees: `PairingApprovalDialog.test.tsx` and
+  `RemoteAccessPanel.test.tsx` ("UX-CLOUD-12"). The relay's half is checked
+  separately.
+  原文：「改讀寫一起送」（2026-12-30）「兩個門，我們自己跟審查要隔離」
+  （2026-12-30）The fourteen-tool scope with no rule injection, and the
+  separate directory host, were settled the same evening and relayed to the
+  agents; the wording here, and the read-only six, are the agents'.
+
 - **UX-CLOUD-5** `planned` Setting up a web tool is easy to find and easy to do,
   and then it just works, with nothing to look after: for example by adding Wenlan
   in the tool's connectors, or by telling the AI tool to do it. It never asks the
