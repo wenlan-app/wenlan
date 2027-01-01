@@ -7323,6 +7323,21 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_anywhere_22_a_library_syncs_through_google_drive_without_googles_app`,
   `ux_anywhere_22_a_folder_from_googles_app_is_copied_once_after_a_yes`.
   原文：「it's not an ideal experiences where people experiences to use the Drive app. What if the users, they don't have the Google Drive app, but they still have the Google Drive services, right? And would OpenDAL help us to have a better experience to just not having it」（2027-01-01 03:27Z, voice-typed）
+- **UX-ANYWHERE-23** `planned` Memories, rules and skills get a folder to read too, beside
+  `Pages` (UX-ANYWHERE-7), wherever the library is kept. The layout is proposed by the
+  agents, not yet confirmed by Qi-Xuan. `Memories` has a folder per Space and in it one
+  file per month, newest first, each memory with its day and who saved it, so a save
+  writes one small file again. `Rules` has one file for the rules every AI tool gets, one
+  per tool with rules of its own, and a folder `Read when needed` with one file per rule.
+  `Skills` has a folder per skill with its `SKILL.md` and other text files, as an AI tool
+  reads them. The folders hold the newest text only, and only what the library itself
+  syncs, so nothing of a team's or another person's. They are for reading, as `Pages` is.
+  What is forgotten or removed in Wenlan leaves them with the next sync, and GitHub's own
+  history keeps it. Two computers write the same files from the same library.
+  Tests to write:
+  `ux_anywhere_23_memories_rules_and_skills_have_a_folder_to_read`,
+  `ux_anywhere_23_a_forgotten_memory_leaves_the_folder`.
+  原文：to "Should memories, rules and skills get a readable folder too?"：「Yes...」（2027-01-01 05:43Z）
 
 ### How a build is checked against this section
 
@@ -7338,6 +7353,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
 |14, 15 joining libraries, seeing and undoing|First|the tests named there|the screens walked on a copy of real data|
 |4 quickly|First|a copy that is behind says so|twenty timed edits between two computers on home internet, 18 within 60 seconds|
 |7 readable on GitHub|First|the file names and texts|the repository opened in a browser|
+|23 memories, rules and skills readable too|First|the tests named there|the repository opened in a browser, on a made-up library|
 |21 an edit made on GitHub|Later|the test named there|a file changed in the browser|
 |1, 5, 9 reach with computers off|First|the tests named there, on a made-up library of 5,000 pages|two real AI tools on the web, all computers off: save in one, read in the other, one of them in Chinese|
 |6, 16 private, and what the service may open|First|the limits and the switch|the access list at GitHub before and after switching off; the privacy page read against the code|
