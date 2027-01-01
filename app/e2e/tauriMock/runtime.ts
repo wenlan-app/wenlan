@@ -479,6 +479,9 @@ export class TauriMockRuntime {
       case "rename_page": return this.renamePage(args);
       case "update_page": return this.updatePage(args);
       case "fix_page_range": return this.fixPageRange(args);
+      case "fix_page_source":
+        return this.pageScenario.fixSource ?? { corrected: [], left: [], pages_to_check: [] };
+      case "undo_fix_page_source": return { left: this.pageScenario.undoFixSourceLeft ?? [] };
       case "get_fix_tool": {
         const answers = this.pageScenario.fixToolAnswers;
         if (answers?.length) return answers[Math.min(this.fixToolAsked++, answers.length - 1)];

@@ -121,6 +121,16 @@ pub const WAVE_3_PAGES: &[ExpectedContract] = &[
         SelectionGate::SingleId404,
     ),
     page_header_gate(
+        Method::Post,
+        "/api/pages/{id}/fix/source",
+        SelectionGate::SingleId404,
+    ),
+    page_header_gate(
+        Method::Post,
+        "/api/pages/{id}/fix/source/undo",
+        SelectionGate::SingleId404,
+    ),
+    page_header_gate(
         Method::Get,
         "/api/pages/{id}/sources",
         SelectionGate::ParentCollectionFiltered,
@@ -345,8 +355,8 @@ pub fn assert_wave_3_pages_catalog_contract() {
         .collect::<BTreeSet<_>>();
     assert_eq!(
         keys.len(),
-        16,
-        "Wave 3 Pages must contain sixteen unique keys"
+        18,
+        "Wave 3 Pages must contain eighteen unique keys"
     );
 
     for expected in WAVE_3_PAGES {
@@ -489,7 +499,8 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
     // The About you page read, change and undo add three more.
     // A page's originals, with the other pages that use them, add one scoped reader.
     // The question about a team change, and its answer, add two more Global routes.
-    assert_eq!(rows.len(), 255);
+    // What a fixed sentence came from, and its undo, add two scoped writers.
+    assert_eq!(rows.len(), 257);
     assert_eq!(
         rows.iter()
             .filter(|row| row.scope_binding == ScopeBinding::Global)
@@ -500,7 +511,7 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
         rows.iter()
             .filter(|row| row.scope_binding != ScopeBinding::Global)
             .count(),
-        136
+        138
     );
     assert_eq!(
         rows.iter()

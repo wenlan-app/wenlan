@@ -6951,6 +6951,39 @@ pub async fn fix_page_range(
         .await
 }
 
+/// Fix now, second half: correct the memory or page the fixed sentence came from.
+#[tauri::command]
+pub async fn fix_page_source(
+    state: tauri::State<'_, State>,
+    id: String,
+    request: requests::FixSourceRequest,
+    tool: Option<String>,
+) -> Result<responses::FixSourceReport, String> {
+    let client = daemon_client(&state).await;
+    client
+        .post_json_as_person(&fix_source_path(&id, tool.as_deref()), &request)
+        .await
+}
+
+/// Put back what [`fix_page_source`] corrected.
+#[tauri::command]
+pub async fn undo_fix_page_source(
+    state: tauri::State<'_, State>,
+    id: String,
+    request: requests::UndoFixSourceRequest,
+) -> Result<responses::UndoFixSourceReport, String> {
+    let client = daemon_client(&state).await;
+    let path = format!(
+        "/api/pages/{}/fix/source/undo",
+        crate::api::percent_encode_path_segment(&id)
+    );
+    client.post_json_as_person(&path, &request).await
+}
+
+fn fix_source_path(id: &str, tool: Option<&str>) -> String {
+    fix_page_range_path(id, tool).replacen("/fix", "/fix/source", 1)
+}
+
 /// The fix route for page `id`, saying which tool the box named, so the
 /// daemon never asks another one. Without a tool, Claude Code alone.
 fn fix_page_range_path(id: &str, tool: Option<&str>) -> String {

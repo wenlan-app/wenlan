@@ -28,21 +28,11 @@ struct Scratch {
 }
 
 /// A page whose two sentences the person wrote.
-async fn scratch() -> (Scratch, String) {
-    let db_dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(
-        MemoryDB::new(db_dir.path(), Arc::new(wenlan_core::events::NoopEmitter))
-            .await
-            .unwrap(),
-    );
-    let state = Arc::new(RwLock::new(ServerState {
-        db: Some(db.clone()),
-        ..Default::default()
-    }));
+async fn new_page(db: &MemoryDB, title: &str) -> String {
     let created = wenlan_core::post_write::create_page(
-        &db,
+        db,
         wenlan_types::requests::CreateConceptRequest {
-            title: "Plan".into(),
+            title: title.into(),
             content: "Draft.".into(),
             summary: None,
             entity_id: None,
@@ -56,7 +46,21 @@ async fn scratch() -> (Scratch, String) {
     )
     .await
     .unwrap();
-    let id = created.attached_to.unwrap_or(created.id);
+    created.attached_to.unwrap_or(created.id)
+}
+
+async fn scratch() -> (Scratch, String) {
+    let db_dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(
+        MemoryDB::new(db_dir.path(), Arc::new(wenlan_core::events::NoopEmitter))
+            .await
+            .unwrap(),
+    );
+    let state = Arc::new(RwLock::new(ServerState {
+        db: Some(db.clone()),
+        ..Default::default()
+    }));
+    let id = new_page(&db, "Plan").await;
     let scratch = Scratch {
         state,
         db,
@@ -970,3 +974,6 @@ async fn codex_turned_off_in_wenlan_is_not_asked() {
     .await
     .unwrap();
 }
+
+#[path = "fix/source_test.rs"]
+mod source_test;

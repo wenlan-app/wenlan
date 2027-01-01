@@ -668,9 +668,37 @@ async fn undo(
                 serde_json::json!({ "page_id": id, "version": earlier, "expected_version": version }),
             )?;
             ensure!(said.starts_with("Restored version "), "{said}");
+            let by_ai = now.history.iter().any(|item| {
+                item.version == Some(*version) && item.edited_by.as_deref() == Some("agent_refresh")
+            });
+            let source = match client.undo_fix_page_source_as_person(id, *version).await {
+                Ok(Some(source)) if !source.left.is_empty() => format!(
+                    "warning: The page is back as it was, but this couldn't be put back: {}{}\n",
+                    super::fix::source_names(&source.left),
+                    if source.left_may_be_incomplete {
+                        ". Wenlan was stopped during the fix, so this may not be all. Check pages that use it too."
+                    } else {
+                        ""
+                    }
+                ),
+                Ok(Some(source)) if source.left_may_be_incomplete => {
+                    "warning: The page is back as it was. Wenlan was stopped during the fix, so something else may have changed too. Check pages that say the same.\n".into()
+                }
+                // Only the person may put a source back. Whether this was a
+                // Fix now is not known here, so the line says "if".
+                Ok(None) if by_ai => {
+                    "warning: Only the page was put back. If Fix now also changed where the words came from, that stays changed.\n".into()
+                }
+                Ok(_) => String::new(),
+                Err(error) => format!(
+                    "warning: The page is back as it was, but where its words came from couldn't be checked: {error}\n"
+                ),
+            };
             let mut item = receipt(UpdatedKind::Page, name, put_back, Some(OpenItem::Page(id)));
             item.scope = Some(format!("version {earlier}"));
-            (Some(item), super::page_tools::warnings_in(&said))
+            let mut warnings = super::page_tools::warnings_in(&said);
+            warnings.push_str(&source);
+            (Some(item), warnings)
         }
         Change::ArchivedPage { id, version } => {
             let restored = client.restore_archived_page(id, *version).await?;

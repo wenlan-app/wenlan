@@ -1607,6 +1607,41 @@ pub struct FixPageRangeResponse {
     pub tool: Option<String>,
 }
 
+/// One source of a fixed sentence, or a page that uses it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FixSourceItem {
+    /// `memory`, `page`, or what kind of source was left as it is.
+    pub kind: String,
+    pub id: String,
+    pub title: String,
+    /// Why it was left as it is: `original`, `locked`, `shared`, `unsure`,
+    /// `never_said_it`, or `changed_since` after an Undo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+}
+
+/// Result of `POST /api/pages/{id}/fix/source`.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct FixSourceReport {
+    pub corrected: Vec<FixSourceItem>,
+    pub left: Vec<FixSourceItem>,
+    /// Other pages that may say the old thing too; they are checked next.
+    pub pages_to_check: Vec<FixSourceItem>,
+    /// The fixed page's version, when correcting its source moved it on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_version: Option<i64>,
+}
+
+/// Result of `POST /api/pages/{id}/fix/source/undo`: what could not be put
+/// back. Empty when everything was, or nothing had been corrected.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct UndoFixSourceReport {
+    pub left: Vec<FixSourceItem>,
+    /// The fix was stopped halfway: `left` may not be all, even when empty.
+    #[serde(default)]
+    pub left_may_be_incomplete: bool,
+}
+
 /// Why `POST /api/pages/{id}/fix` wrote nothing, sent as `code` in the error
 /// body next to `error` (one plain sentence) and `current_version`. Clients
 /// switch on the code, never on the text.

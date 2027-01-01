@@ -1390,7 +1390,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `UX-WHO-18: keyboard only: select, open the box, fix`,
   `UX-WHO-18: a refused fix says why and changes nothing`,
   `UX-WHO-18: after a short fix, Fix now waits for a new selection, which sends exactly its words`.
-- **UX-WHO-19** `planned` One Fix now also reaches the source. When the
+- **UX-WHO-19** `shipped` One Fix now also reaches the source. When the
   sentence came from a memory or another Wenlan page that says the same wrong
   thing, that source is corrected too, and other pages that use it are checked
   next. The page says what else was fixed, and one Undo puts all of it back.
@@ -1398,13 +1398,17 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   page says that they still say the old thing. If the source could not be
   corrected, the fix on the page stands and the page says so. If Wenlan was
   stopped halfway, Undo changes nothing, names what to look at and says that
-  this may not be all, so pages that use these should be looked at too. Whatever
-  shows an Undo must say that once it is connected, also when there is nothing to
-  name; today only the part underneath exists and marks it in its answer
+  this may not be all, so pages that use these should be looked at too. The app
+  and the terminal say that after Undo, also when there is nothing to name
   (proposed by the agents, not yet confirmed by Qi-Xuan).
   Qi-Xuan, 2026-12-31: "The source like memories, file, page, and many more can
   be fixed quickly", then "yes" to this behaviour (that the fix stands when
   its source could not be corrected is the agents' own addition).
+  Tests: `ux_who_19_the_memory_behind_the_sentence_is_corrected_and_one_undo_brings_it_back`,
+  `ux_who_19_source_page_is_corrected_and_undone_exactly`,
+  `ux_who_19_one_undo_puts_back_the_other_pages`,
+  `ux_who_19_an_undo_after_a_stop_says_the_list_may_not_be_all` and
+  `ux_who_19_the_strip_says_what_else_was_fixed_and_one_undo_puts_all_back`.
 - **UX-WHO-4** `shipped` Info → This sentence shows the source-check reason for
   the sentence under the cursor and lets the person ask AI to recheck only that
   sentence. Ordinary page prose has no inline Source check interruption.
