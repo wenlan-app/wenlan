@@ -51,6 +51,32 @@ describe("SourcesSection", () => {
     }
   });
 
+  it("shows the source menu, removal and unread files in Traditional Chinese", async () => {
+    vi.mocked(tauri.listRegisteredSources).mockResolvedValue([
+      { id: "d1", source_type: "directory", path: "/docs/notes", status: "Active", last_sync: null, file_count: 1, memory_count: 2, last_sync_errors: 1, last_sync_error_detail: "google_drive_offline" },
+      { id: "d2", source_type: "directory", path: "/docs/other", status: "Active", last_sync: null, file_count: 2, memory_count: 1, last_sync_errors: 2 },
+    ]);
+    vi.mocked(tauri.listIndexedFiles).mockResolvedValue([]);
+    await i18n.changeLanguage("zh-Hant");
+    try {
+      const { container } = render(<SourcesSection />, { wrapper });
+      expect(await screen.findByText("有 1 個檔案讀不到")).toBeInTheDocument();
+      expect(screen.getByText("有 2 個檔案讀不到")).toBeInTheDocument();
+      expect(screen.getByText(/這些檔案存放在 Google 雲端硬碟上/)).toBeInTheDocument();
+      expect(screen.getByText(/文瀾打不開這些檔案/)).toBeInTheDocument();
+      expect(screen.getAllByRole("button", { name: "重試同步" })).toHaveLength(2);
+      fireEvent.click(screen.getAllByRole("button", { name: "更多" })[0]);
+      expect(screen.getByRole("menuitem", { name: "在資料夾中顯示" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("menuitem", { name: "移除來源" }));
+      expect(screen.getByText("移除「notes」？")).toBeInTheDocument();
+      expect(screen.getByText("這裡有 1 個檔案。2 則已匯入的記憶會留在文瀾資料庫中，但不再更新。")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "取消" })).toBeInTheDocument();
+      expect(container.textContent).not.toMatch(/Remove source|Removing|Remove “|Cancel|couldn't be read|Retry sync|Reveal in Finder|Show in folder|These files are stored|Wenlan couldn't open/);
+    } finally {
+      await i18n.changeLanguage("en");
+    }
+  });
+
   it("renders empty state when no obsidian sources", async () => {
     vi.mocked(tauri.listRegisteredSources).mockResolvedValue([]);
 
@@ -180,7 +206,7 @@ describe("SourcesSection", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.getByRole("button", { name: "Sync" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "More" }));
-    expect(screen.queryByRole("menuitem", { name: "Reveal in Finder" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Show in folder" })).not.toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: "Remove source" })).toBeInTheDocument();
   });
 

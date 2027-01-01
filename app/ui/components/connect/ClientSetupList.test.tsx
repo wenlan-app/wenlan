@@ -91,6 +91,17 @@ describe("ClientSetupList", () => {
     expect(screen.queryByRole("button", { name: /Connect Windsurf/ })).not.toBeInTheDocument();
   });
 
+  it("leaves connected families out and names each remaining family once", async () => {
+    mocks.detectMcpClients.mockResolvedValue([
+      client("codex_cli", "Codex CLI", false),
+      client("windsurf", "Windsurf", false),
+      client("windsurf", "Windsurf", false),
+      client("kiro", "Kiro", false),
+    ]);
+    renderList({ connectedFamilies: new Set(["codex"]) });
+    expect(await screen.findByText("Also works with Windsurf and Kiro, not installed here.")).toBeInTheDocument();
+  });
+
   it("lists not-installed tools with 、 in Chinese", async () => {
     mocks.detectMcpClients.mockResolvedValue([
       client("windsurf", "Windsurf", false),
