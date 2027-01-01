@@ -1736,10 +1736,16 @@ impl WenlanClient {
         id: &str,
         version: i64,
     ) -> Result<Option<wenlan_types::responses::UndoFixSourceReport>> {
+        use std::io::IsTerminal;
         if !self.is_local()
             || self.names_an_agent()
             || self.session().is_some()
             || self.person_key().await.is_none()
+            || !crate::commands::page_tools::confirm_is_the_persons(
+                self.names_an_agent() || self.session().is_some(),
+                std::io::stdin().is_terminal(),
+                std::io::stdout().is_terminal(),
+            )
         {
             return Ok(None);
         }

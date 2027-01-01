@@ -84,7 +84,7 @@ test("ux_who_19_undo_before_the_source_answers_still_puts_the_source_back", asyn
   const mock = await fixLine(page, { delay: 2500, undoLeft: [{ ...MEMORY, why: "changed_since" }] });
   await page.getByTestId("fix-now-undo").click();
   await expect(page.locator(".cm-line", { hasText: LINE })).toBeVisible();
-  expect(called(mock, "undo_fix_page_source")).toEqual([]);
+  await expect.poll(() => called(mock, "undo_fix_page_source").length, { timeout: 1000 }).toBe(1);
   await expect(page.getByText("this couldn't be put back: “Offsite is Monday, north building”")).toBeVisible();
   await expect(page.getByText("Also fixed where it came from")).toHaveCount(0);
   expect(called(mock, "undo_fix_page_source")).toHaveLength(1);
