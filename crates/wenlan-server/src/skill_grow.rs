@@ -4979,6 +4979,14 @@ pub async fn handle_undo_space_rules(
                 .into(),
         ));
     }
+    // After the move the night put its lines in the shared rules too. Refuse
+    // before the page changes when those cannot follow it.
+    let before = if crate::rulesync_routes::personal_rules::page_rules_merged()? {
+        crate::rulesync_routes::personal_rules::page_change_ready()?;
+        Some(page_rules::snapshot(&db, page_root.as_deref(), Some(page_id)).await?)
+    } else {
+        None
+    };
     let result = wenlan_core::post_write::update_page_preserving_sources(
         &db,
         page_id,
@@ -5000,6 +5008,9 @@ pub async fn handle_undo_space_rules(
     rules.deleted_fingerprints = undo.before_deleted_fingerprints;
     rules.undo = None;
     db.set_space_rules_state(&rules).await?;
+    if let Some(before) = before {
+        page_rules::after_page_write(&db, page_root.as_deref(), page_id, &headers, before).await?;
+    }
     sync_rules_files_locked(&db, page_root.as_deref(), &SkillDirs::system()).await;
     Ok(Json(SpaceRulesActionResponse {
         space_id: id,

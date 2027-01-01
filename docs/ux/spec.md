@@ -3283,7 +3283,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   target list. Wenlan keeps the rule pages and their provenance available.
   Wenlan moves these rules once, by itself, by the evidence bar of
   UX-SKILL-51, and tells the person after, with Undo (UX-SKILL-52). After the move, tool files get
-  these lines, preferences included, from shared rules alone.
+  these lines, preferences included, from shared rules alone. "Undo last night" then takes
+  the night's lines out of the shared rules too, so no AI tool keeps following one
+  (`ux_skill_6_undo_of_a_night_takes_its_line_out_of_the_shared_rules`).
   原文：「現在只想要把這層整合好再 .wenlan」（2026-11-15 22:20Z）；「AGENTS 檔案可以分層 不論是個人還是空間/專案/repo」（2026-11-15 22:39Z）。
 - **UX-SKILL-7** `shipped` For a Space connected to a repository, the wiki
   pull request also puts that Space's own rules (rules only, not decisions or
