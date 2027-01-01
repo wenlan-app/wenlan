@@ -15,13 +15,14 @@ on:
     workflows: [CI, Release]
     types: [completed]
 
-permissions:
-  actions: write
-  contents: read
+permissions: {}
 
 jobs:
   retry:
     name: retry runner-starved CI
+    permissions:
+      actions: write
+      contents: read
     concurrency:
       group: ci-runner-retry-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
       cancel-in-progress: false
