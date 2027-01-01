@@ -106,7 +106,13 @@ assert_eq 'HOME/.wenlan/bin wins over cargo, PATH and npx' \
 new_case
 make_bin "$case_dir/home/.local/bin/wenlan-mcp" local-bin
 make_bin "$case_dir/$installed" installed
-assert_eq 'HOME/.local/bin wins over HOME/.wenlan/bin' \
+assert_eq 'HOME/.wenlan/bin, where it is installed today, wins over HOME/.local/bin' \
+    "BIN:installed:${agent_args}tool-arg" "$(run_runner)"
+
+new_case
+make_bin "$case_dir/home/.local/bin/wenlan-mcp" local-bin
+make_bin "$case_dir/$cargo_bin" cargo
+assert_eq 'HOME/.local/bin is found when nothing is in HOME/.wenlan/bin' \
     "BIN:local-bin:${agent_args}tool-arg" "$(run_runner)"
 
 for data_dir in "Library/Application Support" ".local/share"; do
@@ -218,7 +224,13 @@ assert_eq 'LOCALAPPDATA/Programs/Wenlan (the per-user install) wins over HOME/.w
 new_case
 make_bin "$case_dir/LocalAppData/Programs/Wenlan/bin/wenlan-mcp.exe" win-program
 make_bin "$case_dir/$installed" installed
-assert_eq 'the program in LOCALAPPDATA/Programs/Wenlan/bin wins over HOME/.wenlan/bin' \
+assert_eq 'HOME/.wenlan/bin wins over the program in LOCALAPPDATA/Programs/Wenlan/bin' \
+    "BIN:installed:${agent_args}tool-arg" "$(run_runner LOCALAPPDATA="$case_dir/LocalAppData")"
+
+new_case
+make_bin "$case_dir/LocalAppData/Programs/Wenlan/bin/wenlan-mcp.exe" win-program
+make_bin "$case_dir/$cargo_bin" cargo
+assert_eq 'the program in LOCALAPPDATA/Programs/Wenlan/bin is found' \
     "BIN:win-program:${agent_args}tool-arg" "$(run_runner LOCALAPPDATA="$case_dir/LocalAppData")"
 
 new_case
