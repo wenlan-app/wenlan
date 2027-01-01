@@ -2755,8 +2755,12 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   the one an AI tool reads first, says the new answer right away, on every
   computer the page reaches. A summary someone wrote separately stays as it is.
   Proposed by the agents, not yet confirmed by Qi-Xuan. Tests
-  `ux_find_13_a_correction_reaches_the_page_list_without_a_restart` and
-  `ux_find_13_a_start_keeps_a_summary_someone_wrote`.
+  `ux_find_13_a_correction_reaches_the_page_list_without_a_restart`,
+  `ux_find_13_a_start_keeps_a_summary_someone_wrote`,
+  `ux_find_13_a_steep_rewrite_keeps_a_summary_someone_wrote`,
+  `ux_find_13_a_background_refresh_keeps_a_summary_someone_wrote`,
+  `ux_find_13_a_steep_rewrite_fills_a_page_without_a_summary` and
+  `ux_find_13_a_line_differing_only_in_source_marks_is_refreshed`.
 - **UX-FIND-14** `shipped` An AI tool that reads a page gets its text, its
   version, what is out of date and which source backs which sentence, without
   Wenlan's own bookkeeping, so a short page stays a short read.

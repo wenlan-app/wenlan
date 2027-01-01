@@ -2832,8 +2832,6 @@ pub async fn commit_saying(
     let (citations_json, citation_summary) = outside
         .mark(db, &body, citations_json, stats.summary())
         .await?;
-    let summary = crate::synthesis::distill::extract_page_summary(&body);
-
     let locked = (snapshot.scope != ReadScope::Global).then(|| snapshot.scope.clone());
     let space_guard = locked.clone().or(outside.space_guard);
     let result = crate::post_write::steep_update_page_with_bases(
@@ -2909,9 +2907,8 @@ pub async fn commit_saying(
         }
         "review_card"
     } else if result.wrote {
-        if let Err(error) = db.update_page_summary(&page_id, summary.as_deref()).await {
-            log::warn!("[steep] {page_id} rewritten; summary not updated: {error}");
-        }
+        // The page's line was settled in the write's own transaction
+        // (UX-FIND-13); nothing here may replace it after the fact.
         // The note now says what the code says: its code bases are settled at
         // the lines the rewrite was made from. A card settles nothing; the
         // note stays off the list until the user decides it.

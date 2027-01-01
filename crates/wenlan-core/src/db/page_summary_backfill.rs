@@ -34,12 +34,14 @@ fn taken_from_body(summary: &str, body: &str) -> bool {
         || first_bullet.is_some_and(|bullet| words(bullet) == summary)
 }
 
-/// Whether the page's line in the page list is the first sentence of its
-/// body. A summary somebody wrote separately is not, and stays theirs.
+/// Whether the page's line in the page list is one Wenlan took from its
+/// body, source marks and spacing aside. A summary somebody wrote
+/// separately is not, and stays theirs. `None` when the page has no
+/// summary (NULL or empty), so a caller can tell no line from their line.
 pub(super) async fn summary_follows_body(
     conn: &libsql::Connection,
     page_id: &str,
-) -> Result<bool, WenlanError> {
+) -> Result<Option<bool>, WenlanError> {
     let error = |e| WenlanError::VectorDb(format!("page summary read: {e}"));
     let mut rows = conn
         .query(
@@ -49,11 +51,14 @@ pub(super) async fn summary_follows_body(
         .await
         .map_err(error)?;
     let Some(row) = rows.next().await.map_err(error)? else {
-        return Ok(false);
+        return Ok(Some(false));
     };
     let summary: Option<String> = row.get(0).map_err(error)?;
     let content: String = row.get(1).map_err(error)?;
-    Ok(summary.is_some() && summary == extract_page_summary(&content))
+    Ok(match summary {
+        Some(summary) if !summary.is_empty() => Some(taken_from_body(&summary, &content)),
+        _ => None,
+    })
 }
 
 pub(super) async fn set_summary_from_body(
