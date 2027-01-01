@@ -919,7 +919,15 @@ async fn ux_anywhere_14_github_takes_the_name_of_one_before_any_page_is_sent() {
                 "Alex",
                 sign_in,
                 url,
-                &|| true,
+                // Asked before each step: no pass of the library can start yet.
+                &|| {
+                    let share = shared_space::share_settings_at(&settings, &Scope::Library);
+                    assert!(
+                        share.unwrap().is_none(),
+                        "it is on before GitHub took its name"
+                    );
+                    true
+                },
             )
             .await,
         )
@@ -937,6 +945,14 @@ async fn ux_anywhere_14_github_takes_the_name_of_one_before_any_page_is_sent() {
     let library = Scope::Library;
     let share = || shared_space::share_settings_at(&settings, &library).unwrap();
     assert!(share().is_none(), "it is not on");
+
+    // The laptop goes offline before it sent a page: its name is enough.
+    let pass = phone.pass_over(Which::New).await;
+    assert!(matches!(pass, Pass::Same { .. }), "{pass:?}");
+    let two = shared_space::two_libraries(&phone.db, &settings, &phone.folder(), None).await;
+    let two = two.unwrap().expect("another computer is in the list");
+    assert!(two.there.arriving && two.there.pages == 0, "{two:?}");
+    assert_eq!(world.on_github(), there);
 
     laptop.sync().await;
     phone.says_yes().await;

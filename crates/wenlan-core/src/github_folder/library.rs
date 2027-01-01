@@ -132,7 +132,7 @@ pub(super) async fn sync_from(
 /// A repository that holds no library yet first takes only the list that names
 /// this computer. GitHub lets one of two computers that begin at the same
 /// moment through, so nothing of the other one's is ever sent: it ends with
-/// [`FolderSyncProblem::TakenBackOnGithub`] and its library is off again.
+/// [`FolderSyncProblem::TakenBackOnGithub`] and its library is not on.
 pub async fn begin(
     root: &Path,
     repository: &str,
@@ -178,7 +178,7 @@ pub(super) async fn begin_from(
     {
         return Err(End::Later("the library syncs in another folder".into()));
     }
-    shared_space::begin_library(settings_path, &folder, member_name).await?;
+    let id = shared_space::begin_library(settings_path, &folder, member_name).await?;
     let send = || {
         let none = MayDelete::default();
         sync_from(
@@ -196,10 +196,9 @@ pub(super) async fn begin_from(
         // GitHub may have changed between the look and the sending.
         end = send().await;
     }
-    if end.is_err() {
-        if before.is_none() {
-            shared_space::leave_at(settings_path, &library)?;
-        }
+    if end.is_ok() {
+        shared_space::join_as(settings_path, &library, &folder, member_name, Some(&id))?;
+    } else {
         // Without its list the copy is made anew the next time.
         let _ = std::fs::remove_file(&list);
     }

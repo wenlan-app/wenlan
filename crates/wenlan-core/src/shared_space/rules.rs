@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use wenlan_types::personal_rules::PersonalRuleLayer;
 use wenlan_types::shared_space::{NotSynced, NotSyncedKind, NotSyncedWhy};
 
-use super::meeting::open_library;
+use super::meeting::{open_library, Members};
 use super::version::{
     head_of, invalid, is_lost, sha256_hex, sub_dirs, version_sha, write_version_under, Versioned,
     MEMBERS_DIR, RULES_DIR,
@@ -204,14 +204,15 @@ pub(super) struct FolderRead<K> {
     pub(super) unread: BTreeSet<K>,
 }
 
-fn read_folder(folder: &Path) -> Result<FolderRead<Part>, WenlanError> {
-    read_versions(folder, RULES_DIR, Part::from_id)
+fn read_folder(folder: &Path, only: Option<&Members>) -> Result<FolderRead<Part>, WenlanError> {
+    read_versions(folder, only, RULES_DIR, Part::from_id)
 }
 
-/// Every member's versions under `kind`. `from_id` is `None` for a name no
+/// Every member's versions under `kind`, or only those of `only`. `from_id` is `None` for a name no
 /// Wenlan of this version writes.
 pub(super) fn read_versions<K: Ord + Clone>(
     folder: &Path,
+    only: Option<&Members>,
     kind: &str,
     from_id: impl Fn(&str) -> Option<K>,
 ) -> Result<FolderRead<K>, WenlanError> {
@@ -220,7 +221,10 @@ pub(super) fn read_versions<K: Ord + Clone>(
         unread: BTreeSet::new(),
     };
     let mut seen = BTreeSet::new();
-    for (_, member) in sub_dirs(&folder.join(MEMBERS_DIR)) {
+    for (id, member) in sub_dirs(&folder.join(MEMBERS_DIR)) {
+        if only.is_some_and(|only| !only.contains(&id)) {
+            continue;
+        }
         // Google Drive may keep two of a folder both computers made at once.
         let kinds = sub_dirs(&member).into_iter();
         let kinds = kinds.filter(|(name, _)| name == kind);
@@ -649,7 +653,7 @@ pub fn how_many(texts: &Texts) -> usize {
 
 /// How many rules the library in this folder holds.
 pub(super) fn how_many_in(folder: &Path) -> Result<usize, WenlanError> {
-    let newest = read_folder(folder)?.parts.into_iter();
+    let newest = read_folder(folder, None)?.parts.into_iter();
     let newest = newest.filter_map(|(part, versions)| {
         let text = tip_of(&part, &versions).1?;
         Some((part, text))
@@ -772,7 +776,7 @@ pub async fn exchange(
     mine: Option<&Texts>,
     kept: &BTreeSet<Part>,
 ) -> Result<Option<Texts>, WenlanError> {
-    let Some((settings, folder)) = open_library(settings_path)? else {
+    let Some((settings, folder, members)) = open_library(settings_path)? else {
         return Ok(None);
     };
     super::forget_held_of_other_folder(db, &held_key(), &folder).await?;
@@ -785,7 +789,8 @@ pub async fn exchange(
     let (held, take, stay) = tokio::task::spawn_blocking(move || {
         let mut stay = Vec::new();
         let mine = mine.as_ref();
-        let take = pass(&settings, &folder, mine, &kept, &mut held, &mut stay);
+        let only = Some(&members);
+        let take = pass(&settings, &folder, only, mine, &kept, &mut held, &mut stay);
         (held, take, stay)
     })
     .await
@@ -816,12 +821,13 @@ fn emptied(mine: &Texts, held: &AllHeld) -> bool {
 fn pass(
     settings: &ShareSettings,
     folder: &Path,
+    only: Option<&Members>,
     mine: Option<&Texts>,
     kept: &BTreeSet<Part>,
     held: &mut AllHeld,
     stay: &mut Vec<NotSynced>,
 ) -> Result<Texts, WenlanError> {
-    let read = read_folder(folder)?;
+    let read = read_folder(folder, only)?;
     let none = Texts::new();
     if mine.is_none() {
         held.clear();
@@ -915,13 +921,13 @@ pub fn left_to_main_at(settings_path: &Path) -> bool {
     if super::library::page_writing_allowed_at(settings_path) {
         return false;
     }
-    let Ok(Some((_, folder))) = open_library(settings_path) else {
+    let Ok(Some((_, folder, members))) = open_library(settings_path) else {
         return false;
     };
     let Ok(Some(file)) = super::read_space_file(&folder) else {
         return false;
     };
-    read_folder(&folder).is_ok_and(|read| {
+    read_folder(&folder, Some(&members)).is_ok_and(|read| {
         read.parts
             .values()
             .flatten()

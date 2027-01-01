@@ -44,6 +44,7 @@ impl Computer {
         pass(
             &self.settings,
             &self.folder,
+            None,
             Some(&self.rules),
             &BTreeSet::new(),
             &mut self.held,
@@ -92,6 +93,22 @@ fn settle(a: &mut Computer, b: &mut Computer) {
     assert!(a.look().is_empty() && b.look().is_empty(), "still moving");
     assert_eq!(files(&a.folder), written, "a quiet pass writes nothing");
     assert_eq!(a.rules, b.rules);
+}
+
+/// A cloud drive can bring another library while a pass is on its way.
+#[test]
+fn ux_anywhere_14_rules_that_arrive_during_a_pass_wait_for_the_next() {
+    let dir = tempfile::tempdir().unwrap();
+    Computer::new(dir.path(), "late").with("- Theirs\n").sync();
+    let mut mac = Computer::new(dir.path(), "mac").with("- Mine\n");
+    let known = Members::from(["mac".to_owned()]);
+    let (settings, mine, kept) = (&mac.settings, Some(&mac.rules), BTreeSet::new());
+    let mut look = |only| {
+        let stay = &mut Vec::new();
+        pass(settings, dir.path(), only, mine, &kept, &mut mac.held, stay).unwrap()
+    };
+    assert!(look(Some(&known)).is_empty());
+    assert!(look(None)[&SHARED].contains("- Theirs"));
 }
 
 #[test]
@@ -480,6 +497,7 @@ fn rules_all_gone_at_once_are_not_removed_elsewhere() {
     let take = pass(
         &mac.settings,
         &mac.folder,
+        None,
         None,
         &BTreeSet::new(),
         &mut mac.held,

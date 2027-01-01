@@ -33,6 +33,11 @@ pub const STILL_ARRIVING: &str = "The library in this folder is still arriving. 
 /// Between the ids in [`TwoLibraries::library`]. No id has one.
 const AND: char = '+';
 
+/// The computers a pass reads from: those there when it began, all known.
+/// Files of any other that arrive meanwhile wait for the next pass, which
+/// asks about them.
+pub(super) type Members = BTreeSet<String>;
+
 /// The ids in a folder.
 struct There {
     /// Those `space.json` names as one library.
@@ -85,34 +90,42 @@ pub(super) fn strangers_in(
     folder: &Path,
     file: Option<&SpaceFile>,
 ) -> Result<BTreeSet<String>, WenlanError> {
-    let there = There::look(folder, file);
+    strangers_of(settings_path, &There::look(folder, file))
+}
+
+fn strangers_of(settings_path: &Path, there: &There) -> Result<BTreeSet<String>, WenlanError> {
     let store = read_settings(settings_path)?;
     let own = store.library.as_ref().map(|share| &share.member_id);
     if store.met.is_none() && own.is_some_and(|id| there.named.contains(id)) {
         // It synced here before Wenlan asked: what the list names came
         // together then. Files it does not name can be from another library.
         accept(settings_path, there.named.clone())?;
-        return Ok(read_settings(settings_path)?.strangers(&there));
+        return Ok(read_settings(settings_path)?.strangers(there));
     }
-    Ok(store.strangers(&there))
+    Ok(store.strangers(there))
 }
 
-/// This computer begins the library in an empty `folder`: its settings and a
-/// list that names it, and nothing else of the person's.
+/// This computer begins the library in an empty `folder`: a list that names
+/// it, and nothing else of the person's. Returns the id it is named by.
+/// Nothing syncs there before [`super::join_as`] with that id, so no pass can
+/// put a page beside the list while GitHub answers.
 pub(crate) async fn begin_library(
     settings_path: &Path,
     chosen: &Path,
     member_name: &str,
-) -> Result<(), WenlanError> {
-    let settings = super::join_at(settings_path, &Scope::Library, chosen, member_name)?;
-    let folder = folder_for(&Scope::Library, &settings.folder);
+) -> Result<String, WenlanError> {
+    let own = share_settings_at(settings_path, &Scope::Library)?.map(|share| share.member_id);
+    let id = own.unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
+    // Known from now on, so a start that is cut off is no other library later.
+    accept(settings_path, [id.clone()].into())?;
+    let folder = folder_for(&Scope::Library, &chosen.to_string_lossy());
     let settings_path = settings_path.to_path_buf();
     let me = SpaceMember {
-        id: settings.member_id,
-        name: settings.member_name,
+        id: id.clone(),
+        name: member_name.to_owned(),
     };
     blocking(move || ensure_library_file(&settings_path, &folder, &me)).await?;
-    Ok(())
+    Ok(id)
 }
 
 fn accept(settings_path: &Path, ids: BTreeSet<String>) -> Result<(), WenlanError> {
@@ -148,11 +161,12 @@ pub(super) async fn still_no_strangers(
     .await
 }
 
-/// This computer's library and the folder it syncs in: `None` when it has
-/// none, only reads it, the folder is not there, or a stranger is.
+/// This computer's library, the folder it syncs in and whom to read there:
+/// `None` when it has none, only reads it, the folder is not there, or a
+/// stranger is.
 pub(super) fn open_library(
     settings_path: &Path,
-) -> Result<Option<(ShareSettings, PathBuf)>, WenlanError> {
+) -> Result<Option<(ShareSettings, PathBuf, Members)>, WenlanError> {
     let Some(settings) = share_settings_at(settings_path, &Scope::Library)? else {
         return Ok(None);
     };
@@ -160,8 +174,11 @@ pub(super) fn open_library(
     let Ok(Some(file)) = read_space_file(&folder) else {
         return Ok(None);
     };
-    let open = !settings.read_only && strangers_in(settings_path, &folder, Some(&file))?.is_empty();
-    Ok(open.then_some((settings, folder)))
+    let there = There::look(&folder, Some(&file));
+    let open = !settings.read_only && strangers_of(settings_path, &there)?.is_empty();
+    let mut members = there.all();
+    members.insert(settings.member_id.clone());
+    Ok(open.then_some((settings, folder, members)))
 }
 
 /// [`super::ensure_space_file`] for the library. What came together before is
@@ -294,11 +311,8 @@ async fn compare(
     }
     let mut there = blocking(move || holds(&folder, rules_here.is_some())).await?;
     if there == LibraryHolds::default() {
-        // Git brings all of it or nothing. A cloud drive may still bring the
-        // pages.
-        if whole {
-            return Ok((strangers, None));
-        }
+        // The list names a computer. Its pages can still come: the cloud drive
+        // brings them later, or that computer has not sent them yet.
         there.arriving = true;
     }
     let library = Vec::from_iter(strangers.iter().cloned()).join(&AND.to_string());

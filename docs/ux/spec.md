@@ -7288,7 +7288,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   a computer that already has pages connects to a library that also has pages, Wenlan says
   once what will come together, before anything is sent: how many pages, memories, rules
   and skills on each side, and the place they go to. The person says yes or keeps them
-  apart. A computer with no pages of its own is asked nothing. When two computers begin in
+  apart. A computer with no pages of its own is asked nothing. Another computer's name in
+  the library is enough to ask, also before any of its pages came: then Wenlan says that
+  more is still arriving, and the numbers may be missing. When two computers begin in
   one empty GitHub repository at the same moment, the second one is asked. A cloud drive
   can bring the other library after this computer began: from then on neither takes
   anything of the other before the yes.
@@ -7296,6 +7298,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_anywhere_14_two_libraries_come_together_only_after_a_yes`,
   `ux_anywhere_14_an_empty_computer_is_asked_nothing`,
   `ux_anywhere_14_github_takes_the_name_of_one_before_any_page_is_sent`,
+  `ux_anywhere_14_rules_that_arrive_during_a_pass_wait_for_the_next`,
+  `ux_anywhere_14_skills_that_arrive_during_a_pass_wait_for_the_next`,
   `ux_anywhere_14_a_library_that_arrives_late_is_mixed_with_nothing_before_a_yes`.
 - **UX-ANYWHERE-15** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: the
   person sees what AI tools saved while every computer was off, with which tool and
