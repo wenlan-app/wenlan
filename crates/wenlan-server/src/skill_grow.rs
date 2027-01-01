@@ -301,7 +301,11 @@ async fn pages_for_space(
         // suggest them back (UX-SKILL-10).
         .filter(|page| !own.holds(&page.id))
         .filter(|page| !page.review_required)
-        .filter(|page| !skill_grow::page_is_not_for_ai_tools(&page.content))
+        .filter(|page| {
+            wenlan_core::truth_contract::TruthGrant::Automatic
+                .for_tool()
+                .allows_page(&page.content)
+        })
         .take(MAX_PAGES_PER_SPACE)
     {
         let Some(revision) = db.get_page_history_at(&page.id, page.version).await? else {
@@ -409,7 +413,11 @@ async fn source_line_is_eligible(
     if !page_belongs_to_space(db, &current, expected_space_id).await? {
         return Ok(false);
     }
-    if current.review_required || skill_grow::page_is_not_for_ai_tools(&current.content) {
+    if current.review_required
+        || !wenlan_core::truth_contract::TruthGrant::Automatic
+            .for_tool()
+            .allows_page(&current.content)
+    {
         return Ok(false);
     }
     let Some(revision) = db
@@ -479,7 +487,11 @@ async fn write_maintained_rules_page(
     if !page_belongs_to_space(db, &page, &state.space_id).await? {
         return Ok(false);
     }
-    if page.review_required || skill_grow::page_is_not_for_ai_tools(&page.content) {
+    if page.review_required
+        || !wenlan_core::truth_contract::TruthGrant::Automatic
+            .for_tool()
+            .allows_page(&page.content)
+    {
         return Ok(false);
     }
     let expected_title = source_title(&state.space_name);
@@ -835,7 +847,11 @@ impl OwnRulePages {
             let Some(page) = saved_rules::page_of(db, entry).await? else {
                 continue;
             };
-            if page.review_required || skill_grow::page_is_not_for_ai_tools(&page.content) {
+            if page.review_required
+                || !wenlan_core::truth_contract::TruthGrant::Automatic
+                    .for_tool()
+                    .allows_page(&page.content)
+            {
                 continue;
             }
             let Some(page) = wenlan_core::truth_adapter::filter_page(
@@ -897,7 +913,9 @@ impl OwnRulePages {
             };
             if page.status != "active"
                 || page.review_required
-                || skill_grow::page_is_not_for_ai_tools(&page.content)
+                || !wenlan_core::truth_contract::TruthGrant::Automatic
+                    .for_tool()
+                    .allows_page(&page.content)
             {
                 continue;
             }
@@ -1032,7 +1050,11 @@ async fn readable_rules_page(
     else {
         return Ok(None);
     };
-    if page.review_required || skill_grow::page_is_not_for_ai_tools(&page.content) {
+    if page.review_required
+        || !wenlan_core::truth_contract::TruthGrant::Automatic
+            .for_tool()
+            .allows_page(&page.content)
+    {
         return Ok(None);
     }
     Ok(Some((state, page)))

@@ -330,12 +330,19 @@ pub async fn handle_get_page_look_data(
         space_name.as_str()
     };
     let listed = db
-        .list_pages_by_space("active", Some(space_key), LOOK_SPACE_PAGES_MAX + 1, 0)
+        .list_pages_by_space(
+            "active",
+            Some(space_key),
+            LOOK_SPACE_PAGES_MAX + 1 + db.stopped_page_count(&view.grant).await?,
+            0,
+        )
         .await?;
     let listed_ids: Vec<String> = listed.iter().map(|p| p.id.clone()).collect();
     let visible =
         crate::page_basis_routes::visible_ids(&db, &view.grant, &scope, &listed_ids).await?;
-    let more = listed.len() > LOOK_SPACE_PAGES_MAX;
+
+    let more = listed.len() - db.stopped_pages(&view.grant, &listed_ids).await?.len()
+        > LOOK_SPACE_PAGES_MAX;
     let space_pages: Vec<Page> = listed
         .into_iter()
         .filter(|p| visible.contains(&p.id) && p.creation_kind != "original")
@@ -358,14 +365,16 @@ async fn home_look_data(
     view: &crate::truth_guard::TruthView,
     scope: &wenlan_core::read_scope::ReadScope,
 ) -> Result<LookData, ServerError> {
-    let listed = db
-        .list_pages("active", (LOOK_HOME_PAGES_MAX + 1) as i64, 0)
-        .await?;
-    let more = listed.len() > LOOK_HOME_PAGES_MAX;
+    let fetch = LOOK_HOME_PAGES_MAX + 1 + db.stopped_page_count(&view.grant).await?;
+    let listed = db.list_pages("active", fetch as i64, 0).await?;
+
     let ids: Vec<String> = listed.iter().map(|p| p.id.clone()).collect();
     let visible = crate::page_basis_routes::visible_ids(db, &view.grant, scope, &ids).await?;
+    let stopped = db.stopped_pages(&view.grant, &ids).await?;
+    let more = listed.len() - stopped.len() > LOOK_HOME_PAGES_MAX;
     let pages: Vec<Page> = listed
         .into_iter()
+        .filter(|p| !stopped.contains(&p.id))
         .take(LOOK_HOME_PAGES_MAX)
         .filter(|p| visible.contains(&p.id) && p.kind != "entity")
         .collect();

@@ -6775,6 +6775,23 @@ async fn ux_skill_14_a_locked_page_takes_a_card_and_the_mark_silences_it() {
     assert!(silenced.message.contains("#not-for-ai-tools"));
     assert!(silenced.not_for_ai_tools);
     assert!(texts(&read_rules_as_codex(&scratch, Some("Project")).await).is_empty());
+
+    // It is taken out again as on any page: by who saved it, or the terminal.
+    let silent = silenced.rule_id.as_deref().unwrap();
+    let asks_as = |tool| caller(tool, Some("Project"));
+    remove_rule(&scratch, &asks_as(Some("cursor")), silent)
+        .await
+        .unwrap_err();
+    remove_rule(&scratch, &asks_as(Some("codex")), silent)
+        .await
+        .unwrap();
+    remove_rule(&scratch, &asks_as(None), first.rule_id.as_deref().unwrap())
+        .await
+        .unwrap();
+    let left = scratch.db.get_page(&first.page_id).await.unwrap().unwrap();
+    assert!(!left.content.contains("Write the changelog."));
+    assert!(!left.content.contains("We release on Tuesdays."));
+    assert!(left.content.contains("Tag every release."));
 }
 
 /// UX-WHO-2: a save adds its one line and leaves every sentence already on
