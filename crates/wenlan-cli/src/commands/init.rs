@@ -354,7 +354,7 @@ fn daily_agent(on_path: impl Fn(&str) -> bool) -> Option<RepoWikiAgent> {
 fn daily_command(binding: &RepoWikiBinding, agent: RepoWikiAgent) -> Option<String> {
     binding.remote_url.as_ref()?;
     let word = |value: &str| {
-        let plain = |c: char| c.is_alphanumeric() || "-_./\\:".contains(c);
+        let plain = |c: char| c.is_alphanumeric() || "-_./:".contains(c);
         if value.chars().all(plain) {
             return Some(value.to_owned());
         }
@@ -363,10 +363,16 @@ fn daily_command(binding: &RepoWikiBinding, agent: RepoWikiAgent) -> Option<Stri
             .all(|c| plain(c) || " ()&'+,@=~#".contains(c))
             .then(|| format!("\"{value}\""))
     };
+    // Bash eats a backslash; every Windows shell takes a slash in a path.
+    let root = if cfg!(windows) {
+        binding.repo_root.replace('\\', "/")
+    } else {
+        binding.repo_root.clone()
+    };
     Some(format!(
         "wenlan repo bind --space {} --repo {} --daily {DAILY_HOUR} --agent {}",
         word(&binding.space)?,
-        word(&binding.repo_root)?,
+        word(&root)?,
         agent.slug()
     ))
 }
@@ -834,6 +840,12 @@ mod tests {
             Some("wenlan repo bind --space \"Acme API\" --repo \"/My code/api\" --daily 9 --agent codex")
         );
         assert_eq!(command(binding("a$b", "/src/api", true)), None);
+        let backslash = command(binding("acme-api", "C:\\src\\api", true));
+        if cfg!(windows) {
+            assert!(backslash.unwrap().contains(" --repo C:/src/api "));
+        } else {
+            assert_eq!(backslash, None);
+        }
         assert_eq!(command(binding("acme-api", "/src/api", false)), None);
     }
 
