@@ -34942,7 +34942,7 @@ impl MemoryDB {
         Self::mark_pages_depending_on_memory_sources_except(
             conn,
             &[(source.to_string(), source_id.to_string())],
-            None,
+            &[],
         )
         .await
         .map(|_| ())
@@ -34956,18 +34956,18 @@ impl MemoryDB {
         conn: &libsql::Connection,
         sources: &[(String, String)],
     ) -> Result<(), WenlanError> {
-        Self::mark_pages_depending_on_memory_sources_except(conn, sources, None)
+        Self::mark_pages_depending_on_memory_sources_except(conn, sources, &[])
             .await
             .map(|_| ())
     }
 
-    /// `excluded_page_id` is the SOURCE Page of a renamed document, whose own
+    /// `excluded_pages` holds the SOURCE Page of a renamed document, whose own
     /// identity moves in the same transaction and whose compiled state stays
     /// current. Returns the pages it invalidated.
     async fn mark_pages_depending_on_memory_sources_except(
         conn: &libsql::Connection,
         sources: &[(String, String)],
-        excluded_page_id: Option<&str>,
+        excluded_pages: &[String],
     ) -> Result<Vec<String>, WenlanError> {
         let mut unique_sources: Vec<_> = sources
             .iter()
@@ -35033,7 +35033,7 @@ impl MemoryDB {
                         "inventory page id for memory source {source_id}: {e}"
                     ))
                 })?;
-                if excluded_page_id == Some(page_id.as_str()) {
+                if excluded_pages.contains(&page_id) {
                     continue;
                 }
                 *affected_pages.entry(page_id).or_default() += 1;
@@ -35183,7 +35183,9 @@ impl MemoryDB {
                 let citing_pages = Self::mark_pages_depending_on_memory_sources_except(
                     &conn,
                     &[(source.to_string(), old_source_id.to_string())],
-                    source_page_ids.map(|(old_page_id, _)| old_page_id),
+                    source_page_ids
+                        .map(|(old_page_id, _)| old_page_id.to_string())
+                        .as_slice(),
                 )
                 .await?;
                 for page_id in &citing_pages {
@@ -36718,14 +36720,14 @@ impl MemoryDB {
         old_source_id: &str,
         new_source_id: &str,
     ) -> Result<(), WenlanError> {
-        Self::replace_memory_page_dependency_except(conn, old_source_id, new_source_id, None).await
+        Self::replace_memory_page_dependency_except(conn, old_source_id, new_source_id, &[]).await
     }
 
     async fn replace_memory_page_dependency_except(
         conn: &libsql::Connection,
         old_source_id: &str,
         new_source_id: &str,
-        excluded_page: Option<&str>,
+        excluded_pages: &[String],
     ) -> Result<(), WenlanError> {
         // A page cites a memory through a live `cites` edge or, in pages
         // written before edges, only through the `source_memory_ids` JSON
@@ -36765,7 +36767,7 @@ impl MemoryDB {
         Self::mark_pages_depending_on_memory_sources_except(
             conn,
             &[("memory".to_string(), old_source_id.to_string())],
-            excluded_page,
+            excluded_pages,
         )
         .await?;
 

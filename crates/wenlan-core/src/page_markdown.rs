@@ -108,7 +108,7 @@ fn front_matter_tags(front: &str) -> Vec<String> {
 }
 
 /// Byte ranges of inline code spans (`` `like this` ``) outside fenced code.
-fn inline_code_ranges(content: &str, fenced: &[Range<usize>]) -> Vec<Range<usize>> {
+pub(crate) fn inline_code_ranges(content: &str, fenced: &[Range<usize>]) -> Vec<Range<usize>> {
     let bytes = content.as_bytes();
     let mut ranges = Vec::new();
     let mut i = 0;

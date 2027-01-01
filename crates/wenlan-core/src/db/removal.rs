@@ -533,7 +533,7 @@ impl MemoryDB {
         detail: &str,
         person: bool,
     ) -> Result<ForgetOutcome, WenlanError> {
-        Self::forget_in_transaction_except(conn, source_id, agent, detail, person, None).await
+        Self::forget_in_transaction_except(conn, source_id, agent, detail, person, &[]).await
     }
 
     pub(super) async fn forget_in_transaction_except(
@@ -542,7 +542,7 @@ impl MemoryDB {
         agent: &str,
         detail: &str,
         person: bool,
-        excluded_page: Option<&str>,
+        excluded_pages: &[String],
     ) -> Result<ForgetOutcome, WenlanError> {
         let rows = Self::forget_rows(conn, source_id).await?;
         if !person && rows.iter().any(|row| row.held) {
@@ -588,7 +588,7 @@ impl MemoryDB {
         Self::mark_pages_depending_on_memory_sources_except(
             conn,
             &[("memory".to_string(), source_id.to_string())],
-            excluded_page,
+            excluded_pages,
         )
         .await?;
 

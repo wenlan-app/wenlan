@@ -3,7 +3,7 @@
 
 use super::{MemoryDB, WenlanError};
 use crate::source_correction::{
-    digest, CorrectedSource, LeftReason, LeftSource, Receipt, SourceCorrectionUndo,
+    digest, CorrectedSource, LeftReason, LeftSource, PageToCheck, Receipt, SourceCorrectionUndo,
 };
 
 fn error() -> WenlanError {
@@ -24,6 +24,21 @@ async fn save(conn: &libsql::Connection, receipt: &Receipt) -> Result<(), Wenlan
     .await
     .map_err(|_| error())?;
     Ok(())
+}
+
+async fn receipt(conn: &libsql::Connection, id: &str) -> Result<Option<Receipt>, WenlanError> {
+    let mut rows = conn
+        .query(
+            "SELECT value FROM app_metadata WHERE key = ?1",
+            libsql::params![key(id)],
+        )
+        .await
+        .map_err(|_| error())?;
+    let Some(row) = rows.next().await.map_err(|_| error())? else {
+        return Ok(None);
+    };
+    let raw: String = row.get(0).map_err(|_| error())?;
+    serde_json::from_str(&raw).map(Some).map_err(|_| error())
 }
 
 fn seen_key(page_id: &str, source_id: &str) -> String {
@@ -213,6 +228,40 @@ impl MemoryDB {
             .map_err(|_| error())
     }
 
+    pub(crate) async fn correction_receipt(
+        &self,
+        undo_id: &str,
+    ) -> Result<Option<Receipt>, WenlanError> {
+        let conn = self.conn.lock().await;
+        receipt(&conn, undo_id).await
+    }
+
+    /// The pages that cite this page or are based on it.
+    pub(crate) async fn pages_using_page(&self, id: &str) -> Result<Vec<PageToCheck>, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT p.id, p.title FROM pages p
+                 WHERE p.status = 'active' AND COALESCE(p.kind, 'concept') != 'entity'
+                   AND p.id IN (
+                       SELECT src_id FROM edges WHERE edge_type = 'cites' AND src_kind = 'page'
+                          AND dst_kind = 'memory' AND dst_id = ?1 AND valid_until IS NULL
+                       UNION SELECT page_id FROM page_basis WHERE basis_page_id = ?1)
+                 ORDER BY p.id",
+                libsql::params![id],
+            )
+            .await
+            .map_err(|_| error())?;
+        let mut pages = Vec::new();
+        while let Some(row) = rows.next().await.map_err(|_| error())? {
+            pages.push(PageToCheck {
+                id: row.get(0).map_err(|_| error())?,
+                title: row.get(1).map_err(|_| error())?,
+            });
+        }
+        Ok(pages)
+    }
+
     pub(crate) async fn save_correction_receipt(
         &self,
         receipt: &Receipt,
@@ -223,6 +272,7 @@ impl MemoryDB {
 
     pub(crate) async fn link_correction(&self, receipt: &mut Receipt) -> Result<bool, WenlanError> {
         let entry = receipt.entries.last().ok_or_else(error)?.clone();
+        let pages = receipt.changed_pages();
         let conn = self.conn.lock().await;
         conn.execute("BEGIN", ()).await.map_err(|_| error())?;
         let result = async {
@@ -249,8 +299,10 @@ impl MemoryDB {
             drop(rows);
             if !valid { return Ok(false); }
             conn.execute("UPDATE memories SET supersedes = ?2 WHERE source = 'memory' AND source_id = ?1", libsql::params![entry.new_id.as_str(), entry.old_id.as_str()]).await.map_err(|_| error())?;
-            super::settled_decisions::finish_replacement(&conn, &entry.new_id, &entry.old_id, chrono::Utc::now().timestamp(), Some(&receipt.page_id)).await.map_err(|_| error())?;
-            follow_page(&conn, &receipt.page_id, &entry.old_id, &entry.new_id).await?;
+            super::settled_decisions::finish_replacement(&conn, &entry.new_id, &entry.old_id, chrono::Utc::now().timestamp(), &pages).await.map_err(|_| error())?;
+            for page in &pages {
+                follow_page(&conn, page, &entry.old_id, &entry.new_id).await?;
+            }
             receipt.entries.last_mut().ok_or_else(error)?.state = "done".into();
             save(&conn, receipt).await?;
             Ok(true)
@@ -305,13 +357,8 @@ impl MemoryDB {
         let conn = self.conn.lock().await;
         conn.execute("BEGIN", ()).await.map_err(|_| error())?;
         let result = async {
-            let mut rows = conn.query("SELECT value FROM app_metadata WHERE key = ?1", libsql::params![key(undo_id)]).await.map_err(|_| error())?;
-            let raw: Option<String> = match rows.next().await.map_err(|_| error())? {
-                Some(row) => Some(row.get(0).map_err(|_| error())?), None => None,
-            };
-            drop(rows);
-            let Some(raw) = raw else { return Ok(SourceCorrectionUndo::default()); };
-            let mut receipt: Receipt = serde_json::from_str(&raw).map_err(|_| error())?;
+            let Some(mut receipt) = receipt(&conn, undo_id).await? else { return Ok(SourceCorrectionUndo::default()); };
+            let pages = receipt.changed_pages();
             let mut report = SourceCorrectionUndo::default();
             for entry in &mut receipt.entries {
                 if entry.state == "undone" { continue; }
@@ -348,13 +395,15 @@ impl MemoryDB {
                         report.left.push(LeftSource { kind: "memory".into(), id: entry.new_id.clone(), title: title(&conn, &entry.new_id).await?, why: LeftReason::ChangedSince });
                         continue;
                     }
-                    Self::replace_memory_page_dependency_except(&conn, &entry.new_id, &entry.old_id, Some(&receipt.page_id)).await.map_err(|_| error())?;
-                    follow_page(&conn, &receipt.page_id, &entry.new_id, &entry.old_id).await?;
+                    Self::replace_memory_page_dependency_except(&conn, &entry.new_id, &entry.old_id, &pages).await.map_err(|_| error())?;
+                    for page in &pages {
+                        follow_page(&conn, page, &entry.new_id, &entry.old_id).await?;
+                    }
                 } else if entry.state != "started" || current.as_ref().and_then(|v| v.0.as_ref()).is_some() {
                     report.left.push(LeftSource { kind: "memory".into(), id: entry.new_id.clone(), title: title(&conn, &entry.new_id).await?, why: LeftReason::ChangedSince });
                     continue;
                 }
-                Self::forget_in_transaction_except(&conn, &entry.new_id, "human", "undid a source correction", true, Some(&receipt.page_id)).await.map_err(|_| error())?;
+                Self::forget_in_transaction_except(&conn, &entry.new_id, "human", "undid a source correction", true, &pages).await.map_err(|_| error())?;
                 if let (Some(old_text), Some((_, new_text, _))) = (old_text, current) {
                     conn.execute("UPDATE memories SET confirmed = ?2, stability = ?3, last_modified = ?4 WHERE source = 'memory' AND source_id = ?1", libsql::params![entry.old_id.as_str(), i64::from(entry.confirmed), entry.stability.clone(), entry.last_modified]).await.map_err(|_| error())?;
                     report.put_back.push(CorrectedSource { kind: "memory".into(), id: entry.old_id.clone(), title: title(&conn, &entry.old_id).await?, was: new_text, now: old_text });
