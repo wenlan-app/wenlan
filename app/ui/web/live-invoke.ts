@@ -865,12 +865,13 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     post("/api/library/shared/sync", {
       folder: String(a.folder),
       member_id: a.memberId ?? null,
-    }),
+      bring_together: a.bringTogether ?? null,
+    }, AS_PERSON),
   stop_sharing_library: () => del("/api/library/shared", AS_PERSON),
   set_library_main_device: (a) =>
     post("/api/library/shared/main", { device_id: String(a.deviceId) }),
   stop_sharing_page: (a) => del(`/api/pages/${enc(String(a.id))}/shared`),
-  look_in_shared_folder: (a) => post("/api/shared/folder", { folder: String(a.folder) }),
+  look_in_shared_folder: (a) => post("/api/shared/folder", { folder: String(a.folder) }, AS_PERSON),
   // The browser has no folder dialog, so the owner's web build types a path
   // and this checks it (`GET /api/fs/folder-check`, person only). The app
   // uses its native dialog and has no such command.
@@ -1504,6 +1505,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   archive_entities_cmd: (a) => post("/api/memory/entities/archive", a.req),
   restore_entities_cmd: (a) => post("/api/memory/entities/restore", a.req),
   get_knowledge_graph_cmd: () => get("/api/memory/graph"),
+  get_index_status: () => get("/api/status"),
   get_knowledge_path: () => get("/api/knowledge/path").then((r) => r.path),
   get_knowledge_path_info: () => get("/api/knowledge/path"),
   set_knowledge_path: (a) => post("/api/knowledge/path", { path: a?.path }),
@@ -1518,7 +1520,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   github_sign_in_check: () => post("/api/github/sign-in/check", {}, AS_PERSON),
   github_sign_out: () => post("/api/github/sign-out", {}, AS_PERSON),
   library_on_github: () => get("/api/library/github", AS_PERSON),
-  keep_library_on_github: (a) => post("/api/library/github", { repository: a?.repository }, AS_PERSON),
+  keep_library_on_github: (a) => post("/api/library/github", { repository: a?.repository, bring_together: a?.bringTogether ?? null }, AS_PERSON),
   sync_library_with_github: (a) => post("/api/library/github/sync", { may_delete: a?.mayDelete }, AS_PERSON),
   wenlan_account: () => get("/api/account", AS_PERSON),
   remove_account_computer: (a) => del(`/api/account/computers/${encodeURIComponent(String(a?.id))}`, AS_PERSON),
@@ -2158,12 +2160,6 @@ export const DEFAULTS: Record<string, unknown> = {
   list_registered_sources: [],
   list_unreadable_files: [],
   list_pending_imports: [],
-  get_index_status: {
-    indexing: false,
-    total_chunks: 0,
-    watched_paths: 0,
-    last_indexed: null,
-  },
   get_api_key: null,
   get_model_choice: [null, null],
   get_external_llm: [null, null],
@@ -2283,7 +2279,7 @@ const NATIVE_ONLY_COMMANDS = new Set([
   "take_remote_pairing_link", "active_theme_image", "add_source", "add_watch_path",
   "attach_file_to_page", "attach_image_url_to_page", "connect_source",
   "delete_uploaded_file", "detect_obsidian_vaults", "disconnect_source", "get_avatar_data_url",
-  "get_index_status", "get_system_info", "import_chat_export", "import_theme_image",
+  "get_system_info", "import_chat_export", "import_theme_image",
   "list_external_models", "list_sources", "list_watch_paths", "open_file", "open_search_result",
   "open_themes_folder", "open_tool_with_prompt", "problem_report",
   "read_source_dir", "read_text_file", "reindex",

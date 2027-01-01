@@ -20,6 +20,8 @@ mod identity_paths;
 mod obsidian;
 #[path = "../../crates/wenlan-cli/src/commands/open_document.rs"]
 mod open_document;
+#[path = "../../crates/wenlan-types/src/places.rs"]
+pub mod places;
 #[path = "../../crates/wenlan-remote-link/src/remote_relay/shutdown.rs"]
 mod remote_link_shutdown;
 #[path = "../../crates/wenlan-cli/src/commands/secret_input.rs"]

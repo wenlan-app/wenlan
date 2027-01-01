@@ -38,6 +38,7 @@ vi.mock("../../lib/tauri", () => ({
   getCaptureStats: vi.fn(() => Promise.resolve({ clipboard: 0, screen: 0 })),
   getDaemonVersion: vi.fn(() => Promise.resolve("0.18.16")),
   getKnowledgePath: vi.fn(() => Promise.resolve("/Users/test/Wenlan/pages")),
+  getIndexStatus: vi.fn(() => Promise.resolve({})),
   getOpenIn: vi.fn(() => Promise.resolve(null)),
   getBackgroundAiEnabled: vi.fn(() => Promise.resolve(false)),
   getExternalLlm: vi.fn(() => Promise.resolve([null, null])),

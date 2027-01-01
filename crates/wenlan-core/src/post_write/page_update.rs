@@ -2242,6 +2242,9 @@ async fn update_page_db_impl(
             if let Some(version) = basis.restored_from {
                 entry["restored_from"] = serde_json::Value::from(version);
             }
+            if let Some(memory_id) = basis.decision.as_deref() {
+                entry["decision"] = serde_json::Value::String(memory_id.to_string());
+            }
             if !basis.left_out.is_empty() {
                 entry["left_out"] = serde_json::json!(basis.left_out);
             }

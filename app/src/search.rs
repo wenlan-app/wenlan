@@ -1672,6 +1672,7 @@ fn merge_daemon_status(mut local: IndexStatus, daemon: responses::StatusResponse
     local.reranker = daemon.reranker;
     local.reranker_light = daemon.reranker_light;
     local.reranker_mode = daemon.reranker_mode;
+    local.daily_backup = daemon.daily_backup;
     local
 }
 
@@ -3807,6 +3808,7 @@ pub async fn share_space(
 ) -> Result<shared_space::SharedSyncCounts, String> {
     let client = daemon_client(&state).await;
     let request = shared_space::SharedSyncRequest {
+        bring_together: None,
         folder,
         member_name: None,
         host: None,
@@ -3832,6 +3834,7 @@ pub async fn share_page(
 ) -> Result<shared_space::SharedSyncCounts, String> {
     let client = daemon_client(&state).await;
     let request = shared_space::SharedSyncRequest {
+        bring_together: None,
         folder,
         member_name: None,
         host: None,
@@ -3886,15 +3889,19 @@ pub async fn share_library(
     state: tauri::State<'_, State>,
     folder: String,
     member_id: Option<String>,
+    bring_together: Option<String>,
 ) -> Result<shared_space::SharedSyncCounts, String> {
     let client = daemon_client(&state).await;
     let request = shared_space::SharedSyncRequest {
+        bring_together,
         folder,
         member_name: None,
         host: None,
         member_id,
     };
-    client.post_json("/api/library/shared/sync", &request).await
+    client
+        .post_json_as_person("/api/library/shared/sync", &request)
+        .await
 }
 
 /// Stops syncing the library from here; pages and the folder stay.
@@ -3959,7 +3966,7 @@ pub async fn look_in_shared_folder(
 ) -> Result<shared_space::SharedFolderResponse, String> {
     let client = daemon_client(&state).await;
     client
-        .post_json(
+        .post_json_as_person(
             "/api/shared/folder",
             &shared_space::SharedFolderRequest { folder },
         )
@@ -4620,6 +4627,7 @@ pub async fn join_team_space(
 ) -> Result<shared_space::SharedSyncCounts, String> {
     let client = daemon_client(&state).await;
     let request = shared_space::SharedSyncRequest {
+        bring_together: None,
         folder: String::new(),
         member_name: None,
         member_id: None,
@@ -9492,6 +9500,7 @@ mod status_response_tests {
             reranker: wenlan_types::responses::RerankerStatus::Disabled,
             reranker_light: wenlan_types::responses::RerankerStatus::Disabled,
             reranker_mode: "off".to_string(),
+            daily_backup: None,
         };
         let daemon = responses::StatusResponse {
             is_running: true,
@@ -9514,6 +9523,10 @@ mod status_response_tests {
             capabilities: Vec::new(),
             truth: None,
             files_mirror: None,
+            daily_backup: Some(wenlan_types::responses::DailyBackupStatus {
+                last_taken_at: Some(1_798_632_000),
+                failure: "not enough free disk space".to_string(),
+            }),
         };
 
         let merged = merge_daemon_status(local, daemon);
@@ -9524,6 +9537,14 @@ mod status_response_tests {
         assert_eq!(merged.last_error.as_deref(), Some("local watcher error"));
         assert_eq!(merged.sources_connected, vec!["daemon".to_string()]);
         assert_eq!(merged.reranker_mode, "lite");
+        assert_eq!(
+            merged.daily_backup,
+            Some(wenlan_types::responses::DailyBackupStatus {
+                last_taken_at: Some(1_798_632_000),
+                failure: "not enough free disk space".to_string(),
+            }),
+            "Settings reads the backup failure off this status"
+        );
         assert_eq!(
             merged.reranker,
             wenlan_types::responses::RerankerStatus::Failed {

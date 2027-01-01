@@ -161,7 +161,7 @@ export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelec
           }}>
           <button type="button" role="tab" id={`${id}-${index}`} aria-selected={tab.key === activeKey}
             aria-controls={contentId} tabIndex={tab.key === activeKey || (!activeKey && index === 0) ? 0 : -1}
-            title={title || undefined} aria-label={title ? undefined : t("pages.editor.loading")} onDoubleClick={() => onKeep?.(tab)}
+            title={contextMenu ? undefined : title || undefined} aria-label={title ? undefined : t("pages.editor.loading")} onDoubleClick={() => onKeep?.(tab)}
             onClick={event => {
               if (event.currentTarget.dataset.noteDragSwallowClick === "true") {
                 delete event.currentTarget.dataset.noteDragSwallowClick;

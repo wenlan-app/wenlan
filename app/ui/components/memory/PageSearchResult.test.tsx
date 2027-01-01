@@ -23,6 +23,8 @@ describe("page search previews", () => {
     expect(pageSearchSnippet({ summary: "  ", content: "Pages preserve [[Source history|sources]] and `page_write`." }, "semantic query"))
       .toBe("Pages preserve sources and page_write.");
     expect(pageSearchSnippet({ summary: null, content: "  " }, "query")).toBe("");
+    expect(pageSearchSnippet({ summary: null, content: "Paint the shed.\n\n![[shed-photo.png]]\n\n![[Paint list]]" }, "zzz"))
+      .toBe("Paint the shed. Paint list");
   });
 
   it("hides source paths in prose but keeps literal code", () => {

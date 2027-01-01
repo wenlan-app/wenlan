@@ -16,7 +16,7 @@ if [ "${no_proxy:-${NO_PROXY:-}}" != "*" ]; then
 fi
 
 URL="${WENLAN_HEALTH_URL:-http://127.0.0.1:7878/api/health}"
-W="${WENLAN_CLI:-$(command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")}"
+W="${WENLAN_CLI:-$(PATH="$PATH:$HOME/.wenlan/bin:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin"; command -v wenlan)}"
 PLUGIN_JSON="${CLAUDE_PLUGIN_ROOT:-}/.claude-plugin/plugin.json"
 
 # Print a one-line outbox report when queued or failed writes exist. Silent

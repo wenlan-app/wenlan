@@ -525,6 +525,23 @@ pub struct StatusResponse {
     /// or before its first run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files_mirror: Option<FilesMirrorStatus>,
+    /// The daily backup, only when the last try failed, so Settings can say
+    /// so where it shows the library's folder (UX-CLI-22). Absent when the
+    /// last try worked, and on daemons that predate it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daily_backup: Option<DailyBackupStatus>,
+}
+
+/// Why the last daily backup could not be made, and when the newest daily
+/// one was taken. There only when the last try failed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DailyBackupStatus {
+    /// Unix seconds of the newest daily backup, when there is one. A copy a
+    /// restore set aside is not one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_taken_at: Option<i64>,
+    /// Why the last try made no backup, as `wenlan backup` shows it.
+    pub failure: String,
 }
 
 /// Where the file copy of the database stands (`<data root>/files-mirror/`).
@@ -1540,7 +1557,7 @@ pub struct PageWriteResponse {
     /// Every change this write wanted to make that did not land because the
     /// sentence is the person's (or the page is locked): the sentence stays as
     /// it was. One entry per sentence; a change whose facts changed also
-    /// waits as a sentence proposal (`proposal_id`), a rewording is dropped.
+    /// waits as a sentence proposal (`proposal_id`), any other is dropped.
     /// Absent when every change landed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edits_not_applied: Vec<EditNotApplied>,
@@ -1686,6 +1703,11 @@ impl FixPageRangeErrorCode {
     }
 }
 
+/// Why a change in `edits_not_applied` has no proposal. A line that stands
+/// twice has none because accepting it could change the other copy.
+pub const EDIT_DROPPED: &str =
+    "dropped: its facts did not change, or the line is on the page more than once";
+
 /// One change a machine write wanted to make to a sentence it may not change.
 /// The sentence stays on the page as `before`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1697,8 +1719,8 @@ pub struct EditNotApplied {
     /// What the write wanted instead. Empty when it would have deleted the
     /// sentence.
     pub after: String,
-    /// The sentence proposal that now waits for the person. `None` when the
-    /// change was only a rewording, which is never proposed: it was dropped.
+    /// The sentence proposal that now waits for the person. `None` when it was
+    /// dropped, see [`EDIT_DROPPED`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proposal_id: Option<String>,
 }
@@ -2250,6 +2272,19 @@ pub struct PageHistoryItem {
     /// still stored. None for an entry that is a single version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_version: Option<i64>,
+}
+
+impl PageHistoryItem {
+    /// Whether a page's history lists this version (UX-HIST-1): a rename or a
+    /// move to another Space changes no text and is left out. The daemon still
+    /// sends it, because comparing and undoing need every version. Keep in
+    /// step with `isListedVersion` in the app's historyItems.ts.
+    pub fn is_listed(&self) -> bool {
+        !matches!(
+            self.edited_by.as_deref(),
+            Some("title_rename" | "space_move")
+        )
+    }
 }
 
 /// The decision a page changed for.
@@ -3505,6 +3540,7 @@ mod reranker_status_tests {
             capabilities: vec!["default_save_space".into()],
             truth: None,
             files_mirror: None,
+            daily_backup: None,
         };
         let json = serde_json::to_string(&s).unwrap();
         let parsed: StatusResponse = serde_json::from_str(&json).unwrap();

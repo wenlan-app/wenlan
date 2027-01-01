@@ -671,9 +671,7 @@ impl MemoryDB {
                                 "search_pages_scoped vector distance: {error}"
                             ))
                         })?;
-                        if grant.allows_page(&page.content)
-                            && vector_results.len() < fetch_limit as usize
-                        {
+                        if grant.allows(&page) && vector_results.len() < fetch_limit as usize {
                             vector_results.push((page.id.clone(), distance, page));
                         }
                     }
@@ -699,7 +697,7 @@ impl MemoryDB {
                     &mut vector_results,
                     chunk_hits
                         .into_iter()
-                        .filter(|(_, _, page)| grant.allows_page(&page.content))
+                        .filter(|(_, _, page)| grant.allows(page))
                         .collect(),
                     fetch_limit as usize,
                 );
@@ -742,9 +740,7 @@ impl MemoryDB {
                                 "search_pages_scoped FTS decode: {error}"
                             ))
                         })?;
-                        if grant.allows_page(&page.content)
-                            && fts_results.len() < fetch_limit as usize
-                        {
+                        if grant.allows(&page) && fts_results.len() < fetch_limit as usize {
                             fts_results.push((page.id.clone(), page));
                         }
                     }

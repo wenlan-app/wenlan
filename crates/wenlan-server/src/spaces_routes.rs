@@ -296,7 +296,7 @@ pub(crate) fn register_extended(router: TrackedRouter<SharedState>) -> TrackedRo
 
 /// The name other members see for this person: the one asked for, else
 /// the profile's.
-async fn shared_member_name(
+pub(crate) async fn shared_member_name(
     db: &wenlan_core::db::MemoryDB,
     asked: Option<&str>,
 ) -> Result<String, ServerError> {
@@ -377,6 +377,43 @@ fn shared_folder_path(folder: &str) -> Result<std::path::PathBuf, ServerError> {
     Ok(path)
 }
 
+/// The library in `folder` and the one here, when the person has to say yes
+/// before they come together. Without that question, this computer belongs to
+/// that library from now on.
+pub(crate) async fn meet(
+    state: &SharedState,
+    folder: &std::path::Path,
+) -> Result<Option<wenlan_types::shared_space::TwoLibraries>, ServerError> {
+    let settings = wenlan_core::shared_space::settings_path();
+    if !wenlan_core::shared_space::has_strangers(&settings, folder).await? {
+        return Ok(None);
+    }
+    let db = state.read().await.db.clone();
+    let db = db.ok_or(ServerError::DbNotInitialized)?;
+    let rules = rules_and_skills_here().await?;
+    Ok(wenlan_core::shared_space::meet(&db, &settings, folder, rules).await?)
+}
+
+/// Not counted is an error, never none: nobody would be asked.
+async fn rules_and_skills_here() -> Result<wenlan_core::shared_space::RulesHere, ServerError> {
+    let counted = crate::rulesync_routes::rules_and_skills_here().await;
+    counted.map_err(|error| ServerError::Internal(format!("your rules: {error:#}")))
+}
+
+/// Before each pass: a computer with nothing of its own joins the library
+/// its cloud drive brought late, without a question.
+pub(crate) async fn meet_late(state: &SharedState) {
+    let settings = wenlan_core::shared_space::settings_path();
+    let scope = wenlan_core::shared_space::Scope::Library;
+    let share = wenlan_core::shared_space::share_settings_at(&settings, &scope);
+    let Ok(Some(share)) = share else {
+        return;
+    };
+    if let Err(error) = meet(state, std::path::Path::new(&share.folder)).await {
+        tracing::debug!("[shared_space] the library's folder is looked at next time: {error:?}");
+    }
+}
+
 pub(crate) async fn shared_sync(
     state: &Arc<RwLock<ServerState>>,
     scope: wenlan_core::shared_space::Scope,
@@ -390,10 +427,23 @@ pub(crate) async fn shared_sync(
         )
     };
     let settings = wenlan_core::shared_space::settings_path();
+    let whole = matches!(scope, wenlan_core::shared_space::Scope::Library);
+    if req.bring_together.is_some() && !whole {
+        return Err(ServerError::ValidationError(
+            "only the whole library can be brought together with another one".into(),
+        ));
+    }
     if let Some(host) = req.host {
         return host_sync(&db, scope, host, &settings, page_root.as_deref()).await;
     }
     let folder = shared_folder_path(&req.folder)?;
+    if let Some(library) = &req.bring_together {
+        wenlan_core::shared_space::agree_to_library(&settings, &folder, library).await?;
+    }
+    if whole && meet(state, &folder).await?.is_some() {
+        let asks = wenlan_core::shared_space::ASKS_FIRST;
+        return Err(wenlan_core::error::WenlanError::Conflict(asks.into()).into());
+    }
     let member_name = shared_member_name(&db, req.member_name.as_deref()).await?;
     let scope = match scope {
         wenlan_core::shared_space::Scope::Space(name) => wenlan_core::shared_space::Scope::Space(
@@ -773,9 +823,13 @@ pub async fn handle_page_shared_leave(
 /// stay in that share. Returns counts only.
 pub async fn handle_library_shared_sync(
     State(state): State<Arc<RwLock<ServerState>>>,
+    headers: axum::http::HeaderMap,
     Json(req): Json<wenlan_types::shared_space::SharedSyncRequest>,
 ) -> Result<Json<wenlan_types::shared_space::SharedSyncCounts>, ServerError> {
     crate::github_library_routes::not_a_way_in(req.folder.trim())?;
+    if req.bring_together.is_some() {
+        crate::github_folder_routes::only_the_person(&headers)?;
+    }
     shared_sync(&state, wenlan_core::shared_space::Scope::Library, req).await
 }
 
@@ -876,14 +930,29 @@ pub async fn handle_shared_list(
 /// the folder shares nothing yet.
 pub async fn handle_shared_folder(
     State(state): State<SharedState>,
+    headers: axum::http::HeaderMap,
     view: crate::truth_guard::TruthView,
     Json(req): Json<wenlan_types::shared_space::SharedFolderRequest>,
 ) -> Result<Json<wenlan_types::shared_space::SharedFolderResponse>, ServerError> {
     let folder = shared_folder_path(&req.folder)?;
-    let shared =
+    let chosen = folder.clone();
+    let mut shared =
         tokio::task::spawn_blocking(move || wenlan_core::shared_space::peek_folder(&folder))
             .await
             .map_err(|e| ServerError::Internal(e.to_string()))??;
+    let library = shared
+        .as_mut()
+        .filter(|shared| shared.kind == wenlan_types::shared_space::SharedKind::Library);
+    if let Some(library) = library.filter(|_| crate::memory_routes::caller_is_person(&headers)) {
+        let db = state.read().await.db.clone();
+        let db = db.ok_or(ServerError::DbNotInitialized)?;
+        let settings = wenlan_core::shared_space::settings_path();
+        if wenlan_core::shared_space::has_strangers(&settings, &chosen).await? {
+            let rules = rules_and_skills_here().await?;
+            library.two_libraries =
+                wenlan_core::shared_space::two_libraries(&db, &settings, &chosen, rules).await?;
+        }
+    }
     if view.grant.is_tool() {
         if let Some(id) = shared.as_ref().and_then(|folder| folder.page_id.as_ref()) {
             let db = state

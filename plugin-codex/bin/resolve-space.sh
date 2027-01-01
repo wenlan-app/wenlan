@@ -129,7 +129,7 @@ if [ -n "$cwd" ] && [ -d "$cwd" ]; then
             *) repo_name="$(basename "$repo_root")" ;;
         esac
 
-        wenlan_bin="${WENLAN_BIN:-wenlan}"
+        wenlan_bin="${WENLAN_BIN:-$(PATH="$PATH:$HOME/.wenlan/bin:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin"; command -v wenlan || echo wenlan)}"
         if "$wenlan_bin" spaces show "$repo_name" --format json >/dev/null 2>&1; then
             emit "$repo_name" cwd-repo
         elif [ "$new_repo_fallback" = "1" ]; then

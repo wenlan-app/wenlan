@@ -25,7 +25,7 @@ fn syncs_through(folder: &Path) {
 
 #[tokio::test]
 async fn ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_stops_it() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = private_data_dir();
     if !crate::person_key::person_key_test::in_isolated_child(
         "github_library_routes::github_library_routes_test::ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_stops_it",
         &[("WENLAN_NO_AUTOSTART", "1")],
@@ -292,6 +292,7 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
         person,
         Json(ConnectLibraryRequest {
             repository: Some("alex/notes".into()),
+            ..Default::default()
         }),
     )
     .await
@@ -406,6 +407,7 @@ async fn ux_sign_9_the_old_library_stays_away_after_a_restart() {
     );
     let other = ConnectLibraryRequest {
         repository: Some("alex/other".into()),
+        ..Default::default()
     };
     let picked = connect(State(alex.clone()), person, Json(other))
         .await
@@ -427,7 +429,7 @@ async fn ux_sign_9_the_old_library_stays_away_after_a_restart() {
 
 #[tokio::test]
 async fn a_cloud_folder_cancels_a_planned_retry_before_stopping() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = private_data_dir();
     if !crate::person_key::person_key_test::in_isolated_child(
         "github_library_routes::github_library_routes_test::a_cloud_folder_cancels_a_planned_retry_before_stopping",
         &[("WENLAN_NO_AUTOSTART", "1")],
@@ -462,7 +464,7 @@ async fn a_cloud_folder_cancels_a_planned_retry_before_stopping() {
 
 #[tokio::test]
 async fn an_unreachable_github_plans_a_retry_through_start() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = private_data_dir();
     if !crate::person_key::person_key_test::in_isolated_child(
         "github_library_routes::github_library_routes_test::an_unreachable_github_plans_a_retry_through_start",
         &[("WENLAN_NO_AUTOSTART", "1")],
@@ -491,6 +493,7 @@ async fn an_unreachable_github_plans_a_retry_through_start() {
         "alex/notes".into(),
         By::SigningIn,
         STOPS.load(Ordering::SeqCst),
+        None,
     )
     .await
     .unwrap();
@@ -501,7 +504,7 @@ async fn an_unreachable_github_plans_a_retry_through_start() {
 
 #[tokio::test]
 async fn ux_sign_9_one_that_waits_can_be_stopped_and_another_repository_waits_for_that() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = private_data_dir();
     if !crate::person_key::person_key_test::in_isolated_child(
         "github_library_routes::github_library_routes_test::ux_sign_9_one_that_waits_can_be_stopped_and_another_repository_waits_for_that",
         &[("WENLAN_NO_AUTOSTART", "1")],
@@ -522,6 +525,7 @@ async fn ux_sign_9_one_that_waits_can_be_stopped_and_another_repository_waits_fo
             "alex/notes".into(),
             By::SigningIn,
             STOPS.load(Ordering::SeqCst),
+            None,
         )
     };
     // This GitHub opens no repository, so one that is looked at says so.
@@ -573,7 +577,7 @@ async fn ux_sign_9_one_that_waits_can_be_stopped_and_another_repository_waits_fo
 
 #[tokio::test]
 async fn ux_sign_9_waiting_for_a_folder_does_not_connect_another_persons_library() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = private_data_dir();
     if !crate::person_key::person_key_test::in_isolated_child(
         "github_library_routes::github_library_routes_test::ux_sign_9_waiting_for_a_folder_does_not_connect_another_persons_library",
         &[("WENLAN_NO_AUTOSTART", "1")],
@@ -601,6 +605,7 @@ async fn ux_sign_9_waiting_for_a_folder_does_not_connect_another_persons_library
         "alex/notes".into(),
         By::SigningIn,
         STOPS.load(Ordering::SeqCst),
+        None,
     );
     tokio::task::yield_now().await;
     let sam_sign_in = sam.read().await.github_sign_in.clone();
@@ -613,7 +618,7 @@ async fn ux_sign_9_waiting_for_a_folder_does_not_connect_another_persons_library
 
 #[tokio::test]
 async fn ux_sign_9_manual_start_waiting_for_a_folder_does_not_connect_another_persons_library() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = private_data_dir();
     if !crate::person_key::person_key_test::in_isolated_child(
         "github_library_routes::github_library_routes_test::ux_sign_9_manual_start_waiting_for_a_folder_does_not_connect_another_persons_library",
         &[("WENLAN_NO_AUTOSTART", "1")],
@@ -640,6 +645,7 @@ async fn ux_sign_9_manual_start_waiting_for_a_folder_does_not_connect_another_pe
             "alex/notes".into(),
             By::ThePerson,
             STOPS.load(Ordering::SeqCst),
+            None,
         );
         tokio::task::yield_now().await;
         alex.write().await.github_sign_in = replacement;
@@ -652,7 +658,7 @@ async fn ux_sign_9_manual_start_waiting_for_a_folder_does_not_connect_another_pe
 
 #[test]
 fn ux_sign_9_no_retry_after_a_failed_read_or_for_another_persons_library() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = private_data_dir();
     if !crate::person_key::person_key_test::in_isolated_child(
         "github_library_routes::github_library_routes_test::ux_sign_9_no_retry_after_a_failed_read_or_for_another_persons_library",
         &[("WENLAN_NO_AUTOSTART", "1")],

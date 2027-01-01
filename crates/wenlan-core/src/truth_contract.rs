@@ -88,6 +88,13 @@ pub enum TruthGrant {
     /// The caller has no verified person mark. A browse gesture still controls
     /// truth exposure, but cannot change which pages AI tools read.
     Tool(Box<TruthGrant>),
+    /// A tool connected through an app directory's listing (UX-CLOUD-12). It
+    /// reads rules only with `read_space_rules`, which leaves out the ones for
+    /// every Space, so the pages that hold rules are not pages it may read.
+    Listing {
+        base: Box<TruthGrant>,
+        rules_pages: std::sync::Arc<std::collections::HashSet<String>>,
+    },
     /// Unsupported pages excluded entirely -- not the title, not a summary, not
     /// prose, not an excerpt, not an ID with content hanging off it. The default
     /// for every call, and what the overwhelming majority of calls get.
@@ -116,18 +123,33 @@ impl TruthGrant {
     }
 
     pub fn is_tool(&self) -> bool {
-        matches!(self, Self::Tool(_))
+        matches!(self, Self::Tool(_) | Self::Listing { .. })
     }
 
     pub fn base(&self) -> &Self {
         match self {
-            Self::Tool(grant) => grant.base(),
+            Self::Tool(grant) | Self::Listing { base: grant, .. } => grant.base(),
             grant => grant,
         }
     }
 
     pub fn allows_page(&self, content: &str) -> bool {
         !self.is_tool() || !crate::skill_grow::page_is_not_for_ai_tools(content)
+    }
+
+    /// The pages that hold rules, when this caller may not read them.
+    pub fn rules_pages(&self) -> Option<&std::collections::HashSet<String>> {
+        match self {
+            Self::Listing { rules_pages, .. } => Some(rules_pages),
+            _ => None,
+        }
+    }
+
+    pub fn allows(&self, page: &wenlan_types::Page) -> bool {
+        self.allows_page(&page.content)
+            && !self
+                .rules_pages()
+                .is_some_and(|rules| rules.contains(&page.id))
     }
 }
 
@@ -277,7 +299,9 @@ pub fn visible_at(
         Support::Unsupported => {}
     }
     match grant {
-        TruthGrant::Tool(inner) => visible_at(generation, inner, page_id, support, human_reviewed),
+        TruthGrant::Tool(inner) | TruthGrant::Listing { base: inner, .. } => {
+            visible_at(generation, inner, page_id, support, human_reviewed)
+        }
         TruthGrant::Automatic => Visibility::Hidden,
         TruthGrant::CollectionEntries => Visibility::EntryOnly,
         // The grant covers the page the call named and nothing riding along
@@ -322,9 +346,9 @@ impl MarkerOutcome {
     pub fn of(decision: &TruthDecision) -> Self {
         match decision {
             TruthDecision::Refuse => Self::Refused,
-            TruthDecision::Grant(TruthGrant::Tool(grant)) => {
-                Self::of(&TruthDecision::Grant(*grant.clone()))
-            }
+            TruthDecision::Grant(
+                TruthGrant::Tool(grant) | TruthGrant::Listing { base: grant, .. },
+            ) => Self::of(&TruthDecision::Grant(*grant.clone())),
             TruthDecision::Grant(TruthGrant::Automatic) => Self::Automatic,
             TruthDecision::Grant(TruthGrant::CollectionEntries) => Self::GrantedCollection,
             TruthDecision::Grant(TruthGrant::NamedPages(_)) => Self::GrantedNamedPage,

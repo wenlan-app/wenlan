@@ -91,6 +91,39 @@ fn settled() -> String {
     )
 }
 
+pub(super) fn stands() -> String {
+    format!(
+        "m.source = 'memory' AND m.pending_revision = 0 AND {} AND {} AND {} AND NOT {}",
+        super::not_self_archived("m"),
+        super::not_held("m"),
+        super::not_hidden_by_superseder(&ReadScope::Global, "m"),
+        super::superseder_archives(&ReadScope::Global, "m"),
+    )
+}
+
+/// Inside a page write's own transaction: the memory the write follows may have
+/// been undone after the check last looked.
+pub(super) async fn refuse_if_fallen(
+    conn: &libsql::Connection,
+    memory_id: &str,
+) -> Result<(), WenlanError> {
+    let err = |e: libsql::Error| WenlanError::VectorDb(format!("decision of a page write: {e}"));
+    let sql = format!(
+        "SELECT 1 FROM memories m WHERE m.source_id = ?1 AND {} LIMIT 1",
+        stands()
+    );
+    let mut rows = conn
+        .query(&sql, libsql::params![memory_id])
+        .await
+        .map_err(err)?;
+    if rows.next().await.map_err(err)?.is_none() {
+        return Err(WenlanError::Conflict(
+            "the memory this page change follows no longer stands".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// A plain fact someone saved: a chat often saves a correction as one that does
 /// not say what it corrects. Also a decision that is not settled: one from an AI
 /// app on the web carries no line of the person's.
@@ -143,7 +176,70 @@ pub(super) async fn unconfirm_replaced(
     .await
 }
 
+pub(super) async fn finish_replacement(
+    conn: &libsql::Connection,
+    saved: &str,
+    replaced: &str,
+    now: i64,
+    excluded_pages: &[String],
+) -> Result<(), WenlanError> {
+    let err = |e: libsql::Error| WenlanError::VectorDb(format!("replace with saved: {e}"));
+    conn.execute(
+        "UPDATE memories SET last_modified = ?3 WHERE source_id IN (?1, ?2) AND source = 'memory'",
+        libsql::params![saved, replaced, now],
+    )
+    .await
+    .map_err(err)?;
+    let mut rows = conn
+        .query(
+            "SELECT space FROM memories WHERE source_id = ?1 AND source = 'memory' LIMIT 1",
+            libsql::params![saved],
+        )
+        .await
+        .map_err(err)?;
+    let space: Option<String> = match rows.next().await.map_err(err)? {
+        Some(row) => row.get(0).map_err(err)?,
+        None => None,
+    };
+    drop(rows);
+    let count = if !excluded_pages.is_empty() && space.is_none() {
+        conn.execute(
+            "UPDATE memories SET confirmed = 0, held_reason = NULL, held_at = NULL WHERE source_id = ?1 AND source = 'memory' AND space IS NULL",
+            libsql::params![replaced],
+        ).await.map_err(err)?
+    } else {
+        let space = space.unwrap_or_else(|| super::UNFILED_SPACE_ID.to_string());
+        unconfirm_replaced(conn, replaced, &space)
+            .await
+            .map_err(err)?
+    };
+    if count > 0 {
+        MemoryDB::replace_memory_page_dependency_except(conn, replaced, saved, excluded_pages)
+            .await?;
+    }
+    forget_unnamed(conn, saved).await.map_err(err)?;
+    Ok(())
+}
+
 impl MemoryDB {
+    /// Whether this memory was forgotten, also by an Undo. One folded into a
+    /// duplicate was not.
+    pub(crate) async fn memory_taken_back(&self, memory_id: &str) -> Result<bool, WenlanError> {
+        let err = |e: libsql::Error| WenlanError::VectorDb(format!("memory taken back: {e}"));
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT 1 FROM memories WHERE source_id = ?1 AND source = 'memory'
+                    AND supersede_mode = 'evicted'
+                    AND json_extract(CASE WHEN json_valid(changelog) THEN changelog ELSE '[]' END,
+                                     '$[#-1].retirement') = 'forget' LIMIT 1",
+                libsql::params![memory_id],
+            )
+            .await
+            .map_err(err)?;
+        Ok(rows.next().await.map_err(err)?.is_some())
+    }
+
     /// The standing decisions closest in meaning to a decision just saved,
     /// closest first: the ones it may take the place of. With `flagged`, also
     /// that like memory when it is a fact, and for a plain fact only that one.
@@ -480,13 +576,7 @@ impl MemoryDB {
             if behind.is_some() && is_forgotten(&conn, replaced).await.map_err(err)? {
                 return Ok(true);
             }
-            let stands = format!(
-                "m.source = 'memory' AND m.pending_revision = 0 AND {} AND {} AND {} AND NOT {}",
-                super::not_self_archived("m"),
-                super::not_held("m"),
-                super::not_hidden_by_superseder(&ReadScope::Global, "m"),
-                super::superseder_archives(&ReadScope::Global, "m"),
-            );
+            let stands = stands();
             let now = chrono::Utc::now().timestamp();
             let linked = conn
                 .execute(
@@ -518,34 +608,7 @@ impl MemoryDB {
             if linked == 0 {
                 return Ok(false);
             }
-            conn.execute(
-                "UPDATE memories SET last_modified = ?3
-                  WHERE source_id IN (?1, ?2) AND source = 'memory'",
-                libsql::params![saved, replaced, now],
-            )
-            .await
-            .map_err(err)?;
-            let mut rows = conn
-                .query(
-                    "SELECT space FROM memories WHERE source_id = ?1 AND source = 'memory' LIMIT 1",
-                    libsql::params![saved],
-                )
-                .await
-                .map_err(err)?;
-            let space: Option<String> = match rows.next().await.map_err(err)? {
-                Some(row) => row.get(0).map_err(err)?,
-                None => None,
-            };
-            drop(rows);
-            let space = space.unwrap_or_else(|| super::UNFILED_SPACE_ID.to_string());
-            if unconfirm_replaced(&conn, replaced, &space)
-                .await
-                .map_err(err)?
-                > 0
-            {
-                Self::replace_memory_page_dependency_in_transaction(&conn, replaced, saved).await?;
-            }
-            forget_unnamed(&conn, saved).await.map_err(err)?;
+            finish_replacement(&conn, saved, replaced, now, &[]).await?;
             if behind.is_some() {
                 let why = "Said what a replaced decision said";
                 Self::forget_in_transaction(&conn, replaced, "wenlan", why, false).await?;
@@ -784,27 +847,26 @@ impl MemoryDB {
         Ok(was.is_some_and(|at| at == decision.at.to_string()))
     }
 
-    /// Record the decision one version of a page was changed for.
-    pub(crate) async fn note_page_decision(
-        &self,
-        page_id: &str,
-        version: i64,
-        decision: &str,
-    ) -> Result<(), WenlanError> {
-        let err = |e: libsql::Error| WenlanError::VectorDb(format!("note page decision: {e}"));
+    /// The pages with a version that was written for this memory.
+    pub(crate) async fn pages_changed_for(&self, id: &str) -> Result<Vec<String>, WenlanError> {
+        let err = |e: libsql::Error| WenlanError::VectorDb(format!("pages changed for: {e}"));
         let conn = self.conn.lock().await;
-        conn.execute(
-            "UPDATE pages SET changelog = (
-                 SELECT json_group_array(json(CASE
-                            WHEN json_extract(value, '$.version') = ?2
-                            THEN json_set(value, '$.decision', ?3) ELSE value END))
-                   FROM (SELECT value FROM json_each(pages.changelog) ORDER BY key))
-              WHERE id = ?1 AND json_valid(changelog)",
-            libsql::params![page_id, version, decision],
-        )
-        .await
-        .map_err(err)?;
-        Ok(())
+        let mut rows = conn
+            .query(
+                "SELECT p.id FROM pages p
+                  WHERE EXISTS (SELECT 1 FROM json_each(
+                          CASE WHEN json_valid(p.changelog) THEN p.changelog ELSE '[]' END) e
+                         WHERE json_extract(e.value, '$.decision') = ?1)
+                  ORDER BY p.id",
+                libsql::params![id],
+            )
+            .await
+            .map_err(err)?;
+        let mut pages = Vec::new();
+        while let Some(row) = rows.next().await.map_err(err)? {
+            pages.push(row.get::<String>(0).map_err(err)?);
+        }
+        Ok(pages)
     }
 
     /// The active pages ever written from a memory this one replaced, itself or

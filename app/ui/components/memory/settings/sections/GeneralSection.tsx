@@ -18,6 +18,7 @@ import {
   setOpenIn,
   exportPagesAsOkf,
   getKnowledgePath,
+  getIndexStatus,
   openFile,
   daemonErrorMessage,
   isOkfExportDaemonTooOld,
@@ -45,6 +46,7 @@ import { replayPageTour, usePageTourState } from "../../../onboarding/PageTour";
 import { resetTabIntros } from "../../../onboarding/TabIntro";
 import { isWebBuild } from "../../../../web/runtime";
 import { isTeamMemberMode } from "../../../../web/team";
+import { formatLocaleDate } from "../../../../lib/dateFormat";
 
 interface ProfileUpdateFields {
   name?: string;
@@ -496,12 +498,31 @@ function PageTipsRow() {
 }
 
 function LocalDataSettingsBlock() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const knowledgePathQuery = useQuery({
     queryKey: ["knowledgePath"],
     queryFn: getKnowledgePath,
   });
   const web = isWebBuild();
+  // Only the latest read counts: a failed refresh keeps the last answer
+  // cached, and an old backup failure must not be reported as the one now.
+  const statusQuery = useQuery({
+    queryKey: ["indexStatus"],
+    queryFn: getIndexStatus,
+    // The daemon is local and remains reachable while the machine is offline.
+    networkMode: "always",
+    // A backup can fail, or work again, while this page is open.
+    refetchInterval: 60_000,
+  });
+  const dailyBackup = statusQuery.isSuccess ? statusQuery.data?.daily_backup : undefined;
+  const dailyBackupLine = !dailyBackup
+    ? undefined
+    : dailyBackup.last_taken_at != null
+      ? t("settings.general.dailyBackupFailed", {
+          reason: dailyBackup.failure,
+          date: formatLocaleDate(new Date(dailyBackup.last_taken_at * 1000), i18n.resolvedLanguage).label,
+        })
+      : t("settings.general.dailyBackupFailedNoneYet", { reason: dailyBackup.failure });
   const [copied, setCopied] = useState(false);
   const openFolderMutation = useMutation({ mutationFn: (path: string) => openFile(path) });
   const knowledgePath = typeof knowledgePathQuery.data === "string" && knowledgePathQuery.data.trim()
@@ -521,6 +542,7 @@ function LocalDataSettingsBlock() {
         title={t("settings.general.pageStorageTitle")}
         description={t("settings.general.pageStorageDescription")}
         details={t("settings.general.pageStorageHelp")}
+        warning={dailyBackupLine}
         error={locationError ?? openError}
         control={(
           <div className="settings-page-local-data-control">

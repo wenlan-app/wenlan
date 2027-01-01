@@ -61,6 +61,7 @@ class FakeRunner:
         self.commands: list[tuple[str, ...]] = []
         self.push_fails = push_fails
         self.remote_sha = remote_sha
+        self.staged = False
         # None = the merge succeeds; a tuple = it stops with these paths unmerged.
         self.unmerged = unmerged
 
@@ -85,7 +86,7 @@ class FakeRunner:
                 command, 0, stdout="\n".join(self.unmerged or ()) + "\n"
             )
         if command == ["git", "diff", "--cached", "--quiet"]:
-            return subprocess.CompletedProcess(command, 0, stdout="")
+            return subprocess.CompletedProcess(command, int(self.staged), stdout="")
         if command[:3] == ["git", "ls-remote", "--exit-code"]:
             ref = "refs/heads/release-please--branches--main"
             return subprocess.CompletedProcess(
@@ -154,6 +155,18 @@ class SyncReleasePrTests(unittest.TestCase):
             ),
         )
         self.assertNotIn("--force", runner.commands[-1])
+
+    def test_version_commit_has_builder(self) -> None:
+        runner = FakeRunner()
+        runner.staged = True
+        SYNC.synchronize_release_branch(
+            HEAD_SHA, Path("/trusted/bump-version.sh"), run_command=runner
+        )
+        version = Path("version.txt").read_text(encoding="utf-8").strip()
+        self.assertIn(
+            ("git", "commit", "-m", f"chore: sync versions to {version}", "-m", "Built-by: automation"),
+            runner.commands,
+        )
 
     def test_the_release_line_uses_only_its_own_branches(self) -> None:
         branch = "release-please--branches--release"

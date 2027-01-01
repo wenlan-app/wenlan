@@ -734,8 +734,8 @@ fn write_receipt(
                 .map_or_else(
                     || {
                         line.replace(
-                            "; dropped: a rewording is never proposed",
-                            ". Rewordings are left out.",
+                            &format!("; {}", wenlan_types::responses::EDIT_DROPPED),
+                            ". Left out: its facts did not change, or the line is on the page more than once.",
                         )
                     },
                     |(edit, _)| format!("{edit}. Waiting for your OK."),
@@ -2070,6 +2070,19 @@ fn history_as_text(answer: &Value) -> String {
         return "No earlier versions.\n".to_string();
     }
     let current = answer.get("current_version").and_then(Value::as_i64);
+    // A rename or a move is not listed, so the page as it is now can be the
+    // text of an earlier version: the newest one listed.
+    let now = rows
+        .iter()
+        .filter(|row| {
+            !matches!(
+                row.get("kind").and_then(Value::as_str),
+                Some("source_update" | "archived" | "restored")
+            )
+        })
+        .filter_map(|row| row.get("version").and_then(Value::as_i64))
+        .filter(|version| current.is_some_and(|current| *version <= current))
+        .max();
     let mut out = String::new();
     for row in &rows {
         let kind = row.get("kind").and_then(Value::as_str).unwrap_or("");
@@ -2097,6 +2110,8 @@ fn history_as_text(answer: &Value) -> String {
             .map(|agent| super::activity::tool_name(Some(agent), &Default::default()))
             .filter(|name| name != "a tool with no name");
         let who = match kind {
+            // Wenlan kept this page's links right after another page's rename.
+            _ if row.get("edited_by").and_then(Value::as_str) == Some("link_rename") => "Wenlan",
             "ai_edit" => named_tool.as_deref().unwrap_or("AI"),
             "user_edit" | "human_edit" | "person_edit" => "you",
             other => other,
@@ -2109,7 +2124,7 @@ fn history_as_text(answer: &Value) -> String {
                 if changed == 1 { "" } else { "s" }
             ));
         }
-        if Some(version) == current {
+        if Some(version) == now {
             out.push_str("  (current)");
         }
         out.push('\n');
@@ -2577,6 +2592,20 @@ pub(crate) mod tests {
             "history": [{ "kind": "ai_edit", "version": 1, "agent": "wenlan-cli" }],
         }));
         assert!(named.contains("version 1    Wenlan CLI"), "{named}");
+        // A rename made version 4 and is not listed; a link kept right is
+        // Wenlan's, not an AI's (UX-HIST-1).
+        let renamed = history_as_text(&json!({
+            "current_version": 4,
+            "history": [
+                { "kind": "ai_edit", "version": 3, "edited_by": "link_rename" },
+                { "kind": "ai_edit", "version": 2, "edited_by": "agent_refresh" },
+            ],
+        }));
+        assert!(
+            renamed.contains("version 3    Wenlan  (current)"),
+            "{renamed}"
+        );
+        assert!(renamed.contains("version 2    AI"), "{renamed}");
     }
 
     #[test]

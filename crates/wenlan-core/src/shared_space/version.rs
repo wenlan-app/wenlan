@@ -12,7 +12,7 @@ pub use wenlan_format::version::{
     RULES_DIR, SKILLS_DIR, SPACE_KEY, VERSION_EXT,
 };
 pub(crate) use wenlan_format::version::{is_edited_after, is_lost, read_page, sub_dirs, ts_key};
-pub(super) use wenlan_format::version::{long_path_folder, remove_versions};
+pub(super) use wenlan_format::version::{listed_sub_dirs, long_path_folder, remove_versions};
 
 pub(super) fn invalid(why: impl Into<String>) -> WenlanError {
     wenlan_format::version::invalid(why).into()

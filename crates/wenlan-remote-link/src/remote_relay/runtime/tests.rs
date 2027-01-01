@@ -483,6 +483,34 @@ async fn write_readiness_requires_the_write_profile_and_query_readiness_refuses_
     task.await.unwrap();
 }
 
+#[tokio::test]
+async fn a_sidecar_reporting_its_surfaces_still_verifies_and_an_unbounded_one_does_not() {
+    let (_dir, _store, profile) = configured();
+    // What the current sidecar answers: the contract, plus the build and
+    // the surfaces the relay's version gate reads. A probe that refused
+    // unknown fields would refuse the very process it just started.
+    let current = serde_json::json!({"contract_version":1,"server":"wenlan-mcp",
+        "tool_profile":"query-only","authentication":"bearer","space":"review",
+        "version":"0.24.8","surfaces":["muse-directory-readonly-v1","muse-directory-readwrite-v1"]})
+    .to_string();
+    let (port, task) = serve(vec![(200, current), (401, "denied".into())], |_| {}).await;
+    verify_backend(port, &profile).await.unwrap();
+    task.await.unwrap();
+    for surfaces in [
+        serde_json::json!(["x".repeat(65)]),
+        serde_json::json!(vec!["a"; 9]),
+        serde_json::json!([""]),
+    ] {
+        let unbounded = serde_json::json!({"contract_version":1,"server":"wenlan-mcp",
+            "tool_profile":"query-only","authentication":"bearer","space":"review",
+            "surfaces":surfaces})
+        .to_string();
+        let (port, task) = serve(vec![(200, unbounded)], |_| {}).await;
+        assert!(verify_backend(port, &profile).await.is_err());
+        task.await.unwrap();
+    }
+}
+
 #[test]
 fn launch_scope_pins_one_space_or_asks_for_the_whole_library() {
     let (_dir, _store, pinned) = configured();
