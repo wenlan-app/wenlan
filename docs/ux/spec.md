@@ -8216,6 +8216,9 @@ written by AI.
      computer (no published benchmark; the 2 GB is the memory one local
      inference was measured to add on the reference Mac).
 
+  Between two items the processor is read over one second without Wenlan's own
+  use (test `ux_quiet_1_each_item_of_a_lap_rechecks_all_of_them`).
+
   There is no rest between items: while the computer stays free, Wenlan keeps
   going, and it stops as soon as one of these no longer holds. BOINC, KDE's
   indexer and Folding@home work the same way; the earlier "rest four times as
