@@ -825,7 +825,14 @@ async fn ux_mem_18_a_forced_update_takes_a_page_over_the_limit() {
     .unwrap();
     assert!(outcome.wrote, "{outcome:?}");
     let after = db.get_page("page_a").await.unwrap().unwrap();
-    assert!(after.content.contains(ADDS), "{}", after.content);
+    assert!(
+        after.content.contains(&format!(
+            "The new banner is blue [{}].",
+            crate::steep::STEEP_SOURCE_CAP + 1
+        )),
+        "{}",
+        after.content
+    );
 }
 
 /// Answers `calls` times, then goes away.
