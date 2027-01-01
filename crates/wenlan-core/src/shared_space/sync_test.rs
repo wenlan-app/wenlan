@@ -1760,6 +1760,55 @@ pub(super) async fn lib_settle(a: &Member, b: &Member, folder: &Path) {
     panic!("the two computers did not settle");
 }
 
+/// An AI tool edited the page after the person typed in it, so nobody can say
+/// whose the whole text is. It stays in the page's history here, the page says
+/// so once, and no copy is made that others could read.
+#[tokio::test]
+async fn ux_sign_9_a_line_typed_before_an_ai_edit_stays_in_the_history_and_is_told() {
+    for theirs in ["Rice with herbs.\nCake.", "Rice.\nCake.\nCoffee."] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, b) = library_pair(folder.path()).await;
+        let id = a
+            .write("Menu", "Rice.\nCake.", SPACE.to_string().into())
+            .await;
+        b.db.create_space("Open", None, false).await.unwrap();
+        lib_settle(&a, &b, folder.path()).await;
+
+        a.edit(&id, "Rice.\nCake.\nPerson line.").await;
+        a.ai_edit(&id, "Rice.\nCake.\nPerson line.\nAI line.").await;
+        let lost = a.page(&id).await.unwrap().version;
+        b.edit(&id, theirs).await;
+        b.move_to(&id, Some("Open")).await;
+        let me = a.library_member_id();
+        b.lib_sync(folder.path(), Some(&me)).await.unwrap();
+        a.lib_sync(folder.path(), None).await.unwrap();
+
+        lib_settle(&a, &b, folder.path()).await;
+
+        let told = a.db.get_page_changelog(&id).await.unwrap();
+        let told: Vec<serde_json::Value> = serde_json::from_str(&told).unwrap();
+        assert_eq!(
+            told.last().unwrap()["concurrent_with"],
+            serde_json::json!(lost)
+        );
+        // The page names the person's other computer by this.
+        let of = |version: i64| told.iter().find(|entry| entry["version"] == version);
+        assert_eq!(of(lost + 1).unwrap()["edited_by"], "own_device", "{told:?}");
+        let history = a.history(&id).await;
+        let kept = history.iter().find(|row| row.version == lost).unwrap();
+        assert!(kept.content.contains("Person line."));
+        for member in [&a, &b] {
+            assert_eq!(member.content(&id).await, theirs);
+            let pages = member
+                .db
+                .list_pages_by_space("active", None, 1_000_000, 0)
+                .await
+                .unwrap();
+            assert_eq!(pages.len(), 1, "{pages:?}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn ux_quiet_1_a_warm_or_full_computer_takes_a_large_library_in_turns() {
     let folder = tempfile::tempdir().unwrap();

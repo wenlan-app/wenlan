@@ -169,7 +169,7 @@ import { SummaryViewSwitch } from "./page/SummaryViewSwitch";
 import { ShareDialog } from "./sharing/ShareDialog";
 import { useCanShare } from "./sharing/team";
 import { SharedWithLine } from "./sharing/SharedWithLine";
-import { ConcurrentEditLine, markConcurrentEditSeen, unseenConcurrentEdit } from "./sharing/ConcurrentEditLine";
+import { ConcurrentEditLine, keptFromOwnComputer, markConcurrentEditSeen, unseenConcurrentEdit } from "./sharing/ConcurrentEditLine";
 import { isLinkedFile } from "../../lib/savedFrom";
 import { pageShare, sharedWriter, sharesForRow, spaceShare, useShares } from "./sharing/sharing";
 import { pageFolderPath } from "./pages/pageInventory";
@@ -2788,10 +2788,9 @@ export default function PageDetail({
   const ownPageShare = pageShare(shares.data, page.id);
   const spaceOfPageShare = page.space ? spaceShare(shares.data, page.space) : undefined;
   const pageSharedLine = spaceOfPageShare ?? ownPageShare;
-  const concurrentEdit = pageSharedLine
-    ? unseenConcurrentEdit(page.id, page.version, pageRevisions?.entries)
-    : undefined;
-  const concurrentWriter = concurrentEdit ? sharedWriter(concurrentEdit.edited_by, shares.data, t) : null;
+  const concurrentEdit = unseenConcurrentEdit(page.id, page.version, pageRevisions?.entries);
+  const ownConcurrentEdit = concurrentEdit !== undefined && keptFromOwnComputer(concurrentEdit, pageRevisions?.entries ?? []);
+  const concurrentWriter = concurrentEdit && !ownConcurrentEdit && pageSharedLine ? sharedWriter(concurrentEdit.edited_by, shares.data, t) : null;
   const closeConcurrentEdit = () => {
     if (concurrentEdit) markConcurrentEditSeen(page.id, concurrentEdit.version);
     setConcurrentSeen((count) => count + 1);
@@ -3552,8 +3551,8 @@ export default function PageDetail({
         )}
 
 
-        {pageSharedLine && <div className="page-detail-shared-line">
-          {concurrentEdit && concurrentWriter
+        {(pageSharedLine || ownConcurrentEdit) && <div className="page-detail-shared-line">
+          {concurrentEdit && (ownConcurrentEdit || concurrentWriter)
             ? <ConcurrentEditLine
                 name={concurrentWriter}
                 onSeeMine={() => {
@@ -3563,7 +3562,7 @@ export default function PageDetail({
                 }}
                 onDismiss={closeConcurrentEdit}
               />
-            : <SharedWithLine share={pageSharedLine} onOpen={() => setSharingOpen(true)} />}
+            : pageSharedLine && <SharedWithLine share={pageSharedLine} onOpen={() => setSharingOpen(true)} />}
         </div>}
 
         {/* An archived page is read only, so its review items wait until it is restored. */}
