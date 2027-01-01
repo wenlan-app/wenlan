@@ -3715,7 +3715,7 @@ impl Pass<'_> {
             sha: head.winner.sha.clone(),
             version: Some(
                 if self.library
-                    && !applied.wrote
+                    && applied.at == page.version
                     && kept.as_ref().is_some_and(|kept| {
                         kept.page.title != head.winner.page.title
                             || kept.page.body != head.winner.page.body
@@ -5273,7 +5273,10 @@ fn together(
         library && mine.page.title == winner.page.title && mine.page.body == winner.page.body;
     let base = common_base(versions, mine, winner).or(alike.then_some(winner));
     let Some(base) = base else {
-        return if people {
+        // The version both came from went with a delete for good: what was
+        // archived here stays archived, never as a page of its own.
+        let deleted = mine.meta.archived && versions.iter().any(PageVersion::is_delete_marker);
+        return if people && !deleted {
             Together::Both
         } else {
             Together::Notice

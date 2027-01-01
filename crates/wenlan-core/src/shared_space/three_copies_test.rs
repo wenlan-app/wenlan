@@ -877,6 +877,56 @@ async fn conflicting_person_line_on_a_page_archived_before_sync_is_not_lost() {
     assert_line_on_every_copy(&members, line).await;
 }
 
+/// Both archived it, and the one that wins locked it too.
+#[tokio::test]
+async fn person_line_is_not_lost_when_the_other_copy_locks_and_archives_the_page() {
+    let folder = tempfile::tempdir().unwrap();
+    let (members, person, mut writers, id) = fixed_copies(3, folder.path()).await;
+    let line = "A person's new line.";
+    members[0]
+        .edit(&id, "First line.\nSecond line.\nA person's new line.")
+        .await;
+    members[0].archive(&id).await;
+    members[1]
+        .db
+        .set_page_review_required(&id, true)
+        .await
+        .unwrap();
+    members[1].archive(&id).await;
+    sync_one(&members[1], folder.path(), Some(&person), &mut writers).await;
+    sync_one(&members[0], folder.path(), Some(&person), &mut writers).await;
+    settle(&members, folder.path(), &person, &mut writers).await;
+    members[1].restore(&id).await;
+    settle(&members, folder.path(), &person, &mut writers).await;
+    assert_line_on_every_copy(&members, line).await;
+}
+
+/// The copy that archived it offline never makes a second page of the text
+/// that was deleted for good.
+#[tokio::test]
+async fn a_page_deleted_for_good_does_not_come_back_as_a_page_of_its_own() {
+    let folder = tempfile::tempdir().unwrap();
+    let (members, person, mut writers, id) = fixed_copies(3, folder.path()).await;
+    members[0].archive(&id).await;
+    members[2].delete_for_good(&id).await;
+    for _ in 0..2 {
+        sync_one(&members[2], folder.path(), Some(&person), &mut writers).await;
+    }
+    members[1]
+        .edit(&id, "Written by a person who did not see the delete.")
+        .await;
+    sync_one(&members[1], folder.path(), Some(&person), &mut writers).await;
+    for _ in 0..3 {
+        sync_one(&members[0], folder.path(), Some(&person), &mut writers).await;
+    }
+    settle(&members, folder.path(), &person, &mut writers).await;
+    for member in &members {
+        let pages = member.db.list_pages("active", 100, 0).await.unwrap();
+        let others: Vec<_> = pages.iter().filter(|page| page.id != id).collect();
+        assert!(others.is_empty(), "{}: {others:?}", member.name);
+    }
+}
+
 #[tokio::test]
 async fn ai_change_to_person_line_preserves_it_on_all_copies() {
     use wenlan_types::requests::UpdatePageRequest;
