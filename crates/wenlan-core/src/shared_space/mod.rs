@@ -5277,32 +5277,31 @@ async fn together(
             Together::Notice
         });
     }
-    let merged = (|| {
-        let title = match pick(&base.page.title, &mine.page.title, &winner.page.title) {
-            Some(title) => title.to_string(),
-            // Only the titles differ: one page, with the head's.
-            None if mine.page.body == winner.page.body => winner.page.title.clone(),
-            None => return None,
-        };
-        let body = merge::merge3(&base.page.body, &mine.page.body, &winner.page.body)?;
-        // The sources of both; a number each gave a different source cannot
-        // be told apart in the text.
-        let mut citations = winner.page.citations.clone();
-        for citation in &mine.page.citations {
-            match citations.iter().find(|kept| kept.marker == citation.marker) {
-                Some(kept) if kept.locator != citation.locator => return None,
-                Some(_) => {}
-                None => citations.push(citation.clone()),
-            }
+    let title = match pick(&base.page.title, &mine.page.title, &winner.page.title) {
+        Some(title) => title.to_string(),
+        // Only the titles differ: one page, with the head's.
+        None if mine.page.body == winner.page.body => winner.page.title.clone(),
+        None => return Ok(Together::Both),
+    };
+    let Some(body) = merge::merge3(&base.page.body, &mine.page.body, &winner.page.body) else {
+        return Ok(Together::Both);
+    };
+    // The sources of both; a number each gave a different source cannot
+    // be told apart in the text.
+    let mut citations = winner.page.citations.clone();
+    for citation in &mine.page.citations {
+        match citations.iter().find(|kept| kept.marker == citation.marker) {
+            Some(kept) if kept.locator != citation.locator => return Ok(Together::Both),
+            Some(_) => {}
+            None => citations.push(citation.clone()),
         }
-        citations.sort_by_key(|citation| citation.marker);
-        Some(Merged {
-            title,
-            body,
-            citations,
-        })
-    })();
-    Ok(merged.map_or(Together::Both, Together::Merged))
+    }
+    citations.sort_by_key(|citation| citation.marker);
+    Ok(Together::Merged(Merged {
+        title,
+        body,
+        citations,
+    }))
 }
 
 /// Whether a person changed this page's title or text here after `base`. When
