@@ -6,6 +6,8 @@ import * as tauri from "../../../../lib/tauri";
 import { i18n } from "../../../../i18n";
 
 vi.mock("../../../../lib/tauri");
+const toast = vi.hoisted(() => vi.fn());
+vi.mock("sonner", () => ({ toast }));
 
 function wrapper({ children }: { children: React.ReactNode }) {
   const qc = new QueryClient({
@@ -128,7 +130,9 @@ describe("SourcesSection", () => {
     vi.mocked(tauri.syncRegisteredSource).mockRejectedValueOnce(new Error("/docs/notes was not synced"));
     render(<SourcesSection />, { wrapper });
     fireEvent.click(await screen.findByRole("button", { name: "Sync" }));
-    expect(await screen.findByText(/Can't be read right now/)).toBeInTheDocument();
+    expect(await screen.findByText(/Couldn't be synced/)).toBeInTheDocument();
+    // One that was imported once keeps its row, so this is all it gets.
+    expect(toast).toHaveBeenCalledWith("Could not refresh this source.");
     expect(screen.getByRole("button", { name: "Sync" })).toBeEnabled();
   });
 

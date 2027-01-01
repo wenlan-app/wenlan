@@ -8166,13 +8166,15 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   Proposed by the agents, not yet confirmed by Qi-Xuan.
 - **UX-ADD-8** `shipped` Wenlan says "Synced" or "Imported" only for what came
   in. A source whose folder is missing, can't be read or is Wenlan's own export
-  is an error with the reason, in the terminal a failure, in Settings a row that
-  says it can't be read right now, and what Wenlan took from it before stays. An
+  is an error with the reason, in the terminal a failure, in Settings a short
+  message, and for one that follows changes a row that says it couldn't be synced, and what Wenlan took from it before stays. An
   import says how many chats came in without all their files. Joining a team says
-  which pages were edited here too or could not be read yet.
+  how many pages were edited here too, where the team's version was taken and the
+  person's is in the page's history, and how many could not be read yet.
   Proposed by an agent (2027-01-01), not yet settled by the maintainer. Tests
   `UX-ADD-8 a folder that is gone is not shown as synced`,
-  `UX-ADD-8 says when a chat came in without all its files` and
+  `UX-ADD-8 says when a chat came in without all its files`,
+  `UX-ADD-8 joining a team says what did not come in` and
   `ux_add_8_joining_a_team_says_what_did_not_come_in`.
 
 ## Signing in to sync

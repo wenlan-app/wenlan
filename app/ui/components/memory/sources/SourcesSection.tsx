@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect } from "react";
+import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -52,8 +53,12 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
       setJustSyncedId(id);
       setTimeout(() => setJustSyncedId(null), 2000);
     },
-    onError: () => setSyncingId(null),
-    // A folder that is not to be had says so in its row.
+    onError: (error) => {
+      console.warn("[sources] sync failed", error);
+      setSyncingId(null);
+      toast(t("sourceContainer.refreshFailed"));
+    },
+    // After a failure the row says so.
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["registeredSources"] }),
   });
 
@@ -163,7 +168,7 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
                     >
                       {disconnectPending ? t("zoteroDisconnect.pendingRow") : isSyncing
                         ? t("sourceContainer.rowSyncing")
-                        : `${source.source_type === "obsidian" ? t("sourceAccess.obsidian") : source.source_type === "logseq" ? t("sourceAccess.logseq") : source.source_type === "zotero" ? `Zotero ${t("zoteroSource.collection")}` : source.is_file ? t("sourceContainer.fileType") : t("sourceLibrary.folder")} · ${t("sourceContainer.rowFiles", { count: source.file_count, n: source.file_count.toLocaleString() })} · ${t("sourceContainer.rowMemories", { count: source.memory_count, n: source.memory_count.toLocaleString() })} · ${typeof source.status === "object" && "Unavailable" in source.status ? t("sourceContainer.notThere") : source.last_sync ? t("sourceContainer.lastSynced", { when: relativeMs(source.last_sync * 1000, i18n.language) }) : t("sourceContainer.neverSynced")}`}
+                        : `${source.source_type === "obsidian" ? t("sourceAccess.obsidian") : source.source_type === "logseq" ? t("sourceAccess.logseq") : source.source_type === "zotero" ? `Zotero ${t("zoteroSource.collection")}` : source.is_file ? t("sourceContainer.fileType") : t("sourceLibrary.folder")} · ${t("sourceContainer.rowFiles", { count: source.file_count, n: source.file_count.toLocaleString() })} · ${t("sourceContainer.rowMemories", { count: source.memory_count, n: source.memory_count.toLocaleString() })} · ${typeof source.status === "object" && "Unavailable" in source.status ? t("sourceContainer.notSynced") : source.last_sync ? t("sourceContainer.lastSynced", { when: relativeMs(source.last_sync * 1000, i18n.language) }) : t("sourceContainer.neverSynced")}`}
                     </p>
                   </div>
 

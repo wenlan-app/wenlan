@@ -14742,6 +14742,10 @@ const joinedTeamCopy = {
       noPublishedPages: "no published pages yet",
       success: "Joined {{team}}. Pages open now: {{spaces}}. Connect your AI tool from its setup screen too.",
       successUnavailable: "Joined {{team}}. Pages will show in the app when the team server is reachable. Connect your AI tool from its setup screen too.",
+      alsoHere_one: "1 page was edited here too. The team's version was taken, yours is in the page's history.",
+      alsoHere_other: "{{count}} pages were edited here too. The team's versions were taken, yours are in each page's history.",
+      notRead_one: "1 page could not be read yet.",
+      notRead_other: "{{count}} pages could not be read yet.",
     },
   },
   "zh-Hans": {
@@ -14768,6 +14772,10 @@ const joinedTeamCopy = {
       noPublishedPages: "还没有已发布的页面",
       success: "已加入 {{team}}。现在可以看的页面：{{spaces}}。也请从设置画面连接你的 AI 工具。",
       successUnavailable: "已加入 {{team}}。团队服务器连通后，页面会显示在应用里。也请从设置画面连接你的 AI 工具。",
+      alsoHere_one: "有 1 页在这里也改过。已采用团队的版本，你的版本在该页的历史里。",
+      alsoHere_other: "有 {{count}} 页在这里也改过。已采用团队的版本，你的版本在各页的历史里。",
+      notRead_one: "还有 1 页读不到。",
+      notRead_other: "还有 {{count}} 页读不到。",
     },
   },
   "zh-Hant": {
@@ -14794,6 +14802,10 @@ const joinedTeamCopy = {
       noPublishedPages: "還沒有已發布的頁面",
       success: "已加入 {{team}}。現在可以看的頁面：{{spaces}}。也請從設定畫面連接你的 AI 工具。",
       successUnavailable: "已加入 {{team}}。團隊伺服器連得上後，頁面會顯示在 App 裡。也請從設定畫面連接你的 AI 工具。",
+      alsoHere_one: "有 1 頁在這裡也改過。已採用團隊的版本，你的版本在該頁的歷史裡。",
+      alsoHere_other: "有 {{count}} 頁在這裡也改過。已採用團隊的版本，你的版本在各頁的歷史裡。",
+      notRead_one: "還有 1 頁讀不到。",
+      notRead_other: "還有 {{count}} 頁讀不到。",
     },
   },
 } as const;
