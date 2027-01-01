@@ -6938,7 +6938,7 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   The pages that hold rules are not among the pages it lists, finds, reads or
   changes, nor one that held rules before or that the person archived, so a rule
   for every Space is not read that way either. A page in a folder named Rules
-  counts while the person keeps it there; moved out, it is a page like any other.
+  counts as one that holds rules, and still does after anyone moves it out.
   What stays
   readable is the library itself: a saved memory is a memory, a saved preference
   too, also when Wenlan makes a rule of it, and a count, a title already taken or

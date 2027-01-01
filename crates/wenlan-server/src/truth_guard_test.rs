@@ -936,11 +936,12 @@ async fn ux_cloud_12_a_directory_connection_reads_no_rules_page() {
         let (_, text) = call(false, method, path.into(), body).await;
         assert!(text.contains(&ids[1]), "{path} {text}");
     }
-    // A page in a folder named Rules stays left out once it is archived, and
+    // A page in a folder named Rules stays left out once archived or moved, and
     // a folder record that cannot be read leaves the directory no pages.
     for state in [
         serde_json::json!({"schema_version": 2, "pages": {ids[0].as_str(): {"file": "Rules/plan.md", "version": 1, "last_written": ""}}}),
         serde_json::json!({"schema_version": 2, "pages": {}, "archived_from": {ids[0].as_str(): "Rules/plan.md"}}),
+        serde_json::json!({"schema_version": 2, "pages": {ids[0].as_str(): {"file": "Notes/plan.md", "version": 1, "last_written": ""}}, "rules_folder_pages": [ids[0].as_str()]}),
     ] {
         std::fs::write(control.join("state.json"), state.to_string()).unwrap();
         let (status, text) = call(true, "GET", format!("/api/pages/{}", ids[0]), "").await;

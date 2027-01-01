@@ -1287,22 +1287,17 @@ pub(crate) fn from_directory(headers: &HeaderMap) -> bool {
 }
 
 /// Every page a directory connection gets nothing of: the pages that hold
-/// rules or ever held them, every archived page, and the pages in a folder
-/// named Rules, for as long as the person keeps them there. A folder record that is gone or unreadable refuses the call.
+/// rules or ever held them, every archived page, and every page that is or
+/// was in a folder named Rules. A folder record that is gone or unreadable refuses the call.
 pub(crate) async fn rules_pages(state: &SharedState) -> Result<HashSet<String>, ServerError> {
     let (db, root) = db_and_page_root(state).await?;
     let (mut ids, has_files) = db.pages_kept_from_a_directory().await?;
     if let Some(root) = root.filter(|_| has_files) {
         let writer = wenlan_core::export::knowledge::KnowledgeWriter::new(root, &db);
-        let files = tokio::task::spawn_blocking(move || writer.recorded_files())
+        let held = tokio::task::spawn_blocking(move || writer.rules_folder_pages())
             .await
             .map_err(|error| ServerError::Internal(error.to_string()))??;
-        ids.extend(
-            files
-                .into_iter()
-                .filter(|(_, file)| skill_grow::may_be_in_rules_folder(file))
-                .map(|(id, _)| id),
-        );
+        ids.extend(held);
     }
     Ok(ids)
 }

@@ -114,6 +114,25 @@ struct KnowledgeState {
     /// watcher takes for a deleted page; cleared once the page is recorded.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pending_adoptions: BTreeMap<String, String>,
+    /// Every page that is, or ever was, in a folder named Rules. Kept after a
+    /// move, by whoever moved it, for a reader that gets no rules. Brought up
+    /// to date by [`Self::remember_rules_folder_pages`] whenever the state is read.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    rules_folder_pages: BTreeSet<String>,
+}
+
+impl KnowledgeState {
+    /// Called by each reader whose state is written back, so the folder a page
+    /// is about to leave is on record before the move.
+    fn remember_rules_folder_pages(&mut self) {
+        let files = self.pages.iter().map(|(id, page)| (id, &page.file));
+        let held: Vec<String> = files
+            .chain(&self.archived_from)
+            .filter(|(_, file)| crate::skill_grow::may_be_in_rules_folder(file))
+            .map(|(id, _)| id.clone())
+            .collect();
+        self.rules_folder_pages.extend(held);
+    }
 }
 
 impl Default for KnowledgeState {
@@ -129,6 +148,7 @@ impl Default for KnowledgeState {
             member_archived_files: BTreeMap::new(),
             missing_since: BTreeMap::new(),
             pending_adoptions: BTreeMap::new(),
+            rules_folder_pages: BTreeSet::new(),
         }
     }
 }
@@ -393,6 +413,7 @@ fn parse_projection_state(bytes: &[u8], preview_only: bool) -> Result<KnowledgeS
             "archived_person_frontmatter",
             "missing_since",
             "pending_adoptions",
+            "rules_folder_pages",
         ]
         .contains(&key.as_str())
     }) {
@@ -450,6 +471,7 @@ fn parse_projection_state(bytes: &[u8], preview_only: bool) -> Result<KnowledgeS
             ));
         }
     }
+    state.remember_rules_folder_pages();
     Ok(state)
 }
 
@@ -1398,19 +1420,14 @@ impl KnowledgeWriter {
             .collect()
     }
 
-    /// Every page id with the file it has, or had before it was archived. A
-    /// missing or unreadable state is an error, for a caller that leaves
-    /// pages out.
-    pub fn recorded_files(&self) -> Result<Vec<(String, String)>, WenlanError> {
+    /// Every page that is or ever was in a folder named Rules, archived ones
+    /// too. A missing or unreadable state is an error, for a caller that
+    /// leaves these pages out.
+    pub fn rules_folder_pages(&self) -> Result<BTreeSet<String>, WenlanError> {
         let root = folders::read_root(&self.path)?;
         let state = folders::read_recorded_state(&root.open_dir_nofollow(".wenlan")?)?
             .ok_or_else(|| WenlanError::Conflict("page_projection_state_missing".into()))?;
-        Ok(state
-            .pages
-            .into_iter()
-            .map(|(id, page)| (id, page.file))
-            .chain(state.archived_from)
-            .collect())
+        Ok(state.rules_folder_pages)
     }
 
     /// `state.json`'s SHA-256 of the bytes last written for each page, where

@@ -564,6 +564,27 @@ fn a_renamed_folder_keeps_its_pages_files_and_records() {
     );
 }
 
+/// UX-CLOUD-12: an AI tool or a teammate can move a page too, so leaving the
+/// folder does not make its rules readable through an app directory.
+#[test]
+fn ux_cloud_12_a_page_moved_out_of_a_rules_folder_is_still_on_record() {
+    for rename in [true, false] {
+        let (dir, writer, page, source) = seeded();
+        for folder in ["Rules", "Notes"] {
+            create_knowledge_folder(dir.path(), "", folder).unwrap();
+        }
+        assert!(writer.rules_folder_pages().unwrap().is_empty());
+        let file = move_projected_page(dir.path(), &page.id, &source, "Rules", "in").unwrap();
+        if rename {
+            rename_knowledge_folder(dir.path(), "Rules", "Work").unwrap();
+        } else {
+            move_projected_page(dir.path(), &page.id, &file, "Notes", "out").unwrap();
+        }
+        let held = writer.rules_folder_pages().unwrap();
+        assert!(held.contains(&page.id), "renamed: {rename}");
+    }
+}
+
 #[test]
 fn a_folder_rename_that_is_not_safe_changes_nothing() {
     let (dir, writer, page, source) = seeded();
