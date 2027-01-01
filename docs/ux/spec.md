@@ -7093,27 +7093,28 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Test to write:
   `ux_anywhere_8_a_save_with_every_computer_off_names_the_pages_to_bring_up_to_date`.
   原文：「Why can't that happen in users' AI?」（2026-12-31 23:11Z, to "Online, Wenlan would have to pay for one or hold your key"）；「Not on a schedule, it can happen during chatting」, then 「I mean not just schedule」（2026-12-31 23:12Z）；「Shall we allow the core services to help users do the same logic/checks/upkeep like in the local damesom? When the computer is off/on」（2026-12-31 21:18Z）
-- **UX-ANYWHERE-9** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan:
-  a web AI tool is connected to the person's Wenlan account, not to the one computer
-  they connected it on. Any of their computers that is on answers it, and the online
-  service does when none is. What the tool may see and change stays the same whoever
-  answers, a computer taken out of the account stops answering at once, and one switch
-  on any computer ends it for all. Connections made earlier keep working. Today a tool
-  is tied to one computer. Not built.
-  Without signing in, web access stays as it is: a web AI tool reaches the library
-  while that computer is on. Signed in, a computer that is on answers only when it
-  has everything that is in the person's storage, since it finds by meaning; the
-  person's storage answers when no such computer is on, also in the middle of a chat.
-  A computer that just woke up and is still behind does not answer. The person never chooses between them. The app
-  and AI tools on a computer always use that computer's own library. Pages, memories,
-  rules and skills are the same in both places. Keys never leave the computer; which
-  tool may see what is kept by the service; the search index stays on the computer
-  until an encrypted copy with Wenlan is wanted; settings about one computer stay on it.
+- **UX-ANYWHERE-9** `planned` Where a tool finds the library. On a computer, the app
+  and that computer's AI tools always use that computer's own library, with finding
+  by meaning. Signed in, AI tools on the web and on the phone always use the library
+  in the person's own storage (GitHub first), whether a computer is on or off, and
+  find by exact words for now. Finding by meaning there is not a priority. Without
+  signing in, a web AI tool reaches the library while the computer is on, as today.
+  The person never chooses between them.
+  Proposed by the agents, not yet confirmed by Qi-Xuan: a web AI tool then belongs to
+  the person's Wenlan account, not to the one computer it was connected on, what it
+  may see and change stays the same, connections made earlier keep working, and one
+  switch on any computer ends it for all. Pages, memories, rules and skills are the
+  same in both places, and session handoffs and the Brief come along before web AI
+  tools move over, so that signing in does not take them away. Still open: team pages
+  on the web, and what a web AI tool may archive or delete there (UX-CHAT-35). Keys
+  never leave the computer; which tool may see what is kept by the service; the search
+  index stays on the computer until an encrypted copy with Wenlan is wanted; settings
+  about one computer stay on it. Today a tool is tied to one computer. Not built.
   Tests to write:
-  `ux_anywhere_9_another_computer_answers_when_the_first_is_off`,
-  `ux_anywhere_9_a_computer_that_is_behind_does_not_answer`,
-  `ux_anywhere_9_a_computer_taken_out_of_the_account_stops_answering`.
-  原文：「what if user not sign-in, they can still open web access with the limitation computer should be on?」；「whether we still let chatgpt.com reach relay the to the computer or cut it, let .com reach the github instead?」（2026-12-31 23:47Z，提問）
+  `ux_anywhere_9_signed_in_a_web_tool_reads_the_storage_also_with_a_computer_on`,
+  `ux_anywhere_9_not_signed_in_a_web_tool_reaches_the_computer`,
+  `ux_anywhere_9_the_switch_off_on_one_computer_ends_it_for_all`.
+  原文：「find by meaning, isn't the priority on github, when they signed in locally, they'll access notes locally and have the added find by meaning」（2027-01-01 00:14Z, to a proposal that a computer that is on answers first）；「what if user not sign-in, they can still open web access with the limitation computer should be on?」；「whether we still let chatgpt.com reach relay the to the computer or cut it, let .com reach the github instead?」（2026-12-31 23:47Z，提問）
 
 ## From the terminal
 
