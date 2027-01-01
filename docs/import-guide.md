@@ -9,9 +9,9 @@ Open **Settings → Sources** and choose the route that matches your material.
 1. Under **Connected sources**, choose **Add source…** (or **Add your first source**), then **Folder**.
 2. Pick your vault folder, then choose **Link**.
 
-Each Markdown note in the vault becomes a page, and the two stay the same. While Wenlan runs, it checks about every 30 seconds for edited, new, renamed, and deleted notes. What you change on those pages in Wenlan is written to the vault; a page you delete moves its note to the vault’s `.trash/`.
+Most Markdown notes in the vault become pages, and Wenlan keeps each page and its note in sync, but some notes, such as those in `Templates/` and `log.md`, do not become pages. While Wenlan runs, it checks about every 30 seconds for edited, new, renamed, and deleted notes. What you change on those pages in Wenlan is written to the vault, unless the note also changed there since the last sync, in which case the vault's version wins; a page you delete moves its note to the vault’s `.trash/`.
 
-**AI changes to a note's text wait for your OK** at first. From the day after you link a vault, Wenlan asks once: **Let the AI edit the notes in (your vault) directly?** Until you answer **Yes**, such a change waits for you. After **Yes**, it lands directly, is kept in the page's history, and can be undone. Renames and moves do not wait: when an AI tool renames or moves one of these pages, it happens at once, in the vault too.
+**AI changes to a note's text wait for your OK** at first. From the day after you link a vault, Wenlan asks once: **Let the AI edit the notes in (your vault) directly?** Until you answer **Yes**, such a change waits for you. After **Yes**, AI can edit its own text directly, but your sentences stay protected; changes are kept in the page's history and can be undone. Renames and moves do not wait for your OK: when an AI tool renames a page or moves it within the linked folder, the vault note follows at sync, but moving a page outside the linked folder can send its vault note to `.trash/` at the next sync.
 
 A vault that shows under **Connected sources** is read as a source, not linked. Wenlan **never edits its notes without your OK**. The vault, each folder, and each note have an **AI changes** setting in the source's info:
 
