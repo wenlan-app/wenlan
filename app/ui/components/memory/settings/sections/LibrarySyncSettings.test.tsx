@@ -17,7 +17,8 @@ import {
 import { open as openExternal } from "@tauri-apps/plugin-shell";
 import LibrarySyncSettings from "./LibrarySyncSettings";
 
-vi.mock("../../../../lib/tauri", () => ({
+vi.mock("../../../../lib/tauri", async (importOriginal) => ({
+  daemonErrorMessage: (await importOriginal<typeof import("../../../../lib/tauri")>()).daemonErrorMessage,
   checkFolder: vi.fn(),
   githubSignIn: vi.fn(() => Promise.resolve({ state: "signed_out" })),
   wenlanAccount: vi.fn(() => Promise.resolve({ state: "off", sign_ins: [], computers: [] })),
@@ -105,6 +106,23 @@ describe("library sync row", () => {
     await userEvent.click(screen.getByRole("button", { name: "Start syncing" }));
     await waitFor(() => expect(shareLibrary).toHaveBeenCalledWith(FOLDER, null));
     expect(open).not.toHaveBeenCalled();
+  });
+
+  it("UX-SHARE-6 says a sync that could not start in plain words, with no path", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    vi.mocked(checkFolder).mockResolvedValue({ exists: true, is_dir: true, path: FOLDER, readable: true });
+    vi.mocked(lookInSharedFolder).mockResolvedValue(null);
+    vi.mocked(shareLibrary).mockRejectedValueOnce('HTTP POST /api/library/sync returned 500 Internal Server Error: {"error":"/Volumes/Drive/library.json: No space left on device (os error 28)"}');
+    renderRow();
+    await userEvent.click(await screen.findByRole("button", { name: "Sync to other computers and phone" }));
+    await userEvent.click(screen.getByRole("button", { name: "Choose…" }));
+    await userEvent.type(await screen.findByLabelText("Folder path"), "~/Drive/Wenlan");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Choose" })).toBeEnabled());
+    expect(checkFolder).toHaveBeenLastCalledWith("~/Drive/Wenlan");
+    await userEvent.click(screen.getByRole("button", { name: "Choose" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Start syncing" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Start syncing" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("There is not enough room on this disk.");
   });
 
   it("offers Change but not Open for a synced folder on the owner's web build", async () => {

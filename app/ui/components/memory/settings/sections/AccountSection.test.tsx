@@ -345,6 +345,17 @@ describe("Settings › Account", () => {
     await waitFor(() => expect(setLibraryMainDevice).toHaveBeenCalledWith("d2"));
   });
 
+  it("UX-SHARE-6 says a refused change of the main computer in plain words, with no path", async () => {
+    now({ signIn: { state: "signed_out" }, library: PAGES, shares: [SHARE] });
+    vi.mocked(setLibraryMainDevice).mockRejectedValueOnce(new Error("/Users/me/Drive/Wenlan/space.json was not found"));
+    show();
+    await screen.findByText("Organizes your pages");
+    press("Change main");
+    fireEvent.change(screen.getByRole("combobox", { name: "Choose the main computer" }), { target: { value: "d2" } });
+    expect(await screen.findByText("That didn't work. Try again.")).toBeVisible();
+    expect(screen.queryByText(/space\.json/)).toBeNull();
+  });
+
   it("UX-SIGN-10: deletes the account after a yes, and says what is not deleted", async () => {
     now({ library: KEPT, account: ACCOUNT });
     vi.mocked(deleteAccount).mockRejectedValueOnce(new Error("Wenlan's account service did not answer."));
@@ -370,10 +381,11 @@ describe("Settings › Account", () => {
       { kind: "skill", name: "notes", why: "hidden_characters" },
       { kind: "skill", name: "more", why: "not_text" },
       { kind: "rules", why: "needs_answer" },
+      { kind: "rules", why: "all_gone" },
     ] }] });
     show();
     expect(await screen.findByText("Only on this computer: trip.mp4 (over 20 MB), your rules for Claude Code (may hold a key), skill notes (hidden characters), and 1 more")).toBeVisible();
-    expect(screen.getByText(/^Not here yet: rules from your other computer/)).toBeVisible();
+    expect(screen.getByText(/^Not here yet: rules in your library.*your rules here are gone, so the library keeps its own/)).toBeVisible();
     expect(screen.getByText("Synced")).toBeVisible();
   });
 

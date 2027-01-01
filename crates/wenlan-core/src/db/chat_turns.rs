@@ -316,7 +316,11 @@ impl MemoryDB {
     /// their conversations and the topics linked from those conversations.
     /// Read-only; nothing here removes a citation or a topic link.
     pub async fn chat_turn_report(&self) -> Result<ChatTurnReport, WenlanError> {
-        let flagged = format!("NOT ({})", not_chat_turn("m"));
+        let flagged = format!(
+            "NOT ({}) AND {}",
+            not_chat_turn("m"),
+            super::not_forgotten("m")
+        );
         let conn = self.conn.lock().await;
         let mut report = ChatTurnReport::default();
 

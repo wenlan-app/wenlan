@@ -1,0 +1,221 @@
+core/db.rs::accept_pending_revision_with_edit  revision write and invalidation, returns ids
+core/db.rs::apply_memory_update_with_expected_content  returns unit; a structured update can send unfiltered stored content to the embedding model and child vectors
+core/db.rs::audit_legacy_cross_space_links  migration audit, only counts
+core/db.rs::backfill_edges_from_page_evidence  migration backfill uses source ids and space
+core/db.rs::backfill_edges_from_page_sources  migration backfill uses source ids and space
+core/db.rs::backfill_episodes  already filters forgotten rows
+core/db.rs::check_existing_import_source_ids  only source ids for import checks
+core/db.rs::count_by_source  only counts by source
+core/db.rs::count_nonempty_titles  only counts titles
+core/db.rs::count_null_memory_embeddings  only counts
+core/db.rs::delete_by_source_id_in_transaction  permanent deletion
+core/db.rs::delete_by_time_range  permanent deletion
+core/db.rs::delete_non_head_memory_chunks  chunk deletion and page invalidation
+core/db.rs::downgrade_cross_space_active_edges  migration edge write uses space only
+core/db.rs::edge_grounding_candidates  candidate query filters forgotten sources
+core/db.rs::entity_degrees  only entity ids and counts
+core/db.rs::entity_link_summary  only counts
+core/db.rs::evict_stale  every query leaves forgotten rows out
+core/db.rs::exact_text  duplicate write check returns only an id
+core/db.rs::extend_raw_import_memory  writes supplied text and skips forgotten chats, returns no memory text
+core/db.rs::fetch_last_distilled_at  only ids and timestamps
+core/db.rs::find_memories_without_entities  already filters forgotten rows
+core/db.rs::find_same_type_memories  every query leaves forgotten rows out
+core/db.rs::fts_only_search  already filters forgotten rows
+core/db.rs::get_briefing_stats  only counts
+core/db.rs::get_briefing_stats_scoped  only counts
+core/db.rs::get_captures_for_snapshot_scoped  global get_captures_for_snapshot and scoped query filter forgotten rows
+core/db.rs::get_chunks_scoped  already filters forgotten rows
+core/db.rs::get_classification_candidate_filtered  already filters forgotten rows
+core/db.rs::get_consolidation_candidates  only space and counts
+core/db.rs::get_home_stats  only counts include forgotten rows, text queries filter them
+core/db.rs::get_home_stats_scoped  only counts include forgotten rows, text queries filter them
+core/db.rs::get_memories_by_source_ids  every query leaves forgotten rows out
+core/db.rs::get_memories_by_source_ids_scoped_inner  leaves forgotten rows out, except for the one-memory page, which must show one to offer Undo, and the Space check before a page is rebuilt, which reads ids only
+core/db.rs::get_memories_for_entities  already filters forgotten rows
+core/db.rs::get_memory_contents_by_ids_with_chunks  every query leaves forgotten rows out
+core/db.rs::get_page_growth_candidate  already filters forgotten rows
+core/db.rs::get_pending_reembeds  returns unfiltered memory text for embedding; only test callers found
+core/db.rs::get_pending_revision_for  already filters forgotten rows and targets
+core/db.rs::get_pending_revision_for_scoped  already filters forgotten rows and targets
+core/db.rs::get_reembed_candidates  search index upkeep on this computer, so a restored memory is found again
+core/db.rs::get_rejections  already filters forgotten memories
+core/db.rs::get_space_inner  memory subquery only counts
+core/db.rs::get_structured_extract_candidate  already filters forgotten rows
+core/db.rs::get_title_enrichment_candidate  already filters forgotten rows
+core/db.rs::get_version_chain  unscoped function returns version text; only test callers found
+core/db.rs::get_version_chain_scoped  version items filter forgotten rows while traversal follows their links
+core/db.rs::guard_pending_revision_body  revision write fence
+core/db.rs::has_exact_source_identity_scoped  only checks source identity
+core/db.rs::list_indexed_files_scoped  already filters forgotten rows
+core/db.rs::list_pending_revisions  already filters forgotten rows and targets
+core/db.rs::list_pending_revisions_scoped  every query leaves forgotten rows out
+core/db.rs::list_recap_sources  dedupe_old_recaps_once uses source ids for permanent duplicate deletion
+core/db.rs::list_recent_pages_with_badges  returns page fields and counts of listed source ids, no memory text
+core/db.rs::list_recent_retrievals  returns activity and page fields; memory snippets filter forgotten rows
+core/db.rs::list_recent_retrievals_scoped  returns scoped activity and page fields; memory snippets filter forgotten rows
+core/db.rs::list_source_ids_with_prefix  only source ids for sync
+core/db.rs::list_spaces_inner  memory subquery only counts
+core/db.rs::memory_count  only counts
+core/db.rs::memory_detail_on_connection  one row by id with its mode; hold, tidy and undo checks need hidden rows, the detail route uses the filtered scoped read
+core/db.rs::memory_in_topic_space  space check only, no text
+core/db.rs::memory_is_replaced_on_connection  replacement check only, no text
+core/db.rs::memory_links_delta  only counts
+core/db.rs::migrate_130_edges_space_fence_archived_entities  migration
+core/db.rs::migrate_91_memory_space_fold  migration
+core/db.rs::move_unfiled_primaries_off_archived_topics_once  one-time topic link repair uses ids
+core/db.rs::naive_vector_search  every query leaves forgotten rows out
+core/db.rs::new_with_embedding_recovery  startup migrations and search index upkeep
+core/db.rs::not_held  SQL predicate checks held state, returns no memory text
+core/db.rs::patch_document_tag  write scope check only
+core/db.rs::promote_edges_grounded  write compares memory content with judged content and returns a count
+core/db.rs::recap_in_scope  SQL predicate checks source space, returns no memory text
+core/db.rs::reconcile_candidates  every query leaves forgotten rows out
+core/db.rs::reconcile_community_reader_parity  community parity upkeep uses ids and counts
+core/db.rs::reconcile_pair_exists  write duplicate check only
+core/db.rs::recover_null_memory_embeddings_batch  search index upkeep on this computer, so a restored memory is found again
+core/db.rs::resolve_memory_space  space check only, no memory text
+core/db.rs::run_migration_55_pass_a  extracts dates from memory content locally, writes dates and returns a count
+core/db.rs::run_migration_55_pass_b  migration
+core/db.rs::run_migrations_up_to  schema and data migration returns unit
+core/db.rs::scan_every_vector  only counts
+core/db.rs::scoped_memory_enrichment_content  already filters forgotten rows
+core/db.rs::search  every query leaves forgotten rows out
+core/db.rs::search_episodes_scoped  every query leaves forgotten rows out
+core/db.rs::search_facts_channel  every query leaves forgotten rows out
+core/db.rs::search_memory_with_cue  memory queries filter forgotten rows; graph observations are removed and graph-linked memory reads also filter forgotten rows
+core/db.rs::search_summary_nodes_scoped  every query leaves forgotten rows out
+core/db.rs::select_entity_enrichment_candidate  already filters forgotten rows
+core/db.rs::store_raw_import_memories_batch_checked  inserts supplied text and skips forgotten chats, reads stored space and version, returns counts and ids
+core/db.rs::superseder_archives  SQL predicate checks archive state, returns no memory text
+core/db.rs::superseder_not_exists  SQL predicate checks replacement state, returns no memory text
+core/db.rs::try_update_page_content  every query leaves forgotten rows out
+core/db.rs::unfile_hub_links  topic link upkeep uses ids
+core/db.rs::update_document_content  reads stored title and metadata, writes them with supplied content, returns unit
+core/db.rs::update_memory_entity_id_as  write existence check only
+core/db.rs::upsert_documents_at_optional_page_fence  write checks and sync of the forgetting marker
+core/db.rs::upsert_memory_in_place  returns unit; copies stored title and source_text into a replacement row marked hide; only test callers found
+core/db.rs::walk_supersede_chain  unscoped caller contradiction_fix uses only source ids; other callers are tests
+core/db.rs::walk_supersede_chain_scoped  result rows filter forgotten memories while recursion follows their links
+core/db/activity_counts.rs::activity_counts  only counts and timestamps
+core/db/ai_memory_import.rs::ai_memory_point_fingerprint  fingerprint comparison
+core/db/chat_turns.rs::chat_turn_report  every query leaves forgotten rows out
+core/db/chat_turns.rs::flag_imported_chat_turns  one-time flag write and counts
+core/db/chat_turns.rs::refuse_chat_turn_on_connection  write check only
+core/db/citation_provenance.rs::resolve_source_reference  read_on checks all source chunks before metadata is returned
+core/db/citation_sources.rs::metadata_on  read_on checks all source chunks before metadata is returned
+core/db/citation_sources.rs::read_on  already filters forgotten rows
+core/db/citation_sources.rs::read_page_on  returns page text; memory subquery checks whether locator identifies a memory
+core/db/claim_derivation.rs::ensure_support_invalidation_triggers  installs database triggers and returns unit
+core/db/claim_derivation.rs::load_linked_memory_chunks  every query leaves forgotten rows out
+core/db/claim_derivation.rs::revalidate_candidate_locator  compares memory span digest and returns only a reason or none
+core/db/claim_derivation.rs::revalidate_support_edge  checks memory span and root digests and returns only a reason or none
+core/db/claim_identity.rs::ensure_claim_edge_lifecycle_triggers  installs database triggers and returns unit
+core/db/claim_identity.rs::write_support_edge  checks memory content against span and root digests, writes edge and returns edge id
+core/db/conversations.rs::ran_in_scope  scope existence check only, no memory text
+core/db/count.rs::query_count  only counts
+core/db/derived_artifact_sweep.rs::record_derived_artifact_sweep_with  sweep bookkeeping uses source ids and counts
+core/db/derived_artifact_sweep/population.rs::missing_episode_sources  already filters forgotten rows
+core/db/embedding_refresh.rs::outdated_rows  search index upkeep on this computer, so a restored memory is found again
+core/db/eval_lifecycle_integrity.rs::eval_lifecycle_archived_inputs  archive evaluation
+core/db/eval_lifecycle_integrity.rs::eval_lifecycle_state_counts  only counts
+core/db/export_reads.rs::export_memory_rows_where  full backup and personal-library sync need stored rows and the forgotten marker
+core/db/fact_evidence.rs::memories_holding  only counts
+core/db/kg_quality_diagnostics.rs::count_stale_relation_sources  only counts
+core/db/legacy_directory_copies.rs::retire_legacy_directory_copies  write checks for legacy copy retirement
+core/db/member_sync.rs::stage_card  compares existing card body to supplied proposal, writes card and returns id
+core/db/memory_point_reads.rs::memory_content_hashes_for_source_ids  only source ids and hashes, used to cap one-document majority in synthesis
+core/db/memory_point_reads.rs::pending_memory_revision_payload  accept and dismiss resolve a card by its id and must find a forgotten one, or it is handled as an ordinary memory; the lists of waiting cards leave it out
+core/db/night_backlog.rs::backlog_report  memory text query uses live() to filter forgotten rows; other memory query only counts
+core/db/night_tidy.rs::tidy_offer_since  text queries use tidy_live(); vector query reads an already filtered source id
+core/db/open_questions.rs::is_worded  sync comparison only, returns yes or no
+core/db/open_questions.rs::mark_open_questions_once  one-time mark write and counts
+core/db/page_export.rs::pending_on  already filters forgotten rows
+core/db/page_export.rs::publish_export_bibliography  write generation check only, no memory text
+core/db/page_export.rs::source_presentation  forgotten memory cannot reuse previous source presentation; unreadable sources retain it
+core/db/page_rename.rs::pending_page_cards_by_writer  dismiss_superseded_link_cards uses fields for write checks
+core/db/page_rename.rs::staged_card_body_on  already filters forgotten rows
+core/db/page_source_links.rs::is_saved  write check only, no memory text
+core/db/permanent_deletes.rs::delete_memory_permanently  permanent deletion
+core/db/permanent_deletes.rs::erase_deleted_memory_words  permanent deletion
+core/db/project_space.rs::earlier_saves  returns ids and visibility flags after filtering forgotten rows; other query reads id pairs
+core/db/quick_capture_repair.rs::move_legacy_captures  migration
+core/db/rebuild_writes.rs::rebuild_target_is_empty  write check, only counts
+core/db/removal.rs::change_hold  hold write and undo state
+core/db/removal.rs::earlier_memory_ids  ids for forgetting, restore and permanent deletion
+core/db/removal.rs::holds_changed_since  only counts
+core/db/removal.rs::parts_that_stay_forgotten  sync of forgetting and restore state
+core/db/removal.rs::stored_rows  import comparison only, so a stored message is never stored twice; the text goes no further
+core/db/removal.rs::search_held_memories  every query leaves forgotten rows out
+core/db/research_runs.rs::source_snapshot_with_text  read_on checks all source chunks before title and text are returned
+core/db/research_write.rs::reviewed_source_update_on  reviewed source write fence
+core/db/revision_cards.rs::list_duplicate_open_revision_cards  returns page and card ids and revision kind, no memory body
+core/db/revision_cards.rs::open_page_cards_in  returns card and page ids, writer names, page version and flags, no memory body
+core/db/revision_cards.rs::open_page_write_card_id  write check returns only card id
+core/db/revision_cards.rs::page_card_state  card state check, no memory text
+core/db/revision_cards.rs::page_update_waits  write check only, no memory text
+core/db/revision_cards.rs::replaced_page_card  only page and replacement card ids
+core/db/revision_cards.rs::retire_replaced_page_card  revision write and history
+core/db/scoped_entities.rs::get_knowledge_graph_scoped  relation query filters forgotten sources; memory queries filter forgotten rows
+core/db/scoped_entities.rs::get_memories_for_entities_scoped  filters forgotten rows; inner memory query selects ids only
+core/db/scoped_pages.rs::ids_in_scope  scope check returns only ids
+core/db/scoped_pages.rs::list_recent_page_activity  memory reads filter forgotten rows or count sources; page fields come from pages
+core/db/sessions.rs::backfill_import_sessions  migration backfill
+core/db/sessions.rs::get_session_detail  memory queries filter forgotten rows; other text comes from pages, session reads and briefs
+core/db/settled_decisions.rs::count_saved_facts  only counts
+core/db/settled_decisions.rs::count_unchecked_decisions  only counts
+core/db/settled_decisions.rs::decision_that_replaced  only id and timestamp
+core/db/settled_decisions.rs::earlier_decisions  already filters forgotten rows
+core/db/settled_decisions.rs::is_settled  only checks existence
+core/db/settled_decisions.rs::link_saved  write check and forgetting
+core/db/settled_decisions.rs::next_confirmed_decision  only ids
+core/db/settled_decisions.rs::next_one  only ids and timestamps
+core/db/settled_decisions.rs::replacements_since  only counts
+core/db/settled_decisions.rs::settled_decisions_since  only ids
+core/db/source_lines.rs::note_lines_on  reads source text for attribution, stores hashes and source ids, returns unit
+core/db/space_context.rs::get_space_by_id  memory subquery only counts
+core/db/steep.rs::list_source_check_pages  returns page rows; memory subquery only checks pending card existence
+core/db/steep_new.rs::list_unpaged_memory_rows  unpaged_where filters forgotten rows
+core/db/steep_new.rs::source_entity_links  only memory and entity ids
+core/db/steep_new.rs::unpaged_memory_rows_of  unpaged_where filters forgotten rows
+core/db/steep_new.rs::unpaged_texts  unpaged_where filters forgotten rows
+core/db/thing_dream.rs::standing_dream_points  already filters forgotten rows
+core/db/thing_dream.rs::standing_working  already filters forgotten rows
+core/db/thing_dream.rs::thing_last_night  tidy replay history
+core/db/thing_dream.rs::thing_tidies  tidy undo history
+core/db/trust_scan.rs::trust_scan_legacy_page_sources  only counts
+core/db/truth_exposure.rs::stopped_pages  only ids of pages the person stopped, no memory text
+core/derived_artifact_state.rs::summary_eligible_predicate  SQL predicate returns no memory text
+core/eval/seed_contract.rs::check_seed_contract  only counts
+core/eval/seed_contract.rs::count  only counts
+core/kg/reweave.rs::reweave_entity_links  get_unlinked_memories filters forgotten rows
+core/lint/deep.rs::memory_duplicates  only counts and opaque positions
+core/lint/deep.rs::retrieval_substrate  only counts and opaque positions
+core/lint/identity/query.rs::chat_turn_count  only counts
+core/lint/identity/query.rs::load  only counts and opaque evidence
+core/lint/identity/query.rs::memory_count  only counts
+core/lint/identity/query.rs::tag_check  only counts and opaque tag digests
+core/lint/kg/query.rs::link_integrity  only counts and opaque positions
+core/lint/kg/query/aggregate.rs::advisory_metrics  only counts
+core/lint/kg/query/aggregate.rs::substrate_counts  only counts
+core/lint/memories/query.rs::load_records  only ids and eligibility checks, no text returned
+core/lint/pages/provenance_checks/source.rs::source_ctes  load_and_assess_sources returns counts and opaque positions
+core/lint/runtime/query.rs::load  only counts
+core/lint/semantic_candidates.rs::entity_scope_clause  SQL predicate returns no memory text
+core/lint/semantic_candidates.rs::load_memory_entity_links  only memory and entity ids
+core/lint/serving/fact_probe.rs::probe_embedding  run uses embedding for local index check, returns counts and opaque positions
+core/lint/serving/fact_probe.rs::ranked_scoped_children  only ids for local index check
+core/lint/serving/query.rs::load  only counts
+core/lint/serving/query.rs::load_episode_eligible  only counts
+core/repair.rs::capture_rollback  undo
+core/repair.rs::capture_rollback_on_connection  undo
+core/repair.rs::memory_columns_and_single_row_on_connection  undo snapshot and write check
+core/repair.rs::memory_columns_and_single_row_on_snapshot  undo snapshot and write check
+core/repair.rs::preflight_entity_extraction_memory_on_connection  write check of encoded lengths
+core/repair.rs::preflight_entity_extraction_memory_on_snapshot  write check of encoded lengths
+core/repair.rs::validate_entity_extraction_evidence_on_snapshot  write check and counts
+core/repair_plan/deterministic.rs::entity_extraction_target_still_actionable  write check returns only a boolean
+core/repair_plan/deterministic.rs::resolve_enrichment_failures  every query leaves forgotten rows out
+core/repair_plan/deterministic.rs::resolve_memories  every query leaves forgotten rows out
+core/repair_plan/deterministic.rs::resolve_memory_entity_links  only memory and entity ids for link repair
+crates/wenlan-types/src/lint_subject.rs::check_subject  check names only, no memory lookup

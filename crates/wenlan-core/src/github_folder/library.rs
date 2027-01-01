@@ -134,6 +134,8 @@ fn only_in_pieces(problem: &FolderSyncProblem) -> bool {
     )
 }
 
+const FSCK: [&str; 3] = ["fsck", "--no-dangling", "--no-progress"];
+
 /// Whether the pass ended because Wenlan's own copy is in pieces, as after a
 /// power cut.
 fn is_broken(folder: &Path, end: &End) -> bool {
@@ -148,9 +150,28 @@ fn is_broken(folder: &Path, end: &End) -> bool {
         // GitHub did not answer, before anything here was read.
         End::Failed(said) if said.starts_with("git ls-remote") => false,
         // Git reads all it has here, which takes a moment.
-        End::Failed(_) => finds_damage(folder, &["fsck", "--no-dangling", "--no-progress"]),
+        // Newer Git calls a lock beside a name damage. The lock goes by itself a
+        // minute later, so it counts for nothing when all else is whole. Older
+        // Git does not know the option, and minds no lock either.
+        End::Failed(_) => {
+            finds_damage(folder, &FSCK)
+                && !(holds_lock(&folder.join(".git/refs"))
+                    && said(folder, &[&FSCK[..], &["--no-references"]].concat()).is_some())
+        }
         End::Later(_) | End::Busy(_) => false,
     }
+}
+
+/// Whether a file under `refs` is a lock.
+fn holds_lock(refs: &Path) -> bool {
+    std::fs::read_dir(refs)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| match entry.file_type() {
+            Ok(kind) if kind.is_dir() => holds_lock(&entry.path()),
+            _ => entry.path().extension().is_some_and(|it| it == "lock"),
+        })
 }
 
 /// Whether Git ends this look with an error. A full disk is no damage, nor is

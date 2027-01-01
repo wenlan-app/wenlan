@@ -292,6 +292,9 @@ pub struct SkillSuggestion {
     pub reason: String,
     pub source_rule_id: String,
     pub source_page: String,
+    /// Already made, and can still be taken back. Said only in the list.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub applied: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
