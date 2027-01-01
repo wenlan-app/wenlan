@@ -50,6 +50,9 @@ jobs:
   # Every other finished CI run looks after the newest one instead.
   nightly:
     name: look after the nightly full run
+    permissions:
+      actions: write
+      contents: read
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     concurrency:

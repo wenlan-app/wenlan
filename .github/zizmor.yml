@@ -1,12 +1,15 @@
 # zizmor reads our workflow files for ways to get hijacked. CI stops on findings
 # of medium severity or more that it is sure of (the docs job in ci.yml).
 #
-# Each file below has an older finding. A change to a release file waits for the
-# maintainer's yes, so fix it with the next change there and delete its line.
+# The two exceptions below are older findings in the release files. A change
+# there waits for the maintainer's yes, so fix each with the next change to that
+# file and delete its exception here.
 rules:
   template-injection:
     ignore:
       - release-please.yml
   unpinned-uses:
-    ignore:
-      - release.yml
+    config:
+      policies:
+        dtolnay/rust-toolchain: any # release.yml uses @stable
+        "*": hash-pin
