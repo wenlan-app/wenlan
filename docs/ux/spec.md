@@ -7313,7 +7313,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Only words, titles and pictures are put together. Nothing else is, since it can decide whether an AI tool reads, follows or believes
   something: its Space and folder, the line `#not-for-ai-tools`, the AI tools it is for, when a rule applies, how a skill may be
   started, what kind of memory it is, an open question, a lock, a hold, archived, deleted for good, and whatever is added later. Only the order in the sidebar, an
-  icon, a look and a pin are free of this. For pages, memories, rules and skills alike, such a change counts, and what
+  icon, a look and a page's pin are free of this. For pages, memories, rules and skills alike, such a change counts, and what
   someone, a person or an AI tool, wrote elsewhere without having seen it is never put into the changed one. It is kept whole in the
   archive as one of its own, on every computer. Wenlan says so once, shows both, and the person puts it in, brings it back
   or deletes it. Until then no AI tool reads it and no rule in it applies. So a page moved to another Space never
@@ -7321,10 +7321,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   deleted and the new words are kept in the archive: agreed by Qi-Xuan, 2027-01-01 08:53Z, 「Sure」; that the archived one is
   the whole version, and the same way for every such change: added by the agents). When two computers each changed
   one of these, the newer counts and the other is kept the same way, but deleted for good counts against everything. Only the AI tools a rule is for are put together as
-  UX-SIGN-12 says, when its words are the same on both.
-  Two edits put together never give an AI tool an instruction that neither of them gave. A correction replaces the memory as it was
-  then, never words written there without knowing of it, and a recap is read only by an AI tool that might read what it quotes, as it was then.
-  A picture changed in another program stays as it was on pages when more than one Space shows it, and Wenlan says so.
+  UX-SIGN-12 says, when everything else is the same on both, its words and when it applies included.
+  Two edits put together never give an AI tool an instruction that neither of them gave, or a page to read that one of them kept from it. A correction replaces the memory as it was
+  then, never words written there without knowing of it, and a recap is read only by an AI tool that might read what it quotes, as it was then, and may read it today.
+  A picture changed in another program changes on the page it was changed from, never by itself on others.
   Text and what decides who may read it arrive together or not at all, also when the power goes in between. An AI tool reads
   an earlier version only when it may read the page today and might read that version then. A person's yes to a memory counts
   for the words it was given to, never for words put together later.
@@ -8429,7 +8429,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   only where Wenlan writes their rules. When both sides changed, both changes
   stay. When both changed which AI tools a rule is for, what either
   added or took out counts, and a sync never gives it to a tool the person did
-  not choose; when no tool is left, each computer keeps its own until the person makes them the same (planned: the newer counts and the other is kept in the archive, also when the words differ, UX-ANYWHERE-12). While a text of rules holds what looks like a key or hidden characters,
+  not choose; when no tool is left, each computer keeps its own until the person makes them the same (planned: the newer counts and the other is kept in the archive, also when the words or when it applies differ, UX-ANYWHERE-12). While a text of rules holds what looks like a key or hidden characters,
   that text is not sent or taken, and a computer that suddenly has no rules
   deletes none elsewhere.
   原文：「Yes, but I mean, pages/skills/rules, if they sync the gdrive, how is it different than wenlan's account」（2026-12-27 16:44Z）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
@@ -8444,7 +8444,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   one in use. `planned`: a way to see both texts and say which one stays; until
   it is built the newest stays in use and the other is only kept. A text the person let go does not come back. Two different skills that already had
   the same name both stay until one of them is changed, and a skill taken out on
-  one computer stays on the others and comes back only when it changes there.
+  one computer stays on the others and comes back only when it changes there. That is taking it from the AI tools of that computer, not deleting it from the library (planned: a delete, UX-ANYWHERE-12).
   原文：「Yes, but I mean, pages/skills/rules, if they sync the gdrive, how is it different than wenlan's account」（2026-12-27 16:44Z）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
 - **UX-SIGN-14** `shipped` What does not come along with the library is said once,
   in one line under the library in Settings and in `wenlan github`: which
