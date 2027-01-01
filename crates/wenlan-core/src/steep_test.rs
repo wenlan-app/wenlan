@@ -1534,6 +1534,25 @@ async fn ux_ask_8_the_tool_hears_that_a_source_was_forgotten_and_what_rested_on_
     assert_eq!(next.stale_reason, "source_updated");
 }
 
+/// A session locked to the page's own Space rebuilds it too: a forgotten
+/// source still belongs to that Space, and one from elsewhere still stops it.
+#[tokio::test]
+async fn ux_ask_8_a_forgotten_source_does_not_look_like_one_from_another_space() {
+    let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
+    two_source_page(&db).await;
+    set_page_space(&db, "page_t", "test").await;
+    let scope = ReadScope::Space("test".into());
+    db.forget_memory("mem_b", "you", "").await.unwrap();
+
+    let claimed = claim(&db, "page_t", &scope, None).await.unwrap();
+
+    assert_eq!(claimed.plan, STEEP_PLAN_REWRITE, "{}", claimed.note);
+    assert!(claimed.token.is_some());
+    assert_eq!(claimed.sources.len(), 1);
+    assert_eq!(claimed.sources[0].memory_id, "mem_a");
+}
+
 /// A page that mostly rested on a forgotten source may get much shorter; any
 /// other refusal of the write is said, and the page stays claimed.
 #[tokio::test]

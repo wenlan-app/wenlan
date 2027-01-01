@@ -168,6 +168,15 @@ describe("the team's own things, in the switch at the top left, on the computer 
     await waitFor(() => expect(teamRename).toHaveBeenCalledWith("Acme"));
   });
 
+  it("UX-SHARE-6 says a failed team change in plain words, with no route", async () => {
+    vi.mocked(teamRename).mockRejectedValue('HTTP PUT /api/team returned 422 Unprocessable Entity: {"error":"only the team\'s owner can change the team"}');
+    wrap(<Shell />);
+    await userEvent.click(within(await openMenu("Team")).getByRole("menuitem", { name: "Rename Team…" }));
+    await userEvent.type(screen.getByLabelText("Name your team. Everyone on it sees this name."), "Acme");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("This team action isn't allowed.");
+  });
+
   it("invites someone by name and copies a link; no address or key is printed", async () => {
     localStorage.setItem("wenlan-team-url", "https://team.example.com");
     vi.mocked(teamAddMember).mockResolvedValue({ member: person("c", "Cy", []), key: "wlt_k", join_code: "https://team.example.com/join#wlt_k" });

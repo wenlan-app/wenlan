@@ -6,7 +6,7 @@ import { i18n } from "../../../i18n";
 import type { PageChangelogEntry, SharedStatus } from "../../../lib/tauri";
 import { historyItemLabel } from "../page/historyItems";
 import { ConcurrentEditLine, markConcurrentEditSeen, unseenConcurrentEdit } from "./ConcurrentEditLine";
-import { cloudName, revealFolderLabel, shortFolder } from "./sharing";
+import { cloudName, revealFolderLabel, shareFailure, shortFolder } from "./sharing";
 
 const t = i18n.t.bind(i18n);
 
@@ -54,6 +54,42 @@ describe("cloudName", () => {
 
   it("shows a Windows Google Drive folder by the cloud's name", () => {
     expect(shortFolder("G:\\My Drive\\Wenlan\\Wedding", t)).toBe("Google Drive › Wenlan › Wedding");
+  });
+});
+
+describe("shareFailure", () => {
+  const put = 'HTTP PUT /api/team/members/0f8c2b6d1e4a4c0f9b7d3a5e6c1f2a3b';
+
+  it("UX-SHARE-1 UX-SHARE-6 never shows a route, a path or an id", async () => {
+    const say = (error: unknown) => shareFailure(i18n.t.bind(i18n), error);
+    expect(say(`${put} returned 404 Not Found: {"error":"member 0f8c2b6d1e4a4c0f9b7d3a5e6c1f2a3b"}`)).toBe("That didn't work. Try again.");
+    expect(say('HTTP POST /api/pages/page_7/shared/sync returned 500 Internal Server Error: {"error":"IO error: Permission denied (os error 13)"}')).toBe("Wenlan was not allowed to do this.");
+    expect(say('HTTP POST /api/pages/page_7/shared/sync returned 500 Internal Server Error: {"error":"/Volumes/Drive/space.json: No space left on device (os error 28)"}')).toBe("There is not enough room on this disk.");
+    expect(say('HTTP POST /api/pages/page_7/shared/sync returned 422 Unprocessable Entity: {"error":"/Users/me/Wedding cannot be used here: it shares another page"}'))
+      .toBe("This folder already shares something. To join it, use Add shared in Spaces.");
+    expect(say(`${put}: error sending request for url (http://127.0.0.1:7878/api/team/members/m1)`))
+      .toBe("Wenlan's background service isn't responding. Try again in a moment.");
+    expect(say(`${put} returned 422 Unprocessable Entity: {"error":"the team server at https://team.example.com cannot be reached"}`)).toBe("Couldn't reach the team server.");
+    expect(say(`${put} returned 422 Unprocessable Entity: {"error":"only the team's owner can change the team"}`)).toBe("This team action isn't allowed.");
+    const refused = (reason: string) => say(`${put} returned 422 Unprocessable Entity: ${JSON.stringify({ error: reason })}`);
+    // A reason another try can't help says what to do instead.
+    expect(refused("this is not an invite link: it looks like https://…/join#wlt_…")).toBe("This isn't a working invite link. Ask whoever invited you for a new one.");
+    expect(refused("http://team.example.com is not encrypted: use an https:// address, or reach the server over a private network such as Tailscale"))
+      .toBe("This address isn't encrypted. Use one that starts with https, or a private network like Tailscale.");
+    expect(refused("https://example.com is not a Wenlan team server")).toBe("No Wenlan team was found at this address. Check it for a typo.");
+    expect(refused("/Users/me/Drive/Wenlan cannot be used here: it shares the whole library, not a Space or a page")).toBe("This folder holds your whole Wenlan. Choose another one.");
+    for (const address of ["192.168.1.5:7878 is not a server address", "my-mac.local:7878 is not an http(s) address"])
+      expect(refused(address)).toBe("This address isn't complete. Write it like https://team.example.com or http://192.168.1.20:7879.");
+    const locked = "Wenlan may not write in its own library, so it could not finish this. Run `wenlan stop` and `wenlan start`.";
+    expect(refused(locked)).toBe(locked);
+    await i18n.changeLanguage("zh-Hant");
+    expect(say(`${put} returned 422 Unprocessable Entity: {"error":"the team server at https://team.example.com did not answer in time"}`)).toBe("無法連線團隊伺服器。");
+    expect(refused(locked)).toBe(i18n.t("setup.errors.permission"));
+    // The service words its own reasons in English only.
+    const reason = `${put} returned 422 Unprocessable Entity: {"error":"the page is in Wedding, which is shared already"}`;
+    expect(say(reason)).toBe(i18n.t("pageFiles.failed"));
+    await i18n.changeLanguage("en");
+    expect(say(reason)).toBe("the page is in Wedding, which is shared already");
   });
 });
 

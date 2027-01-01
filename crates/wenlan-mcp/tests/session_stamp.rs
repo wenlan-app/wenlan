@@ -584,12 +584,92 @@ async fn the_environment_session_goes_with_every_request() {
     }
 }
 
+/// The connector as Codex starts it: over stdio, with no `CODEX_THREAD_ID`.
+struct Codex {
+    _child: tokio::process::Child,
+    stdin: tokio::process::ChildStdin,
+    answers: tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
+}
+
+impl Codex {
+    fn start(mock: &MockServer, home: &std::path::Path) -> Self {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_wenlan-mcp"))
+            .args(["--origin-url", &mock.uri()])
+            .env("HOME", home)
+            .env("WENLAN_DATA_DIR", home)
+            .env("WENLAN_NO_AUTOSTART", "1")
+            .env_remove("WENLAN_SESSION")
+            .env_remove("CODEX_THREAD_ID")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        Self {
+            stdin: child.stdin.take().unwrap(),
+            answers: BufReader::new(child.stdout.take().unwrap()).lines(),
+            _child: child,
+        }
+    }
+
+    async fn tell(&mut self, message: serde_json::Value) {
+        use tokio::io::AsyncWriteExt;
+        let line = format!("{message}\n");
+        self.stdin.write_all(line.as_bytes()).await.unwrap();
+    }
+
+    async fn ask(&mut self, message: serde_json::Value) -> serde_json::Value {
+        self.tell(message).await;
+        let wait = std::time::Duration::from_secs(60);
+        let answer = tokio::time::timeout(wait, self.answers.next_line()).await;
+        serde_json::from_str(&answer.unwrap().unwrap().expect("an answer")).unwrap()
+    }
+
+    async fn initialize(&mut self) -> serde_json::Value {
+        self.ask(
+            serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-03-26", "capabilities": {},
+            "clientInfo": {"name": "codex-mcp-client", "version": "1"}}}),
+        )
+        .await
+    }
+}
+
+/// On 2026-12-30 nothing a real Codex chat saved named its conversation, so
+/// Wenlan could not see that the person had typed the decision.
+#[tokio::test]
+async fn ux_ask_7_codex_names_its_conversation_in_each_call() {
+    let mock = MockServer::start().await;
+    mount_daemon(&mock).await;
+    let home = tempfile::tempdir().unwrap();
+    let mut codex = Codex::start(&mock, home.path());
+    codex.initialize().await;
+    codex
+        .tell(serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+        .await;
+    for (id, thread) in [(2, "019a-one"), (3, "019a-two")] {
+        let call = serde_json::json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
+            "name": "capture", "arguments": {"content": "The launch is in April."},
+            "_meta": {"threadId": thread, "x-codex-turn-metadata": {"thread_id": thread}}}});
+        let answer = codex.ask(call).await;
+        assert!(answer["result"].is_object(), "{answer}");
+        assert_ne!(answer["result"]["isError"], true, "{answer}");
+    }
+    let saved: Vec<_> = sent(&mock)
+        .await
+        .iter()
+        .filter(|request| request.url.path() == "/api/memory/store")
+        .filter_map(session_header)
+        .collect();
+    assert_eq!(saved, ["codex:019a-one", "codex:019a-two"]);
+}
+
 /// A client with no configured name says who it is at `initialize`, so the
 /// startup rules are asked for only then, under that name.
 #[tokio::test]
 async fn startup_rules_wait_until_the_client_says_who_it_is() {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-
     let mock = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/api/skills/rules"))
@@ -604,34 +684,8 @@ async fn startup_rules_wait_until_the_client_says_who_it_is() {
         .mount(&mock)
         .await;
     let home = tempfile::tempdir().unwrap();
-    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_wenlan-mcp"))
-        .args(["--origin-url", &mock.uri()])
-        .env("HOME", home.path())
-        .env("WENLAN_DATA_DIR", home.path())
-        .env("WENLAN_NO_AUTOSTART", "1")
-        .env_remove("WENLAN_SESSION")
-        .env_remove("CODEX_THREAD_ID")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    let mut answers = BufReader::new(child.stdout.take().unwrap()).lines();
-    let initialize = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-        "protocolVersion": "2025-03-26", "capabilities": {},
-        "clientInfo": {"name": "codex-mcp-client", "version": "1"}}});
-    stdin
-        .write_all(format!("{initialize}\n").as_bytes())
-        .await
-        .unwrap();
-    let answer = tokio::time::timeout(std::time::Duration::from_secs(60), answers.next_line())
-        .await
-        .unwrap()
-        .unwrap()
-        .expect("the server answers initialize");
-    let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+    let mut codex = Codex::start(&mock, home.path());
+    let answer = codex.initialize().await;
     let instructions = answer["result"]["instructions"].as_str().unwrap();
     assert!(
         instructions.contains("Use pnpm, not npm."),

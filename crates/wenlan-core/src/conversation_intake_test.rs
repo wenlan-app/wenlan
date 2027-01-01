@@ -126,6 +126,14 @@ fn ux_thing_1_a_codex_conversation_reads_its_meta_and_messages() {
                 "payload": {"id": "abc", "cwd": "/w/site", "originator": "codex_cli_rs", "git": {"branch": "seo"}}}),
             serde_json::json!({"type": "event_msg", "timestamp": "2026-11-01T09:00:01Z",
                 "payload": {"type": "user_message", "message": "Fix the sitemap"}}),
+            serde_json::json!({"type": "response_item", "timestamp": "2026-11-01T09:01:00Z",
+                "payload": {"type": "message", "role": "user", "content": [
+                    {"type": "input_text", "text": "<image name=[Image #1]>"},
+                    {"type": "input_text", "text": "Use this logo"}]}}),
+            serde_json::json!({"type": "event_msg", "timestamp": "2026-11-01T09:01:00Z",
+                "payload": {"type": "item_completed", "item": {"type": "UserMessage", "content": [
+                    {"type": "local_image", "path": "/w/logo.png"},
+                    {"type": "text", "text": "Use this logo"}]}}}),
             serde_json::json!({"type": "response_item", "timestamp": "2026-11-01T09:02:00Z",
                 "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Fixed."}]}}),
             serde_json::json!({"type": "event_msg", "timestamp": "2026-11-01T09:03:00Z",
@@ -139,7 +147,7 @@ fn ux_thing_1_a_codex_conversation_reads_its_meta_and_messages() {
     );
     assert_eq!(found.cwd.as_deref(), Some("/w/site"));
     assert_eq!(found.branch.as_deref(), Some("seo"));
-    assert_eq!(found.said, vec!["Fix the sitemap"]);
+    assert_eq!(found.said, vec!["Fix the sitemap", "Use this logo"]);
     assert_eq!(found.last_reply, "Fixed.");
     assert_eq!(found.last_content, "Fixed.");
     assert_eq!(
