@@ -8638,6 +8638,18 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   works first. One daemon rule decides which is which (`is_review_decision`).
   Maintainer 2026-12-09 18:03Z: "fix the second". Summary (not his words): move
   the housekeeping out of Review into Activity, apply nothing automatically.
+  Proposed by the agents, not yet confirmed by Qi-Xuan. Cleanup cards close when
+  their reason is gone, return if it comes back, and remain open when Wenlan
+  cannot tell; accepting checks again before changing a page. Wenlan can find
+  one new cleanup card per round while up to ten wait, and an accepted revision
+  made from current sources leaves its page up to date.
+  Checks: `ux_review_1_a_cleanup_card_goes_when_the_page_has_enough_sources`,
+  `ux_review_1_a_merge_card_goes_when_the_pages_no_longer_match`,
+  `ux_review_1_an_outdated_accept_changes_nothing`,
+  `ux_review_1_a_closed_card_returns_when_its_reason_does`,
+  `ux_review_1_a_new_duplicate_is_found_while_old_cards_wait`,
+  `ux_review_1_a_card_it_cannot_judge_stays`,
+  `ux_review_1_an_accepted_revision_leaves_the_page_up_to_date`.
 - **UX-REVIEW-2** `planned` Every count of what the person has to decide is
   the same number: the Review header "N to decide", the "All" chip, and
   Activity's "ready for review" count (also in Settings and Diagnostics). On the

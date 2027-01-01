@@ -34,6 +34,7 @@ pub(super) struct NearDuplicateSlice {
     pub(super) pages_examined: usize,
     pub(super) source_rows_examined: usize,
     pub(super) truncated: bool,
+    pub(super) undecidable: bool,
 }
 
 /// Scan a stable keyset window of Page pairs. Distance is computed only after
@@ -80,6 +81,7 @@ pub(super) async fn evaluate_near_duplicate_slice(
     let mut next_cursor = None;
     let mut candidate = None;
     let mut stopped_early = false;
+    let mut undecidable = false;
     for (index, pair) in pair_rows.iter().enumerate() {
         next_cursor = Some(NearDuplicateCursor {
             left_id: pair.left_id.clone(),
@@ -111,6 +113,16 @@ pub(super) async fn evaluate_near_duplicate_slice(
         let embedding_match = similarity.is_some_and(|value| value >= page_match_threshold);
         let source_match = source_overlap >= HIGH_SOURCE_OVERLAP_MIN
             && source_overlap_ratio >= HIGH_SOURCE_OVERLAP_RATIO;
+        if !embedding_match
+            && !source_match
+            && (similarity.is_none()
+                || *left_truncated
+                || *right_truncated
+                || !pair.left_sources_valid
+                || !pair.right_sources_valid)
+        {
+            undecidable = true;
+        }
         if embedding_match || source_match {
             candidate = Some(NearDuplicatePair {
                 left_id: pair.left_id.clone(),
@@ -133,5 +145,6 @@ pub(super) async fn evaluate_near_duplicate_slice(
         pages_examined,
         source_rows_examined,
         truncated,
+        undecidable,
     })
 }

@@ -1222,6 +1222,7 @@ struct AutomaticMaintenanceOutcome {
     retryable: bool,
     paused: bool,
     panicked: bool,
+    cleanup_card_emitted: bool,
 }
 
 impl From<&wenlan_core::maintenance::MaintenanceSliceReport> for AutomaticMaintenanceOutcome {
@@ -1233,6 +1234,9 @@ impl From<&wenlan_core::maintenance::MaintenanceSliceReport> for AutomaticMainte
             retryable: report.retryable,
             paused: report.paused,
             panicked: false,
+            cleanup_card_emitted: report.result.merge_cards_emitted
+                + report.result.retro_cards_emitted
+                > 0,
         }
     }
 }
@@ -1421,6 +1425,15 @@ impl AutomaticMaintenanceRound {
             .pop_front()
             .expect("maintenance round cannot complete a stage while empty");
         debug_assert_eq!(selected, attempted);
+        if outcome.cleanup_card_emitted {
+            self.stages.retain(|stage| {
+                !matches!(
+                    stage,
+                    wenlan_core::maintenance::MaintenanceStage::RetroReview
+                        | wenlan_core::maintenance::MaintenanceStage::NearDuplicate
+                )
+            });
+        }
         if outcome.progressed && outcome.more && !outcome.retryable && !outcome.paused {
             self.stages.push_back(attempted);
         }

@@ -137,11 +137,13 @@ pub async fn apply_refinement_with_decision(
         .await?
         .ok_or_else(|| WenlanError::NotFound(format!("refinement proposal {id} not found")))?;
 
-    // Mirror the terminal-status set from resolve_refinement_if_open SQL.
+    // A superseded cleanup card has already left Review.
     if matches!(
         prop.status.as_str(),
         "dismissed" | "auto_applied" | "resolved"
-    ) {
+    ) || (prop.status == "superseded"
+        && matches!(prop.action.as_str(), "page_merge" | "page_keep_or_archive"))
+    {
         return Err(WenlanError::Validation(format!(
             "refinement proposal {id} already resolved (status={})",
             prop.status
@@ -212,7 +214,13 @@ pub async fn apply_refinement_with_decision(
             let absorbed_id = prop.source_ids.get(1).cloned().ok_or_else(|| {
                 WenlanError::Validation("page_merge missing source_ids[1]".into())
             })?;
-            db.accept_page_merge(id, &survivor_id, &absorbed_id).await?;
+            if !db.accept_page_merge(id, &survivor_id, &absorbed_id).await? {
+                return Ok(AcceptOutcome {
+                    id: id.to_string(),
+                    action_applied: "These pages no longer need merging, so the card was closed."
+                        .into(),
+                });
+            }
             resolved_inside_action = true;
         }
         "cross_space_discovery" => match decision {
@@ -230,7 +238,14 @@ pub async fn apply_refinement_with_decision(
                 let page_id = prop.source_ids.first().ok_or_else(|| {
                     WenlanError::Validation("page_keep_or_archive missing source_ids[0]".into())
                 })?;
-                db.archive_page(page_id).await?;
+                if !db.accept_keep_or_archive(id, page_id).await? {
+                    return Ok(AcceptOutcome {
+                        id: id.to_string(),
+                        action_applied:
+                            "This page no longer needs cleanup, so the card was closed.".into(),
+                    });
+                }
+                resolved_inside_action = true;
             }
             RefinementDecision::PickSpace { space: _, notes: _ } => {
                 return Err(WenlanError::Validation(
