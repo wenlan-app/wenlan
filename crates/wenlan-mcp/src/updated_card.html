@@ -165,6 +165,7 @@
     color: var(--text);
     margin-top: 10px;
     overflow-wrap: break-word;
+    white-space: pre-line;
   }
 </style>
 </head>
@@ -267,12 +268,14 @@
   }
 
   // Say "Turned on" only when Wenlan's own words came back; an empty or
-  // unfamiliar result may not have turned anything on.
+  // unfamiliar result may not have turned anything on. What Wenlan adds after
+  // them, such as a server it left out, is the person's to read too.
   function turnedOn(result) {
-    if (!result || result.isError === true || !Array.isArray(result.content)) return false;
-    return result.content.some(function (block) {
-      return block && block.text === TURNED_ON;
+    if (!result || result.isError === true || !Array.isArray(result.content)) return null;
+    var said = result.content.find(function (block) {
+      return block && typeof block.text === "string" && block.text.indexOf(TURNED_ON) === 0;
     });
+    return said ? said.text : null;
   }
 
   function canCallTool() {
@@ -320,7 +323,7 @@
             });
           })
           .then(function (result) {
-            finish(turnedOn(result) ? TURNED_ON : STILL_WAITING);
+            finish(turnedOn(result) || STILL_WAITING);
           }, function () {
             finish(STILL_WAITING);
           });

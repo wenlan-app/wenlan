@@ -2,6 +2,7 @@
 import { useCallback, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import {
   adoptRulesSetup, daemonErrorMessage, previewRulesAdoption, previewUseSharedAgain, restoreRulesSetup, applySharedRulesAgain, syncRulesSetup, getRulesDelivery, undoBringInRules, isBringInUndoStale,
@@ -38,6 +39,16 @@ interface RulesSetupSettingsProps {
   /** Rules page: the waiting change a link from an AI tool opens. */
   readonly openChange?: string | null;
   readonly onChangeOpened?: () => void;
+}
+
+/** The daemon's one sentence about a server that holds a key
+ *  (`personal_settings.rs`, `key_notice`), in the person's language. A
+ *  sentence this page does not know shows as it came. */
+function keyNotice(t: TFunction, notice: string): string {
+  const said = /^(.+) keeps its key in (.+?), so it isn't shared\. /.exec(notice);
+  if (!said) return notice;
+  const [, name, tool] = said;
+  return t("rulesSetup.keyNotice", { name: name === "A server" ? t("rulesSetup.keyNoticeUnnamed") : name, tool, variable: "${NAME}" });
 }
 
 export function RulesSetupSettings({ onSkills = false, menuSlot, onOpenPageId, onOpenSkills, openChange, onChangeOpened, skillSearch }: RulesSetupSettingsProps = {}) {
@@ -300,7 +311,7 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
       {/* One short line however many there are; opening it says which, and how to share each. */}
       {rulesPage && !!status.mcp_key_notices?.length && <details className="rules-setup-status rules-setup-key-notices">
         <summary>{t("rulesSetup.keyNotices", { count: status.mcp_key_notices.length })}</summary>
-        {status.mcp_key_notices.map((notice, index) => <p key={index}>{notice}</p>)}
+        {status.mcp_key_notices.map((notice, index) => <p key={index}>{keyNotice(t, notice)}</p>)}
       </details>}
       {showTools && <div className="rules-setup-tools-detail">
         <RulesToolsHeader delivers setupOnly quiet reviewCount={pill} onReview={openReview} opensSkills={onlySkills} />

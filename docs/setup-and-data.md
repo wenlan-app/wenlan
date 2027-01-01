@@ -92,7 +92,7 @@ Your pages, session notes and memories are Markdown files, and the rest of your 
 
 ### Going back to an earlier day
 
-Once a day, when something changed, Wenlan makes a backup of your pages, memories, rules and skills. The backups are in `wenlan-backups`, next to the database folder (with `WENLAN_DATA_DIR` set, in `backups` inside your own data folder).
+Once a day, when something changed, Wenlan makes a backup of your pages, memories, rules, skills and the files you added in the app. Files in a folder you connected stay where you keep them and are not copied. The backups are in `wenlan-backups`, next to the database folder (with `WENLAN_DATA_DIR` set, in `backups` inside your own data folder).
 
 - `wenlan backup` lists them.
 - `wenlan backup restore` goes back to the newest one; add a name from the list for another day. It asks first, in your own terminal. It works too when a damaged library keeps Wenlan from starting. What was there before is kept, and the command prints how to undo the restore.

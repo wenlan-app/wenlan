@@ -54,6 +54,8 @@ impl Library {
         put(&places.pages.join(".git/HEAD"), "their own history");
         put(&places.home.join("rules/rules.md"), "Reply in English.");
         put(&places.home.join("skills/review/SKILL.md"), "Review it.");
+        put(&places.home.join("sources/Lease.md"), "Two years.");
+        put(&places.home.join("sources/notes.lock/Plan.md"), "Move.");
         put(&places.data.join("originals/chat.json"), "{}");
         put(
             &places.data.join("rulesync/personal.json"),
@@ -223,6 +225,34 @@ async fn ux_cli_22_a_damaged_library_comes_back_whole_and_the_restore_can_be_und
     assert_eq!(read(&places.pages.join("a-page.md")), "scrambled");
 }
 
+/// The app copies an added file to `sources`, and that copy may be the only
+/// one.
+#[tokio::test]
+async fn ux_cli_22_a_file_added_in_the_app_comes_back() {
+    let mut library = Library::new().await;
+    let backup = library.take(NOON).await.unwrap();
+    library.db = None;
+    let places = library.places.clone();
+    let added = places.home.join("sources");
+    std::fs::remove_dir_all(&added).unwrap();
+    put(&added.join("Later.md"), "Added after the backup.");
+
+    let done = restore(&places, &backup, NOON + DAY).await.unwrap();
+
+    assert_eq!(read(&added.join("Lease.md")), "Two years.");
+    assert_eq!(read(&added.join("notes.lock/Plan.md")), "Move.");
+    let later = done.before_restore.join("home/sources/Later.md");
+    assert_eq!(read(&later), "Added after the backup.");
+}
+
+/// A file added while the backup runs may miss from it, but then the saved
+/// database doesn't name it either.
+#[test]
+fn ux_cli_22_added_files_are_copied_after_the_database() {
+    let place = |path| PARTS.iter().position(|part| part.path == path).unwrap();
+    assert!(place(DATABASE) < place("sources"));
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_linked_pages_folder_is_copied_and_put_back_behind_its_link() {
@@ -277,8 +307,19 @@ async fn going_back_keeps_which_tools_are_on_and_can_be_undone() {
         .into_iter()
         .find(|backup| backup.before_restore)
         .unwrap();
-    restore(&places, &kept, NOON + DAY + 1).await.unwrap();
+    // In the same second it would write over what the first one set aside.
+    let error = restore(&places, &kept, NOON + DAY).await.unwrap_err();
+    assert!(error.to_string().contains("nothing was changed"), "{error}");
+    assert_eq!(read(&kept.dir.join("pages/a-page.md")), "a later edit");
+    let second = restore(&places, &kept, NOON + DAY + 1).await.unwrap();
     assert_eq!(read(&places.pages.join("a-page.md")), "a later edit");
+
+    // Nor is a folder whose record can't be read taken for a free one.
+    let aside = second.before_restore;
+    put(&aside.join(RECORD_FILE), "cut of");
+    let error = restore(&places, &kept, NOON + DAY + 1).await.unwrap_err();
+    assert!(error.to_string().contains("nothing was changed"), "{error}");
+    assert_eq!(read(&aside.join("pages/a-page.md")), "as it was");
 }
 
 #[tokio::test]
@@ -441,12 +482,11 @@ async fn a_failed_swap_puts_every_part_back() {
     let mut library = Library::new().await;
     let backup = library.take(NOON).await.unwrap();
     library.damage();
-    let places = library.places.clone();
-    // A file where the kept database's folder goes stops the swap late.
-    let kept = places
-        .backups
-        .join(format!("{BEFORE_RESTORE}{}", stamp(NOON + DAY)));
-    put(&kept.join("data/memorydb"), "in the way");
+    // No folder can be moved into itself, and this one is the last to go.
+    let places = Places {
+        backups: library.places.data.join("files-mirror/backups"),
+        ..library.places.clone()
+    };
     let error = restore(&places, &backup, NOON + DAY).await.unwrap_err();
     assert!(error.to_string().contains("as it was"), "{error}");
     assert_eq!(read(&places.pages.join("a-page.md")), "scrambled");

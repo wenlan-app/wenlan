@@ -267,6 +267,7 @@ function PageFilesDialog({ page, queue, onChanged, beforeChange, onEdit, onClose
             <figcaption>{t("pageFiles.now")}</figcaption>
           </figure>
         </div>}
+        {!missing && !cover && <p className="basis-diff__status">{t("pageFiles.noBefore")}</p>}
         {!missing && <p className="page-files-dialog__path">
           {names.join(", ") || file.path}
         </p>}
