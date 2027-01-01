@@ -23,7 +23,7 @@ the three checks in order; only a failed connection check stops early.
      installs anything; do not skip its consent.
 3. Waiting items: call `list_pending_revisions(limit=10)`. If exactly 10 come
    back, say "at least 10". Also run
-   `"$(PATH="$PATH:$HOME/.local/bin:$HOME/.wenlan/bin"; command -v wenlan)" --format json status`.
+   `"$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan)" --format json status`.
    Its `waiting`, when there, lists files Wenlan holds back and what to do: say
    so in one line. For a Git conflict, show both versions and ask which to keep.
    Never pick or merge them yourself, and change or delete nothing before the

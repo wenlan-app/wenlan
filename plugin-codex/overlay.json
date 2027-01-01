@@ -223,7 +223,7 @@
           "Run ONE Bash block:",
           "",
           "```bash",
-          "W=\"$(PATH=\"$PATH:$HOME/.local/bin:$HOME/.wenlan/bin\"; command -v wenlan)\"",
+          "W=\"$(PATH=\"$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin\"; command -v wenlan)\"",
           "\"$W\" pages \"<query>\"",
           "```",
           "",

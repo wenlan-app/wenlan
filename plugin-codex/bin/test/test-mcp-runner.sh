@@ -120,6 +120,17 @@ for data_dir in "Library/Application Support" ".local/share"; do
         "BIN:new-app:${agent_args}tool-arg" "$(run_runner)"
 done
 
+for how in XDG_DATA_HOME LOCALAPPDATA; do
+    new_case
+    make_bin "$case_dir/new app/wenlan-mcp" new-app
+    make_bin "$case_dir/old app/wenlan-mcp" old-app
+    mkdir -p "$case_dir/data home/wenlan" "$home/.wenlan/bin"
+    printf '%s\n' "$case_dir/new app/wenlan-mcp" > "$case_dir/data home/wenlan/wenlan-mcp.path"
+    printf '%s\n' "$case_dir/old app/wenlan-mcp" > "$home/.wenlan/bin/wenlan-mcp.path"
+    assert_eq "the path recorded under $how wins over the one in HOME/.wenlan" \
+        "BIN:new-app:${agent_args}tool-arg" "$(run_runner "$how=$case_dir/data home")"
+done
+
 # The path the app records for its own bundled copy, wherever it was run from.
 recorded_file="home/.wenlan/bin/wenlan-mcp.path"
 
@@ -203,6 +214,12 @@ make_bin "$case_dir/$installed" installed
 assert_eq 'LOCALAPPDATA/Programs/Wenlan (the per-user install) wins over HOME/.wenlan/bin' \
     "BIN:win-user:${agent_args}tool-arg" \
     "$(run_runner LOCALAPPDATA="$(printf '%s' "$case_dir/LocalAppData" | tr '/' '\\')")"
+
+new_case
+make_bin "$case_dir/LocalAppData/Programs/Wenlan/bin/wenlan-mcp.exe" win-program
+make_bin "$case_dir/$installed" installed
+assert_eq 'the program in LOCALAPPDATA/Programs/Wenlan/bin wins over HOME/.wenlan/bin' \
+    "BIN:win-program:${agent_args}tool-arg" "$(run_runner LOCALAPPDATA="$case_dir/LocalAppData")"
 
 new_case
 make_bin "$case_dir/LocalAppData/Wenlan/wenlan-mcp.exe" win-old

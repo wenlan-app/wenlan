@@ -14,8 +14,8 @@ stop. Leave installations, sharing and disabled choices alone.
 
 1. On the same local library, compare the names in `list_skills().skills`
    with the names marked `held` in `wenlan --format json skills list`.
-   Try `~/.wenlan/bin/wenlan` if the CLI is off PATH. Report local-only
-   skills separately.
+   If the CLI is off PATH, try `~/.local/bin/wenlan`, then
+   `~/.wenlan/bin/wenlan`. Report local-only skills separately.
 2. Compare the CLI's `delivered` entries for this tool with the skills
    it has enabled. Match by installed file or provider and declared name.
    A folder name can differ from the command. Recheck after providers
@@ -87,10 +87,10 @@ stale plugin cache.
 
 ### 3. Bootstrap
 
-Detect whether the `wenlan` CLI is on PATH:
+Detect whether the `wenlan` CLI is installed:
 
 ```bash
-command -v wenlan >/dev/null 2>&1 && echo present || echo absent
+[ -n "$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan)" ] && echo present || echo absent
 ```
 
 If absent, install and configure local memory:
@@ -140,7 +140,7 @@ while [ "$SECONDS" -lt "$deadline" ]; do
   sleep 1
 done
 if [ -z "$healthy" ]; then
-  W="$(PATH="$PATH:$HOME/.local/bin:$HOME/.wenlan/bin"; command -v wenlan)"
+  W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan)"
   "$W" doctor
   exit 1
 fi
@@ -169,7 +169,7 @@ code.
 Run the Wenlan CLI doctor through the resolved binary path:
 
 ```bash
-W="$(PATH="$PATH:$HOME/.local/bin:$HOME/.wenlan/bin"; command -v wenlan)"
+W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan)"
 "$W" doctor
 ```
 

@@ -135,7 +135,7 @@
           "Run ONE shell block:",
           "",
           "```bash",
-          "W=\"$(PATH=\"$PATH:$HOME/.local/bin:$HOME/.wenlan/bin\"; command -v wenlan)\"",
+          "W=\"$(PATH=\"$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin\"; command -v wenlan)\"",
           "\"$W\" pages \"<query>\"",
           "```",
           "",
@@ -384,14 +384,6 @@
           ],
           "to": [
             "### 2. Bootstrap"
-          ]
-        },
-        {
-          "from": [
-            "command -v wenlan >/dev/null 2>&1 && echo present || echo absent"
-          ],
-          "to": [
-            "{ command -v wenlan >/dev/null 2>&1 || [ -x \"$HOME/.local/bin/wenlan\" ] || [ -x \"$HOME/.wenlan/bin/wenlan\" ]; } && echo present || echo absent"
           ]
         },
         {
