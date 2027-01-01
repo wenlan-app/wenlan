@@ -645,7 +645,11 @@ async fn ux_who_19_memory_cited_by_the_source_page_follows() {
     let page = db.get_page("base-page").await.unwrap().unwrap();
     assert_eq!(page.content, PAGE.replace("blue", "green"));
     assert_eq!(page.citations[0].locator, *new_id);
-    assert!(report.pages_to_check.is_empty());
+    // Close in meaning, so it may be checked. The correction left it as it was.
+    assert!(report.pages_to_check.iter().all(|p| p.id == "ribbon-page"));
+    let ribbon = db.get_page("ribbon-page").await.unwrap().unwrap();
+    assert_eq!(ribbon.content, "The ribbon is yellow.");
+    assert_eq!(ribbon.version, 1);
 
     let undo = undo_source_correction(&db, &report.undo_id, None)
         .await
