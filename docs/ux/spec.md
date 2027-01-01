@@ -7115,6 +7115,15 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_anywhere_9_not_signed_in_a_web_tool_reaches_the_computer`,
   `ux_anywhere_9_the_switch_off_on_one_computer_ends_it_for_all`.
   原文：「find by meaning, isn't the priority on github, when they signed in locally, they'll access notes locally and have the added find by meaning」（2027-01-01 00:14Z, to a proposal that a computer that is on answers first）；「what if user not sign-in, they can still open web access with the limitation computer should be on?」；「whether we still let chatgpt.com reach relay the to the computer or cut it, let .com reach the github instead?」（2026-12-31 23:47Z，提問）
+- **UX-ANYWHERE-10** `planned` A Wenlan phone app can join later as one more of the
+  person's devices. Nothing is built for it now. What we do now leaves room: the
+  library stays plain files in the person's own storage, the code that reads them
+  stays apart from the computer app, and nothing needed to open or save a page exists
+  only in a program a phone cannot run. Proposed by the agents, not yet confirmed by
+  Qi-Xuan: the piece that opens and saves the library over the internet, if it is
+  ever needed, is written once, for the online service and the phone app alike.
+  Checked when either of them is designed. No test yet.
+  原文：「Have we also consider wenlan app maybe later? at least leave the room for them to join later」（2027-01-01 00:35Z）；「I'm just afraid we maintain 2 different codes, harder to maintain」（2027-01-01 00:34Z）
 
 ## From the terminal
 
