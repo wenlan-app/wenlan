@@ -7314,12 +7314,14 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   its own, and Wenlan says so and offers to move it along. A page that comes with a new Space and new text never
   shows the text in the old Space, also when the power goes in between, and an AI tool that may use only some Spaces never
   reads in a page's history what was written while it was in a Space it may not use.
-  A second page that nobody edited or chose to keep is the edit it holds: a delete for good that knew
-  that edit as part of the page takes it too, whichever arrives first. A delete made after the two were split does not.
+  The same holds for a memory, a rule and a skill that lies in a Space.
+  A delete for good covers every edit its computer had seen, also those written over since, so an old copy brings none of them back.
+  A second page that nobody edited or chose to keep is the edit it holds: such a delete takes it too, whichever arrives
+  first. Only when the person had the second page beside the first and deleted the first alone, the second stays.
   A page deleted in one place and edited in another by someone who had not seen the
   delete: a person's edit brings the page back, an AI's is kept in an
   archived page and said. A page deleted for good stays deleted: a version
-  a person wrote without knowing of it is kept whole as an archived page, on every
+  written without knowing of it, by a person or an AI tool, is kept on its second page where there is one, otherwise whole as an archived page, on every
   computer, and Wenlan says so and offers to delete that one for good too (that the page stays deleted and the
   new words are kept in the archive: agreed by Qi-Xuan, 2027-01-01 08:53Z, 「Sure」; that the archived page is the whole version, on every
   computer: added by the agents). Putting edits together is not writing: a late copy that only joins edits the
