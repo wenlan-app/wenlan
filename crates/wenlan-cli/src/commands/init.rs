@@ -803,7 +803,10 @@ pub async fn set_up_to_publish(
     let Some(space) = folder_space(client, &hint, &registered, &top).await? else {
         return Ok(None);
     };
-    let tied = client.repo_wiki_binding(&space).await?.is_some();
+    let tied = client
+        .repo_wiki_binding(&space)
+        .await?
+        .is_some_and(|binding| repo_wiki::same_root(&binding.repo_root, &top.to_string_lossy()));
     Ok(tied.then_some(space))
 }
 
@@ -866,20 +869,31 @@ mod tests {
                 let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
                 let address = listener.local_addr().unwrap();
                 let server = std::thread::spawn(move || {
-                    let (mut stream, _) = listener.accept().unwrap();
-                    let mut request = [0; 4096];
-                    let size = stream.read(&mut request).unwrap();
-                    let request = String::from_utf8_lossy(&request[..size]);
-                    assert!(request.starts_with(&format!("GET /api/spaces/{expected}/wiki/repo ")));
-                    let body = format!(
-                        r#"{{"space":"{expected}","repo_root":"/src/trips","folder":"wiki"}}"#
-                    );
-                    write!(
-                        stream,
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                        body.len(), body
-                    )
-                    .unwrap();
+                    let names: &[&str] = if expected == "alpha" {
+                        &["aaa", "alpha"]
+                    } else {
+                        &["trips"]
+                    };
+                    for name in names {
+                        let (mut stream, _) = listener.accept().unwrap();
+                        let mut request = [0; 4096];
+                        let size = stream.read(&mut request).unwrap();
+                        let request = String::from_utf8_lossy(&request[..size]);
+                        assert!(request.starts_with(&format!("GET /api/spaces/{name}/wiki/repo ")));
+                        let root = if *name == "aaa" {
+                            "/src/elsewhere"
+                        } else {
+                            "/src/trips"
+                        };
+                        let body =
+                            format!(r#"{{"space":"{name}","repo_root":"{root}","folder":"wiki"}}"#);
+                        write!(
+                            stream,
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            body.len(), body
+                        )
+                        .unwrap();
+                    }
                 });
                 let keys = tempfile::tempdir().unwrap();
                 let client = WenlanClient::for_test(&format!("http://{address}"))
@@ -888,7 +902,8 @@ mod tests {
                     mapped: None,
                     repository: Some(folder.into()),
                 };
-                let registered = HashSet::from(["alpha".to_string(), "trips".to_string()]);
+                let registered =
+                    HashSet::from(["aaa".to_string(), "alpha".to_string(), "trips".to_string()]);
                 let selected = folder_space(&client, &hint, &registered, Path::new("/src/trips"))
                     .await
                     .unwrap();

@@ -1389,6 +1389,15 @@ fn write_record(dir: &Path, record: &InstalledSkill) -> Result<(), RegistryError
     std::fs::rename(&tmp, &path).map_err(io_err(&path))
 }
 
+fn write_skill_md(path: &Path, bytes: &[u8]) -> Result<(), RegistryError> {
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))
+        .map_err(io_err(path))?;
+    std::io::Write::write_all(&mut tmp, bytes).map_err(io_err(path))?;
+    tmp.persist(path)
+        .map_err(|error| io_err(path)(error.error))?;
+    Ok(())
+}
+
 /// Write the author's files into the Wenlan folder under `scope`, keep any
 /// additions, and rebuild the ready copy. Refuses a name that holds a
 /// different skill, or a folder Wenlan did not download.
@@ -1511,7 +1520,12 @@ pub fn set_scope(root: &Path, name: &str, scope: Scope) -> Result<InstalledSkill
     }
     record.scope = scope;
     write_record(&target, &record)?;
-    rebuild(&target, &record)?;
+    let author = meta(&target).join(AUTHOR_DIR).join("SKILL.md");
+    let bytes = std::fs::read(&author).map_err(io_err(&author))?;
+    let text = String::from_utf8_lossy(&bytes);
+    let additions = std::fs::read_to_string(meta(&target).join(ADDITIONS_FILE)).unwrap_or_default();
+    let ready = compose_skill_md(&text, &record.scope, &additions);
+    write_skill_md(&target.join("SKILL.md"), ready.as_bytes())?;
     Ok(record)
 }
 
@@ -1540,11 +1554,19 @@ pub fn follow_renamed_space(
                 return Ok(());
             }
             let ready = skill_dir(root, &record.scope, name).join("SKILL.md");
+            let bytes = std::fs::read(&ready).map_err(io_err(&ready))?;
+            let mut errors = Vec::new();
             for tool in &copies {
                 let target = tool.join(name).join("SKILL.md");
-                std::fs::copy(&ready, &target).map_err(io_err(&target))?;
+                if let Err(error) = write_skill_md(&target, &bytes) {
+                    errors.push(error.to_string());
+                }
             }
-            Ok(())
+            if errors.is_empty() {
+                Ok(())
+            } else {
+                Err(RegistryError::Refused(errors.join("; ")))
+            }
         }) {
             Ok(_) => followed += 1,
             Err(error) => failed.push(format!("{name}: {error}")),

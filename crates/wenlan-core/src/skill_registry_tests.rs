@@ -1759,8 +1759,13 @@ fn skill_registry_space_rename_keeps_tool_files() {
     .unwrap();
     deliver(&root, "pack", std::slice::from_ref(&tool)).unwrap();
     std::fs::write(tool.join("pack/my-notes.txt"), "Mine").unwrap();
+    std::fs::write(root.join("spaces/Trips/skills/pack/my-notes.txt"), "Held").unwrap();
 
     follow_renamed_space(&root, std::slice::from_ref(&tool), "Trips", "Journeys").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(root.join("spaces/Journeys/skills/pack/my-notes.txt")).unwrap(),
+        "Held"
+    );
     assert_eq!(
         std::fs::read_to_string(tool.join("pack/my-notes.txt")).unwrap(),
         "Mine"
@@ -1788,6 +1793,24 @@ fn skill_registry_space_rename_keeps_tool_files() {
     assert_eq!(
         std::fs::read_to_string(tool.join("pack/my-notes.txt")).unwrap(),
         "Mine"
+    );
+    let blocked = scratch.path().join("blocked/pack");
+    std::fs::create_dir_all(blocked.join("SKILL.md")).unwrap();
+    std::fs::write(blocked.join(MANAGED_MARKER), "").unwrap();
+    let error = follow_renamed_space(
+        &root,
+        &[scratch.path().join("blocked"), tool.clone()],
+        "Journeys",
+        "Voyages",
+    )
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains(&blocked.join("SKILL.md").display().to_string())
+            && std::fs::read_to_string(tool.join("pack/SKILL.md"))
+                .unwrap()
+                .contains("Space \"Voyages\"")
     );
 }
 
