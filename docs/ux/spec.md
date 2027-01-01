@@ -2797,8 +2797,13 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 - **UX-FIND-13** `shipped` When a page is corrected, its line in the page list,
   the one an AI tool reads first, says the new answer right away, on every
   computer the page reaches. A summary someone wrote separately stays as it is.
-  Proposed by the agents, not yet confirmed by Qi-Xuan. Test
-  `ux_find_13_a_correction_reaches_the_page_list_without_a_restart`.
+  Proposed by the agents, not yet confirmed by Qi-Xuan. Tests
+  `ux_find_13_a_correction_reaches_the_page_list_without_a_restart`,
+  `ux_find_13_a_start_keeps_a_summary_someone_wrote`,
+  `ux_find_13_a_steep_rewrite_keeps_a_summary_someone_wrote`,
+  `ux_find_13_a_background_refresh_keeps_a_summary_someone_wrote`,
+  `ux_find_13_a_steep_rewrite_fills_a_page_without_a_summary` and
+  `ux_find_13_a_line_differing_only_in_source_marks_is_refreshed`.
 - **UX-FIND-14** `shipped` An AI tool that reads a page gets its text, its
   version, what is out of date and which source backs which sentence, without
   Wenlan's own bookkeeping, so a short page stays a short read. A source that
@@ -3002,7 +3007,9 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
 - **UX-SPACE-1** `shipped` A Space's page opens with its Brief, in plain
   words: where the work stands in a sentence or two, when an AI tool last
   handed off, and what is in progress, newest first, one line each. Three
-  show; the rest fold under "N more". The Brief sits in one white panel with a thin border:
+  show; the rest fold under "N more". A summary an AI tool wrote as
+  lines or bullets keeps its lines, never run together (test
+  `ux_space_1_a_summary_keeps_its_first_two_sentences`). The Brief sits in one white panel with a thin border:
   where it stands on the left, what is in progress on the right. A Space
   with no Brief is its pages alone. No other new buttons or panels. Exception:
   the one-time how-I-work ask (UX-SKILL-1).

@@ -33,6 +33,7 @@
   color: var(--mem-text);
   font: 400 15px/1.65 var(--mem-font-body);
   overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 
 .space-brief-meta {
