@@ -392,6 +392,28 @@ fn review_not_asked(waiting: &AiToolRuleReviews) -> String {
 /// Why the box did not come up. `scripts/product_check.py` looks for it.
 const TOO_LONG_HERE: &str = "This question can't be shown whole here.";
 
+/// A yes to a change that no longer fits what was shown: it stays on the list.
+const STILL_WAITING: &str = "The rules or AI tools changed after this was suggested, so nothing was changed. It is still waiting, and you can propose it anew if the person wants.";
+
+fn out_of_date_but_waiting(error: &WenlanError) -> bool {
+    matches!(error, WenlanError::Api { status: 409, reason: Some(reason) }
+        if reason == wenlan_types::personal_rules::refusal::WAITING_PLAN_OUT_OF_DATE)
+}
+
+#[test]
+fn rule_answer_stale_waiting_plan_says_it_is_still_waiting() {
+    let refused = |reason: &str| {
+        out_of_date_but_waiting(&WenlanError::Api {
+            status: 409,
+            reason: Some(reason.into()),
+        })
+    };
+    assert!(refused(
+        wenlan_types::personal_rules::refusal::WAITING_PLAN_OUT_OF_DATE
+    ));
+    assert!(!refused("Something else."));
+}
+
 /// Why a yes did not go through: `refused` when Wenlan said no to it.
 fn yes_failed(error: &WenlanError, refused: &'static str) -> &'static str {
     match error {
@@ -754,7 +776,7 @@ fn waits_in_wenlan(count: usize) -> String {
 pub(super) enum Accepted {
     /// The version of the rules it wrote.
     Rules(String),
-    Skill(SkillUndo),
+    Skill(SkillUndo, Option<String>),
     /// One of two wordings, or each tool's own.
     Wording(SkillPick, Option<SkillUndo>),
 }
@@ -795,9 +817,14 @@ impl Asked {
             Ok(said) => said,
             Err(words) => (words, None),
         };
+        let mut words = words.to_string();
+        if let Some(Accepted::Skill(_, Some(message))) = &made {
+            words.push(' ');
+            words.push_str(message);
+        }
         Told {
             made,
-            words: words.to_string(),
+            words,
             refused,
             waits,
             stops,
@@ -909,6 +936,7 @@ impl WenlanMcpServer {
             Err(WenlanError::Api {
                 status: 404 | 422, ..
             }) => Err(GONE),
+            Err(error) if out_of_date_but_waiting(&error) => Err(STILL_WAITING),
             // Wenlan says 409 to most failures, a passing one included, so
             // what waits now tells which it was.
             Err(WenlanError::Api { status: 409, .. }) => Err(match self.waiting_plans().await {
@@ -1058,9 +1086,14 @@ impl WenlanMcpServer {
             )
             .await;
         Some(match answered {
-            Ok(SaveSkillResult::Saved { undo, .. }) => match pick {
+            Ok(SaveSkillResult::Saved { undo, delivery, .. }) => match pick {
                 Some(pick) => Asked::Done(WORDING_USED, Some(Accepted::Wording(pick, undo))),
-                None => Asked::Done(SKILL_SAVED, undo.map(Accepted::Skill)),
+                None => {
+                    let message = delivery
+                        .map(|report| report.message)
+                        .filter(|message| message.contains("was left out, its folder is gone."));
+                    Asked::Done(SKILL_SAVED, undo.map(|undo| Accepted::Skill(undo, message)))
+                }
             },
             Ok(SaveSkillResult::Dismissed { .. }) if pick == Some(SkillPick::KeepOwn) => {
                 Asked::Done(KEPT_OWN, Some(Accepted::Wording(SkillPick::KeepOwn, None)))
@@ -1278,7 +1311,7 @@ impl WenlanMcpServer {
             }
             (Waiting::Skill(skill), made) if !told.refused => {
                 let undo = match made {
-                    Some(Accepted::Skill(undo)) => Some(undo.clone()),
+                    Some(Accepted::Skill(undo, _)) => Some(undo.clone()),
                     _ => None,
                 };
                 vec![self.accepted_skill_item(skill, undo, &from)]

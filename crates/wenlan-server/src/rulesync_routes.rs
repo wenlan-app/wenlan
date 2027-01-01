@@ -1001,6 +1001,7 @@ async fn execute(
                 let report = sync_then_send(
                     caller == SyncCaller::Agent,
                     first,
+                    rulesync_registry::has_waiting_agent_save(&setup.data)?,
                     || setup.send_plain_edits(&generated),
                     || setup.sync_for_caller(&generated, caller),
                 );
@@ -1141,10 +1142,11 @@ fn auto_share_after_sync_in(
 fn sync_then_send(
     for_agent: bool,
     mut report: RulesSyncReport,
+    waiting_save: bool,
     send: impl FnOnce() -> PlainEditsSent,
     again: impl FnOnce() -> Result<RulesSyncReport>,
 ) -> RulesSyncReport {
-    if report.blocked.is_empty() {
+    if report.blocked.is_empty() && !waiting_save {
         return report;
     }
     let sent = send();
@@ -7405,7 +7407,10 @@ impl Setup {
         // The person's own skill takes the place of an unchanged team copy
         // by itself, with no review.
         for (folder, id) in std::mem::take(&mut skills.deliveries) {
-            if path_blocked(&manifest.unmanaged_skills, &folder) || !team_copies.contains(&folder) {
+            if path_blocked(&manifest.unmanaged_skills, &folder)
+                || !team_copies.contains(&folder)
+                || rulesync_registry::waits_for_the_persons_yes(&self.data, &id)?
+            {
                 continue;
             }
             if let Some(replacements) = replacements.as_deref_mut() {
@@ -7592,6 +7597,25 @@ impl Setup {
             .collect())
     }
 
+    /// The connected tools a skill of the person's is delivered to whose
+    /// folder is gone.
+    pub(crate) fn skill_tools_gone(&self) -> Result<Vec<SavedSkillTool>> {
+        let Some(manifest) = self.load()? else {
+            return Ok(Vec::new());
+        };
+        let delivered_to = skill_delivery_targets(&manifest);
+        let root = self.home_files()?;
+        Ok(PERSONAL_TARGETS
+            .iter()
+            .filter(|target| {
+                manifest.master.enrolls_target(target.id)
+                    && delivered_to.contains(target.id)
+                    && root.read(target.folder(), false).ok() == Some(Snapshot::Absent)
+            })
+            .map(|target| target.tool)
+            .collect())
+    }
+
     pub(crate) fn plan_skill_undo_removals(
         &self,
         review: &mut SkillReviewDelivery,
@@ -7689,12 +7713,16 @@ impl Setup {
         // Only a tool the plan can write to counts as having received the
         // skill: one it puts nothing in is asked again once it can.
         let delivered_to = skill_delivery_targets(&manifest);
+        let root = self.home_files()?;
         let tools = PERSONAL_TARGETS
             .iter()
-            .filter(|target| tools.contains(&target.tool) && delivered_to.contains(target.id))
+            .filter(|target| {
+                tools.contains(&target.tool)
+                    && delivered_to.contains(target.id)
+                    && root.read(target.folder(), false).ok() != Some(Snapshot::Absent)
+            })
             .map(|target| target.tool)
             .collect();
-        let root = self.home_files()?;
         let inputs = RegistryInputs::Review {
             approved,
             sources: reviewed,
@@ -7841,6 +7869,7 @@ impl Setup {
             }
             match root.read(target.folder(), false) {
                 Ok(Snapshot::Directory { .. }) => {}
+                Ok(Snapshot::Absent) => continue,
                 #[cfg(windows)]
                 Err(error) if error.kind() == std::io::ErrorKind::Unsupported => {
                     result.block(
@@ -7982,7 +8011,15 @@ impl Setup {
                 {
                     Ok(current) => current,
                     Err(error) => {
-                        result.block(Code::ReadFailed, format!("{}: {error:#}", folder.display()));
+                        let code = if error
+                            .downcast_ref::<rulesync_registry::MissingSkillCopy>()
+                            .is_some()
+                        {
+                            Code::SkillEntryMissing
+                        } else {
+                            Code::ReadFailed
+                        };
+                        result.block(code, format!("{}: {error:#}", folder.display()));
                         continue;
                     }
                 };
@@ -15353,7 +15390,13 @@ mod tests {
         let report = |for_agent| {
             let mut first = f.sync_with("");
             first.blocked = vec!["x".into()];
-            sync_then_send(for_agent, first, || sent.clone(), || Ok(f.sync_with("")))
+            sync_then_send(
+                for_agent,
+                first,
+                false,
+                || sent.clone(),
+                || Ok(f.sync_with("")),
+            )
         };
         assert!(report(false)
             .message

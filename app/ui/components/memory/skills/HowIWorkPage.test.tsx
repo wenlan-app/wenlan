@@ -471,9 +471,12 @@ describe("How-I-work page", () => {
     const menu = screen.getByRole("menu");
     expect(within(menu).getByRole("menuitem", { name: "Undo last night" })).toBeDisabled();
     const stop = within(menu).getByRole("menuitem", { name: "Stop" });
-    expect(stop).toHaveAccessibleDescription("Stop means AI tools can’t read this page right away. The page stays here, and you can start it again later.");
+    const stopSentence = "Stop means AI tools can’t read this page right away. The page stays here, and you can start it again later.";
+    expect(stop).toHaveAccessibleDescription(stopSentence);
     // The sentence is in the menu only, not in the page body.
-    expect(document.querySelectorAll(".how-i-work-stop-note")).toHaveLength(0);
+    const shown = screen.getAllByText(stopSentence);
+    expect(shown).toHaveLength(1);
+    expect(menu).toContainElement(shown[0]);
     expect(within(menu).getByRole("menuitem", { name: "Update now" })).toHaveFocus();
     fireEvent.keyDown(menu, { key: "ArrowDown" });
     expect(stop).toHaveFocus();
