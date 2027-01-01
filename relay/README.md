@@ -1197,7 +1197,7 @@ next refresh or reconnect, no re-consent. The directory reads no resources,
 and sessions and offline snapshots are bound to the surface they opened
 under. Reviewer logins are per host too (`MUSE_SAMPLE_ACCOUNT`, resource
 the directory's `/mcp`), so a directory login signs in nowhere else; the
-device still enrolls and extends through the relay host. Writes and
+device still enrolls through the relay host. Writes and
 deletions spend the hourly write budget and reads never do; inside a
 made-up reviewer library still pinned by a live write login on that host
 that budget is 300 an hour instead of 60, because a directory tests a
