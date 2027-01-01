@@ -1688,6 +1688,18 @@ fn exact_reference(tool: &str, value: &str) -> bool {
     }
 }
 
+/// How a person names an environment variable in this tool's settings, in the
+/// one form `exact_reference` and the Codex fields below take.
+pub fn reference_form(tool: &str) -> &'static str {
+    match tool {
+        "claudecode" | "geminicli" => "refer to it as ${NAME}",
+        "cursor" => "refer to it as ${env:NAME}",
+        "opencode" => "refer to it as {env:NAME}",
+        "codexcli" => "name that variable in env_vars, or in bearer_token_env_var",
+        _ => "refer to that variable instead",
+    }
+}
+
 /// Whether a string in a setting may hold a key. Every string leaf and name
 /// goes through this: a token-looking part (`leaf_safe`), a flag or
 /// assignment that carries a value (`command_risky`), a credential word
@@ -3189,6 +3201,17 @@ pub fn enrolled(home: &Path, location: &Location, tools: &BTreeSet<&str>) -> boo
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn ux_skill_27_the_advice_is_a_form_the_tool_itself_takes() {
+        for tool in ["claudecode", "geminicli", "cursor", "opencode"] {
+            let advice = reference_form(tool);
+            let form = advice.strip_prefix("refer to it as ").unwrap();
+            assert!(exact_reference(tool, form), "{tool}: {advice}");
+        }
+        let codex = reference_form("codexcli");
+        assert!(codex.contains("env_vars") && codex.contains("bearer_token_env_var"));
+    }
 
     #[test]
     fn putting_an_mcp_server_back_keeps_the_comments_inside_it() {

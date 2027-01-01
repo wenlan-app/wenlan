@@ -5497,7 +5497,7 @@ mod tests {
         (f, before)
     }
 
-    const KEY_NOTICE: &str = "keyed has a value in Codex that may be a key, so it isn't shared. Put it in an environment variable and refer to it as ${NAME}; then it's shared to the tools that can read an environment reference.";
+    const KEY_NOTICE: &str = "keyed has a value in Codex that may be a key, so it isn't shared. Put that value in an environment variable and name that variable in env_vars, or in bearer_token_env_var. Then the server can be shared with the tools that read environment variables.";
 
     // The old writer inserted a comma before existing whitespace and a
     // newline-indented member just before the close of mcpServers.

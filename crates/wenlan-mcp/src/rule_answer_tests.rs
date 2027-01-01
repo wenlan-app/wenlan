@@ -53,7 +53,7 @@ async fn daemon_with_waiting_plan() -> MockServer {
     daemon
 }
 
-const KEY_NOTICE: &str = "billing has a value in Codex that may be a key, so it isn't shared. Put it in an environment variable and refer to it as ${NAME}; then it's shared to the tools that can read an environment reference.";
+const KEY_NOTICE: &str = "billing has a value in Codex that may be a key, so it isn't shared. Put that value in an environment variable and name that variable in env_vars, or in bearer_token_env_var. Then the server can be shared with the tools that read environment variables.";
 
 /// The relayed yes must carry the AI-tool marker and name the plan shown.
 async fn expect_answer(daemon: &MockServer, expect: u64) {
