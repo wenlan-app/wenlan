@@ -554,6 +554,9 @@ pub async fn correct_at_source(
                 (Source::Page(page), Ok(change)) => {
                     match correct_page(db, &mut receipt, &page, &change, knowledge_path).await {
                         Ok(rests_on) => {
+                            // Now, not only at the end: the next answer can take
+                            // a while, and the page would ask meanwhile.
+                            own_bases_are_fine(db, &receipt).await;
                             wanted.extend(rests_on);
                             report.corrected.push(CorrectedSource {
                                 kind: "page".into(),
@@ -681,9 +684,7 @@ pub async fn correct_at_source(
                 .push(leave(db, "memory", &new_id, LeftReason::Unsure).await),
         }
     }
-    if let Err(error) = confirm_own_bases(db, &receipt).await {
-        log::warn!("[source-correction] a page still asks to confirm its basis: {error}");
-    }
+    own_bases_are_fine(db, &receipt).await;
     // The database failed: the person is still told about every source.
     for (id, _, _) in rest {
         report
@@ -727,16 +728,21 @@ async fn confirm_own_bases(db: &MemoryDB, receipt: &Receipt) -> Result<(), Wenla
     Ok(db.confirm_corrected_bases(&changed, &wrote).await?)
 }
 
+/// [`confirm_own_bases`], where a failure only leaves the page asking.
+async fn own_bases_are_fine(db: &MemoryDB, receipt: &Receipt) {
+    if let Err(error) = confirm_own_bases(db, receipt).await {
+        log::warn!("[source-correction] a page still asks to confirm its basis: {error}");
+    }
+}
+
 /// [`confirm_own_bases`] once a check wrote a page because of this memory.
 pub(crate) async fn confirm_bases_after_check(db: &MemoryDB, memory_id: &str) {
-    let confirmed = async {
-        match db.correction_that_wrote(memory_id).await? {
-            Some(receipt) => confirm_own_bases(db, &receipt).await,
-            None => Ok(()),
+    match db.correction_that_wrote(memory_id).await {
+        Ok(Some(receipt)) => own_bases_are_fine(db, &receipt).await,
+        Ok(None) => {}
+        Err(error) => {
+            log::warn!("[source-correction] a page still asks to confirm its basis: {error}");
         }
-    };
-    if let Err(error) = confirmed.await {
-        log::warn!("[source-correction] a page still asks to confirm its basis: {error}");
     }
 }
 
