@@ -35,6 +35,37 @@ pub struct SharedSyncRequest {
     /// this Wenlan's profile; the call is refused when that is empty too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub member_name: Option<String>,
+    /// The [`TwoLibraries::library`] the person has said yes to. Only theirs
+    /// to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bring_together: Option<String>,
+}
+
+/// How much a library holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LibraryHolds {
+    pub pages: usize,
+    /// Archived pages. They travel too.
+    pub archived: usize,
+    pub memories: usize,
+    pub rules: usize,
+    pub skills: usize,
+    /// It holds something, also when none of these numbers count it.
+    pub something: bool,
+    /// Some of its files cannot be read yet, as while a cloud drive still
+    /// brings them: there is more than these numbers say.
+    pub arriving: bool,
+}
+
+/// The library here and one in another place that never were one, and both
+/// hold something. They come together only after the person says so.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TwoLibraries {
+    /// Names the one there. A yes counts for this one only.
+    pub library: String,
+    pub here: LibraryHolds,
+    pub there: LibraryHolds,
 }
 
 /// A team server to sync a Space through.
@@ -85,6 +116,10 @@ pub struct SharedFolder {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_id: Option<String>,
     pub members: Vec<SharedMember>,
+    /// A library that never met the one here, which holds something too: the person
+    /// says yes before they come together. Only the person is told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub two_libraries: Option<TwoLibraries>,
 }
 
 /// `POST /api/shared/folder` answer: `shared` is `None` when the folder

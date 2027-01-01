@@ -641,6 +641,33 @@ pub fn sub_dirs(dir: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
+/// [`sub_dirs`] for who must know that there are none: a folder or an entry
+/// that is there and can't be read is an error, where [`sub_dirs`] leaves
+/// out that one and keeps the others.
+pub fn listed_sub_dirs(dir: &Path) -> std::io::Result<Vec<(String, PathBuf)>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let mut out = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let name = drive_copy_of(&name).unwrap_or(&name);
+        if is_safe_id(name) {
+            out.push((name.to_string(), entry.path()));
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
 /// Reads every member's versions. A file that cannot be read is skipped and
 /// counted; reading goes on.
 /// Proposals and decisions that cannot be read yet are not counted: only

@@ -28,9 +28,15 @@ impl Computer {
     }
 
     fn look(&mut self) -> Vec<Offer> {
-        pass(&self.settings, &self.folder, &self.skills, &mut self.seen)
-            .unwrap()
-            .offers
+        pass(
+            &self.settings,
+            &self.folder,
+            None,
+            &self.skills,
+            &mut self.seen,
+        )
+        .unwrap()
+        .offers
     }
 
     /// A pass; the person's list or the tools get what is offered, and a
@@ -56,7 +62,7 @@ impl Computer {
 
     /// The texts kept beside the skills, each after the one in use.
     fn kept(&self) -> Vec<(String, String)> {
-        let kept = kept_in(&self.settings, &self.folder).unwrap();
+        let kept = kept_in(&self.settings, &self.folder, None).unwrap();
         kept.into_iter()
             .map(|one| (one.in_use.unwrap_or_default(), one.text))
             .collect()
@@ -64,9 +70,9 @@ impl Computer {
 
     /// The person was shown every kept text, and this one stays.
     fn settle(&mut self, stays: &str) {
-        let shown = kept_in(&self.settings, &self.folder).unwrap();
+        let shown = kept_in(&self.settings, &self.folder, None).unwrap();
         let stays_there = Some(stays.to_owned());
-        assert!(settle_in(&self.settings, &self.folder, &shown, stays_there).unwrap());
+        assert!(settle_in(&self.settings, &self.folder, None, &shown, stays_there).unwrap());
         self.save("notes", stays);
     }
 
@@ -197,9 +203,23 @@ fn an_offer_the_other_computer_took_back_is_settled() {
     pc.sync(false);
     mac.save("run", "one");
     mac.sync(true);
-    let mut settled = || pass(&pc.settings, &pc.folder, &pc.skills, &mut pc.seen);
+    let mut settled = || pass(&pc.settings, &pc.folder, None, &pc.skills, &mut pc.seen);
     assert_eq!(settled().unwrap().settled, ["run"]);
     assert!(settled().unwrap().settled.is_empty());
+}
+
+/// A cloud drive can bring another library while a pass is on its way.
+#[test]
+fn ux_anywhere_14_skills_that_arrive_during_a_pass_wait_for_the_next() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut late = Computer::new(dir.path(), "late");
+    late.save("theirs", "one");
+    late.sync(true);
+    let mut mac = Computer::new(dir.path(), "mac");
+    let known = Members::from(["mac".to_owned()]);
+    let mut pass = |only| pass(&mac.settings, dir.path(), only, &mac.skills, &mut mac.seen);
+    assert!(pass(Some(&known)).unwrap().offers.is_empty());
+    assert_eq!(pass(None).unwrap().offers.len(), 1);
 }
 
 /// Two computers with the same skill `notes`, then changed on both before
@@ -291,10 +311,10 @@ fn the_kept_text_can_be_the_one_that_stays() {
     let [(_, other)] = &mac.kept()[..] else {
         panic!();
     };
-    let shown = kept_in(&mac.settings, dir.path()).unwrap();
+    let shown = kept_in(&mac.settings, dir.path(), None).unwrap();
     mac.settle(other);
     // The PC was shown the same two, and answers when it is settled.
-    assert!(!settle_in(&pc.settings, dir.path(), &shown, Some("late".into())).unwrap());
+    assert!(!settle_in(&pc.settings, dir.path(), None, &shown, Some("late".into())).unwrap());
     mac.sync(true);
     assert_eq!(pc.sync(true), 1);
     assert_eq!(pc.text("notes"), other);
@@ -331,9 +351,9 @@ fn choosing_what_is_still_here_counts_while_the_others_waits_for_a_yes() {
 fn an_answer_never_takes_out_what_makes_it_a_skill() {
     let dir = tempfile::tempdir().unwrap();
     let [mac, _pc] = changed_on_both(dir.path(), "one", "from the Mac", "from the PC");
-    let shown = kept_in(&mac.settings, &mac.folder).unwrap();
-    settle_in(&mac.settings, &mac.folder, &shown, None).unwrap_err();
-    assert_eq!(kept_in(&mac.settings, &mac.folder).unwrap(), shown);
+    let shown = kept_in(&mac.settings, &mac.folder, None).unwrap();
+    settle_in(&mac.settings, &mac.folder, None, &shown, None).unwrap_err();
+    assert_eq!(kept_in(&mac.settings, &mac.folder, None).unwrap(), shown);
 }
 
 #[test]

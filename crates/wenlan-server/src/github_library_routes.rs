@@ -21,8 +21,8 @@ use tokio::task::JoinHandle;
 use wenlan_core::github_folder::library::{self, Which};
 use wenlan_core::github_folder::Pass;
 use wenlan_core::shared_space::{
-    leave_at, library_before_at, set_library_before_at, settings_path, share_settings_at,
-    LibraryBefore, Scope,
+    agree_to_library, leave_at, library_before_at, set_library_before_at, settings_path,
+    share_settings_at, LibraryBefore, Scope,
 };
 use wenlan_types::github_folder::{
     ConnectLibraryRequest, FolderSyncProblem, FolderSyncState, FolderSyncStatus, LibraryOnGithub,
@@ -368,7 +368,7 @@ async fn bring_back(state: &SharedState) {
         return;
     };
     if library_folder().is_none() && !starting() {
-        start(state, repository, By::SigningIn, since);
+        start(state, repository, By::SigningIn, since, None);
     }
 }
 
@@ -468,6 +468,7 @@ pub async fn connect(
 ) -> Result<Json<LibraryOnGithub>, ServerError> {
     only_the_person(&headers)?;
     let suggested = answer(&state, None).await?.0.suggested;
+    let together = request.bring_together;
     let named = request.repository.map(|name| name.trim().to_owned());
     let Some(repository) = named.filter(|name| !name.is_empty()).or(suggested) else {
         return answer(&state, Some((None, FolderSyncProblem::SignInAgain))).await;
@@ -494,7 +495,7 @@ pub async fn connect(
     };
     NOT_BY_ITSELF.store(another, Ordering::SeqCst);
     let since = STOPS.load(Ordering::SeqCst);
-    let problem = start(&state, repository.clone(), By::ThePerson, since)
+    let problem = start(&state, repository.clone(), By::ThePerson, since, together)
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))??;
     answer(&state, problem.map(|problem| (Some(repository), problem))).await
@@ -522,11 +523,12 @@ fn start(
     repository: String,
     by: By,
     since: u64,
+    together: Option<String>,
 ) -> JoinHandle<Result<Option<FolderSyncProblem>, ServerError>> {
     let starting = Starting::now(&repository);
     let state = state.clone();
     tokio::spawn(async move {
-        let ended = first(&state, &repository, by, since).await;
+        let ended = first(&state, &repository, by, since, together).await;
         // Signing in again tells the account nothing new: it may know by now
         // that the other computers have it elsewhere.
         if by == By::ThePerson && matches!(ended, Ok(None)) && connected().is_some() {
@@ -545,12 +547,14 @@ fn start(
 
 /// The first time on this computer. What another computer has put on GitHub
 /// must be here before the library looks at the folder, or the library would
-/// start a second one.
+/// start a second one. Two libraries that never met wait for the person's yes
+/// to the one that is there (`together`): nothing was sent by then.
 async fn first(
     state: &SharedState,
     repository: &str,
     by: By,
     since: u64,
+    together: Option<String>,
 ) -> Result<Option<FolderSyncProblem>, ServerError> {
     let Some(sign_in) = state.read().await.github_sign_in.clone() else {
         return Ok(Some(FolderSyncProblem::SignInAgain));
@@ -588,6 +592,13 @@ async fn first(
         return Ok(None);
     };
     let root = wenlan_core::config::data_root();
+    let folder = library::folder_for(&root, repository)
+        .ok_or_else(|| ServerError::Internal("the repository has no folder".into()))?;
+    let settings = settings_path();
+    if let Some(library) = together {
+        agree_to_library(&settings, &folder, &library).await?;
+    }
+    let which = library::which_at_first(&settings, &folder).await;
     let sync = |which| {
         library::sync(
             &root,
@@ -598,22 +609,49 @@ async fn first(
             &wanted,
         )
     };
-    let mut pass = sync(Which::Here).await;
+    let mut pass = sync(which).await;
     if starts_anew(&pass, by) {
         pass = sync(Which::New).await;
     }
-    match pass {
-        Pass::Same { .. } => {}
-        Pass::Stopped(problem) => return Ok(Some(problem)),
-        Pass::Later(why) | Pass::Failed(why) | Pass::Busy(why) => {
-            return Err(ServerError::Upstream(why));
+    loop {
+        if let Some(ended) = not_the_same(pass) {
+            return ended;
         }
+        if let Some(two) = crate::spaces_routes::meet(state, &folder).await? {
+            return Ok(Some(FolderSyncProblem::TwoLibraries(two)));
+        }
+        let db = state.read().await.db.clone();
+        let db = db.ok_or(ServerError::DbNotInitialized)?;
+        let name = crate::spaces_routes::shared_member_name(&db, None).await?;
+        let begun = library::begin(&root, repository, &settings, &name, &sign_in, &wanted).await;
+        if !wanted() {
+            leave()?;
+            return Ok(None);
+        }
+        // Another computer began its library there at the same moment. The
+        // person is asked about that one.
+        if begun != Pass::Stopped(FolderSyncProblem::TakenBackOnGithub) {
+            if let Some(ended) = not_the_same(begun) {
+                return ended;
+            }
+            break;
+        }
+        pass = sync(Which::New).await;
     }
-    let folder = library::folder_for(&root, repository)
-        .ok_or_else(|| ServerError::Internal("the repository has no folder".into()))?;
     library_with(state, &folder, since).await?;
     look_in_turn(state, &folder, MayDelete::default(), Which::Here).await;
     Ok(None)
+}
+
+/// What a first time ends with, unless both sides are the same now.
+fn not_the_same(pass: Pass) -> Option<Result<Option<FolderSyncProblem>, ServerError>> {
+    match pass {
+        Pass::Same { .. } => None,
+        Pass::Stopped(problem) => Some(Ok(Some(problem))),
+        Pass::Later(why) | Pass::Failed(why) | Pass::Busy(why) => {
+            Some(Err(ServerError::Upstream(why)))
+        }
+    }
 }
 
 /// A copy left from before says nothing about what the person wants when they
@@ -643,6 +681,7 @@ async fn library_with(state: &SharedState, folder: &Path, since: u64) -> Result<
         host: None,
         member_id: None,
         member_name: None,
+        bring_together: None,
     };
     let done = crate::spaces_routes::shared_sync(state, Scope::Library, request).await;
     if stopped() {
