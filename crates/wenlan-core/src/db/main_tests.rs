@@ -11021,6 +11021,31 @@ async fn test_update_memory() {
 }
 
 #[tokio::test]
+async fn ux_mem_17_an_edited_memory_goes_by_its_new_first_line() {
+    let (db, _dir) = test_db().await;
+    let named = |id: &str, title: &str| RawDocument {
+        title: title.to_string(),
+        ..make_memory_doc(id, "The van needs its service.", "fact", "work", "agent")
+    };
+    db.upsert_documents(vec![
+        named("mem-unnamed", "The van needs its service."),
+        named("mem-named", "Van upkeep"),
+    ])
+    .await
+    .unwrap();
+    for (id, title) in [
+        ("mem-unnamed", "The van was sold."),
+        ("mem-named", "Van upkeep"),
+    ] {
+        db.update_memory(id, "The van was sold.\nNo service needed.")
+            .await
+            .unwrap();
+        let memory = db.get_memory_detail(id).await.unwrap().unwrap();
+        assert_eq!(memory.title, title, "{id}");
+    }
+}
+
+#[tokio::test]
 async fn update_memory_marks_every_dependent_page_stale_for_logical_and_row_locators() {
     let (db, _dir) = test_db().await;
     db.upsert_documents(vec![make_memory_doc(

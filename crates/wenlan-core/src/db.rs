@@ -37456,6 +37456,17 @@ impl MemoryDB {
         let mutation_timestamp = chrono::Utc::now()
             .timestamp()
             .max(head.last_modified.saturating_add(1));
+        // A memory saved without a name goes by its first line, so an edit of
+        // that line renames it. A name someone gave it stays.
+        let first_line = |text: &str| {
+            crate::sources::truncate_for_title(&crate::privacy::redact_pii(text.trim_start()))
+        };
+        let title = match new_content {
+            Some(content) if head.source == "memory" && head.title == first_line(&head.content) => {
+                first_line(content)
+            }
+            _ => head.title.clone(),
+        };
 
         let content_embedding = new_content
             .map(|content| {
@@ -37654,7 +37665,7 @@ impl MemoryDB {
                     .execute(
                         "UPDATE memories
                          SET content = ?1, embedding = vector32(?2), word_count = ?3,
-                             is_open_question = 0,
+                             is_open_question = 0, title = ?5,
                              authored_content = CASE
                                WHEN authored_content IS NOT NULL
                                  OR (source = 'memory' AND substr(source_id, 1, 7) = 'manual_')
@@ -37664,7 +37675,8 @@ impl MemoryDB {
                             content,
                             embedding,
                             content.split_whitespace().count() as i64,
-                            source_id
+                            source_id,
+                            title.as_str()
                         ],
                     )
                     .await
@@ -37731,7 +37743,7 @@ impl MemoryDB {
                                     derivation.episode_id,
                                     derivation.verbatim,
                                     source_id,
-                                    head.title,
+                                    title,
                                     head.last_modified,
                                     effective_memory_type,
                                     effective_space,

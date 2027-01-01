@@ -404,6 +404,9 @@ async fn handle_search_inner(
         wenlan_core::sentences::mark_hits_waiting(&db, &mut surfaced).await;
         (!surfaced.is_empty()).then_some(surfaced)
     };
+    let mut supplemental_pages = supplemental_pages;
+    crate::memory_routes::no_space_has_no_name(&mut results);
+    crate::memory_routes::no_space_has_no_name(supplemental_pages.iter_mut().flatten());
 
     Ok(Json(SearchResponse {
         results,
@@ -3779,6 +3782,49 @@ mod search_supplemental_pages_tests {
             "cross-space page must be dropped by the space-scope gate, got: {:?}",
             pages.iter().map(|p| &p.source_id).collect::<Vec<_>>()
         );
+    }
+
+    #[tokio::test]
+    async fn ux_mem_17_a_memory_in_no_space_is_found_without_an_internal_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let emitter: Arc<dyn wenlan_core::events::EventEmitter> =
+            Arc::new(wenlan_core::events::NoopEmitter);
+        let db = wenlan_core::db::MemoryDB::new(tmp.path(), emitter)
+            .await
+            .unwrap();
+        db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+            source: "memory".to_string(),
+            source_id: "m_loose".to_string(),
+            title: "quibble".to_string(),
+            content: "quibble lives in no Space".to_string(),
+            memory_type: Some("fact".to_string()),
+            source_agent: Some("test-agent".to_string()),
+            ..Default::default()
+        }])
+        .await
+        .unwrap();
+        let app = crate::router::build_router(Arc::new(RwLock::new(ServerState {
+            db: Some(Arc::new(db)),
+            ..Default::default()
+        })));
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/search")
+                    .header("x-agent-name", "test-agent")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"query":"quibble"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let said = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(said.contains("m_loose"), "{said}");
+        assert!(!said.contains(wenlan_core::db::UNFILED_SPACE_ID), "{said}");
     }
 
     /// An unknown caller (no `x-agent-name` header → fail-closed "unknown") clears
