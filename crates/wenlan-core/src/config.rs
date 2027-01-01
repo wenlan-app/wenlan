@@ -4,6 +4,7 @@ use crate::sources::{Source, SourceType, SyncStatus};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use wenlan_types::places::Place;
 use wenlan_types::sources::AiChanges;
 
 fn default_true() -> bool {
@@ -434,9 +435,7 @@ pub fn own_folders() -> [PathBuf; 2] {
 
 #[cfg(not(any(test, feature = "scratch-config")))]
 fn real_wenlan_home() -> PathBuf {
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".wenlan")
+    Place::Whole.under(&dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")))
 }
 
 /// A test build never resolves the person's real `~/.wenlan`.
@@ -454,9 +453,15 @@ pub fn may_write_tool_files() -> bool {
 }
 
 fn home_pages_root() -> PathBuf {
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".wenlan/pages")
+    Place::Pages.under(&dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")))
+}
+
+/// The real pages folders in the home folder `home`: today's, and every part of
+/// the visible library.
+fn real_page_roots(home: &std::path::Path) -> Vec<PathBuf> {
+    let mut roots = vec![Place::Pages.under(home)];
+    roots.extend(wenlan_types::places::library_parts(home));
+    roots
 }
 
 /// The installed app's own data roots, the ones an isolated run is not.
@@ -505,7 +510,8 @@ pub fn ensure_isolated_page_root(page_root: &std::path::Path) -> Result<(), Stri
         return Ok(());
     };
     // Read-only: the real configs are consulted only for a custom pages folder.
-    let mut protected = vec![home_pages_root()];
+    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+    let mut protected = real_page_roots(&home);
     for root in production_data_roots() {
         let custom = std::fs::read_to_string(root.join("config.json"))
             .ok()
@@ -1281,6 +1287,26 @@ mod tests {
             &protected
         )
         .is_ok());
+    }
+
+    #[test]
+    fn ux_anywhere_25_an_isolated_run_keeps_out_of_the_visible_library_too() {
+        let home = tempfile::tempdir().unwrap();
+        let scratch = home.path().join("scratch");
+        let protected = real_page_roots(home.path());
+        let library = home.path().join("Wenlan");
+        for page_root in [
+            library.clone(),
+            library.join("pages"),
+            library.join("spaces/Work/pages"),
+            library.join("memories"),
+            home.path().join(".wenlan/pages"),
+        ] {
+            check_isolated_page_root(&scratch, &page_root, &protected).unwrap_err();
+        }
+        // A checkout of this repository there can still hold its own scratch data.
+        let checkout = library.join("target/tmp/pages");
+        check_isolated_page_root(&scratch, &checkout, &protected).unwrap();
     }
 
     #[test]
