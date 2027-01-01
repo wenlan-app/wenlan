@@ -3490,12 +3490,17 @@ impl Pass<'_> {
             // is taken; an older one never is, and the page waits.
             // When nothing in the folder is still to be read, the file is
             // lost, and the page here is written again.
+            // One that went with a delete for good is not, also when someone
+            // who did not see the delete wrote a later one.
             (Some(held), None) if untouched(held) => {
+                let deleted = self.unread == 0
+                    && versions.iter().any(|version| {
+                        version.is_delete_marker()
+                            && deleted_since(held.ts.as_deref(), &version.meta.ts)
+                    });
                 let behind = head.as_ref().is_none_or(|head| {
                     self.version_state(head.winner) != state
-                        && !(self.unread == 0
-                            && head.winner.is_delete_marker()
-                            && deleted_since(held.ts.as_deref(), &head.winner.meta.ts))
+                        && !deleted
                         && !comes_after(versions, head.winner, &held.sha)
                 });
                 if behind
