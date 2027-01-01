@@ -12,6 +12,7 @@ use std::thread;
 /// plus a channel of `(request line, request body)` for each request served.
 /// A health request beyond the listed ones is answered too, without taking a
 /// turn or being sent on: a command asks it to find the person's key.
+#[allow(dead_code)]
 pub fn spawn_stub(routes: Vec<(&'static str, String)>) -> (String, Receiver<(String, String)>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind stub");
     let base = format!("http://{}", listener.local_addr().expect("stub address"));

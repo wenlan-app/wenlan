@@ -13006,6 +13006,40 @@ mod tests {
         SearchMemoryRequest, SearchResult, StoreMemoryRequest, StoreMemoryResponse,
     };
 
+    #[test]
+    fn readme_names_the_right_number_of_everyday_tools() {
+        let readme = include_str!("../../wenlan-cli/README.md");
+        let daily = DAILY_TOOL_NAMES.len();
+        let all = WenlanMcpServer::tool_router().list_all().len();
+        assert!(
+            readme.contains(&format!("the {daily} everyday tools")),
+            "write {daily} for the everyday tools in crates/wenlan-cli/README.md"
+        );
+        assert!(
+            readme.contains(&format!("the full list of {all}")),
+            "write {all} for the full list in crates/wenlan-cli/README.md"
+        );
+    }
+
+    #[test]
+    fn readme_names_the_right_number_of_all_tools() {
+        let readme = include_str!("../README.md");
+        let daily = DAILY_TOOL_NAMES.len();
+        let all = WenlanMcpServer::tool_router().list_all().len();
+        assert!(
+            readme.contains(&format!("the {daily} everyday tools")),
+            "write {daily} for the everyday tools in crates/wenlan-mcp/README.md"
+        );
+        assert!(
+            readme.contains(&format!("the full list of {all}")),
+            "write {all} for the full list in crates/wenlan-mcp/README.md"
+        );
+        assert!(
+            readme.contains(&format!("locked at exactly {all} tools")),
+            "write {all} for the locked tool count in crates/wenlan-mcp/README.md"
+        );
+    }
+
     /// What the spec lets the person ask for in a chat, with the tool that does
     /// it. A normal setup lists only the everyday tools, so a promise whose
     /// tool is missing there is one the AI tool can't keep. A new promise adds
