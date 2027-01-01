@@ -285,6 +285,9 @@ async fn decisions_of(
         let Some(memory) = db.get_memory_detail(id).await? else {
             continue;
         };
+        if memory.supersede_mode == "evicted" {
+            continue;
+        }
         if page.space != memory.space
             && !crate::sentences::same_space(db, page.space.as_deref(), memory.space.as_deref())
                 .await
