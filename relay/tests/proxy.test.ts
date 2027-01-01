@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { APP_HEADER, CARD_BUTTON_TOOL, forwardQuery, grantAppName, isWriteGrant, isWriteToolCall, OWNER_ANSWER_TOOLS, OWNER_TOOLS, QUERY_TOOLS, routeDenial, TOOL_UNAVAILABLE_TEXT, tunnelOrigin, UPDATED_CARD_URI, WEB_WRITE_TOOLS, WHOLE_LIBRARY_SPACE, type QueryGrant, type ConnectorRoute } from '../src/proxy.ts';
+import { APP_HEADER, CARD_BUTTON_TOOL, forwardQuery, grantAppName, isWriteGrant, isWriteToolCall, MUSE_READ_TOOLS, MUSE_READONLY_SURFACE, MUSE_READWRITE_SURFACE, MUSE_UPDATE_TEXT, MUSE_WRITE_TOOLS, museSurface, OWNER_ANSWER_TOOLS, OWNER_TOOLS, QUERY_TOOLS, SURFACE_HEADER, MUSE_SURFACE_VALUE, routeDenial, TOOL_UNAVAILABLE_TEXT, tunnelOrigin, UPDATED_CARD_URI, WEB_WRITE_TOOLS, WHOLE_LIBRARY_SPACE, type QueryGrant, type ConnectorRoute } from '../src/proxy.ts';
 
 const QUERY = ['brief', 'recall', 'get_page_sources', 'read_space_rules'];
 const publicOrigin = 'https://relay.example';
@@ -351,7 +351,7 @@ test('write tool calls are told apart from query tools and protocol methods', ()
   const bytes = (value: unknown) => new TextEncoder().encode(typeof value === 'string' ? value : JSON.stringify(value));
   const call = (name: unknown) => ({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: {} } });
   for (const name of WRITE_TOOLS) assert.equal(isWriteToolCall(bytes(call(name))), true, name);
-  assert.equal(isWriteToolCall(bytes(call('unknown_tool'))), true, 'anything outside the query set counts');
+  assert.equal(isWriteToolCall(bytes(call('unknown_tool'))), true, 'an unknown name still counts');
   for (const name of QUERY) assert.equal(isWriteToolCall(bytes(call(name))), false, name);
   for (const value of [call(5), call(undefined), { jsonrpc: '2.0', id: 1, method: 'tools/list' },
     { jsonrpc: '2.0', id: 1, method: 'initialize' }, [call('capture')], null, 'not json', '', '\u0000']) {
@@ -405,6 +405,11 @@ test('relay tool lists match the MCP server profiles', () => {
   assert.deepEqual([...QUERY_TOOLS].sort(), list('QUERY_ONLY_TOOL_NAMES'));
   assert.deepEqual([...QUERY_TOOLS, ...WEB_WRITE_TOOLS, ...OWNER_TOOLS, ...OWNER_ANSWER_TOOLS].sort(), list('WEB_WRITE_TOOL_NAMES'));
   assert.deepEqual([...OWNER_TOOLS, ...OWNER_ANSWER_TOOLS].sort(), list('OWNER_ONLY_WEB_TOOL_NAMES'));
+  // Muse is the web-write profile without the owner's tools. When the
+  // daemon grows its own Muse list, this is the line that has to agree.
+  const owner = new Set(list('OWNER_ONLY_WEB_TOOL_NAMES'));
+  assert.deepEqual([...MUSE_READ_TOOLS, ...MUSE_WRITE_TOOLS].sort(),
+    list('WEB_WRITE_TOOL_NAMES').filter(name => !owner.has(name)));
 });
 
 // UX-CHAT-10: the person answers a waiting rule change in ChatGPT. The relay
@@ -551,4 +556,218 @@ test('ux_skill_36 only a whole-library write grant names its app, and a client c
     assert.equal(grantAppName({ ...wholeWrite, app }), null, JSON.stringify(app));
   }
   assert.equal(grantAppName({ ...wholeWrite, app: 'x'.repeat(64) }), 'x'.repeat(64));
+});
+
+test('a Muse grant reads six tools, and writes eight only when the person chose write', async () => {
+  const rpcRequest = (body: unknown) => new Request(`${publicOrigin}/mcp`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  assert.deepEqual([...MUSE_READ_TOOLS].sort(),
+    ['brief', 'get_page_sources', 'list_pages', 'read_page', 'read_space_rules', 'recall']);
+  assert.deepEqual([...MUSE_WRITE_TOOLS].sort(),
+    ['capture', 'delete_page', 'forget', 'handoff', 'rename_page', 'report_space_rule_use', 'update_brief', 'write_page']);
+  // Fourteen: exactly the single-Space web surface, so a tool added to or
+  // dropped from that surface has to be decided for Muse in the same change.
+  assert.deepEqual([...MUSE_READ_TOOLS, ...MUSE_WRITE_TOOLS].sort(),
+    [...QUERY_TOOLS, ...WEB_WRITE_TOOLS].sort());
+  assert.equal(MUSE_READ_TOOLS.size + MUSE_WRITE_TOOLS.size, 14);
+  // Every write, deleting included, spends the hourly write budget; no
+  // Muse read does.
+  const bytes = (name: string) => new TextEncoder().encode(JSON.stringify({ jsonrpc: '2.0', id: 1,
+    method: 'tools/call', params: { name, arguments: {} } }));
+  for (const name of MUSE_WRITE_TOOLS) assert.equal(isWriteToolCall(bytes(name), true), true, name);
+  for (const name of MUSE_READ_TOOLS) assert.equal(isWriteToolCall(bytes(name), true), false, name);
+  // A build that named both Muse surfaces when its route was verified.
+  const museRoute: ConnectorRoute = { ...route, surfaces: [MUSE_READONLY_SURFACE, MUSE_READWRITE_SURFACE] };
+  const statusOf = async (as: QueryGrant, name: string, args: object = {}, selected = museRoute) => {
+    const state = setup(selected);
+    const response = await forwardQuery(request('tools/call', args, name), as, state.options);
+    return { status: response.status, forwarded: state.calls.length, calls: state.calls };
+  };
+  const wholeRoute = { ...museRoute, space: WHOLE_LIBRARY_SPACE };
+  const readOnly: QueryGrant = { ...grant, muse: true };
+  const writing: QueryGrant = { ...writeGrant, muse: true };
+  const wholeWriting: QueryGrant = { ...writeGrant, muse: true, space: WHOLE_LIBRARY_SPACE, app: 'Muse' };
+  // Query, write, and whole-library write Muse grants all get the six reads.
+  // Only a write grant is named to the write side, so the local side tells
+  // the profiles apart by the surface plus that header, and a grant without it
+  // is read-only however it is called.
+  for (const [as, selected, access] of [
+    [readOnly, museRoute, null],
+    [writing, museRoute, 'write'],
+    [wholeWriting, wholeRoute, 'write'],
+  ] as Array<[QueryGrant, ConnectorRoute, string | null]>) {
+    for (const name of MUSE_READ_TOOLS) {
+      const result = await statusOf(as, name, {}, selected);
+      assert.deepEqual({ status: result.status, forwarded: result.forwarded }, { status: 200, forwarded: 1 }, name);
+      const headers = new Headers(result.calls[0].init.headers);
+      assert.equal(headers.get('x-wenlan-access'), access, name);
+      assert.equal(headers.get(APP_HEADER), null, name);
+      assert.equal(headers.get(SURFACE_HEADER), MUSE_SURFACE_VALUE, name);
+    }
+    // The owner's personal rules, skills and "About you" page, the card and
+    // its buttons, local-only tools and near-misses stay refused before
+    // anything is forwarded, including on a whole-library write grant,
+    // where another client gets twenty-two.
+    for (const name of [...OWNER_TOOLS, ...OWNER_ANSWER_TOOLS, 'card_click', 'card_undo',
+      'add_rule', 'remove_rule', 'list_skills', 'search_skills', 'read_memory', 'steep',
+      'lint', 'set_page_space', 'Capture', 'capture ', 'forget ', 'export', '']) {
+      const result = await statusOf(as, name, {}, selected);
+      assert.deepEqual({ status: result.status, forwarded: result.forwarded }, { status: 403, forwarded: 0 }, name);
+    }
+    const listing = setup(selected);
+    assert.equal((await forwardQuery(rpcRequest({ jsonrpc: '2.0', id: 1, method: 'resources/list' }), as, listing.options)).status, 403);
+    assert.equal(listing.calls.length, 0);
+  }
+  // The person's desktop choice is the whole difference: a query grant
+  // cannot write or delete, a write grant changes exactly these eight.
+  for (const name of MUSE_WRITE_TOOLS) {
+    const refused = await statusOf(readOnly, name);
+    assert.deepEqual({ status: refused.status, forwarded: refused.forwarded }, { status: 403, forwarded: 0 }, name);
+    for (const [as, selected] of [[writing, museRoute], [wholeWriting, wholeRoute]] as Array<[QueryGrant, ConnectorRoute]>) {
+      const result = await statusOf(as, name, {}, selected);
+      assert.deepEqual({ status: result.status, forwarded: result.forwarded }, { status: 200, forwarded: 1 }, name);
+      const headers = new Headers(result.calls[0].init.headers);
+      assert.equal(headers.get('x-wenlan-access'), 'write', name);
+      assert.equal(headers.get(APP_HEADER), null, name);
+      assert.equal(headers.get(SURFACE_HEADER), MUSE_SURFACE_VALUE, name);
+    }
+  }
+  // A scope that is not exactly the write scope writes nothing.
+  for (const scopes of [['wenlan:query', 'wenlan:write '], ['wenlan:query', 'write'], ['wenlan:query', 'WENLAN:WRITE']]) {
+    const result = await statusOf({ ...grant, muse: true, scopes }, 'capture');
+    assert.deepEqual({ status: result.status, forwarded: result.forwarded }, { status: 403, forwarded: 0 }, scopes.join(' '));
+  }
+  // The Space rule applies to reads and writes alike, by either name, and a
+  // pinned grant cannot name its way out. Ids (a page read, renamed or
+  // deleted, a memory forgotten or replaced, a Brief item) carry no Space
+  // the relay can see: pinning those
+  // is the daemon's check, as it is for every other web write.
+  assert.equal((await statusOf(readOnly, 'read_page', { space: 'personal' })).status, 403);
+  assert.equal((await statusOf(readOnly, 'read_page', { space: 'shared' })).status, 200);
+  for (const name of MUSE_WRITE_TOOLS) {
+    assert.equal((await statusOf(writing, name, { space: 'personal' })).status, 403, name);
+    assert.equal((await statusOf(writing, name, { domain: 'personal' })).status, 403, name);
+    assert.equal((await statusOf(writing, name, { space: 'shared', domain: 'personal' })).status, 403, name);
+    assert.equal((await statusOf(writing, name, { space: 1 })).status, 403, name);
+    assert.equal((await statusOf(writing, name, { space: 'shared' })).status, 200, name);
+    // A whole-library grant may narrow to a Space it names, only by name.
+    assert.equal((await statusOf(wholeWriting, name, { space: 'personal' }, wholeRoute)).status, 200, name);
+    assert.equal((await statusOf(wholeWriting, name, { space: ['personal'] }, wholeRoute)).status, 403, name);
+  }
+  // A client cannot talk its way onto the write side, rename the app or
+  // shed the surface: a query grant sending every header still arrives
+  // read-only, on the directory surface, naming no app.
+  const spoofed = request('tools/call', {}, 'brief');
+  spoofed.headers.set('x-wenlan-access', 'write');
+  spoofed.headers.set(APP_HEADER, 'ChatGPT');
+  spoofed.headers.set(SURFACE_HEADER, 'owner');
+  const state = setup(museRoute);
+  assert.equal((await forwardQuery(spoofed, readOnly, state.options)).status, 200);
+  const headers = new Headers(state.calls[0].init.headers);
+  assert.equal(headers.has('x-wenlan-access'), false);
+  assert.equal(headers.get(APP_HEADER), null);
+  assert.equal(headers.get(SURFACE_HEADER), MUSE_SURFACE_VALUE);
+  const spoofedWrite = request('tools/call', {}, 'capture');
+  spoofedWrite.headers.set('x-wenlan-access', 'write');
+  assert.equal((await forwardQuery(spoofedWrite, readOnly, setup(museRoute).options)).status, 403);
+  // Sessions and offline lists are bound to the surface they opened under.
+  assert.equal(museSurface(readOnly), 'muse-read');
+  assert.equal(museSurface(writing), 'muse-write');
+  // The card resource is another app's widget, writes included; the
+  // handshake still works.
+  for (const as of [readOnly, writing]) {
+    const card = setup(museRoute);
+    assert.equal((await forwardQuery(rpcRequest({ jsonrpc: '2.0', id: 1, method: 'resources/read',
+      params: { uri: UPDATED_CARD_URI } }), as, card.options)).status, 403);
+    assert.equal(card.calls.length, 0);
+  }
+  for (const method of ['initialize', 'tools/list', 'ping']) {
+    const open = setup(museRoute);
+    assert.equal((await forwardQuery(rpcRequest({ jsonrpc: '2.0', id: 1, method }),
+      readOnly, open.options)).status, 200, method);
+  }
+  // A directory grant names no app, whatever its record says.
+  assert.equal(grantAppName(readOnly), null);
+  assert.equal(grantAppName(wholeWriting), null);
+  assert.equal(grantAppName(grant), null);
+});
+
+test('a desktop that never named the Muse surface is refused before the handshake', async () => {
+  // The strings are the local side's, spelled out so a rename on either side
+  // is a failing test here rather than a silent refusal in production.
+  assert.equal(MUSE_READONLY_SURFACE, 'muse-directory-readonly-v1');
+  assert.equal(MUSE_READWRITE_SURFACE, 'muse-directory-readwrite-v1');
+  const readOnly: QueryGrant = { ...grant, muse: true };
+  const writing: QueryGrant = { ...writeGrant, muse: true };
+  const rpcRequest = (body: unknown) => new Request(`${publicOrigin}/mcp`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  // No field (a route stored before the relay kept them), none named (an
+  // older build), the read-only draft's name, near-misses, and only the
+  // other access: every one is refused whole. Handshake and tool list
+  // included, because those are what an older build answers with the
+  // owner's twenty-two tools and a local connection's instructions.
+  const refused: Array<[QueryGrant, string[] | undefined]> = [
+    [readOnly, undefined], [writing, undefined], [readOnly, []], [writing, []],
+    [readOnly, ['muse-readonly-v1']], [writing, ['muse-readonly-v1', MUSE_READONLY_SURFACE]],
+    [readOnly, [MUSE_READWRITE_SURFACE]], [writing, [MUSE_READONLY_SURFACE]],
+    [readOnly, ['muse-directory-readonly-v2']], [writing, ['Muse-Directory-Readwrite-V1']],
+    [readOnly, ['muse-space-readonly-v1']], [writing, ['muse-space-readwrite-v1']],
+    [writing, [`${MUSE_READWRITE_SURFACE} `]],
+  ];
+  for (const [as, surfaces] of refused) {
+    for (const body of [{ jsonrpc: '2.0', id: 1, method: 'initialize' },
+      { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+      { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'brief', arguments: {} } }]) {
+      const state = setup({ ...route, ...(surfaces === undefined ? {} : { surfaces }) });
+      const response = await forwardQuery(rpcRequest(body), as, state.options);
+      assert.equal(response.status, 503, JSON.stringify(surfaces));
+      assert.equal((await response.json() as { error: string }).error, MUSE_UPDATE_TEXT);
+      assert.equal(state.calls.length, 0, JSON.stringify(surfaces));
+    }
+  }
+  // Each access needs its own name and nothing more; both named serves both.
+  for (const [as, surfaces] of [[readOnly, [MUSE_READONLY_SURFACE]],
+    [writing, [MUSE_READWRITE_SURFACE]],
+    [readOnly, [MUSE_READONLY_SURFACE, MUSE_READWRITE_SURFACE]],
+    [writing, [MUSE_READONLY_SURFACE, MUSE_READWRITE_SURFACE]]] as Array<[QueryGrant, string[]]>) {
+    const state = setup({ ...route, surfaces });
+    assert.equal((await forwardQuery(rpcRequest({ jsonrpc: '2.0', id: 1, method: 'initialize' }),
+      as, state.options)).status, 200, surfaces.join(' '));
+    assert.equal(state.calls.length, 1);
+  }
+  // Every other client keeps the surface the person consented to, old build
+  // included: the gate is Muse's, not a version floor for the relay.
+  for (const as of [grant, writeGrant]) {
+    const state = setup(route);
+    assert.equal((await forwardQuery(request(), as, state.options)).status, 200);
+    assert.equal(state.calls.length, 1);
+  }
+});
+
+test("the person's own Muse connection keeps the whole surface, surface header and all", async () => {
+  // Same app name, same whole-library write consent, relay host: no marker
+  // but the name it always carried, and every tool the person consented to.
+  // The card button stays ChatGPT's, as it was before the directory existed.
+  const wholeRoute = { ...route, space: WHOLE_LIBRARY_SPACE };
+  const own: QueryGrant = { ...writeGrant, space: WHOLE_LIBRARY_SPACE, app: 'Muse' };
+  const tools = [...QUERY_TOOLS, ...WEB_WRITE_TOOLS, ...OWNER_TOOLS, 'ask_to_sync_rules'];
+  assert.equal(tools.length, 21);
+  for (const name of tools) {
+    const state = setup(wholeRoute);
+    const req = request('tools/call', {}, name);
+    req.headers.set(SURFACE_HEADER, MUSE_SURFACE_VALUE);
+    assert.equal((await forwardQuery(req, own, state.options)).status, 200, name);
+    const headers = new Headers(state.calls[0].init.headers);
+    assert.equal(headers.get(SURFACE_HEADER), null, `${name}: a client cannot pin the directory surface on the relay host`);
+    assert.equal(headers.get(APP_HEADER), 'Muse', name);
+    assert.equal(headers.get('x-wenlan-access'), 'write', name);
+  }
+  const card = setup(wholeRoute);
+  assert.equal((await forwardQuery(new Request(`${publicOrigin}/mcp`, { method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'resources/read', params: { uri: UPDATED_CARD_URI } }) }),
+    own, card.options)).status, 200, 'the card resource is still the relay host\'s');
+  // An older desktop naming no surface serves the relay host as before.
+  const old = setup(wholeRoute);
+  assert.equal((await forwardQuery(request('tools/call', {}, 'read_personal_rules'), own, old.options)).status, 200);
 });

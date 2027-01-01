@@ -10,8 +10,16 @@ workers_dev = true
 pattern = "relay.wenlan.app"
 custom_domain = true
 
+# The Muse directory's own host, same Worker and authority. Deploying this
+# route is what creates the DNS record and certificate; until then the
+# directory does not exist and the relay host is exactly as it was.
+[[routes]]
+pattern = "muse.wenlan.app"
+custom_domain = true
+
 [vars]
 PUBLIC_ORIGIN = "https://relay.wenlan.app"
+MUSE_ORIGIN = "https://muse.wenlan.app"
 # Public challenge for the Wenlan submission, not an authentication credential.
 DOMAIN_VERIFICATION_TOKEN = "nVNhRt7XTSdA0FYRnoWa5g_SnyCh8FCfICfQd0ALywY"
 

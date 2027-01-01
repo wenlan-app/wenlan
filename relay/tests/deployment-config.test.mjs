@@ -15,6 +15,7 @@ const runtimeConfigs = [
     file: 'wrangler.standalone.toml',
     name: 'wenlan-relay',
     origin: 'https://relay.wenlan.app',
+    museOrigin: 'https://muse.wenlan.app',
     oauthKvId: 'ed4a99faf6554605913834b0fdc29028',
   },
   {
@@ -57,6 +58,10 @@ function assertRuntimeConfig(parsed, expected) {
   assert.equal(parsed.vars?.PUBLIC_ORIGIN, expected.origin, 'runtime origin must match its worker name');
   assert.equal(Object.hasOwn(parsed.vars ?? {}, 'SAMPLE_ACCOUNT'), false,
     'runtime vars must not configure a sample account');
+  assert.equal(Object.hasOwn(parsed.vars ?? {}, 'MUSE_SAMPLE_ACCOUNT'), false,
+    'runtime vars must not configure a directory sample account either');
+  assert.equal(parsed.vars?.MUSE_ORIGIN, expected.museOrigin,
+    'only production names a directory host, and it names exactly one');
   // Workers Logs keep only the relay's own content-free request lines.
   assert.equal(parsed.observability?.enabled, true, 'runtime request logs must be enabled');
   assert.equal(parsed.observability?.logs?.invocation_logs, false,
@@ -116,8 +121,9 @@ test('production has no named environment that can override its top-level deploy
 test('production uses exactly the approved custom route and staging has none', () => {
   const production = loadConfig('wrangler.standalone.toml').parsed;
   const staging = loadConfig('wrangler.staging.toml').parsed;
-  assert.deepEqual(production.routes ?? [], [{ pattern: 'relay.wenlan.app', custom_domain: true }],
-    'production must use exactly relay.wenlan.app as its custom route');
+  assert.deepEqual(production.routes ?? [], [{ pattern: 'relay.wenlan.app', custom_domain: true },
+    { pattern: 'muse.wenlan.app', custom_domain: true }],
+    "production is the person's relay host plus the Muse directory's own, nothing else");
   assert.deepEqual(staging.routes ?? [], [], 'staging must not configure a custom route');
 });
 

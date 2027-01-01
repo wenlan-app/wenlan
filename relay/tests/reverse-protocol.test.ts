@@ -260,6 +260,13 @@ test('ux_skill_36 request frames may carry a bounded x-wenlan-app, response fram
     assertInvalid(JSON.stringify(request({ headers: { 'x-wenlan-app': value } })));
   }
   assertInvalid(JSON.stringify(response({ headers: { 'x-wenlan-app': 'Muse' } })));
+  // The directory surface rides a request in its one exact value only.
+  assert.deepEqual(decodeFrame(encodeFrame(request({ headers: { 'x-wenlan-surface': 'muse-directory' } }))),
+    request({ headers: { 'x-wenlan-surface': 'muse-directory' } }));
+  for (const value of ['', 'owner', 'Muse', 'muse-directory ', 'MUSE-DIRECTORY']) {
+    assertInvalid(JSON.stringify(request({ headers: { 'x-wenlan-surface': value } })));
+  }
+  assertInvalid(JSON.stringify(response({ headers: { 'x-wenlan-surface': 'muse-directory' } })));
 });
 
 test('request frames may carry x-wenlan-access, response frames may not', () => {

@@ -15,8 +15,13 @@ const KNOWN_CLIENTS: ReadonlyMap<string, string> = new Map([
   ['claude.com', 'Claude'],
   ['chatgpt.com', 'ChatGPT'],
   ['chat.openai.com', 'ChatGPT'],
-  // Meta's Muse custom connectors return to this host.
+  // Meta's Muse returns to these hosts: custom connectors, the connector
+  // directory, and the developer portal's credential test. Naming only:
+  // which tools a grant gets is decided by the host it came in through
+  // (worker.ts), never by this identity.
   ['agent.meta.ai', 'Muse'],
+  ['muse.ai', 'Muse'],
+  ['platform.muse.ai', 'Muse'],
 ]);
 
 /** Trimmed, control characters removed, at most 80 characters, or null. */

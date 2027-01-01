@@ -8,7 +8,7 @@
 // connection, the session's route binding no longer matches, the client
 // gets the usual 404 for a stale session and starts a fresh, online one.
 import type { PairingStore } from './pairing.ts';
-import { isWriteGrant, TOOL_UNAVAILABLE_TEXT, type QueryGrant } from './proxy.ts';
+import { isWriteGrant, MUSE_READ_TOOLS, MUSE_WRITE_TOOLS, museSurface, TOOL_UNAVAILABLE_TEXT, type QueryGrant } from './proxy.ts';
 import { hashSecret } from './secrets.ts';
 
 export interface OfflineSnapshot {
@@ -32,8 +32,11 @@ const MAX_SCAN_CHARS = 256 * 1024;
 /** One snapshot per grant scope: device, Space, generation, access and app
  * all change which tools a session is offered. */
 export async function snapshotKey(grant: QueryGrant): Promise<string> {
-  return SNAPSHOT_PREFIX + await hashSecret(JSON.stringify([grant.subject, grant.connectorId, grant.space,
-    grant.generation, isWriteGrant(grant) ? 'write' : 'query', grant.app ?? null]));
+  const scope: unknown[] = [grant.subject, grant.connectorId, grant.space,
+    grant.generation, isWriteGrant(grant) ? 'write' : 'query', grant.app ?? null];
+  // A list remembered under another Muse surface must never replay.
+  if (grant.muse === true) scope.push(museSurface(grant));
+  return SNAPSHOT_PREFIX + await hashSecret(JSON.stringify(scope));
 }
 
 export function parseRpc(body: Uint8Array | undefined): Rpc | null {
@@ -55,10 +58,28 @@ export function parseRpc(body: Uint8Array | undefined): Rpc | null {
   }
 }
 
+/** A remembered Muse list may only name tools this grant may call. The key
+ * already separates the surfaces, but a list remembered before the relay
+ * gated the build -- an older desktop listing the owner's twenty-two under
+ * this very key -- must not replay just because the device is away. One
+ * name outside the surface, or a list that is not plainly a tool list,
+ * retires the whole snapshot rather than trimming it into a list no build
+ * ever served.
+ */
+function museListFits(tools: unknown, grant: QueryGrant): boolean {
+  const list = (tools as { tools?: unknown } | null)?.tools;
+  return Array.isArray(list) && list.every(tool => {
+    const name = (tool as { name?: unknown } | null)?.name;
+    return typeof name === 'string'
+      && (MUSE_READ_TOOLS.has(name) || (isWriteGrant(grant) && MUSE_WRITE_TOOLS.has(name)));
+  });
+}
+
 export async function readSnapshot(store: PairingStore, grant: QueryGrant, now: number): Promise<OfflineSnapshot | null> {
   const key = await snapshotKey(grant);
   const saved = await store.transaction(tx => tx.get<OfflineSnapshot>(key));
-  return saved && saved.expiresAt > now && saved.initialize !== undefined && saved.tools !== undefined ? saved : null;
+  if (!saved || saved.expiresAt <= now || saved.initialize === undefined || saved.tools === undefined) return null;
+  return grant.muse === true && !museListFits(saved.tools, grant) ? null : saved;
 }
 
 /** What a stored or replayed `initialize` carries in place of the connection's

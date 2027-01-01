@@ -18,7 +18,7 @@ const PAGE_SIZE = 32;
 const expired = (record: { expiresAt: number }, now: number) => !Number.isFinite(record.expiresAt) || record.expiresAt <= now;
 const liveDevice = (record: DeviceRecord | undefined, now: number) => !!record && record.enabled
   && !record.pendingReverse && !expired(record, now);
-const transient = ['pairing:', 'pairing-code:', 'pairing-lookup-miss:', 'authorization-pairing:', 'oauth-request:', 'oauth-client:', SNAPSHOT_PREFIX];
+const transient = ['pairing:', 'pairing-code:', 'pairing-lookup-miss:', 'authorization-pairing:', 'oauth-request:', 'oauth-client:', 'oauth-client-muse:', SNAPSHOT_PREFIX];
 
 /** One durable, bounded scan page and at most one external cleanup batch.
  * Permission denial commits before external IO. The cursor and retry lease
@@ -78,7 +78,7 @@ export async function maintainAuthority(
       } else if (key.startsWith('oauth-grant:')) {
         hasRecords = true;
         let receipt = value as GrantReceipt;
-        const consent = await tx.get<ClientAuthorization>(await clientKey(receipt.subject, receipt.clientId));
+        const consent = await tx.get<ClientAuthorization>(await clientKey(receipt.subject, receipt.clientId, receipt.muse === true));
         const currentConsent = !!consent && consent.authorizationId === receipt.authorizationId && !expired(consent, now);
         const route = await tx.get<ConnectorRoute>(`connector:${receipt.connectorId}`);
         const device = await tx.get<DeviceRecord>(`device:${receipt.connectorId}`);

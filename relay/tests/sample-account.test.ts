@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { approveSamplePairing, issueSampleAccount, parseSampleAccount, prepareNewDeviceSampleAccount } from '../src/sample-account.ts';
+import { approveSamplePairing, issueSampleAccount, MAX_SAMPLE_ACCOUNTS, parseSampleAccount, parseSampleAccounts, prepareNewDeviceSampleAccount, sampleWriteGrant } from '../src/sample-account.ts';
 import { authenticateDevice, enrollDevice, refreshDevice, revokeDevice, rotateDeviceCredential } from '../src/devices.ts';
 import { beginPairing, cancelPairing, consumePairing, connectorKey, type PairingStore } from '../src/pairing.ts';
 import { MemoryStore } from './fixtures/memory-store.ts';
@@ -210,4 +210,73 @@ test('one pairing cannot be approved concurrently twice', async () => {
     approveSamplePairing(store, issued.account, input, clock),
   ]);
   assert.deepEqual(results.sort(), [false, true]);
+});
+
+test('a list of reviewer logins shares one consent shape, or enables none', async () => {
+  const { device } = await setup();
+  const options = { username: 'reviewer', resource, space: candidate.space, access: 'write' as const };
+  const one = (await prepareNewDeviceSampleAccount(device, options, clock))!;
+  const two = (await prepareNewDeviceSampleAccount(device, { ...options, username: 'muse-review' }, clock))!;
+  // One account, as already deployed, keeps working unchanged.
+  assert.deepEqual(parseSampleAccounts(one.account), [one.account]);
+  assert.deepEqual(parseSampleAccounts([one.account, two.account]), [one.account, two.account]);
+  // A separate made-up device is fine; a different consent shape is not,
+  // because the page shows one Space and access before a username is typed.
+  assert.ok(parseSampleAccounts([one.account, { ...two.account, deviceId: 'd'.repeat(64), generation: 3 }]));
+  for (const changed of [{ space: 'other' }, { resource: 'https://other.example/mcp' },
+    { username: 'reviewer' }, { passwordHash: 'nope' }, { extra: true }]) {
+    assert.equal(parseSampleAccounts([one.account, { ...two.account, ...changed }]), null, JSON.stringify(changed));
+  }
+  const { access: _write, ...query } = two.account;
+  assert.equal(parseSampleAccounts([one.account, query]), null, 'mixed access');
+  assert.equal(parseSampleAccounts([]), null);
+  assert.equal(parseSampleAccounts('reviewer'), null);
+  const many = Array.from({ length: MAX_SAMPLE_ACCOUNTS + 1 }, (_, index) =>
+    ({ ...one.account, username: `reviewer-${index}` }));
+  assert.equal(parseSampleAccounts(many), null);
+  assert.equal(parseSampleAccounts(many.slice(1))?.length, MAX_SAMPLE_ACCOUNTS);
+});
+
+test('only a grant still pinned to a made-up write library is a sample write grant', async () => {
+  const { store, device } = await setup();
+  const day = 86_400_000;
+  const prepared = (await prepareNewDeviceSampleAccount(device,
+    { username: 'muse-review', resource, space: candidate.space, access: 'write' }, clock))!.account;
+  const grant = { connectorId: device.id, space: candidate.space, generation: 0 };
+  assert.equal(await sampleWriteGrant(store, [prepared], grant, clock), true);
+  // A person's real device is in no sample binding, however it is described.
+  const real = await enrollDevice(store, { ...candidate, tunnelOrigin: 'https://real.trycloudflare.com' },
+    { fetch: backend(), clock });
+  assert.ok(real);
+  assert.equal(await sampleWriteGrant(store, [prepared],
+    { connectorId: real.id, space: candidate.space, generation: 0 }, clock), false);
+  // Nor is this device under another Space, generation or configuration.
+  for (const [accounts, as, at] of [
+    [[prepared], { ...grant, space: 'other' }, clock],
+    [[prepared], { ...grant, space: '*' }, clock],
+    [[prepared], { ...grant, generation: 1 }, clock],
+    [[prepared], { ...grant, connectorId: 'f'.repeat(64) }, clock],
+    [[], grant, clock],
+    ['nope', grant, clock],
+    [undefined, grant, clock],
+    // A search-only login buys no write room, and a lapsed one pins nothing.
+    [[Object.fromEntries(Object.entries(prepared).filter(([key]) => key !== 'access'))], grant, clock],
+    [[prepared], grant, () => prepared.expiresAt],
+    [[{ ...prepared, managementHash: 'a'.repeat(64) }], grant, clock],
+    [[{ ...prepared, generation: 1 }], grant, clock],
+  ] as Array<[unknown, typeof grant, () => number]>) {
+    assert.equal(await sampleWriteGrant(store, accounts, as, at), false, JSON.stringify([accounts, as]));
+  }
+  assert.equal(await sampleWriteGrant(store, [prepared], grant, () => now + day), true);
+  // Rotation and revocation end it, as they end the login itself.
+  const rotated = await rotateDeviceCredential(store, device.id, device.managementToken, clock);
+  assert.ok(rotated);
+  assert.equal(await sampleWriteGrant(store, [prepared], grant, clock), false);
+  const second = await setup();
+  const login = (await prepareNewDeviceSampleAccount(second.device,
+    { username: 'muse-review', resource, space: candidate.space, access: 'write' }, clock))!.account;
+  const secondGrant = { connectorId: second.device.id, space: candidate.space, generation: 0 };
+  assert.equal(await sampleWriteGrant(second.store, [login], secondGrant, clock), true);
+  await revokeDevice(second.store, second.device.id, second.device.managementToken, clock);
+  assert.equal(await sampleWriteGrant(second.store, [login], secondGrant, clock), false);
 });

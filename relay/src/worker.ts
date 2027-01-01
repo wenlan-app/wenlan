@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import icon from '../../app/icons/128x128.png';
 import { DurableObject } from 'cloudflare:workers';
-import { boundedRequest, deviceCredential, failure, handlePublicRequest, HttpFailure, pairingCSS, pairingJS, type PublicEnv } from './http.ts';
+import { boundedRequest, configuredSampleAccounts, deviceCredential, failure, handlePublicRequest, HttpFailure, pairingCSS, pairingJS, type PublicEnv } from './http.ts';
 import { createOAuthProvider, forwardOAuthQuery, LIMIT_HEADER } from './oauth.ts';
 import { connectorKey } from './pairing.ts';
-import { ACCESS_HEADER, APP_HEADER, type ConnectorRoute, type ReverseQueryRequest } from './proxy.ts';
+import { ACCESS_HEADER, APP_HEADER, SURFACE_HEADER, type ConnectorRoute, type QueryGrant, type ReverseQueryRequest } from './proxy.ts';
+import { sampleWriteGrant } from './sample-account.ts';
 import { hashSecret, validSecret } from './secrets.ts';
 import { maintainAuthority } from './cleanup.ts';
 import { boundedStore } from './bounded-store.ts';
-import { domainVerification } from './domain-verification.ts';
+import { domainVerification, museChallenge } from './domain-verification.ts';
 import { ReverseChannelUnavailable, ReverseConnections } from './reverse-connections.ts';
 import { authenticateReverseDevice, beginReverseActivation, commitReverseActivation, reverseConnectionCurrent, reverseEnrollmentStatus, type OwnedState } from './reverse-devices.ts';
-import { verifyConnectorContract } from './connector-check.ts';
+import { probeConnectorContract } from './connector-check.ts';
 import { oauthStore } from './oauth-store.ts';
 import { knownClientName } from './client-identity.ts';
 
@@ -19,6 +20,8 @@ interface Env extends PublicEnv {
   PUBLIC_ORIGIN: string;
   AUTHORITY: DurableObjectNamespace<RelayAuthority>;
   DOMAIN_VERIFICATION_TOKEN?: string;
+  /** `<64-hex token>:<expiresAt epoch ms>` for one Muse submission; see domain-verification.ts. */
+  MUSE_CHALLENGE?: string;
 }
 
 const RATE_WINDOW_CAP = 4096;
@@ -26,10 +29,20 @@ const RATE_WINDOW_CAP = 4096;
  * limit. Bounds one connected client regardless of its IPs.
  */
 const GRANT_REQUESTS_PER_MINUTE = 120;
-/** Write tool calls (tools/call outside the query set) per write grant per
+/** Write tool calls (tools/call outside the host's reads) per write grant per
  * hour, on top of the per-minute grant limit. Bounds a runaway or misled agent.
  */
 const GRANT_WRITES_PER_HOUR = 60;
+/** The same budget inside a made-up reviewer library. A directory tests a
+ * listing for as long as it stays listed, and one round that saves, renames,
+ * deletes, hands off and tries again after a failure is a dozen writes; at
+ * sixty an hour a few rounds, or two testers at once, would be refused for
+ * doing what the account is for. Only a grant still pinned by a live write
+ * login to that made-up device gets it (sample-account.ts sampleWriteGrant),
+ * the per-minute grant limit still bounds it, and the library holds nothing
+ * real. A person's device never does.
+ */
+const SAMPLE_GRANT_WRITES_PER_HOUR = 300;
 /** Requests per paired device per minute on the device API. */
 const DEVICE_REQUESTS_PER_MINUTE = 120;
 /** Requests that present a credential skip the per-address window, because
@@ -51,6 +64,37 @@ interface Admission { retryAfter: number; limit?: string; refund?: string }
 
 /** What a request presents before the relay has checked it. */
 type Claim = { kind: 'anonymous' } | { kind: 'grant' } | { kind: 'device'; id: string };
+
+/** The Muse directory's own host, or null while there is none. Two hosts,
+ * one Worker, one authority: the relay host is the person's own connection
+ * exactly as it always was, desktop API included, and the directory host
+ * is the fourteen tools a listing may reach, whoever asks. Which host a
+ * request arrived on is the whole boundary, so it is read from the exact
+ * configured origins and nothing else; a value that is not a canonical
+ * https origin of its own disables the directory rather than guessing,
+ * and never touches the relay host.
+ */
+export function directoryOrigin(env: Pick<Env, 'PUBLIC_ORIGIN' | 'MUSE_ORIGIN'>): string | null {
+  const value = env.MUSE_ORIGIN;
+  if (typeof value !== 'string' || value === env.PUBLIC_ORIGIN) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.origin === value && !url.username && !url.password
+      ? value : null;
+  } catch { return null; }
+}
+
+/** Everything the directory host serves: its MCP endpoint, its own OAuth
+ * (discovery, registration, authorize, token) and the browser pairing
+ * pages. The desktop API is not here; a device connects, approves and is
+ * reached through the relay host alone, and a directory request reaches
+ * it only as a forwarded, capped MCP call. The ownership challenge is
+ * answered before storage, in the outer fetch.
+ */
+const DIRECTORY_PATHS = new Set(['/mcp', '/authorize', '/oauth/token', '/oauth/register',
+  '/.well-known/oauth-authorization-server', '/.well-known/oauth-protected-resource/mcp',
+  '/pairing', '/pairing/status', '/pairing/sample', '/pairing/complete', '/pairing/cancel',
+  '/icon.png', '/pairing.css', '/pairing.js']);
 
 const DEVICE_PATH = /^\/(?:devices\/(?:refresh|renew|rotate|revoke|reverse\/(?:connect|status|enrollment))|grants(?:\/[A-Za-z0-9_-]{16,128}\/revoke)?|pairings\/lookup|pairings\/[A-Za-z0-9_-]{32,128}(?:\/approve|\/deny)?)$/;
 
@@ -85,10 +129,12 @@ interface RequestLog {
   app?: string;
   limit?: string;
   error?: string;
+  host?: string;
 }
 
 function routeOf(path: string): string {
-  return path.replace(/^\/pairings\/[A-Za-z0-9_-]{32,128}/, '/pairings/:id')
+  return path.replace(/^\/\.well-known\/muse-challenge\/[^/]+/, '/.well-known/muse-challenge/:token')
+    .replace(/^\/pairings\/[A-Za-z0-9_-]{32,128}/, '/pairings/:id')
     .replace(/^\/grants\/[A-Za-z0-9_-]{16,128}\//, '/grants/:id/').slice(0, 64);
 }
 
@@ -116,6 +162,7 @@ function windowOf(key: string, name: string, max: number, expires: number): Rate
  */
 export class RelayAuthority extends DurableObject<Env> {
   private provider: ReturnType<typeof createOAuthProvider<Env>>;
+  private directory: { origin: string; provider: ReturnType<typeof createOAuthProvider<Env>>; env?: Env } | null;
   private store: ReturnType<typeof boundedStore>;
   private authorizationMutationActive = false;
   private connections: ReverseConnections;
@@ -135,19 +182,34 @@ export class RelayAuthority extends DurableObject<Env> {
       current: (id, connection, generation) => this.authority().reverseCurrent(id, connection, generation),
       activate: async (id, token, connection, probe, connected) => {
         const before = await this.authority().reverseBegin(id, token);
-        if (!before || !connected() || !await verifyConnectorContract(before.contract, probe) || !connected()) return null;
-        return this.authority().reverseCommit(id, token, connection, before);
+        if (!before || !connected()) return null;
+        const surfaces = await probeConnectorContract(before.contract, probe);
+        if (surfaces === null || !connected()) return null;
+        return this.authority().reverseCommit(id, token, connection, before, surfaces);
       },
     }, id => !this.central && state.id.equals(env.AUTHORITY.idFromName(`wenlan-device:${id}`)));
     const loadRoute = async (id: string) => await state.storage.get<ConnectorRoute>(connectorKey(id)) ?? null;
-    this.provider = createOAuthProvider<Env>(env.PUBLIC_ORIGIN, {
-      fetch: (request, env) => handlePublicRequest(request, env, this.store, env.PUBLIC_ORIGIN,
-        (grantId, subject) => this.provider.revokeStoredGrant(env, grantId, subject)),
+    // One provider per host over the same authority: devices, pairings and
+    // routes are shared, so a desktop that connected once can be approved
+    // for either host, while each provider issues and checks tokens for
+    // its own resource exactly and claims grants against its own consent.
+    const makeProvider = (origin: string, muse: boolean) => createOAuthProvider<Env>(origin, {
+      fetch: (request, env) => handlePublicRequest(request, env, this.store, origin,
+        (grantId, subject) => this.provider.revokeStoredGrant(env, grantId, subject), muse),
     }, {
-      fetch: (request, env) => forwardOAuthQuery(request, env.OAUTH_PROVIDER, env.PUBLIC_ORIGIN, loadRoute, this.store,
+      fetch: (request, env) => forwardOAuthQuery(request, env.OAUTH_PROVIDER, origin, loadRoute, this.store,
         undefined, (id, request, deviceId) => this.reverseFetch(deviceId, id, request),
-        { limitGrant: grantId => this.limitGrant(grantId), limitWrite: grantId => this.limitGrantWrite(grantId) }),
-    }, loadRoute, this.store);
+        { limitGrant: grantId => this.limitGrant(grantId),
+          limitWrite: (grantId, grant) => this.limitGrantWrite(grantId, grant, origin, muse) }, muse),
+    }, loadRoute, this.store, muse);
+    this.provider = makeProvider(env.PUBLIC_ORIGIN, false);
+    const directory = directoryOrigin(env);
+    // Its own env object, too: the OAuth library caches its helpers on
+    // the env it is first handed, so one shared object would leave the
+    // directory parsing authorizations with the relay host's provider.
+    // The storage inside is the same.
+    this.directory = directory ? { origin: directory, provider: makeProvider(directory, true),
+      env: this.oauthEnv ? { ...this.oauthEnv, OAUTH_PROVIDER: undefined as never } : undefined } : null;
   }
 
   private authority() { return this.env.AUTHORITY.get(this.env.AUTHORITY.idFromName('wenlan-v1')); }
@@ -164,9 +226,9 @@ export class RelayAuthority extends DurableObject<Env> {
   async reverseBegin(id: string, token: string): Promise<OwnedState | null> {
     return this.central ? beginReverseActivation(this.store, id, token) : null;
   }
-  async reverseCommit(id: string, token: string, connection: string, before: OwnedState): Promise<ConnectorRoute | null> {
+  async reverseCommit(id: string, token: string, connection: string, before: OwnedState, surfaces: string[]): Promise<ConnectorRoute | null> {
     return this.central ? commitReverseActivation(this.store, id, token, connection, before,
-      { connected: () => true }) : null;
+      { connected: () => true, surfaces }) : null;
   }
   async reverseCurrent(id: string, connection: string, generation: number): Promise<boolean> {
     return this.central && reverseConnectionCurrent(this.store, id, connection, generation);
@@ -207,8 +269,8 @@ export class RelayAuthority extends DurableObject<Env> {
     if (path === '/mcp' && ['GET', 'POST', 'DELETE'].includes(request.method)) {
       const buffered = await boundedRequest(request, 64 * 1024);
       const headers = new Headers();
-      // x-wenlan-access and x-wenlan-app are set only by forwardQuery from a verified grant.
-      for (const name of ['authorization', 'accept', 'content-type', 'mcp-session-id', 'mcp-protocol-version', 'last-event-id', ACCESS_HEADER, APP_HEADER]) {
+      // x-wenlan-access, x-wenlan-app and x-wenlan-surface are set only by forwardQuery from a verified grant.
+      for (const name of ['authorization', 'accept', 'content-type', 'mcp-session-id', 'mcp-protocol-version', 'last-event-id', ACCESS_HEADER, APP_HEADER, SURFACE_HEADER]) {
         const value = request.headers.get(name);
         if (value !== null) headers.set(name, value);
       }
@@ -238,7 +300,10 @@ export class RelayAuthority extends DurableObject<Env> {
    * credentialed ones by their device, with rejected credentials counted per
    * address. Client registration is limited separately once its body is read.
    */
-  private async limit(request: Request, claim: Claim): Promise<Admission> {
+  private async limit(request: Request, claim: Claim, muse = false): Promise<Admission> {
+    // Each host spends its own windows: a directory under test, or under
+    // attack, must not use up the relay host's minute, or the reverse.
+    const door = muse ? 'muse:' : '';
     const requestedPath = new URL(request.url).pathname;
     const path = requestedPath === '/devices/reverse' ? '/devices' : requestedPath;
     const peer = await this.peer(request);
@@ -265,15 +330,15 @@ export class RelayAuthority extends DurableObject<Env> {
       const day = Math.floor(now / 86_400_000);
       windows.push(windowOf(`path-global:${path}:day:${day}`, 'enroll-day', 100, (day + 1) * 86_400_000));
     }
-    const admission = await this.consume(windows, now);
-    return claim.kind === 'anonymous' || admission.retryAfter ? admission : { ...admission, refund: `rejected:${peer}:${minute}` };
+    const admission = await this.consume(windows.map(window => ({ ...window, key: door + window.key })), now);
+    return claim.kind === 'anonymous' || admission.retryAfter ? admission : { ...admission, refund: `${door}rejected:${peer}:${minute}` };
   }
 
   /** Client registration (DCR) limits, applied once the bounded body is read
    * so the redirect host can pick the budget. All of its windows are checked
    * together, so a request over its hourly budget never spends the daily one.
    */
-  private async limitRegistration(request: Request, buffered: Request): Promise<Admission & { app: string }> {
+  private async limitRegistration(request: Request, buffered: Request, muse = false): Promise<Admission & { app: string }> {
     let app: string | null = null;
     if (request.method === 'POST') {
       try {
@@ -293,7 +358,7 @@ export class RelayAuthority extends DurableObject<Env> {
       const day = Math.floor(now / 86_400_000);
       windows.push(windowOf(`path-global:${path}:day:${day}`, 'register-day', 250, (day + 1) * 86_400_000));
     }
-    return { ...await this.consume(windows, now), app: app ?? 'other' };
+    return { ...await this.consume(windows.map(window => ({ ...window, key: (muse ? 'muse:' : '') + window.key })), now), app: app ?? 'other' };
   }
 
   /** Returns an accepted credential's provisional count to its address. */
@@ -310,12 +375,22 @@ export class RelayAuthority extends DurableObject<Env> {
       (minute + 1) * 60_000)], now)).retryAfter;
   }
 
-  /** Write tool calls of a write grant, after the token is verified. */
-  private async limitGrantWrite(grantId: string): Promise<number> {
+  /** Write tool calls of a write grant, after the token is verified. One
+   * window per grant whatever its size, so a login that lapses or is removed
+   * mid-hour does not hand the grant a second budget; a sample check that
+   * cannot be read is a person's budget, never the larger one.
+   */
+  private async limitGrantWrite(grantId: string, grant: QueryGrant, origin: string, muse: boolean): Promise<number> {
     const now = Date.now();
     const hour = Math.floor(now / 3_600_000);
-    const grant = await hashSecret(grantId.slice(0, 256));
-    return (await this.consume([windowOf(`grant-write:${grant}:${hour}`, 'grant-write-hour', GRANT_WRITES_PER_HOUR,
+    const hashed = await hashSecret(grantId.slice(0, 256));
+    // Only this host's own logins: a made-up library pinned for the
+    // directory buys no room on the relay host, or the reverse.
+    const accounts = configuredSampleAccounts(this.env, origin, muse);
+    const sample = accounts !== null
+      && await sampleWriteGrant(this.store, accounts, grant).catch(() => false);
+    return (await this.consume([windowOf(`grant-write:${hashed}:${hour}`, 'grant-write-hour',
+      sample ? SAMPLE_GRANT_WRITES_PER_HOUR : GRANT_WRITES_PER_HOUR,
       (hour + 1) * 3_600_000)], now)).retryAfter;
   }
 
@@ -392,9 +467,16 @@ export class RelayAuthority extends DurableObject<Env> {
   private async respond(request: Request, entry?: RequestLog, admitted?: { refund?: string }): Promise<Response> {
     try {
       const url = new URL(request.url);
-      if (url.origin !== this.env.PUBLIC_ORIGIN || url.href.length > 8192) return failure(400, 'Invalid request target');
-      if (!this.central) return await this.channelFetch(request);
-      if (url.pathname === '/mcp' && request.headers.has('origin') && request.headers.get('origin') !== this.env.PUBLIC_ORIGIN) {
+      // The host is the boundary, matched exactly against the two
+      // configured origins. Anything else, a directory host that was
+      // never configured included, is not a request target at all.
+      const muse = this.directory !== null && url.origin === this.directory.origin;
+      if ((!muse && url.origin !== this.env.PUBLIC_ORIGIN) || url.href.length > 8192) return failure(400, 'Invalid request target');
+      if (entry && muse) entry.host = 'muse';
+      // Device objects only ever hear the relay host, from inside.
+      if (!this.central) return muse ? failure(400, 'Invalid request target') : await this.channelFetch(request);
+      if (muse && !DIRECTORY_PATHS.has(url.pathname)) return failure(404, 'Not found');
+      if (url.pathname === '/mcp' && request.headers.has('origin') && request.headers.get('origin') !== url.origin) {
         return failure(403, 'MCP origin is not authorized');
       }
       if (!['GET', 'POST', 'DELETE'].includes(request.method)) return failure(405, 'Method not allowed');
@@ -407,7 +489,7 @@ export class RelayAuthority extends DurableObject<Env> {
         if (claim.kind === 'device') entry.device = (await hashSecret(claim.id)).slice(0, 12);
         if (url.pathname === '/authorize') entry.app = knownClientName(url.searchParams.get('redirect_uri')) ?? 'other';
       }
-      const admission = await this.limit(request, claim);
+      const admission = await this.limit(request, claim, muse);
       if (entry) entry.limit = admission.limit;
       if (admitted) admitted.refund = admission.refund;
       if (admission.retryAfter) return limited(admission.retryAfter);
@@ -433,7 +515,7 @@ export class RelayAuthority extends DurableObject<Env> {
       }
       const buffered = await boundedRequest(request, url.pathname === '/mcp' ? 64 * 1024 : 16 * 1024);
       if (url.pathname === '/oauth/register') {
-        const registration = await this.limitRegistration(request, buffered);
+        const registration = await this.limitRegistration(request, buffered, muse);
         if (entry) { entry.app = registration.app; entry.limit = registration.limit; }
         if (registration.retryAfter) return limited(registration.retryAfter);
       }
@@ -452,7 +534,9 @@ export class RelayAuthority extends DurableObject<Env> {
       }
       if (mutating) this.authorizationMutationActive = true;
       try {
-        const response = await this.provider.fetch(buffered, this.oauthEnv!, ctx);
+        const response = muse
+          ? await this.directory!.provider.fetch(buffered, this.directory!.env!, ctx)
+          : await this.provider.fetch(buffered, this.oauthEnv!, ctx);
         if (response.ok && request.method === 'POST'
           && ['/devices/revoke', '/devices/rotate', '/devices/refresh', '/devices/renew'].includes(url.pathname)) {
           const id = request.headers.get('x-wenlan-device-id') ?? '';
@@ -481,9 +565,15 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     try {
       const origin = new URL(env.PUBLIC_ORIGIN);
+      const directory = directoryOrigin(env);
+      const requested = new URL(request.url).origin;
       if (origin.protocol !== 'https:' || origin.origin !== env.PUBLIC_ORIGIN
-        || new URL(request.url).origin !== origin.origin) return failure(400, 'Invalid request target');
-      const verification = domainVerification(request, env.DOMAIN_VERIFICATION_TOKEN);
+        || (requested !== origin.origin && requested !== directory)) return failure(400, 'Invalid request target');
+      // Each directory proves control of its own host and no other:
+      // OpenAI's challenge is the relay host's, Muse's the directory's.
+      const verification = requested === directory
+        ? museChallenge(request, env.MUSE_CHALLENGE) ?? domainVerification(request, undefined)
+        : domainVerification(request, env.DOMAIN_VERIFICATION_TOKEN) ?? museChallenge(request, undefined);
       if (verification) return verification;
       return await env.AUTHORITY.get(env.AUTHORITY.idFromName('wenlan-v1')).fetch(request);
     } catch (error) {

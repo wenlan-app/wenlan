@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { authenticatedDeviceTransaction, type DeviceRecord } from './devices.ts';
+import { authenticatedDeviceTransaction, deviceKey, type DeviceRecord } from './devices.ts';
 import { approvePairing, browserPairingView, connectorKey, type DeviceIdentity, type PairingStore, type WebAccess } from './pairing.ts';
 import type { ConnectorRoute } from './proxy.ts';
 import { hashSecret, randomSecret, sameHash, validSecret } from './secrets.ts';
@@ -54,6 +54,32 @@ export function parseSampleAccount(value: unknown): SampleAccount | null {
     generation: account.generation, space: account.space,
     resource: account.resource, expiresAt: account.expiresAt,
     ...(account.access === 'write' ? { access: 'write' as const } : {}) };
+}
+
+/** Reviewers for different directories never share a login: one directory's
+ * revocation, rotation or automated tests must not take another's down.
+ * The binding is one account, as before, or a list of them. Every account in
+ * a list shares one Space, access and resource, because the sign-in page
+ * shows that consent before it knows which username will be typed; devices
+ * may differ, so directories can also get separate made-up libraries.
+ * Usernames are unique and one malformed account refuses the whole list,
+ * rather than silently dropping a reviewer.
+ */
+export const MAX_SAMPLE_ACCOUNTS = 8;
+
+export function parseSampleAccounts(value: unknown): SampleAccount[] | null {
+  if (!Array.isArray(value)) {
+    const account = parseSampleAccount(value);
+    return account ? [account] : null;
+  }
+  if (value.length < 1 || value.length > MAX_SAMPLE_ACCOUNTS) return null;
+  const accounts = value.map(parseSampleAccount);
+  if (accounts.some(account => account === null)) return null;
+  const list = accounts as SampleAccount[];
+  if (new Set(list.map(account => account.username)).size !== list.length) return null;
+  const [first] = list;
+  return list.every(account => account.space === first.space && account.resource === first.resource
+    && sampleAccess(account) === sampleAccess(first)) ? list : null;
 }
 
 function passwordDigest(username: string, password: string) {
@@ -159,4 +185,43 @@ export async function approveSamplePairing(
   return identity ? approvePairing(store, attempt.pairingId, identity, {
     clientId: attempt.clientId, resource: attempt.resource, space: attempt.space, access: sampleAccess(account),
   }, clock) : false;
+}
+
+/** The live logins still pinned to this device as it stands now: same device,
+ * generation and Space, and the credential the operator prepared them from.
+ * A rotated, scope-changed or lapsed binding pins nothing.
+ */
+function pinnedAccounts(accounts: SampleAccount[], device: DeviceRecord, route: ConnectorRoute, now: number) {
+  return accounts.filter(account => account.deviceId === device.id
+    && account.generation === route.generation && account.space === route.space
+    && sameHash(device.credentialHash, account.managementHash) && account.expiresAt > now);
+}
+
+/** Whether a verified grant reaches a made-up reviewer library the operator
+ * prepared to write. The grant's own device, Space and generation must still
+ * be pinned by a live write login, checked against the live device, so a
+ * person's real device, a rotated or scope-changed sample, a lapsed login
+ * and a search-only one all answer no. Nothing in a request can claim it:
+ * the grant comes from the verified token and the logins from the operator's
+ * configuration. It says which library a grant reaches, not how it signed
+ * in, so the operator pairing to their own made-up device counts too; the
+ * only thing it may buy is room inside that made-up library.
+ */
+export async function sampleWriteGrant(
+  store: PairingStore, configuredAccounts: unknown,
+  grant: { connectorId: string; space: string; generation: number }, clock = Date.now,
+): Promise<boolean> {
+  const accounts = parseSampleAccounts(configuredAccounts);
+  if (!accounts || !validSecret(grant.connectorId)) return false;
+  return store.transaction(async tx => {
+    const device = await tx.get<DeviceRecord>(deviceKey(grant.connectorId));
+    const route = await tx.get<ConnectorRoute>(connectorKey(grant.connectorId));
+    const now = clock();
+    if (!device || !route || device.enabled !== true || route.enabled !== true
+      || device.id !== grant.connectorId || route.id !== grant.connectorId
+      || route.space !== grant.space || route.generation !== grant.generation
+      || !Number.isSafeInteger(now) || now <= 0) return false;
+    return pinnedAccounts(accounts, device, route, now)
+      .some(account => sampleAccess(account) === 'write');
+  });
 }

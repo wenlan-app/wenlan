@@ -11,6 +11,12 @@ PUBLIC_ORIGIN = "https://wenlan-relay.example"
 # After approved deployment, set DOMAIN_VERIFICATION_TOKEN to the exact public
 # token from this plugin's portal challenge. Omitted means endpoint returns 404.
 # Do not substitute an OAuth, management or local backend credential.
+# The Muse directory gets its own host on this Worker: add its custom-domain
+# route and MUSE_ORIGIN = "https://<directory host>", plus MUSE_SAMPLE_ACCOUNT
+# as a secret for its reviewer logins. Unset means no directory host at all.
+# For one Muse connector submission, set MUSE_CHALLENGE to
+# "<64-hex portal token>:<expiresAt epoch ms, at most 48 hours ahead>" and
+# remove it once the portal has verified the host. Omitted means 404.
 
 [[kv_namespaces]]
 binding = "OAUTH_KV"

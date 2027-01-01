@@ -633,7 +633,7 @@ address:
 | Every request | 600 per minute in total |
 | Anonymous (no credential) | 120 per minute per address |
 | `/mcp` with a bearer token | 120 per minute per OAuth grant, after the token is verified |
-| `/mcp` `tools/call` of a tool outside the query set, on a write grant | 60 per hour per OAuth grant (`grant-write-hour`), in addition to the per-minute limit; search-only grants never reach it |
+| `/mcp` `tools/call` outside the query tools, on a write grant (on the directory host page reads do not count) | 60 per hour per OAuth grant (`grant-write-hour`), 300 inside a made-up reviewer library still pinned by a live write login, in addition to the per-minute limit; search-only grants never reach it |
 | Device API with a device credential | 120 per minute per device |
 | Credentials the relay rejects | 60 per minute per address; each credentialed request counts until it is verified and is then refunded, so concurrent guesses stay bounded |
 | `/devices`, `/devices/reverse` (turning Web access on) | 10 per hour per address, 100 per day in total |
@@ -1006,7 +1006,12 @@ form must send back the access it showed. With Space `*` a write account reaches
 whole library of that one dedicated synthetic device, its rules and skills
 included, and a rule-sync yes given there writes rules files on the machine that
 runs it. So run that library in a container or VM of its own, with no real AI
-tool's settings on it. All holders of the login share that one library. Passwords are
+tool's settings on it. All holders of one login share that one library, so directories never share
+a login: the binding is one account, as before, or a list of up to eight
+sharing one Space, access and resource (the page shows that consent before a
+username is typed), with unique usernames and devices that may differ. An
+expired login takes nobody else down; a malformed list enables none.
+Passwords are
 generated, not human-chosen; SHA-256 verification here is a high-entropy secret
 scheme, not a password-storage design for user-selected passwords.
 
@@ -1055,18 +1060,19 @@ Add `--write` only when the reviewer must also save.
 ### Always-on made-up library
 
 `relay/reviewer/host.mjs` runs that dedicated library in a Linux x86_64 container
-of its own (Debian 13 or Ubuntu 24.04, Node 24). It downloads the pinned public
-release and checks its SHA-256, keeps everything under `REVIEWER_ROOT`, enrolls
+of its own (Debian 13 or Ubuntu 24.04, Node 24). On every start it takes the
+newest public release, checked against the SHA-256 GitHub lists for it, and keeps the
+one it has when that fails. It keeps everything under `REVIEWER_ROOT`, enrolls
 once as a new device for the whole made-up library, and opens no network port. It
-fills the library with the Atlas items, one rule and one old memory, and every hour
-puts back what a reviewer removed. It needs `REVIEWER_SYNTHETIC_LIBRARY=1` and
+fills the library with the Atlas items, one rule and one old memory, looks every hour,
+and puts back what a reviewer removed once it has been gone for two hours. It needs `REVIEWER_SYNTHETIC_LIBRARY=1` and
 `REVIEWER_LOGIN_PUBLIC_KEY`, an RSA public key in PEM. The prepared account, its
 password and the device credential are printed only sealed for that key; open them on the operator's own
 computer. `REVIEWER_OFFLINE=1` skips the relay for a local try. Running it does not
 turn the login on: that is still step 4 above.
 
-Memories and the Atlas page come back; edits, extra saves, Brief items and rules
-do not. Nothing renews the login: it ends 30 days after enrollment at the latest.
+Memories, the Atlas page and the seeded Brief items come back; edits, extra saves
+and rules do not. Nothing renews the login: it ends 30 days after enrollment at the latest.
 To end a review, remove the `SAMPLE_ACCOUNT` secret, then revoke the device
 (`POST /devices/revoke` with the sealed device credential), and only then delete
 the volume. For a new
@@ -1126,6 +1132,87 @@ normal OAuth expiry and device/grant revocation, not a new account-wide session
 mechanism. Removing or lowering the `SAMPLE_ACCOUNT` binding does not end them
 either. When a review is over, revoke the sample device: that ends all of them.
 A later sign-in with the same client ID replaces the earlier one.
+
+The Muse directory has its own host on this Worker (`MUSE_ORIGIN`,
+`muse.wenlan.app` in production), and the host is the whole boundary. The
+relay host is the person's own connection exactly as it always was: desktop
+API, whole surface, their own Muse account included, rules and skills and
+all. The directory host serves only its `/mcp`, its own OAuth (discovery,
+registration, authorize, token) and the browser pairing pages; a desktop
+connects, approves and is reached through the relay host alone, so one
+device connection serves both and a directory request reaches it only as a
+forwarded, capped MCP call. One authority holds devices, pairings and
+routes for both, while each host's provider issues and checks tokens for
+its own resource exactly, consent is recorded per host (approving one
+connection never replaces the other, same registration included), a grant
+receipt names its host and answers nowhere else, and rate windows are spent
+per host. An unconfigured or non-canonical `MUSE_ORIGIN` means no directory
+host at all, and never touches the relay host. A separate host rather than
+a path, because every path, cookie, Origin check and OAuth document then
+stays the one already tested, the ownership challenge belongs to the MCP
+host the portal checks, and nothing on the relay host had to move.
+
+A directory grant gets the fourteen single-Space web tools and nothing of
+the owner's, whoever registered the client: `brief`, `recall`,
+`get_page_sources`, `read_space_rules`, `list_pages` and `read_page` on
+every grant, plus `report_space_rule_use`, `capture`, `write_page`,
+`rename_page`, `forget`, `delete_page`, `update_brief` and `handoff` only
+on a grant the person consented to write. Personal rules, skills, the
+"About you" page, the card and its buttons and every local-only tool are
+refused with 403 before anything is forwarded, including on a whole-library
+write grant, where the relay host gets twenty-two. The Space a grant
+reaches is still the one the person chose in the app, whole library
+included; this bounds the tools, not the Space, and a pinned grant cannot
+name another Space by `space` or `domain` on a read or a write. Ids carry
+no Space the relay can see, so pinning a page read, renamed or deleted, a
+memory forgotten or replaced, and a Brief item is the daemon's check, as it
+is for every other web write.
+
+Every directory request is forwarded with
+`x-wenlan-surface: muse-directory`, set only from the verified grant and
+never copied from a client; `x-wenlan-access: write` is set only for a
+write grant and is absent otherwise, so a missing, unknown or stripped
+value is read-only. It is its own header, not the app name, on purpose: a
+person's own Muse connection is also named `x-wenlan-app: Muse`, and the
+local side must never read that name as a boundary. That pair is the whole
+contract with the local side: the surface with no access header lists and
+serves the six reads, with `write` the fourteen, neither with the
+instructions a local connection is given, because the relay forwards
+`tools/list` unchanged and cannot see what a daemon puts in `initialize`.
+So a directory grant reaches only a build that named its surface in
+`/connector-info` when the route was last verified -- enrollment, refresh
+or a reverse socket activating stores the `surfaces` that probe saw, never
+anything a client claimed: `muse-directory-readonly-v1` for a read grant,
+`muse-directory-readwrite-v1` for a write one. An older build naming
+neither, a route stored before the relay kept them, and a build naming only
+the other access are refused with an update message before anything is
+forwarded, handshake and tool list included, because those are what an
+older build answers with the owner's twenty-two tools and a local
+connection's instructions; refusing calls afterwards cannot take that
+back. No held offline session opens on such a route either, and a
+remembered directory list naming one tool outside the grant's surface never
+replays. The gate is the directory's only: the relay host keeps its
+consented surface on an old build, and a device that updates passes at its
+next refresh or reconnect, no re-consent. The directory reads no resources,
+and sessions and offline snapshots are bound to the surface they opened
+under. Reviewer logins are per host too (`MUSE_SAMPLE_ACCOUNT`, resource
+the directory's `/mcp`), so a directory login signs in nowhere else; the
+device still enrolls through the relay host. Writes and
+deletions spend the hourly write budget and reads never do; inside a
+made-up reviewer library still pinned by a live write login on that host
+that budget is 300 an hour instead of 60, because a directory tests a
+listing for as long as it stays listed and one round over every tool is a
+dozen writes. A person's device, a rotated or scope-changed sample, a lapsed
+login and a search-only one all keep 60. The reviewer host puts a deleted
+seed back only after it has been gone two hours, and never deletes or prunes
+what testers added, so a round that deletes something and reads it back is
+not failed by the repair; additions accumulating is the open half of that.
+
+For one connector submission the operator may also set `MUSE_CHALLENGE` to
+`<64-hex portal token>:<expiresAt epoch ms, at most 48 hours ahead>`; only
+that exact token is answered at `/.well-known/muse-challenge/<token>` on
+the directory host, in plain text with no login or redirect, and it is
+removed after verification. OpenAI's challenge stays the relay host's.
 
 Run the bounded core tests:
 

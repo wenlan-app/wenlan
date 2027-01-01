@@ -63,6 +63,8 @@ export async function startOAuthPairing(
 export async function finishOAuthPairing(
   oauth: OAuthHelpers, store: PairingStore, pairingId: string, browserSecret: string,
   publicOrigin: string,
+  // The Muse directory's host, whose consent is its own (grants.ts).
+  muse = false,
 ): Promise<string | null> {
   const origin = canonicalOrigin(publicOrigin);
   const consumed = await consumePairing(store, pairingId, browserSecret);
@@ -72,7 +74,7 @@ export async function finishOAuthPairing(
     || saved.request.clientId !== consumed.clientId || saved.request.issuer !== origin
     || saved.request.resource !== `${origin}/mcp` || consumed.resource !== `${origin}/mcp`
     || saved.request.scope.length !== 1 || saved.request.scope[0] !== QUERY_SCOPE) return null;
-  await replaceClientAuthorization(store, consumed.grant.subject, consumed.clientId, consumed.authorizationId, consumed.client);
+  await replaceClientAuthorization(store, consumed.grant.subject, consumed.clientId, consumed.authorizationId, consumed.client, muse);
   const result = await oauth.completeAuthorization({
     request: saved.request, userId: consumed.grant.subject,
     metadata: { scope: consumed.grant.scopes.join(' ') }, scope: [...consumed.grant.scopes],
@@ -109,7 +111,13 @@ export async function forwardOAuthQuery(
   store: PairingStore,
   fetcher?: typeof globalThis.fetch,
   fetchReverse?: ProxyOptions['fetchReverse'],
-  limits: { limitGrant?: (grantId: string) => Promise<number>; limitWrite?: (grantId: string) => Promise<number> } = {},
+  limits: { limitGrant?: (grantId: string) => Promise<number>;
+    limitWrite?: (grantId: string, grant: QueryGrant) => Promise<number> } = {},
+  // True only when the Worker routed this request by the Muse directory's
+  // exact host (worker.ts). publicOrigin is that host then, so the token's
+  // audience below must be its resource exactly: a token from either host
+  // is refused on the other before any tool policy is read.
+  muse = false,
 ): Promise<Response> {
   const origin = canonicalOrigin(publicOrigin);
   const bearer = request.headers.get('authorization');
@@ -131,14 +139,20 @@ export async function forwardOAuthQuery(
     generation: bound.generation!, scopes: token.scope, expiresAt: token.expiresAt * 1000,
   };
   const identity = { grantId: token.grantId, clientId: token.grant.clientId };
-  // Only a whole-library write grant names its app to the local side.
-  if (isWriteGrant(queryGrant) && queryGrant.space === WHOLE_LIBRARY_SPACE) {
+  // The host decides the surface, never who the client is. A directory
+  // grant is capped whoever registered it; the same Muse account on the
+  // relay host is the person's own connection, whole surface and all.
+  // The grant checks below also require the receipt to name this host.
+  if (muse) queryGrant.muse = true;
+  // Only a whole-library write grant on the relay host names its app to
+  // the local side, as it always has.
+  if (!muse && isWriteGrant(queryGrant) && queryGrant.space === WHOLE_LIBRARY_SPACE) {
     queryGrant.app = await grantDisplayName(store, identity, queryGrant).catch(() => null);
   }
   // Revocation no longer deletes access-token records (they expire on their own
   // TTL), so a revoked grant can reach the limits below. It must be told to
   // re-authorize rather than to wait.
-  const revoked = async () => !await authorizationGrantActive(store, identity, queryGrant).catch(() => true);
+  const revoked = async () => !await authorizationGrantActive(store, identity, queryGrant, muse).catch(() => true);
   if (limits.limitGrant) {
     const retryAfter = await limits.limitGrant(token.grantId);
     if (retryAfter > 0) {
@@ -150,9 +164,11 @@ export async function forwardOAuthQuery(
   // A write grant's tool calls outside the query set also spend a separate
   // hourly budget. Only the verified token's scope decides; a query grant's
   // write call is refused by the policy later and costs nothing here.
+  // Muse writes spend it like any other, deleting included; its reads
+  // do not (proxy.ts isWriteToolCall).
   if (limits.limitWrite && isWriteGrant(queryGrant) && request.method === 'POST'
-    && isWriteToolCall(await readQueryBody(request.clone()).catch(() => new Uint8Array()))) {
-    const retryAfter = await limits.limitWrite(token.grantId);
+    && isWriteToolCall(await readQueryBody(request.clone()).catch(() => new Uint8Array()), muse)) {
+    const retryAfter = await limits.limitWrite(token.grantId, queryGrant);
     if (retryAfter > 0) {
       if (await revoked()) return challenge(origin);
       return Response.json({ error: 'Request limit reached' }, { status: 429,
@@ -160,7 +176,7 @@ export async function forwardOAuthQuery(
     }
   }
   const authorize = async () => {
-    if (!await authorizationGrantActive(store, identity, queryGrant)) return false;
+    if (!await authorizationGrantActive(store, identity, queryGrant, muse)) return false;
     const current = await oauth.unwrapToken<unknown>(bearer.slice(7));
     return !!current && current.id === token.id && current.userId === token.userId
       && current.grantId === token.grantId && current.grant.clientId === token.grant.clientId
@@ -185,6 +201,11 @@ export function createOAuthProvider<Env extends OAuthEnv>(
   apiHandler: { fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> },
   loadRoute: (id: string) => Promise<ConnectorRoute | null>,
   store: PairingStore,
+  // One provider per host, identical but for the origin it issues for and
+  // the consent its grants are claimed against. Registrations share the
+  // store; tokens and grants do not cross, because each provider binds
+  // what it issues to its own resource and checks it exactly.
+  muse = false,
 ) {
   const origin = canonicalOrigin(publicOrigin);
   const options: OAuthProviderOptions<Env> = {
@@ -221,11 +242,11 @@ export function createOAuthProvider<Env extends OAuthEnv>(
       // denials may use it; storage failures surface as server errors instead.
       const invalid = () => new OAuthError('invalid_grant', { description: 'Wenlan authorization is no longer valid' });
       if (grantType === 'authorization_code') {
-        if (!await claimAuthorizationGrant(store, identity, grant, bound.authorizationId)) throw invalid();
+        if (!await claimAuthorizationGrant(store, identity, grant, bound.authorizationId, muse)) throw invalid();
         // The user's choice outlives a client asking for a narrower scope.
         return { accessTokenScope: [...scope] };
       }
-      const end = await authorizationGrantEnd(store, identity, grant);
+      const end = await authorizationGrantEnd(store, identity, grant, muse);
       const remaining = end === null ? 0 : Math.floor((end - Date.now()) / 1000);
       // The provider refuses idle TTLs under 60 seconds; the grant is spent by then.
       if (remaining < 60) throw invalid();

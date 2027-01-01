@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { PairingStore } from './pairing.ts';
-import { authorizationChallenge, authorizationRead, connectorBinding, forwardQuery, LocalDeviceUnavailableResponse, readQueryBody, routeDenial, routeDenialResponse, type ConnectorRoute, type ProxyOptions, type QueryGrant } from './proxy.ts';
+import { authorizationChallenge, authorizationRead, connectorBinding, forwardQuery, LocalDeviceUnavailableResponse, museSurface, readQueryBody, routeDenial, routeServesMuse, routeDenialResponse, type ConnectorRoute, type ProxyOptions, type QueryGrant } from './proxy.ts';
 import { hashSecret, randomSecret, validSecret } from './secrets.ts';
 import { OFFLINE_SESSION_MS, offlineAnswer, offlineInitialize, parseRpc, snapshotFits, readSnapshot, rememberResult, type Rpc } from './offline-sessions.ts';
 
@@ -48,8 +48,13 @@ export async function forwardSessionQuery(
   if (initializing && id !== null) return error(400, 'Initialize without a session');
   if (!initializing && id === null) return error(400, 'MCP session required');
   if (id !== null && !validSecret(id)) return error(404, 'MCP session unavailable');
-  const owner = await hashSecret(JSON.stringify([identity.grantId, identity.clientId,
-    grant.subject, grant.connectorId, grant.space, grant.generation]));
+  // A Muse session was bound to the profile it opened under; naming the
+  // surface here retires one from before it, or from the other access,
+  // instead of reusing it.
+  const ownerScope: unknown[] = [identity.grantId, identity.clientId,
+    grant.subject, grant.connectorId, grant.space, grant.generation];
+  if (grant.muse === true) ownerScope.push(museSurface(grant));
+  const owner = await hashSecret(JSON.stringify(ownerScope));
   let session: SessionRecord | undefined;
   let routeHash = '';
   let liveRoute: ConnectorRoute | undefined;
@@ -78,8 +83,12 @@ export async function forwardSessionQuery(
   };
   // Opens a relay-held session instead of failing the handshake, when this
   // grant has an online handshake and tool list to show. Null otherwise.
-  const openOffline = async (): Promise<Response | null> => {
+  const openOffline = async (route: ConnectorRoute | null | undefined): Promise<Response | null> => {
     if (!initializing || rpc?.id === undefined) return null;
+    // A build the relay would refuse online gets no held session either:
+    // its remembered list is exactly what the surface gate exists to keep
+    // from Muse, and being away does not change that.
+    if (grant.muse === true && (!route || !routeServesMuse(route, grant))) return null;
     try {
       const snapshot = await authorizationRead(() => readSnapshot(store, grant, now()));
       if (!snapshot || !snapshotFits(snapshot, rpc)) return null;
@@ -127,7 +136,7 @@ export async function forwardSessionQuery(
         await refused.body?.cancel().catch(() => {});
         return error(404, 'MCP session unavailable');
       }
-      const opened = await openOffline();
+      const opened = await openOffline(denial.route);
       if (!opened) return refused;
       await refused.body?.cancel().catch(() => {});
       return opened;
@@ -155,7 +164,7 @@ export async function forwardSessionQuery(
   const response = await forwardQuery(forwarded, grant, { ...options, authorize,
     grantActive: options.grantActive ?? options.authorize });
   if (response instanceof LocalDeviceUnavailableResponse) {
-    const opened = await openOffline();
+    const opened = await openOffline(liveRoute);
     if (!opened) return response;
     await response.body?.cancel().catch(() => {});
     return opened;

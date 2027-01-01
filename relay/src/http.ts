@@ -7,13 +7,18 @@ import { AuthorityCapacityError } from './bounded-store.ts';
 import { validSecret } from './secrets.ts';
 import { listDeviceGrants, revokeDeviceGrant, validGrantId } from './grants.ts';
 import { authorizationRead, WHOLE_LIBRARY_SPACE } from './proxy.ts';
-import { approveSamplePairing, parseSampleAccount, sampleAccess, type SampleAccount } from './sample-account.ts';
+import { approveSamplePairing, parseSampleAccounts, sampleAccess, type SampleAccount } from './sample-account.ts';
 import { prepareReverseDevice } from './reverse-devices.ts';
 export { pairingCSS } from './pairing-style.ts';
 export { pairingJS } from './pairing-script.ts';
 
 export interface PublicEnv extends OAuthEnv {
   SAMPLE_ACCOUNT?: string;
+  /** The Muse directory's own host (worker.ts), unset while there is none. */
+  MUSE_ORIGIN?: string;
+  /** Reviewer logins for that host only: their resource is its /mcp, so a
+   * directory login can never sign in on the relay host, or the reverse. */
+  MUSE_SAMPLE_ACCOUNT?: string;
 }
 
 const COOKIE = '__Host-wenlan-pairing';
@@ -118,11 +123,17 @@ function setCookie(id: string, secret: string, maxAge = PAIRING_TTL_MS / 1000) {
 }
 const clearCookie = () => `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
 
-function configuredSampleAccount(env: PublicEnv, publicOrigin: string): SampleAccount | null {
-  if (typeof env.SAMPLE_ACCOUNT !== 'string' || env.SAMPLE_ACCOUNT.length > 4096) return null;
+/** The live reviewer logins, or null. One expired account does not take the
+ * others down; a malformed list, or one for another relay, enables none.
+ */
+export function configuredSampleAccounts(env: PublicEnv, publicOrigin: string, muse = false): SampleAccount[] | null {
+  const configured = muse ? env.MUSE_SAMPLE_ACCOUNT : env.SAMPLE_ACCOUNT;
+  if (typeof configured !== 'string' || configured.length > 16_384) return null;
   try {
-    const account = parseSampleAccount(JSON.parse(env.SAMPLE_ACCOUNT));
-    return account && account.expiresAt > Date.now() && account.resource === `${publicOrigin}/mcp` ? account : null;
+    const accounts = parseSampleAccounts(JSON.parse(configured));
+    if (!accounts || accounts[0].resource !== `${publicOrigin}/mcp`) return null;
+    const live = accounts.filter(account => account.expiresAt > Date.now());
+    return live.length ? live : null;
   } catch { return null; }
 }
 
@@ -142,12 +153,19 @@ function pairingPage(view: Parameters<typeof pairingDocument>[0], locale: PageLo
   return htmlResponse(pairingDocument(view, locale, sampleAvailable).html);
 }
 
-function samplePage(view: { clientId: string; displayName?: string | null; redirectHost?: string; knownClient?: boolean }, account: SampleAccount): Response {
+function samplePage(view: { clientId: string; displayName?: string | null; redirectHost?: string; knownClient?: boolean }, account: SampleAccount, muse = false): Response {
   const t = (key: CopyKey, values: Record<string, string> = {}) => htmlEscape(copy('en', key, values));
   const writes = sampleAccess(account) === 'write';
   const whole = account.space === WHOLE_LIBRARY_SPACE;
   // A whole-library write login also reaches the sample's rules and skills (proxy.ts OWNER_TOOLS).
-  const permission = !writes ? 'Read Briefs, search knowledge and inspect supporting sources.'
+  // The directory host gets its own surface whatever this login allows
+  // elsewhere, and the page says what the connection will actually be able
+  // to do: this login's access decides only whether the writes are in it.
+  const permission = muse
+    ? writes
+      ? 'Search and read the sample library, including its Space rules, and save, change and delete memories, pages and Briefs in it. Muse connections cannot read or change personal rules and skills.'
+      : 'Read the Brief, search knowledge, list and read pages, inspect supporting sources, and read Space rules. Muse connections cannot save, change or delete anything.'
+    : !writes ? 'Read Briefs, search knowledge and inspect supporting sources.'
     : `Search and read the sample library, and save, change and delete things in it.${whole ? ' That includes its rules and skills.' : ''}`;
   return authorizationPage(`<h2>Sample library</h2>
 ${view.knownClient === true ? '' : `<p class="warning" role="note">${t('unknown')}</p>`}
@@ -181,8 +199,15 @@ function htmlResponse(html: string, status = 200): Response {
 export async function handlePublicRequest(
   request: Request, env: PublicEnv, store: PairingStore, publicOrigin: string,
   revokeTokens: (grantId: string, subject: string) => Promise<void>,
+  // The Muse directory's host: pairing and sign-in only. A desktop talks
+  // to the relay host and nowhere else, so the device API, its grants and
+  // its pairing approvals do not exist here at all (worker.ts refuses the
+  // paths before this, too).
+  muse = false,
 ): Promise<Response> {
   const url = new URL(request.url);
+  if (muse && (url.pathname.startsWith('/devices') || url.pathname.startsWith('/grants')
+    || url.pathname.startsWith('/pairings/'))) return failure(404, 'Not found');
   if (url.pathname === '/pairing/status' && request.method === 'GET') {
     if ((request.headers.has('origin') && request.headers.get('origin') !== publicOrigin)
       || request.headers.get('sec-fetch-site') === 'cross-site') throw new HttpFailure(403, 'Same-origin request required');
@@ -208,15 +233,16 @@ export async function handlePublicRequest(
   if (url.pathname === '/pairing' && request.method === 'GET') {
     const cookie = browserCookie(request);
     return pairingPage(cookie ? await browserPairingView(store, cookie.id, cookie.secret) : null,
-      negotiateLocale(request.headers.get('accept-language')), configuredSampleAccount(env, publicOrigin) !== null);
+      negotiateLocale(request.headers.get('accept-language')), configuredSampleAccounts(env, publicOrigin, muse) !== null);
   }
   if (url.pathname === '/pairing/sample') {
-    const account = configuredSampleAccount(env, publicOrigin);
-    if (!account) return failure(404, 'Sample library unavailable');
+    const accounts = configuredSampleAccounts(env, publicOrigin, muse);
+    if (!accounts) return failure(404, 'Sample library unavailable');
     const cookie = browserCookie(request);
     if (request.method === 'GET') {
       const view = cookie ? await browserPairingView(store, cookie.id, cookie.secret) : null;
-      return view?.status === 'pending' ? samplePage(view, account) : failure(401, 'Active pairing required');
+      // Every account shares the Space and access the page shows.
+      return view?.status === 'pending' ? samplePage(view, accounts[0], muse) : failure(401, 'Active pairing required');
     }
     if (request.method === 'POST') {
       sameOrigin(request, publicOrigin);
@@ -227,13 +253,16 @@ export async function handlePublicRequest(
         || fields.some(key => typeof body[key] !== 'string' || (body[key] as string).length > 2048)) {
         return failure(401, 'Sample account sign-in rejected');
       }
-      const approved = await approveSamplePairing(store, account, {
+      // The username picks the login; an unknown one is rejected exactly
+      // like a wrong password, and no other account is ever tried.
+      const account = accounts.find(candidate => candidate.username === body.username);
+      const approved = !!account && await approveSamplePairing(store, account, {
         username: body.username as string, password: body.password as string,
         clientId: body.clientId as string, resource: body.resource as string, space: body.space as string, access: body.access as string,
         approved: body.approved === true, pairingId: cookie.id, browserSecret: cookie.secret,
       });
       if (!approved) return failure(401, 'Sample account sign-in rejected');
-      const redirectTo = await finishOAuthPairing(env.OAUTH_PROVIDER, store, cookie.id, cookie.secret, publicOrigin);
+      const redirectTo = await finishOAuthPairing(env.OAUTH_PROVIDER, store, cookie.id, cookie.secret, publicOrigin, muse);
       return redirectTo ? Response.json({ redirectTo }, { headers: { 'cache-control': 'no-store', 'set-cookie': clearCookie() } })
         : failure(409, 'Authorization could not be completed');
     }
@@ -248,7 +277,7 @@ export async function handlePublicRequest(
       throw new HttpFailure(401, 'Pairing cookie required');
     }
     if (url.pathname.endsWith('/complete')) {
-      const redirectTo = await finishOAuthPairing(env.OAUTH_PROVIDER, store, cookie.id, cookie.secret, publicOrigin);
+      const redirectTo = await finishOAuthPairing(env.OAUTH_PROVIDER, store, cookie.id, cookie.secret, publicOrigin, muse);
       if (mode === 'form') return redirectTo ? returnPage(request, 'approved', redirectTo) : seeOther('/pairing');
       if (redirectTo) {
         const response = Response.json({ redirectTo }, { headers: { 'cache-control': 'no-store' } });

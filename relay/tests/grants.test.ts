@@ -296,3 +296,34 @@ test('ux_skill_36 a grant names its app from the consent-time redirect host, nev
   assert.equal(await claimAuthorizationGrant(store, other, grant, otherAuthorization), true);
   assert.equal(await grantDisplayName(store, other, grant), 'apps.example.net');
 });
+
+test('one client on both hosts keeps two consents, and neither grant answers on the other host', async () => {
+  const store = new MemoryStore();
+  await seedDevice(store);
+  const muse = clientIdentity('https://agent.meta.ai/callback', 'Muse');
+  // The person's own Muse connection first, on the relay host.
+  await replaceClientAuthorization(store, grant.subject, identity.clientId, authorizationId, muse);
+  assert.equal(await claimAuthorizationGrant(store, identity, grant, authorizationId), true);
+  // The same registration presented on the directory host, approved there.
+  const directory = { grantId: 'grant-directory', clientId: identity.clientId };
+  const directoryAuthorization = 'd'.repeat(64);
+  await replaceClientAuthorization(store, grant.subject, identity.clientId, directoryAuthorization, muse, true);
+  assert.equal(await claimAuthorizationGrant(store, directory, grant, directoryAuthorization, true), true);
+  // Approving either replaced neither: both grants live, each on its host.
+  assert.equal(await authorizationGrantActive(store, identity, grant, false), true);
+  assert.equal(await authorizationGrantActive(store, directory, grant, true), true);
+  // And a receipt never answers for the other host, whatever token came.
+  assert.equal(await authorizationGrantActive(store, identity, grant, true), false);
+  assert.equal(await authorizationGrantActive(store, directory, grant, false), false);
+  // Re-approving the directory replaces only the directory consent.
+  await replaceClientAuthorization(store, grant.subject, identity.clientId, 'e'.repeat(64), muse, true);
+  assert.equal(await authorizationGrantActive(store, directory, grant, true), false);
+  assert.equal(await authorizationGrantActive(store, identity, grant, false), true,
+    "the person's own connection is untouched");
+  // A directory claim against relay-host consent, or the reverse, claims nothing.
+  const fresh = new MemoryStore();
+  await seedDevice(fresh);
+  await replaceClientAuthorization(fresh, grant.subject, identity.clientId, authorizationId, muse);
+  assert.equal(await claimAuthorizationGrant(fresh, identity, grant, authorizationId, true), false);
+  assert.equal(await claimAuthorizationGrant(fresh, identity, grant, authorizationId), true);
+});

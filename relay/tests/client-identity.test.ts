@@ -88,3 +88,17 @@ test('ux_chat_17 only a ChatGPT redirect recorded as known is a ChatGPT client',
     assert.equal(chatGptClient(record), false, JSON.stringify(record));
   }
 });
+
+test('Muse hosts are named Muse, and naming decides nothing else', () => {
+  for (const uri of ['https://agent.meta.ai/api/hatch/oauth/callback', 'https://muse.ai/api/hatch/oauth/callback',
+    'https://platform.muse.ai/oauth/credential-test/callback', 'https://muse.ai/connect/oauth-callback']) {
+    assert.equal(knownClientName(uri), 'Muse', uri);
+  }
+  // Which tools a grant gets is the host it came in through (worker.ts),
+  // so no identity check here may widen or narrow one: a look-alike is
+  // simply not a known name.
+  for (const uri of ['https://meta.ai/callback', 'https://evil.muse.ai/callback',
+    'https://muse.ai.evil.example/callback', 'https://agent.meta.ai:8443/callback']) {
+    assert.equal(knownClientName(uri), null, uri);
+  }
+});
