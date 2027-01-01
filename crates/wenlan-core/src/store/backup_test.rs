@@ -54,6 +54,8 @@ impl Library {
         put(&places.pages.join(".git/HEAD"), "their own history");
         put(&places.home.join("rules/rules.md"), "Reply in English.");
         put(&places.home.join("skills/review/SKILL.md"), "Review it.");
+        put(&places.home.join("sources/Lease.md"), "Two years.");
+        put(&places.home.join("sources/notes.lock/Plan.md"), "Move.");
         put(&places.data.join("originals/chat.json"), "{}");
         put(
             &places.data.join("rulesync/personal.json"),
@@ -221,6 +223,34 @@ async fn ux_cli_22_a_damaged_library_comes_back_whole_and_the_restore_can_be_und
     restore(&places, &kept, NOON + 2 * DAY).await.unwrap();
     assert_eq!(read(&places.data.join(DATABASE)), "not a database");
     assert_eq!(read(&places.pages.join("a-page.md")), "scrambled");
+}
+
+/// The app copies an added file to `sources`, and that copy may be the only
+/// one.
+#[tokio::test]
+async fn ux_cli_22_a_file_added_in_the_app_comes_back() {
+    let mut library = Library::new().await;
+    let backup = library.take(NOON).await.unwrap();
+    library.db = None;
+    let places = library.places.clone();
+    let added = places.home.join("sources");
+    std::fs::remove_dir_all(&added).unwrap();
+    put(&added.join("Later.md"), "Added after the backup.");
+
+    let done = restore(&places, &backup, NOON + DAY).await.unwrap();
+
+    assert_eq!(read(&added.join("Lease.md")), "Two years.");
+    assert_eq!(read(&added.join("notes.lock/Plan.md")), "Move.");
+    let later = done.before_restore.join("home/sources/Later.md");
+    assert_eq!(read(&later), "Added after the backup.");
+}
+
+/// A file added while the backup runs may miss from it, but then the saved
+/// database doesn't name it either.
+#[test]
+fn ux_cli_22_added_files_are_copied_after_the_database() {
+    let place = |path| PARTS.iter().position(|part| part.path == path).unwrap();
+    assert!(place(DATABASE) < place("sources"));
 }
 
 #[cfg(unix)]
