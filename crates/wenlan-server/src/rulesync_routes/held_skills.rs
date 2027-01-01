@@ -1137,10 +1137,7 @@ pub(super) fn stated_reasons(
         }
         let skipped: Vec<&str> = PERSONAL_TARGETS
             .iter()
-            .filter(|target| {
-                manifest.master.enrolls_target(target.id)
-                    && !super::absent_kept_own_tool(home, manifest, target)
-            })
+            .filter(|target| super::active_skill_target(home, manifest, target))
             .filter(|target| {
                 let roots: Vec<_> = target.skill_roots().collect();
                 !roots.iter().any(|root| {
@@ -1213,10 +1210,7 @@ fn not_in_tools(
     let gone = |folder: &Path| !home.join(folder).join("SKILL.md").is_file();
     let enabled: Vec<&PersonalTarget> = PERSONAL_TARGETS
         .iter()
-        .filter(|target| {
-            manifest.master.enrolls_target(target.id)
-                && !super::absent_kept_own_tool(home, manifest, target)
-        })
+        .filter(|target| super::active_skill_target(home, manifest, target))
         .collect();
     // Only enabled tools: a tool the person turned off lacks nothing.
     let saved = super::saved_skill_folders(manifest);
@@ -1706,10 +1700,7 @@ fn gather_in(
                 config_dir.as_deref(),
                 PERSONAL_TARGETS
                     .iter()
-                    .filter(|target| {
-                        manifest.master.enrolls_target(target.id)
-                            && !super::absent_kept_own_tool(&setup.home, manifest, target)
-                    })
+                    .filter(|target| super::active_skill_target(&setup.home, manifest, target))
                     .map(|target| target.id),
             );
             let isolated =
@@ -1825,7 +1816,7 @@ pub(super) fn auto_share_receipts(
     let holders = super::skill_holders_in(&setup.home, manifest, &names);
     let enrolled_count = PERSONAL_TARGETS
         .iter()
-        .filter(|target| manifest.master.enrolls_target(target.id))
+        .filter(|target| super::active_skill_target(&setup.home, manifest, target))
         .count();
     each_receipt(names, |name| {
         let tools = holders.get(&name).cloned().unwrap_or_default();

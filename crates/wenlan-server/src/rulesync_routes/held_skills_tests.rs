@@ -2513,8 +2513,21 @@ fn regression_held_and_removed_absent_keep_own_tool_is_not_expected_in_skills() 
         .master
         .kept_own_rule_files
         .insert("musecode".into());
+    manifest.skill_share_undo.insert(
+        "eli5".into(),
+        super::super::SkillShareUndo {
+            source_tool: "claudecode".into(),
+            source_version: None,
+            source_folder: None,
+            source_tree_version: None,
+            added: BTreeMap::new(),
+        },
+    );
     f.setup.save(&manifest).unwrap();
     std::fs::remove_dir_all(f.setup.home.join(".config/muse")).unwrap();
+    let receipts = auto_share_receipts(&f.setup, &manifest);
+    assert_eq!(receipts.len(), 1);
+    assert!(receipts[0].complete, "{receipts:?}");
     let registry = tempfile::tempdir().unwrap();
     let (held, tools, _) = gather_in(&f.setup, registry.path(), true, false).unwrap();
     assert!(!tools.iter().any(|tool| tool == "musecode"), "{tools:?}");
@@ -2543,4 +2556,37 @@ fn regression_held_and_removed_absent_keep_own_tool_is_not_expected_in_skills() 
         .master
         .kept_own_rule_files
         .contains("musecode"));
+}
+
+#[test]
+fn regression_held_and_removed_absent_keep_own_tool_is_not_a_skill_holder() {
+    let f = crate::rulesync_routes::tests::Fixture::new();
+    f.write(".claude/skills/eli5/SKILL.md", &skill_md("eli5", "Example"));
+    f.write(
+        ".config/muse/skills/eli5/SKILL.md",
+        &skill_md("eli5", "Example"),
+    );
+    f.adopt_from_plan();
+    let mut manifest = f.setup.load().unwrap().unwrap();
+    manifest
+        .master
+        .kept_own_rule_files
+        .insert("musecode".into());
+    manifest
+        .master
+        .skills
+        .iter_mut()
+        .find(|s| s.name == "eli5")
+        .unwrap()
+        .locations
+        .insert(
+            "musecode".into(),
+            BTreeSet::from([PathBuf::from(".claude/skills/eli5")]),
+        );
+    std::fs::remove_dir_all(f.setup.home.join(".config/muse")).unwrap();
+    let holders = super::super::skill_holders_in(&f.setup.home, &manifest, &["eli5".into()]);
+    assert!(
+        !holders["eli5"].iter().any(|tool| tool == "Muse Code"),
+        "{holders:?}"
+    );
 }

@@ -1928,6 +1928,10 @@ fn absent_kept_own_tool(home: &Path, manifest: &Manifest, target: &PersonalTarge
         && matches!(home.join(target.folder()).try_exists(), Ok(false))
 }
 
+fn active_skill_target(home: &Path, manifest: &Manifest, target: &PersonalTarget) -> bool {
+    manifest.master.enrolls_target(target.id) && !absent_kept_own_tool(home, manifest, target)
+}
+
 impl Setup {
     /// No setup is in use here and no backup waits to be restored.
     fn never_brought_in(&self) -> bool {
@@ -2980,7 +2984,7 @@ fn skill_holders_in(
             let holds = |folder: &Path| home.join(folder).join("SKILL.md").is_file();
             let tools = PERSONAL_TARGETS
                 .iter()
-                .filter(|target| manifest.master.enrolls_target(target.id))
+                .filter(|target| active_skill_target(home, manifest, target))
                 .filter(|target| {
                     (!manifest.master.skills.iter().any(|held| {
                         &held.name == name
