@@ -7371,15 +7371,15 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Your computer                     GitHub or Drive
   .wenlan/                          wenlan/
     pages/Trips/dinner.md             pages/Trips/dinner.md
-    (memories are in a database)      memories/Trips/2027-01.md
+    memories/Trips/2027-01.md         memories/Trips/2027-01.md
     rules/                            rules/
     skills/dinner-plan/               skills/dinner-plan/
     USER.md        About you          (About you, to be added)
     bin/           the program        (name open)/   for the computers
   ```
 
-  On a computer the database, settings and sign-ins are in Wenlan's data folder, not in
-  `.wenlan`. In the shared copy the last folder holds every saved version of everything. The
+  On a computer the index, the log and file copy it is built from, settings and sign-ins are in
+  Wenlan's data folder, not in `.wenlan`. `memories` is new there (UX-ANYWHERE-27). In the shared copy the last folder holds every saved version of everything. The
   computers need it to sync, a person leaves it alone. **Its name is open.** The design called it
   `Sync data` (「can it be more better named?」, 06:22Z). Turned down by Qi-Xuan: `System (do not
   edit)` (「I don't like the system name.」, 06:45Z) and `versions` (「I don't like to code a
@@ -7408,6 +7408,20 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_anywhere_26_the_daily_backup_holds_the_teams_pages`.
   原文：「and the team dir structure, what about a person and a team at the same time」（2027-01-01 06:23Z）
 
+- **UX-ANYWHERE-27** `planned` A person can read their memories as files on their own
+  computer, signed in or not: `.wenlan/memories/<Space>/<year>-<month>.md`, laid out as in the
+  shared copy (UX-ANYWHERE-23), newest first, each with its day and who saved it. Today each memory is
+  a file already, but in the data folder, one per memory and named by a code.
+  The folder is for reading. Each file says at the top that Wenlan writes it and that a change made
+  there is not taken in. What is forgotten leaves it within minutes. It is one more thing written
+  from the library and never read back, so the file copy in the data folder stays what Wenlan
+  rebuilds from (proposed by the agents: moving that copy here would put what a restore depends
+  on where anyone can edit it).
+  Tests to write: `ux_anywhere_27_memories_are_readable_files_on_this_computer`,
+  `ux_anywhere_27_a_forgotten_memory_leaves_the_file`,
+  `ux_anywhere_27_an_edit_in_the_folder_changes_no_memory`.
+  原文：「Why memory still in database? Isn't that already in the markdown? Or is something undone? It's the gaps too close.」（2027-01-01 06:55Z, the last part read as "it's the gap to close"）
+
 ### How a build is checked against this section
 
 A requirement marked `planned` here becomes `shipped` only when its row has passed on the
@@ -7424,6 +7438,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
 |7 readable on GitHub|First|the file names and texts|the repository opened in a browser|
 |23 memories, rules and skills readable too|First|the tests named there|the repository opened in a browser, on a made-up library|
 |24, 25 what travels, the same folder names|First, once the names are settled|the tests named there|two computers and the shared copy opened side by side, on a made-up library with every kind|
+|27 memories readable on the computer|First|the tests named there|the folder opened in a file manager on a made-up library with two Spaces|
 |26 a person and a team|First for the backup|the tests named there|two people on two computers, one page sent and one not|
 |21 an edit made on GitHub|Later|the test named there|a file changed in the browser|
 |1, 5, 9 reach with computers off|First|the tests named there, on a made-up library of 5,000 pages|two real AI tools on the web, all computers off: save in one, read in the other, one of them in Chinese|

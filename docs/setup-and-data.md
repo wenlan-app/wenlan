@@ -81,7 +81,7 @@ Full workflow reference: [plugin/skills](../plugin/skills/README.md). Technical 
 
 ## Backup and removal
 
-Your pages and session notes are Markdown files; memories and the graph live in a local database. You can keep your knowledge when you uninstall the app.
+Your pages, session notes and memories are Markdown files, and the rest of your library is kept as files too. A local database is the index Wenlan searches (see "Your data as files" below). You can keep your knowledge when you uninstall the app.
 
 ### Default locations
 
