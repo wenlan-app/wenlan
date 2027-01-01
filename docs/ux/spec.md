@@ -432,7 +432,8 @@ and wait for evidence that people need them.
   Zotero papers and source-library documents; the test lists those keys, each
   kept only for that one word, with a reason. "Docs"/文件/文档 stays only as
   the kind of page next to Skills and Rules (sidebar section, README banner),
-  never as another word for page (decided 2026-11-27). Test:
+  never as another word for page (decided 2026-11-27). Where English says "your
+  library", Chinese says 資料庫/资料库, never your files (檔案/文件). Test:
   `app/ui/i18n/pageNaming.test.ts`, which covers the app's copy only; the CLI,
   MCP tool text, plugins and docs follow the same rule and are reviewed by
   hand.
@@ -1228,7 +1229,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 ## Who said each sentence
 
 - **UX-WHO-1** `shipped` Each sentence retains whether it is yours (including
-  ones you approved) or the AI's, inspectable in Info. Ordinary prose has no
+  ones you approved) or the AI's, inspectable in Info. When nobody kept who
+  wrote it, Info says so and never calls it yours. Ordinary prose has no
   permanent authorship underline. Citation links and weak-source notices keep
   their own visible cues; authorship does not decorate the whole page.
   原文：每一句都分得出是你的（含你點頭的）還是 AI 的，看得出來但不吵。
@@ -2770,7 +2772,8 @@ Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問
   parts: "New since you were last here" and "Earlier". What waits for you
   stands above both.
 - **UX-ACT-2** `shipped` On your own side, a "Who" filter offers you, each AI
-  tool and Wenlan. Each row shows the same name the filter offers.
+  tool and Wenlan. Each row shows the same name the filter offers. A page Wenlan
+  added to by itself shows under Wenlan and under the tool its words came from.
 - **UX-ACT-3** `shipped` A run of your own saves of one page shows as one row,
   with See what changed.
 - **UX-ACT-4** `shipped` Steeping and suggestions stay folded at the bottom,

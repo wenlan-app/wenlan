@@ -929,6 +929,10 @@ export default function ActivityFeed({
     for (const a of activities) {
       if (entryKey(a.agent_name) === null) continue;
       counts.set(a.agent_name, (counts.get(a.agent_name) ?? 0) + 1);
+      // Reads "by Wenlan, from Codex": under Wenlan as well as the tool.
+      if (privateActivity && a.action === "page_grow" && entryKey(a.agent_name) !== APP) {
+        counts.set("wenlan", (counts.get("wenlan") ?? 0) + 1);
+      }
     }
     // Union with registered agents — ensures agents you've explicitly set up
     // appear in the filter even when they haven't written anything within the
@@ -1033,7 +1037,8 @@ export default function ActivityFeed({
     privateActivity ? entryKey(name) === who : sameTool(name, who);
 
   const visibleActivities = activities.filter((a) => {
-    if (agentFilter && !byWriter(a.agent_name, agentFilter)) return false;
+    if (agentFilter && !byWriter(a.agent_name, agentFilter)
+      && !(privateActivity && agentFilter === APP && a.action === "page_grow")) return false;
     if (actionFilter && !readView && actionLabel(a.action, t) !== actionFilter) return false;
     return true;
   });

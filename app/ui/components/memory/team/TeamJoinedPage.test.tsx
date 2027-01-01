@@ -42,6 +42,19 @@ describe("TeamJoinedPage", () => {
     expect(document.body).not.toHaveTextContent("secret words");
   });
 
+  it("UX-VIEW-3: keeps a teammate's details for AI in one closed section", async () => {
+    vi.mocked(teamJoinedPage).mockResolvedValue({
+      state: "ready",
+      page: { id: "p1", title: "How we release", body: "Tag, then release.\n\n## Details for AI\n\nRun scripts/tag.sh first.", space: null, published_by: { id: "person-1", name: "Alex", owner: true }, published_at: "2026-11-26T12:00:00Z", read_only: true },
+      sources: { page_id: "p1", sources: [] },
+    });
+    renderPage();
+    expect(await screen.findByText("Tag, then release.")).toBeVisible();
+    expect(screen.getByText("Run scripts/tag.sh first.")).not.toBeVisible();
+    await userEvent.click(screen.getByText("Details for AI"));
+    expect(screen.getByText("Run scripts/tag.sh first.")).toBeVisible();
+  });
+
   it("UX-TEAM-MEMBER-5: hides the Citations heading when the page cites nothing", async () => {
     vi.mocked(teamJoinedPage).mockResolvedValue({
       state: "ready",

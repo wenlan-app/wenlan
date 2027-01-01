@@ -1125,6 +1125,23 @@ describe("private Activity", () => {
     }
   });
 
+  it("UX-ACT-2 shows a page Wenlan added to under Wenlan as well as under the tool it came from", async () => {
+    agentsMock.mockResolvedValue([]);
+    activityMock.mockResolvedValue([
+      { ...changed(1, 1, "Grown", "codex"), action: "page_grow" },
+      changed(2, 2, "Written", "codex"),
+    ]);
+    renderActivityFeed(undefined, { privateActivity: true });
+    const who = await screen.findByRole("combobox", { name: "Who" });
+    await waitFor(() => expect(options(who)).toEqual(["Who", "ChatGPT / Codex", "Wenlan"]));
+    await userEvent.selectOptions(who, "Wenlan");
+    expect(screen.getByText("by Wenlan, from ChatGPT / Codex")).toBeInTheDocument();
+    expect(screen.queryByText("by ChatGPT / Codex")).not.toBeInTheDocument();
+    await userEvent.selectOptions(who, "ChatGPT / Codex");
+    expect(screen.getByText("by Wenlan, from ChatGPT / Codex")).toBeInTheDocument();
+    expect(screen.getByText("by ChatGPT / Codex")).toBeInTheDocument();
+  });
+
   it("records a visit that showed nothing, so what comes later is new", async () => {
     activityMock.mockResolvedValue([]);
     const { unmount } = renderActivityFeed(undefined, { privateActivity: true });

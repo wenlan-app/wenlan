@@ -105,7 +105,7 @@ import { pageReviewNotice, type PageReviewNotice } from "./page/pageReviewNotice
 import { RailPanelTitle } from "./MemoryDetailPrimitives";
 import { PageLockedNotice, PageLockSwitch } from "./page/PageLockSwitch";
 import { AiUpdateLine } from "./page/AiUpdateLine";
-import { ThisSentence, sentenceWriterLabel } from "./page/ThisSentence";
+import { isYours, ThisSentence, sentenceWriterLabel } from "./page/ThisSentence";
 import { processCitations, stripCitationLinks } from "../../lib/pageCitations";
 import { stripLedeLabel } from "../../lib/pageLede";
 import CitationChip from "./page/CitationChip";
@@ -1411,7 +1411,7 @@ export default function PageDetail({
       sentences: currentSentences.map((sentence) => ({
         hash: sentence.hash,
         text: sentence.text,
-        said: sentence.author === "original" ? null : sentence.protected ? "you" : sentence.author === "ai" ? "ai" : null,
+        said: sentence.author === "original" ? null : isYours(sentence) ? "you" : sentence.author === "ai" ? "ai" : null,
         weak: sentence.weak ?? [],
       })),
       onCursorSentence: setCursorSentenceHash,

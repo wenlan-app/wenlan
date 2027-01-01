@@ -1581,14 +1581,14 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     // Mirrors app/src/search.rs get_space_brief: the Brief, said in the
     // night's plain lines where it has written them.
     const name = String(a?.name ?? "");
-    const read = await post("/api/brief", { space: name }) as { brief?: { last_session_summary: string; last_handoff_at?: number | null; active: { id: string; text: string; added_at: number }[] } | null };
+    const read = await post("/api/brief", { space: name }) as { brief?: { last_session_summary: string; last_handoff_at?: number | null; active: { id: string; text: string; added_at: number; filled_by_wenlan?: boolean }[] } | null };
     const brief = read?.brief;
     if (!brief) return null;
     const plain = await (get(`/api/brief/plain${qs({ space: name })}`) as Promise<{ summary?: string | null; lines?: Record<string, string>; fallback?: Record<string, string> }>).catch(() => ({} as { summary?: string | null; lines?: Record<string, string>; fallback?: Record<string, string> }));
     // The daemon cleans every line it serves (night lines and the cut words
     // of items without one); the page shows them as given. Only what this
     // side makes itself (an older daemon, no plain view) is cleaned here.
-    const active = [...brief.active].sort((x, y) => y.added_at - x.added_at).map(item => ({ id: item.id, line: plain.lines?.[item.id] ?? plain.fallback?.[item.id] ?? (readableBriefText(item.text, true) || item.text), raw: !plain.lines?.[item.id] }));
+    const active = [...brief.active].sort((x, y) => y.added_at - x.added_at).map(item => ({ id: item.id, line: plain.lines?.[item.id] ?? plain.fallback?.[item.id] ?? (readableBriefText(item.text, true) || item.text), raw: !plain.lines?.[item.id], filled_by_wenlan: item.filled_by_wenlan ?? false }));
     const summary = plain.summary ?? (brief.last_session_summary.trim() ? readableBriefSummary(brief.last_session_summary.trim()) : null);
     if (!summary && active.length === 0) return null;
     return { summary, handed_off_at: brief.last_handoff_at ?? null, active };

@@ -116,6 +116,20 @@ function offenders(locale: Locale, pattern: RegExp, rule?: Rule): string[] {
 }
 
 describe("page naming", () => {
+  it("UX-WORDS-1 ux_words_1: Chinese never calls the person's library or pages their files", () => {
+    const english = Object.fromEntries(flatten(resources.en.translation));
+    for (const locale of ["zh-Hans", "zh-Hant"] as const) {
+      const wrong = offenders(locale, locale === "zh-Hans" ? /文件(?!夹)/ : /檔案/).filter((line) => {
+        const key = line.slice(0, line.indexOf(": "));
+        // A file the person added themselves, where English says "it" or "chats".
+        if (key === "sourceAccess.deleteUploadHint" || key === "exampleWiki.line") return false;
+        const text = english[key] ?? "";
+        return /\blibrary\b|\bpages?\b/i.test(text) && !/\bfiles?\b|\bfolders?\b|\bDocs\b/i.test(text);
+      });
+      expect(wrong).toEqual([]);
+    }
+  });
+
   it("UX-WORDS-1 ux_words_1: Chinese calls a page 頁面/页面 and a Space 空間/空间", () => {
     for (const locale of ["zh-Hans", "zh-Hant"] as const) {
       expect(offenders(locale, ZH_NOTE, "note"), `${locale} 筆記/笔记`).toEqual([]);
