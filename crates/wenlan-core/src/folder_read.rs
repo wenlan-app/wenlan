@@ -44,7 +44,15 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 /// How long one read may take before the folder counts as not reachable.
-pub const FOLDER_READ_WAIT: Duration = Duration::from_secs(2);
+///
+/// Longer in tests: a busy test machine's disk can hold a read past 2 s, and
+/// tests of folders that do answer must not see one as unreachable.
+pub const FOLDER_READ_WAIT: Duration =
+    Duration::from_secs(if cfg!(any(test, feature = "patient-folder-reads")) {
+        10
+    } else {
+        2
+    });
 
 /// How long after its last answer a folder's last read copy may stand in
 /// for it ([`read_or_last`]).

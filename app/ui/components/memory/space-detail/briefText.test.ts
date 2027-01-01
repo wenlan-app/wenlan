@@ -54,12 +54,21 @@ describe("readableBriefText", () => {
   it("UX-SPACE-1 keeps the first two sentences of a summary", () => {
     expect(readableBriefSummary("Trust fixes merged (#1236). Signing, e.g. on Windows, waits. Next is the docs.")).toBe("Trust fixes merged. Signing, e.g. on Windows, waits.");
     expect(readableBriefSummary("修正都合併了。Windows 簽章還沒好！接下來寫文件。")).toBe("修正都合併了。Windows 簽章還沒好！");
+    expect(readableBriefSummary("Starter is lively\nRye loaves still come out dense\nNext is a longer proof")).toBe("Starter is lively\nRye loaves still come out dense");
+    expect(readableBriefSummary("## Done\n\n- Starter is lively\n## Not done\n- Rye is dense\n- Oven")).toBe("Done\n- Starter is lively\nNot done\n- Rye is dense");
+    expect(readableBriefSummary("1. Water the bed\n2. Compare rye vs. wheat\n3. Weed")).toBe("1. Water the bed\n2. Compare rye vs. wheat");
   });
 
   it("does not split the first sentence at e.g. or i.e.", () => {
     expect(r("Use a tool, e.g. Cursor, for it. Then rest.", true)).toBe("Use a tool, e.g. Cursor, for it.");
     expect(r("Ship it, i.e. today. Then rest.", true)).toBe("Ship it, i.e. today.");
     expect(r("One thing. Two things.", true)).toBe("One thing.");
+    expect(r("## Summary\nFixed the login bug.", true)).toBe("Fixed the login bug.");
+    expect(r("## Blocked", true)).toBe("Blocked");
+    expect(r("1. Fix the login. Then rest.", true)).toBe("1. Fix the login.");
+    expect(r("Compare rye vs. wheat\nThen bake", true)).toBe("Compare rye vs. wheat");
+    expect(r("他說「停。」\n然後我們停了。", true)).toBe("他說「停。」");
+    expect(readableBriefSummary("他說「停。」\n然後我們停了。\n接著回家。")).toBe("他說「停。」\n然後我們停了。");
     expect(r("在 wenlan 里修好了。下一步合并。", true)).toBe("在 wenlan 里修好了。");
   });
 

@@ -167,6 +167,7 @@ export function shareFailure(t: TFunction, error: unknown, reason: (message: str
   if (/ cannot be used here: it shares the whole library/.test(message)) return t("sharing.folderHoldsLibrary");
   if (/ cannot be used here: it shares /.test(message)) return t("sharing.alreadyShared");
   if (i18n.language.startsWith("en") && !NOT_FOR_THE_PERSON.test(message)) return reason(message);
+  if (/^This place already holds another library/.test(message)) return t("githubFolder.why.two_libraries");
   if (/^Wenlan may not write in its /.test(message)) return t("setup.errors.permission");
   // Another try may not help these, so what kind of failure it was is still said.
   const { kind } = describeSetupError(message);

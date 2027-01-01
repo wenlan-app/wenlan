@@ -57,6 +57,10 @@ pub enum FolderSyncProblem {
     KeepsChanging { file: String },
     /// Git fails each time, and this is what it said.
     KeepsFailing { said: String },
+    /// The repository holds a library that never met the one here, and both
+    /// have pages. Nothing was sent. They come together once the person says
+    /// so.
+    TwoLibraries(crate::shared_space::TwoLibraries),
 }
 
 /// Where a connected folder stands.
@@ -166,6 +170,9 @@ pub struct LibraryOnGithub {
 pub struct ConnectLibraryRequest {
     /// `owner/name` on GitHub; the suggested one when left out.
     pub repository: Option<String>,
+    /// The library of [`FolderSyncProblem::TwoLibraries`] the person has said
+    /// yes to.
+    pub bring_together: Option<String>,
 }
 
 /// `POST /api/library/github/sync`: bring both sides together now.

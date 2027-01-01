@@ -381,7 +381,9 @@ mod tests {
         if let Some(found) = project(here, None) {
             assert!(here.starts_with(&found.root) || found.root.is_dir());
             assert_eq!(project(here, Some(&found.root)), None, "home");
-            assert_eq!(project(here, Some(&found.root.join("me"))), None, "above");
+            // A folder that is there: Windows writes the path of one that
+            // isn't another way.
+            assert_eq!(project(here, Some(&found.root.join(".git"))), None, "above");
         }
     }
 

@@ -10,13 +10,14 @@
 //! distilled fixtures seed their source memories directly. This keeps route
 //! validation and error mapping covered without a separate TCP server.
 
+mod common;
+
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
 use std::sync::{Arc, OnceLock};
 use tokio::sync::RwLock;
 use tower::ServiceExt;
 use wenlan_core::db::MemoryDB;
-use wenlan_core::events::NoopEmitter;
 use wenlan_server::router::{build_router, AppRouter};
 use wenlan_server::state::ServerState;
 use wenlan_types::requests::CreateConceptRequest;
@@ -67,9 +68,7 @@ impl Drop for WritableKnowledgeConfig {
 
 async fn test_app() -> (AppRouter, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
-    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
-        .await
-        .unwrap();
+    let db = common::open_test_db(dir.path()).await;
     let state = ServerState {
         db: Some(Arc::new(db)),
         ..ServerState::default()
@@ -330,11 +329,7 @@ async fn add_observation_short_content_returns_422() {
 
 async fn test_app_with_db() -> (AppRouter, Arc<MemoryDB>, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(
-        MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
-            .await
-            .unwrap(),
-    );
+    let db = Arc::new(common::open_test_db(dir.path()).await);
     let state = ServerState {
         db: Some(Arc::clone(&db)),
         ..ServerState::default()

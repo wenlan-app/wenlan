@@ -819,8 +819,9 @@ mod tests {
         assert!(sources_as_text(&[collection.clone()], unreadable).starts_with("Thesis\n  1 file"));
         assert_eq!(unreadable(&collection), None);
         collection.source_type = SourceType::Directory;
-        assert_eq!(unreadable(&collection), Some("it is not there any more"));
         let dir = tempfile::tempdir().unwrap();
+        collection.path = dir.path().join("gone");
+        assert_eq!(unreadable(&collection), Some("it is not there any more"));
         collection.path = dir.path().to_path_buf();
         assert_eq!(unreadable(&collection), None);
     }

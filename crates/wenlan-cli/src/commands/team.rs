@@ -1226,6 +1226,7 @@ fn print_joined_library_summary(
 
 fn host_request(code: &str, server_space: &str) -> SharedSyncRequest {
     SharedSyncRequest {
+        bring_together: None,
         folder: String::new(),
         member_name: None,
         host: Some(SharedHost {

@@ -172,6 +172,8 @@ export function HowIWorkPage({ page, onOpenPage, titleActionsHost }: Props) {
         ...current,
         [suggestion.id]: action === "apply" ? "applied" : "hidden",
       }));
+      // Coming back to this page finds the change as it stands, with its Undo.
+      void queryClient.invalidateQueries({ queryKey: HOW_I_WORK_QUERY_KEYS.skillSuggestions });
     },
   });
 
@@ -281,7 +283,7 @@ export function HowIWorkPage({ page, onOpenPage, titleActionsHost }: Props) {
             const sourceDate = source?.source_revision_at
               ? new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(new Date(source.source_revision_at * 1000))
               : "";
-            const applied = suggestionStates[suggestion.id] === "applied";
+            const applied = suggestion.applied || suggestionStates[suggestion.id] === "applied";
             const busy = suggestionAction.isPending && suggestionAction.variables?.suggestion.id === suggestion.id;
             return (
               <article className="how-i-work-suggestion" key={suggestion.id}>

@@ -934,16 +934,16 @@ async fn distill_one_cluster_with_tuning(
                 None => topic.to_string(),
             };
 
-            // The page opens with a one-sentence TLDR in plain prose; that
-            // sentence is the summary. Bullets only appear in enumerable lists
-            // and under "Open Questions", so they are never the summary.
-            let summary = extract_page_summary(&content);
-
             // Verify [N] markers the LLM emitted against the numbered sources:
             // out-of-range markers are stripped, each remaining occurrence gets
             // a verified/unverified status via union-of-cited-sources overlap.
             let (content, cites, stats) =
                 crate::citations::process_citation_output(&content, &numbered);
+            // The page opens with a one-sentence TLDR in plain prose; that
+            // sentence is the summary. Bullets only appear in enumerable lists
+            // and under "Open Questions", so they are never the summary. Taken
+            // from the text as it is stored, its source marks checked.
+            let summary = extract_page_summary(&content);
             let problems = crate::page_check::page_problems(&title, &content, &source_texts);
             if !problems.is_empty() {
                 log::warn!("[distill] page for topic='{topic}' not saved: {problems:?}");
@@ -1516,7 +1516,6 @@ pub(crate) struct CandidateSynthesis {
     pub content: String,
     pub citations_json: String,
     pub stats_summary: String,
-    pub summary: Option<String>,
 }
 
 /// Outcome of [`synthesize_candidate_body`].
@@ -2043,12 +2042,10 @@ pub(crate) async fn synthesize_candidate_body(
 
     log::info!("[refresh] page '{title}' citations: {}", stats.summary());
     let citations_json = serde_json::to_string(&cites).unwrap_or_else(|_| "[]".to_string());
-    let summary = extract_page_summary(&content);
     Ok(CandidateOutcome::Verified(CandidateSynthesis {
         content,
         citations_json,
         stats_summary: stats.summary(),
-        summary,
     }))
 }
 
@@ -2267,7 +2264,6 @@ async fn refresh_page_with_prompt(
     // during generation (which bumps `source_revision`) or a page recreated
     // under the same id still wins, and the edit protection it overrides is
     // released by the write that lands the body, never before.
-    let summary = candidate.summary.clone();
     let user_forced_write = reason == RefreshReason::UserForced;
 
     // "Update from sources" on a note that relies on other notes, and the
@@ -2392,24 +2388,15 @@ async fn refresh_page_with_prompt(
             .await?;
     }
 
-    // The one-line summary is derived from the body, so a rebuilt body gets
-    // a rebuilt summary; otherwise the pull quote outlives the prose it
-    // summarised. A gated or unchanged outcome leaves the stored page alone.
-    // A user-forced write is fenced on the incarnation it just wrote, so a
-    // page recreated under the same id right after that write keeps its own
-    // summary.
+    // The page's line was settled in the write's own transaction
+    // (UX-FIND-13), from the body that actually landed and under its
+    // fences; nothing here may replace it after the fact.
     if result.wrote && automatic_basis_refresh {
         let snapshot: Vec<crate::db::BasisSnapshotEntry> =
             bases.iter().map(|b| b.snapshot.clone()).collect();
         db.confirm_basis_snapshot(page_id, &snapshot, reason.edited_by())
             .await
             .map_err(|e| WenlanError::VectorDb(format!("confirm basis after refresh: {e}")))?;
-    }
-    if result.wrote && user_forced_write {
-        db.update_page_summary_at_incarnation(page_id, summary.as_deref(), &page_fence.incarnation)
-            .await?;
-    } else if result.wrote {
-        db.update_page_summary(page_id, summary.as_deref()).await?;
     }
 
     // The write kept every sentence of the person's and the AI's own had
@@ -3483,6 +3470,63 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             page.summary.as_deref(),
             Some("Tokio is an async runtime for Rust programs"),
             "a rebuilt body gets a rebuilt summary"
+        );
+    }
+
+    #[tokio::test]
+    async fn ux_find_13_a_background_refresh_keeps_a_summary_someone_wrote() {
+        let (db, _db_dir) = crate::db::tests::test_db().await;
+        let now = chrono::Utc::now().to_rfc3339();
+        upsert_test_sources(
+            &db,
+            &[("mem_seed", "Tokio is an async runtime for Rust programs")],
+            Some("test"),
+        )
+        .await;
+        let theirs = "Why we picked Tokio";
+        // Their line, and Wenlan's own: the old body's first sentence.
+        for (id, summary) in [
+            ("page_theirs", theirs),
+            ("page_wenlans", "Tokio runs tasks."),
+        ] {
+            db.insert_page(
+                id,
+                id,
+                Some(summary),
+                "Tokio runs tasks.",
+                None,
+                Some("test"),
+                &["mem_seed"],
+                &now,
+            )
+            .await
+            .unwrap();
+            db.set_page_stale(id, "source_updated").await.unwrap();
+        }
+        let llm: Arc<dyn LlmProvider> = Arc::new(MockProvider::new(
+            "Tokio is an async runtime for Rust programs [1]",
+        ));
+        for id in ["page_theirs", "page_wenlans"] {
+            let outcome = refresh_page(
+                &db,
+                &llm,
+                &PromptRegistry::default(),
+                id,
+                RefreshReason::SourceChanged,
+                None,
+            )
+            .await
+            .unwrap();
+            assert!(outcome.wrote, "{id} should be rewritten in place");
+        }
+        let line = |id: &'static str| {
+            let db = &db;
+            async move { db.get_page(id).await.unwrap().unwrap().summary }
+        };
+        assert_eq!(line("page_theirs").await.as_deref(), Some(theirs));
+        assert_eq!(
+            line("page_wenlans").await.as_deref(),
+            Some("Tokio is an async runtime for Rust programs")
         );
     }
 

@@ -311,3 +311,22 @@ fn a_drive_copy_of_a_folder_is_read_as_the_folder() {
     let left = |dir: &Path| std::fs::read_dir(dir).unwrap().count();
     assert_eq!((left(&copy), left(&near)), (0, 1));
 }
+
+#[test]
+fn an_entry_that_is_no_folder_to_read_leaves_the_others() {
+    let folder = tempfile::tempdir().unwrap();
+    for name in ["m1", "m2 (1)", "no id"] {
+        std::fs::create_dir(folder.path().join(name)).unwrap();
+    }
+    std::fs::write(folder.path().join("a file"), "").unwrap();
+    let ids = |dirs: Vec<(String, _)>| dirs.into_iter().map(|(id, _): (_, std::path::PathBuf)| id);
+    let listed = version::listed_sub_dirs(folder.path()).unwrap();
+    assert!(ids(version::sub_dirs(folder.path())).eq(["m1", "m2"]));
+    assert!(ids(listed).eq(["m1", "m2"]));
+
+    // Only who has to know that there are none hears about a folder that
+    // can't be listed.
+    let not_a_folder = folder.path().join("a file");
+    assert!(version::sub_dirs(&not_a_folder).is_empty());
+    assert!(version::listed_sub_dirs(&not_a_folder).is_err());
+}

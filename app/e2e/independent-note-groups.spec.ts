@@ -5,10 +5,10 @@ import { expectEditorSource } from "./helpers/markdownEditor";
 import { createReviewDecisionFixture } from "./fixtures/reviewDecisions";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 const group = (page: Page, id: string) => page.locator(`[data-note-group-id="${id}"]`);
-async function start(page: Page, theme = "light", width = 1440) {
+async function start(page: Page, theme = "light", width = 1440, saveDelay = 250) {
  await page.setViewportSize({ width, height: 960 });
  const errors = collectBrowserErrors(page);
- const runtime = await installTauriMock(page, { locale: "en", rawActions: [], fixture: createReviewDecisionFixture("wiki-folders"), delays: { update_page: 250 }, localStorage: { "wenlan-theme": theme } });
+ const runtime = await installTauriMock(page, { locale: "en", rawActions: [], fixture: createReviewDecisionFixture("wiki-folders"), delays: { update_page: saveDelay }, localStorage: { "wenlan-theme": theme } });
  await page.goto("/"); await showWikiFolders(page);
   await openWikiNote(page,"Fixture architecture");
  await expect(group(page,"primary").getByRole("textbox",{name:"Page editor",exact:true})).toBeVisible();
@@ -192,7 +192,8 @@ test("opening a page owned by the other group requires an explicit action", asyn
 });
 
 test("a newer right tab choice cancels a pending global graph navigation", async ({page}) => {
- await start(page,"light",2560);
+ // The save must still be running when the newer choice is clicked, also on a busy machine.
+ await start(page,"light",2560,4_000);
  await move(page);
  const left=group(page,"primary"),right=group(page,"secondary");
  await right.getByRole("tab",{name:"Why fixtures stay deterministic",exact:true}).click();
