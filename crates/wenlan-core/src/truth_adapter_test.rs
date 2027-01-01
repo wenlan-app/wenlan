@@ -776,3 +776,40 @@ async fn an_unknown_page_action_is_covered_by_the_prefix() {
     .unwrap();
     assert_eq!(redacted[0].detail, None);
 }
+
+#[tokio::test]
+async fn tool_activity_before_cutover_keeps_unstopped_details() {
+    let (db, _tmp) = test_db().await;
+    for (id, title, body) in [
+        ("visible", "Open page", "ordinary"),
+        ("stopped", "Stopped page", "#not-for-ai-tools\nprivate"),
+    ] {
+        db.insert_page(
+            id,
+            title,
+            None,
+            body,
+            None,
+            None,
+            &[],
+            "2026-07-28T00:00:00Z",
+        )
+        .await
+        .unwrap();
+    }
+    let mut open = activity("page_read", "Read Open page");
+    open.memory_ids = Some("visible".into());
+    open.opens.clear();
+    let mut stopped = activity("page_read", "Read Stopped page");
+    stopped.memory_ids = Some("stopped".into());
+    stopped.opens.clear();
+    let kept = crate::truth_adapter::redact_page_activity_detail(
+        &db,
+        &TruthGrant::Automatic.for_tool(),
+        vec![open, stopped],
+    )
+    .await
+    .unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].detail.as_deref(), Some("Read Open page"));
+}

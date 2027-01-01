@@ -378,7 +378,10 @@ async fn post_as(
     let bytes = axum::body::to_bytes(response.into_body(), 65536)
         .await
         .unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap())
+    // A stopped page is said in one plain line, not JSON.
+    let body = serde_json::from_slice(&bytes)
+        .unwrap_or_else(|_| String::from_utf8_lossy(&bytes).into_owned().into());
+    (status, body)
 }
 
 #[tokio::test]
@@ -457,6 +460,52 @@ async fn renaming_a_folder_takes_its_drafts_along_and_says_why_when_it_cannot() 
     let order = wenlan_core::sidebar_order::load(&db).await.unwrap();
     assert_eq!(order.shown.unwrap(), ["folder:Job"]);
     assert_eq!(order.inside["Job"], ["Deep"]);
+}
+
+#[tokio::test]
+async fn an_ai_tool_renames_no_folder_that_holds_a_page_the_person_stopped() {
+    let (_tmp, root, state) = folder_daemon().await;
+    let db = state.read().await.db.clone().unwrap();
+    for (n, folder) in ["Page", "Draft", "", "Gone"].into_iter().enumerate() {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+        let id = format!("page_00000000-0000-4000-8000-000000000fe{n}");
+        db.create_page_draft_with_id_in_registered_space_and_folder(
+            &id,
+            &id,
+            "#not-for-ai-tools\nBody",
+            None,
+            folder,
+        )
+        .await
+        .unwrap();
+        if folder == "Page" {
+            let version = db.get_page(&id).await.unwrap().unwrap().version;
+            let wenlan_core::pages::PageDraftPublishOutcome::Published(page) =
+                db.publish_page_draft(&id, version).await.unwrap()
+            else {
+                panic!("publish")
+            };
+            wenlan_core::export::knowledge::KnowledgeProjectionWrite::new(root.clone(), &db)
+                .write_page_gated(&db, &page)
+                .await
+                .unwrap();
+        }
+    }
+    std::fs::remove_dir(root.join("Gone")).unwrap();
+    let uri = "/api/knowledge/folders/rename";
+    let to = |path: &str| serde_json::json!({ "path": path, "name": format!("New {path}") });
+    for path in ["Page", "Draft"] {
+        let (status, body) = post(&state, uri, to(path)).await;
+        assert_eq!(status.as_u16(), 403, "{body}");
+        assert_eq!(body, wenlan_types::responses::PAGE_STOPPED);
+        assert!(root.join(path).is_dir());
+        let (status, body) = post_as(&state, uri, to(path), "person").await;
+        assert_eq!(status.as_u16(), 200, "{body}");
+    }
+    // Nothing would move, so the answer is about the folder.
+    for (path, code) in [("", "folder_name_invalid"), ("Gone", "folder_missing")] {
+        assert_eq!(post(&state, uri, to(path)).await.1["code"], code);
+    }
 }
 
 #[tokio::test]

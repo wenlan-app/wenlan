@@ -284,9 +284,19 @@ pub struct Session {
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
     next_id: u64,
+    /// Set when a page command runs for the person themself.
+    person: bool,
 }
 
 impl Session {
+    /// For the page commands: a page the person stopped AI tools from reading
+    /// stays theirs to read and change.
+    pub fn start_for_pages(caller: &Caller) -> Result<Self> {
+        let mut session = Self::start(caller)?;
+        session.person = super::person_way::is_the_persons(caller);
+        Ok(session)
+    }
+
     pub fn start(caller: &Caller) -> Result<Self> {
         let binary = mcp_binary()?;
         let mut command = Command::new(&binary);
@@ -319,6 +329,7 @@ impl Session {
             stdin,
             stdout,
             next_id: 1,
+            person: false,
         };
         session.request(
             "initialize",
@@ -409,8 +420,13 @@ impl Session {
         let Value::Object(arguments) = arguments else {
             bail!("tool arguments must be an object");
         };
+        let asked = self.person.then(|| arguments.clone());
         let result = self.call(name, arguments)?;
         let text = result_text(&result);
+        if let Some(asked) = asked.filter(|_| super::person_way::takes_over(self.person, &text)) {
+            let text = super::person_way::call(name, &Value::Object(asked))?;
+            return Ok((text, None));
+        }
         if result.get("isError").and_then(Value::as_bool) == Some(true) {
             bail!(
                 "{}",
@@ -426,6 +442,40 @@ impl Session {
             .and_then(|meta| meta.get(wenlan_types::receipt::UPDATED_RESULT_META_KEY))
             .and_then(|value| serde_json::from_value(value.clone()).ok());
         Ok((text, card))
+    }
+
+    /// Read as the person first: the tool leaves out what names a page the
+    /// person stopped AI tools from reading, without saying so.
+    pub fn read_text(&mut self, name: &str, arguments: Value) -> Result<String> {
+        // A failed answer is not asked of the tool: a title looked up there
+        // could name another page.
+        if self.person {
+            return super::person_way::call(name, &arguments);
+        }
+        self.call_text(name, arguments)
+    }
+
+    /// A page's whole answer. The tool leaves out the stopped pages it follows
+    /// or links to, so the person's own answer fills those in.
+    pub fn read_whole_page(&mut self, page_id: &str) -> Result<String> {
+        let arguments = json!({ "page_id": page_id });
+        let text = self.call_text("read_page", arguments.clone())?;
+        if !self.person {
+            return Ok(text);
+        }
+        let mut read = json_in(&text).context("read_page did not answer in JSON")?;
+        let related = super::person_way::call(super::person_way::RELATED_PAGES, &arguments)?;
+        for (key, pages) in json_in(&related)?.as_object().into_iter().flatten() {
+            if pages.as_array().is_some_and(|pages| !pages.is_empty()) {
+                read[key.as_str()] = pages.clone();
+            }
+        }
+        Ok(read.to_string())
+    }
+
+    pub fn read_json(&mut self, name: &str, arguments: Value) -> Result<Value> {
+        let text = self.read_text(name, arguments)?;
+        json_in(&text).with_context(|| format!("{name} did not answer in JSON"))
     }
 
     /// Call a tool whose answer is JSON, skipping any prose line before it.

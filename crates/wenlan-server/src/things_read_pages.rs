@@ -131,7 +131,7 @@ async fn candidate(
     };
     let Some(page) = wenlan_core::truth_adapter::filter_page(
         db,
-        &wenlan_core::truth_contract::TruthGrant::Automatic,
+        &wenlan_core::truth_contract::TruthGrant::Automatic.for_tool(),
         Some(page),
     )
     .await
@@ -141,7 +141,6 @@ async fn candidate(
     };
     if page.status != "active"
         || page.kind == "entity"
-        || wenlan_core::skill_grow::page_is_not_for_ai_tools(&page.content)
         || page
             .source_memory_ids
             .iter()

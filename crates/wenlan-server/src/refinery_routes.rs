@@ -52,6 +52,7 @@ pub struct ListRefinementsQuery {
 pub async fn handle_list_refinements(
     State(state): State<Arc<RwLock<ServerState>>>,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    view: crate::truth_guard::TruthView,
     Query(q): Query<ListRefinementsQuery>,
 ) -> Result<Json<ListRefinementsResponse>, ServerError> {
     if let (Some(query), Some(header)) = (q.space.as_deref(), header_space.as_deref()) {
@@ -98,6 +99,8 @@ pub async fn handle_list_refinements(
             }
         }
     }
+    // A card about a page the person stopped still lists, without its title.
+    view.keep_open(&db, &mut page_ids, |id| id).await?;
     let page_titles = db
         .page_titles_by_id(&page_ids, &scope)
         .await

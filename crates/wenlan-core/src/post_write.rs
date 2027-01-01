@@ -27,7 +27,7 @@ pub use self::entity_graph::{
 };
 pub use self::page_create::resolve_page_creation_kind;
 pub use self::page_dispatch::{
-    create_page, create_page_with_floor, create_page_with_tuning, page_write,
+    create_page, create_page_with_floor, create_page_with_tuning, page_write, page_write_for,
     page_write_with_citation_snapshot, steep_update_page, steep_update_page_with_bases,
     update_page, update_page_at_source_revision, update_page_preserving_sources, PageWrite,
 };
