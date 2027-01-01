@@ -724,7 +724,7 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
             .collect(),
     });
     let before = places.backups.join(&started.before_restore);
-    if !resumed && exists(&before) {
+    if !resumed && read_record(&before).is_some() {
         // Two in one second, as when the clocks go back: what the first one
         // set aside is not this one's to write over.
         return Err(invalid(
