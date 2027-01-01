@@ -7114,7 +7114,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_anywhere_6_the_switch_off_ends_reach_at_once`,
   `ux_anywhere_6_the_encrypted_setting_says_its_limit_and_turning_it_off_restores_reach`.
   原文：「Accessible and privacy, E2EE is an option, then if they don't like it and want AI to work, then they can default on to allow it regardless of computer on/off」（2026-12-31 22:18Z）；「It's more like the setting where people really want to, make it end-to-end encrypted. Then we'll tell them that's the limitation. If they turn it back on, then we can make them accessible while, losing some privacy.」（2026-12-31 21:40Z）；選擇卡「Yes, right away」（2026-12-31 23:27Z, to "Should ChatGPT work with the computer off as soon as you connect it?"）；「I think that's, I don't know, good enough, private, and I don't think it's always safe to the place that we have. As long as we can have encrypted even in our cloud, and it should be fine.」（2026-12-31 21:37Z）
-- **UX-ANYWHERE-7** `shipped` A person who opens their library in their own GitHub
+- **UX-ANYWHERE-7** `planned` Built, its row below still to be run. A person who opens their library in their own GitHub
   finds a `Pages` folder with one Markdown file per page, in a folder per Space,
   named by the page's title and holding its newest text, and a `README.md` that
   says what the repository is. The files the computers need, one per version and
@@ -7308,8 +7308,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 
 A requirement marked `planned` here becomes `shipped` only when its row has passed on the
 build that ships. Who checks did not build it ([how we check](../how-we-check.md)). A row
-that could not be run is `unchecked`, never a pass. 7 was `shipped` before this table; its
-row is still to be run. "First" is what 0.25 needs, "Later" has its own OK.
+that could not be run is `unchecked`, never a pass.  7 is built already. "First" is what 0.25 needs, "Later" has its own OK.
 
 |Requirement|When|Runs by itself on every change|Tried by hand before it counts|
 |---|---|---|---|
