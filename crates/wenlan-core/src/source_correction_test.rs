@@ -469,7 +469,10 @@ async fn ux_who_19_failed_question_leaves_only_its_own_sources() {
     let mut request = request("one");
     request.source_ids = vec!["one".into(), "two".into()];
     let one = db.get_memory_detail("one").await.unwrap().unwrap();
-    let asked = super::question(&request, &[("one".into(), one)]);
+    let asked = super::question(
+        &request,
+        &[("one".into(), super::Source::Memory(Box::new(one)))],
+    );
     // Room for one source in a question, not for two.
     let model = Model {
         limit: (super::SYSTEM.len() + asked.len()).div_ceil(3),
