@@ -7287,9 +7287,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   原文：「Thought that it's a tool only for the development. […] But I'm open to that.」（2027-01-01 01:44Z）
 - **UX-ANYWHERE-14** `planned` When a computer that
   already has pages connects to a library that also has pages, Wenlan asks the person
-  once before bringing them together, and before anything is sent. It says how many pages, memories, rules
-  and skills on each side, and the place they go to. The person says yes or keeps them
-  apart. A computer with no pages of its own is asked nothing.
+  once before bringing them together, and before anything is sent. It says how many pages, archived pages,
+  memories, rules and skills on each side, and the place they go to. The person says yes or keeps them
+  apart. A yes counts for the library that was shown, known by its own id, and not for another
+  one that takes its place. A computer with no pages of its own is asked nothing.
   Tests to write:
   `ux_anywhere_14_two_libraries_come_together_only_after_a_yes`,
   `ux_anywhere_14_an_empty_computer_is_asked_nothing`.
