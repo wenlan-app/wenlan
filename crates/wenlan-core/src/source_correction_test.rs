@@ -551,12 +551,12 @@ async fn basis_of(db: &MemoryDB, id: &str) -> (String, i64) {
 }
 
 /// The person's fix of `kite-page`, and of `base-page` behind it.
-async fn fixed_with_its_basis(db: &MemoryDB) -> SourceCorrectionReport {
+async fn fixed_with_its_basis(db: &MemoryDB, model: &dyn LlmProvider) -> SourceCorrectionReport {
     let page = db.get_page("kite-page").await.unwrap().unwrap();
     super::save_page(db, &page, AFTER.into(), None, None)
         .await
         .unwrap();
-    let report = correct_at_source(db, request("base-page"), &model(REPLY), None)
+    let report = correct_at_source(db, request("base-page"), model, None)
         .await
         .unwrap();
     assert_eq!(text_of(db, "base-page").await, AFTER);
@@ -690,7 +690,23 @@ async fn ux_who_19_a_fixed_page_does_not_ask_to_confirm_its_corrected_basis() {
     page_citing(&db, "base-page", BEFORE, None).await;
     page_based_on(&db, "kite-page", "base-page").await;
     page_based_on(&db, "user-page", "base-page").await;
-    fixed_with_its_basis(&db).await;
+    // The corrected page rests on one more, so a second question follows.
+    page_citing(&db, "root-page", BEFORE, None).await;
+    db.mark_page_basis("base-page", "root-page", 1, "human")
+        .await
+        .unwrap();
+    let slow = SlowModel::default();
+    let second_question = async {
+        slow.asked.notified().await;
+        slow.answer.notify_one();
+        slow.asked.notified().await;
+        let meanwhile = basis_of(&db, "kite-page").await;
+        slow.answer.notify_one();
+        meanwhile
+    };
+    let (_, meanwhile) = tokio::join!(fixed_with_its_basis(&db, &slow), second_question);
+    assert_eq!(meanwhile, ("ok".into(), 2));
+    assert_eq!(basis_of(&db, "base-page").await, ("ok".into(), 2));
     assert_eq!(basis_of(&db, "kite-page").await, ("ok".into(), 2));
     // Not changed by the correction: it asks as always.
     assert_eq!(basis_of(&db, "user-page").await, ("pending".into(), 1));
@@ -701,7 +717,7 @@ async fn ux_who_19_undo_leaves_the_basis_of_the_fixed_page_fine() {
     let (db, _dir) = test_db().await;
     page_citing(&db, "base-page", BEFORE, None).await;
     page_based_on(&db, "kite-page", "base-page").await;
-    let report = fixed_with_its_basis(&db).await;
+    let report = fixed_with_its_basis(&db, &model(REPLY)).await;
     undo_source_correction(&db, &report.undo_id, None)
         .await
         .unwrap();
@@ -718,7 +734,7 @@ async fn ux_who_19_a_basis_that_waited_before_still_waits() {
     super::save_page(&db, &base, BEFORE.into(), None, None)
         .await
         .unwrap();
-    let report = fixed_with_its_basis(&db).await;
+    let report = fixed_with_its_basis(&db, &model(REPLY)).await;
     assert_eq!(basis_of(&db, "kite-page").await, ("pending".into(), 1));
     undo_source_correction(&db, &report.undo_id, None)
         .await
