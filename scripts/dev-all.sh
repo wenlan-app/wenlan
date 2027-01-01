@@ -53,4 +53,4 @@ else
     exit "$status"
   fi
 fi
-pnpm tauri dev --config "{\"identifier\":\"$WENLAN_DEV_APP_ID\",\"build\":{\"devUrl\":\"http://localhost:$WENLAN_DEV_UI_PORT\"}}"
+pnpm tauri dev --features dev-control --config "{\"identifier\":\"$WENLAN_DEV_APP_ID\",\"build\":{\"devUrl\":\"http://localhost:$WENLAN_DEV_UI_PORT\"}}"

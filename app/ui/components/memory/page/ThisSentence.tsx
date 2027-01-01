@@ -16,10 +16,17 @@ interface ThisSentenceProps {
   readonly disabled: boolean;
 }
 
+/** Written, edited or accepted by the person. A sentence can be protected
+ * without being theirs: on a page from before writers were kept, every line
+ * is protected once they edit one (UX-WHO-1). */
+export function isYours(sentence: PageSentence): boolean {
+  return sentence.author === "person" || (sentence.protected && sentence.accepted === true);
+}
+
 /** Who wrote it, in the person's words (UX-WHO-1). */
 export function sentenceWhoKey(sentence: PageSentence) {
   if (sentence.author === "original") return "thisSentence.who.original" as const;
-  if (sentence.protected) return sentence.accepted ? "thisSentence.who.accepted" as const : "thisSentence.who.you" as const;
+  if (isYours(sentence)) return sentence.accepted ? "thisSentence.who.accepted" as const : "thisSentence.who.you" as const;
   if (sentence.author === "ai") return "thisSentence.who.ai" as const;
   return "thisSentence.who.unknown" as const;
 }
@@ -89,7 +96,7 @@ export function ThisSentence({ pageId, sentence, disabled }: ThisSentenceProps) 
       <h3 id="this-sentence-title" className="this-sentence-title">{t("thisSentence.title")}</h3>
       <p className="this-sentence-text">{sentenceDisplayText(sentence.text)}</p>
       <p className="this-sentence-line">
-        <span className={`this-sentence-who this-sentence-who--${sharedName ? "shared" : sentence.protected ? "you" : sentence.author}`}>
+        <span className={`this-sentence-who this-sentence-who--${sharedName ? "shared" : isYours(sentence) ? "you" : sentence.author}`}>
           {sentenceWriterLabel(t, sentence, sharedName)}
         </span>
         <span aria-hidden="true">·</span>

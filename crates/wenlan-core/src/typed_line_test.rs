@@ -225,26 +225,39 @@ fn ux_ask_7_a_conversation_someone_else_ran_says_nothing_for_the_person() {
         ),
         ("codex_exec", "cli", "ship on Friday", None),
         ("codex_cli_rs", "mcp", "ship on Friday", None),
+        // Codex's own reviewer quotes the whole chat as if the person typed it.
+        ("codex-tui", "subagent", "ship on Friday", None),
         // Longer than the readers keep for naming the conversation.
         ("codex_cli_rs", "cli", &long, None),
     ] {
+        let from = match source {
+            "subagent" => serde_json::json!({"subagent": {"other": "guardian"}}),
+            source => source.into(),
+        };
         let lines = [
             serde_json::json!({"type": "session_meta", "timestamp": "2026-12-29T01:00:00Z",
-                "payload": {"id": "s", "originator": origin, "source": source}}),
+                "payload": {"id": "s", "originator": origin, "source": from}}),
             serde_json::json!({"type": "event_msg", "timestamp": "2026-12-29T01:00:01Z",
                 "payload": {"type": "user_message", "message": message}}),
         ];
-        std::fs::write(&path, lines.map(|l| l.to_string()).join("\n")).unwrap();
-        let line = typed_messages("codex", &path).and_then(|typed| {
-            let mut from = anchor("ship on Friday", None);
-            from.saved_at = i64::MAX / 2;
-            pick(&typed, &from)
-        });
-        assert_eq!(
-            line.map(|l| l.text).as_deref(),
-            expected,
-            "{origin} {source}"
-        );
+        // As Codex 0.180 writes it, seen on 2026-12-30.
+        let mut newer = lines.clone();
+        newer[1]["payload"] = serde_json::json!({"type": "item_completed", "item": {
+            "type": "UserMessage", "content": [{"type": "local_image", "path": "/w/dot.png"},
+                {"type": "text", "text": message, "text_elements": []}]}});
+        for lines in [lines, newer] {
+            std::fs::write(&path, lines.map(|l| l.to_string()).join("\n")).unwrap();
+            let line = typed_messages("codex", &path).and_then(|typed| {
+                let mut from = anchor("ship on Friday", None);
+                from.saved_at = i64::MAX / 2;
+                pick(&typed, &from)
+            });
+            assert_eq!(
+                line.map(|l| l.text).as_deref(),
+                expected,
+                "{origin} {source}"
+            );
+        }
     }
     assert_eq!(typed_messages("chatgpt", &path), None);
 }

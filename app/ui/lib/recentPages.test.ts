@@ -90,6 +90,21 @@ describe("recent page ranking", () => {
 });
 
 describe("recent page persistence", () => {
+  it("UX-FIND-4: sixty newer pages of one side push no page of the other side out", () => {
+    const newer = Array.from({ length: 60 }, (_, i) => ({ id: `page-${i}`, title: `Page ${i}`, visitedAt: NOW - i }));
+    // One published to a team, one of this library in a Space the team shares.
+    const older = [
+      { id: "team-page:one:p", title: "Published", visitedAt: NOW - 100 },
+      { id: "shared-space-page", title: "Shared", visitedAt: NOW - 101 },
+    ];
+    const cache = memoryStorage(JSON.stringify(history([...newer, ...older])));
+
+    recordRecentPageVisit(page("new", "New"), { storage: cache.storage, now: NOW + 1 });
+    const kept = readRecentPageHistory({ storage: cache.storage, now: NOW + 1 }).entries;
+    expect(kept).toHaveLength(63);
+    expect(kept.slice(-2)).toEqual(older);
+  });
+
   it("records a real visit by stable id and refreshes its title", () => {
     const cache = memoryStorage(JSON.stringify(history([
       { id: "page", title: "Old title", visitedAt: NOW - 10 },

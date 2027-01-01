@@ -567,6 +567,23 @@ struct CodexEntry {
     payload: serde_json::Value,
 }
 
+/// What the person typed into Codex's box, from the event that records it.
+/// Newer versions (seen in 0.180) write an item, with a picture beside the text.
+fn codex_typed(event: &serde_json::Value) -> Option<String> {
+    let text = match event["type"].as_str()? {
+        "user_message" => event["message"].as_str()?.to_string(),
+        "item_completed" if event["item"]["type"] == "UserMessage" => event["item"]["content"]
+            .as_array()?
+            .iter()
+            .filter(|part| part["type"] == "text")
+            .filter_map(|part| part["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => return None,
+    };
+    Some(text.trim().to_string())
+}
+
 /// One Codex transcript (`~/.codex/sessions/YYYY/MM/DD/rollout-…jsonl`).
 pub fn read_codex(path: &Path) -> Option<FoundConversation> {
     let (len, lines) = transcript_lines(path)?;
@@ -620,8 +637,8 @@ pub fn read_codex(path: &Path) -> Option<FoundConversation> {
                     automated = true;
                 }
             }
-            (Some("event_msg"), Some("user_message")) => {
-                let text = text_of(&p["message"]);
+            (Some("event_msg"), Some("user_message" | "item_completed")) => {
+                let text = codex_typed(p);
                 if let Some(text) = &text {
                     touch.ids_in(text);
                 }
@@ -775,8 +792,8 @@ pub(crate) fn typed_messages(tool: &str, path: &Path) -> Option<Vec<(i64, String
                     return None;
                 }
                 // Only what the box sent: a `message` item can also hold files.
-                if kind == (Some("event_msg"), Some("user_message")) {
-                    add(entry.timestamp, p["message"].as_str().map(str::to_string));
+                if kind.0 == Some("event_msg") {
+                    add(entry.timestamp, codex_typed(p));
                 }
             }
         }

@@ -173,6 +173,31 @@ async fn follow_page(
     Ok(())
 }
 
+/// The corrected memory keeps the pin and the tags of the one it replaces.
+/// Whether that one was pinned, for Undo.
+async fn keep_pin_and_tags(
+    conn: &libsql::Connection,
+    old: &str,
+    new: &str,
+) -> Result<bool, WenlanError> {
+    conn.execute(
+        "INSERT OR IGNORE INTO document_tags (source, source_id, tag)
+         SELECT source, ?2, tag FROM document_tags WHERE source = 'memory' AND source_id = ?1",
+        libsql::params![old, new],
+    )
+    .await
+    .map_err(|_| error())?;
+    let pinned = conn
+        .execute(
+            "UPDATE memories SET pinned = 1 WHERE source = 'memory' AND source_id = ?2
+             AND EXISTS (SELECT 1 FROM memories WHERE source = 'memory' AND source_id = ?1 AND pinned = 1)",
+            libsql::params![old, new],
+        )
+        .await
+        .map_err(|_| error())?;
+    Ok(pinned > 0)
+}
+
 impl MemoryDB {
     pub(crate) async fn source_correction_seen(
         &self,
@@ -327,6 +352,9 @@ impl MemoryDB {
             drop(rows);
             if !valid { return Ok(false); }
             conn.execute("UPDATE memories SET supersedes = ?2 WHERE source = 'memory' AND source_id = ?1", libsql::params![entry.new_id.as_str(), entry.old_id.as_str()]).await.map_err(|_| error())?;
+            // Before the old one stops being confirmed, which takes its pin.
+            let pinned = keep_pin_and_tags(&conn, &entry.old_id, &entry.new_id).await?;
+            receipt.entries.last_mut().ok_or_else(error)?.pinned = pinned;
             super::settled_decisions::finish_replacement(&conn, &entry.new_id, &entry.old_id, chrono::Utc::now().timestamp(), &pages).await.map_err(|_| error())?;
             for page in &pages {
                 follow_page(&conn, page, &entry.old_id, &entry.new_id).await?;
@@ -435,6 +463,8 @@ impl MemoryDB {
                 Self::withdraw_suggestions_of(&conn, &entry.new_id).await.map_err(|_| error())?;
                 if let (Some(old_text), Some((_, new_text, _))) = (old_text, current) {
                     conn.execute("UPDATE memories SET confirmed = ?2, stability = ?3, last_modified = ?4 WHERE source = 'memory' AND source_id = ?1", libsql::params![entry.old_id.as_str(), i64::from(entry.confirmed), entry.stability.clone(), entry.last_modified]).await.map_err(|_| error())?;
+                    // On its own: a memory that is set to unconfirmed loses its pin.
+                    conn.execute("UPDATE memories SET pinned = ?2 WHERE source = 'memory' AND source_id = ?1", libsql::params![entry.old_id.as_str(), i64::from(entry.pinned)]).await.map_err(|_| error())?;
                     report.put_back.push(CorrectedSource { kind: "memory".into(), id: entry.old_id.clone(), title: title(&conn, &entry.old_id).await?, was: new_text, now: old_text });
                 }
                 entry.state = "undone".into();

@@ -793,6 +793,7 @@ fn folder_kept(refusal: wenlan_core::space_folders::FolderRefusal) -> ServerErro
 /// Rename one folder where it is; every page, draft and file in it follows.
 /// The owner only: a team member's call never reaches this route.
 pub async fn handle_rename_knowledge_folder(
+    view: crate::truth_guard::TruthView,
     axum::extract::State(state): axum::extract::State<SharedState>,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     Json(req): Json<wenlan_types::requests::RenameKnowledgeFolderRequest>,
@@ -832,16 +833,7 @@ pub async fn handle_rename_knowledge_folder(
             format!("Wenlan uses the folder name “{name}” for something else. Pick another name."),
         ));
     }
-    let projection_write = db.begin_page_projection_write();
-    let from = folder.clone();
-    let wanted = name.clone();
-    let path = tokio::task::spawn_blocking(move || {
-        let _projection_write = projection_write;
-        wenlan_core::export::knowledge::rename_knowledge_folder(&root, &from, &wanted)
-    })
-    .await
-    .map_err(|e| ServerError::Internal(e.to_string()))?
-    .map_err(|error| match error {
+    let refused = |error| match error {
         WenlanError::NotFound(_) => folder_error(
             StatusCode::NOT_FOUND,
             "folder_missing",
@@ -860,10 +852,30 @@ pub async fn handle_rename_knowledge_folder(
         WenlanError::Validation(_) => folder_error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "folder_name_invalid",
-            format!("“{name}” can't be a folder name here. Pick another, without / \\ : * ? \" < > | and without a dot at the start or end."),
+            format!(
+                "“{name}” can't be a folder name here. Pick another, without \
+                 / \\ : * ? \" < > | and without a dot at the start or end."
+            ),
         ),
         error => error.into(),
-    })?;
+    };
+    if view.grant.is_tool() {
+        let contents = wenlan_core::export::knowledge::knowledge_folder_contents(&root, &folder)
+            .map_err(&refused)?;
+        view.require_pages(&db, &contents.pages).await?;
+        view.require_pages(&db, &db.draft_ids_in_folder(&folder).await?)
+            .await?;
+    }
+    let projection_write = db.begin_page_projection_write();
+    let from = folder.clone();
+    let wanted = name.clone();
+    let path = tokio::task::spawn_blocking(move || {
+        let _projection_write = projection_write;
+        wenlan_core::export::knowledge::rename_knowledge_folder(&root, &from, &wanted)
+    })
+    .await
+    .map_err(|e| ServerError::Internal(e.to_string()))?
+    .map_err(refused)?;
     // The files have moved, so this never undoes the rename. A draft that
     // missed it says on publishing that its folder is gone.
     if let Err(error) = db.rename_initial_folder_paths(&folder, &path).await {
@@ -884,6 +896,7 @@ pub async fn handle_rename_knowledge_folder(
 /// so; a file that is not a page keeps the folder. Everything is checked
 /// before the first page is archived.
 pub async fn handle_delete_knowledge_folder(
+    view: crate::truth_guard::TruthView,
     axum::extract::State(state): axum::extract::State<SharedState>,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     peer: crate::rulesync_routes::personal_rules::ai_tool::Peer,
@@ -968,6 +981,8 @@ pub async fn handle_delete_knowledge_folder(
         )
     };
     let drafts = db.draft_ids_in_folder(&folder).await?;
+    view.require_pages(&db, &contents.pages).await?;
+    view.require_pages(&db, &drafts).await?;
     let pages = contents.pages.len();
     let count = pages + drafts.len();
     let in_it = || contents.pages.iter().chain(&drafts);

@@ -82,7 +82,7 @@ import type { SentenceProposalSettings } from "./editor/sentenceProposals";
 import type { FixNowSettings } from "./editor/fixNow";
 import { fixNowErrorKey, fixNowMissingKey } from "./editor/fixNowMessages";
 import { getFixTool, type FixTool } from "../../lib/fixTool";
-import { fixNowEntry, fixNowKeysFree, setFixNowEntry, useFixNowEntry } from "./page/fixNowStore";
+import { type FixNowNotice, fixNowEntry, fixNowKeysFree, setFixNowEntry, useFixNowEntry } from "./page/fixNowStore";
 import { fixSourceLines, fixSourceUndoProblem, undoneSources, type FixSourceRun } from "./page/fixSource";
 import type { AiChangeMarkSettings } from "./editor/aiChangeMarks";
 import type { SentenceAuthorshipSettings } from "./editor/sentenceAuthorship";
@@ -108,7 +108,7 @@ import { pageReviewNotice, type PageReviewNotice } from "./page/pageReviewNotice
 import { RailPanelTitle } from "./MemoryDetailPrimitives";
 import { PageLockedNotice, PageLockSwitch } from "./page/PageLockSwitch";
 import { AiUpdateLine } from "./page/AiUpdateLine";
-import { ThisSentence, sentenceWriterLabel } from "./page/ThisSentence";
+import { isYours, ThisSentence, sentenceWriterLabel } from "./page/ThisSentence";
 import { processCitations, stripCitationLinks } from "../../lib/pageCitations";
 import { stripLedeLabel } from "../../lib/pageLede";
 import CitationChip from "./page/CitationChip";
@@ -172,7 +172,7 @@ import { SummaryViewSwitch } from "./page/SummaryViewSwitch";
 import { ShareDialog } from "./sharing/ShareDialog";
 import { useCanShare } from "./sharing/team";
 import { SharedWithLine } from "./sharing/SharedWithLine";
-import { ConcurrentEditLine, markConcurrentEditSeen, unseenConcurrentEdit } from "./sharing/ConcurrentEditLine";
+import { ConcurrentEditLine, keptFromOwnComputer, markConcurrentEditSeen, unseenConcurrentEdit } from "./sharing/ConcurrentEditLine";
 import { isLinkedFile } from "../../lib/savedFrom";
 import { pageShare, sharedWriter, sharesForRow, spaceShare, useShares } from "./sharing/sharing";
 import { pageFolderPath } from "./pages/pageInventory";
@@ -708,6 +708,27 @@ export default function PageDetail({
       },
     });
   };
+  // Back to the design: what was just typed is saved first, so the design shows
+  // it. A refused save stays on the text, where its message shows.
+  const backToLook = () => {
+    if (!editDirtyRef.current) {
+      pageLook.choose("look");
+      return;
+    }
+    const savedPageId = activePageIdRef.current;
+    void flushEditor().then((saved) => {
+      if (saved && activePageIdRef.current === savedPageId) pageLook.choose("look");
+    });
+  };
+  // A design that comes back never covers words that are not saved yet.
+  const restoreLook = async (id: string, version: number | null) => {
+    const showing = pageLook.mode === "look";
+    const unsaved = editDirtyRef.current && activePageIdRef.current === id;
+    if (unsaved) pageLook.choose("text");
+    await restorePageLook(id, version);
+    await pageLook.refresh();
+    if (unsaved && showing && activePageIdRef.current === id) backToLook();
+  };
   const removePageLookWithUndo = async () => {
     if (!page) return;
     const id = page.id;
@@ -718,8 +739,7 @@ export default function PageDetail({
         action: {
           label: t("pageLook.undo"),
           onClick: () => {
-            void restorePageLook(id, removedId)
-              .then(() => pageLook.refresh())
+            void restoreLook(id, removedId)
               .catch(() => toast.error(t("pageLook.restoreFailed")));
           },
         },
@@ -733,19 +753,15 @@ export default function PageDetail({
     const id = page.id;
     const shownId = pageLook.look?.id ?? null;
     try {
-      await restorePageLook(id, version);
-      await pageLook.refresh();
+      await restoreLook(id, version);
       if (activePageIdRef.current === id) {
-        // As with the pencil: what was just typed is saved, so the look shows it.
-        void flushEditor();
-        pageLook.choose("look");
+        backToLook();
       }
       toast(t("pageLook.restored"), {
         action: {
           label: t("pageLook.undo"),
           onClick: () => {
-            void (shownId === null ? removePageLook(id) : restorePageLook(id, shownId))
-              .then(() => pageLook.refresh())
+            void (shownId === null ? removePageLook(id).then(() => pageLook.refresh()) : restoreLook(id, shownId))
               .catch(() => toast.error(t("pageLook.restoreFailed")));
           },
         },
@@ -1414,7 +1430,7 @@ export default function PageDetail({
       sentences: currentSentences.map((sentence) => ({
         hash: sentence.hash,
         text: sentence.text,
-        said: sentence.author === "original" ? null : sentence.protected ? "you" : sentence.author === "ai" ? "ai" : null,
+        said: sentence.author === "original" ? null : isYours(sentence) ? "you" : sentence.author === "ai" ? "ai" : null,
         weak: sentence.weak ?? [],
       })),
       onCursorSentence: setCursorSentenceHash,
@@ -1475,7 +1491,7 @@ export default function PageDetail({
   // An editor started again for newer text begins where this one left off,
   // not at the selection the parent passed down when it last drew.
   const lastSelectionRef = useRef<{ pageId: string; selection: MarkdownEditorSelection } | null>(null);
-  const dropFixNow = useCallback((id: string, notice: "changed" | "lost" | "undoChanged", draft: string, at: number) => {
+  const dropFixNow = useCallback((id: string, notice: FixNowNotice, draft: string, at: number) => {
     setFixNowFor(id, { phase: "idle", pinned: null, error: null, draft, done: null, notice });
     // The page is drawn again with the remembered selection, which would
     // cover other words now: keep only a caret.
@@ -1489,7 +1505,8 @@ export default function PageDetail({
   const fixNowNotice = fixNowLive?.notice ?? null;
   useEffect(() => {
     if (!pageId || !fixNowNotice) return;
-    toast(t(`pageDetail.fixNow.errors.${fixNowNotice === "changed" ? "fix_page_changed" : fixNowNotice}`));
+    toast(typeof fixNowNotice === "object" ? fixNowNotice.reason
+      : t(`pageDetail.fixNow.errors.${fixNowNotice === "changed" ? "fix_page_changed" : fixNowNotice}`));
     setFixNowFor(pageId, (entry) => entry && entry.notice ? (entry.draft ? { ...entry, notice: null } : null) : entry);
   }, [fixNowNotice, pageId, setFixNowFor, t]);
   const undoSource = useCallback(async (id: string, run: FixSourceRun) => {
@@ -1611,7 +1628,7 @@ export default function PageDetail({
       return void refreshFixedPage(id);
     }
     if (outcome.outcome !== "saved") {
-      dropFixNow(id, "undoChanged", "", done.from);
+      dropFixNow(id, outcome.outcome === "failure" ? { reason: outcome.message } : "undoChanged", "", done.from);
       return void refreshFixedPage(id);
     }
     if (state.source) {
@@ -2836,10 +2853,9 @@ export default function PageDetail({
   const ownPageShare = pageShare(shares.data, page.id);
   const spaceOfPageShare = page.space ? spaceShare(shares.data, page.space) : undefined;
   const pageSharedLine = spaceOfPageShare ?? ownPageShare;
-  const concurrentEdit = pageSharedLine
-    ? unseenConcurrentEdit(page.id, page.version, pageRevisions?.entries)
-    : undefined;
-  const concurrentWriter = concurrentEdit ? sharedWriter(concurrentEdit.edited_by, shares.data, t) : null;
+  const concurrentEdit = unseenConcurrentEdit(page.id, page.version, pageRevisions?.entries);
+  const ownConcurrentEdit = concurrentEdit !== undefined && keptFromOwnComputer(concurrentEdit, pageRevisions?.entries ?? []);
+  const concurrentWriter = concurrentEdit && !ownConcurrentEdit && pageSharedLine ? sharedWriter(concurrentEdit.edited_by, shares.data, t) : null;
   const closeConcurrentEdit = () => {
     if (concurrentEdit) markConcurrentEditSeen(page.id, concurrentEdit.version);
     setConcurrentSeen((count) => count + 1);
@@ -3461,9 +3477,8 @@ export default function PageDetail({
     ? <LookPencil
         editing={!pageLook.shown}
         onChange={(next) => {
-          // Back to the design: save what was just typed so the design shows it.
-          if (next === "look") void flushEditor();
-          pageLook.choose(next);
+          if (next === "look") backToLook();
+          else pageLook.choose(next);
         }}
       />
     : null;
@@ -3600,8 +3615,8 @@ export default function PageDetail({
         )}
 
 
-        {pageSharedLine && <div className="page-detail-shared-line">
-          {concurrentEdit && concurrentWriter
+        {(pageSharedLine || ownConcurrentEdit) && <div className="page-detail-shared-line">
+          {concurrentEdit && (ownConcurrentEdit || concurrentWriter)
             ? <ConcurrentEditLine
                 name={concurrentWriter}
                 onSeeMine={() => {
@@ -3611,7 +3626,7 @@ export default function PageDetail({
                 }}
                 onDismiss={closeConcurrentEdit}
               />
-            : <SharedWithLine share={pageSharedLine} onOpen={() => setSharingOpen(true)} />}
+            : pageSharedLine && <SharedWithLine share={pageSharedLine} onOpen={() => setSharingOpen(true)} />}
         </div>}
 
         {/* An archived page is read only, so its review items wait until it is restored. */}

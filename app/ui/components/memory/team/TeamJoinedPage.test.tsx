@@ -5,11 +5,12 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../../i18n";
 import { TeamJoinedPage } from "./TeamJoinedPage";
-import { teamJoinedPage } from "../../../lib/tauri";
+import { teamJoinedLibrary, teamJoinedPage } from "../../../lib/tauri";
 
 vi.mock("../../../lib/tauri", async () => ({
   ...(await vi.importActual<typeof import("../../../lib/tauri")>("../../../lib/tauri")),
   teamJoinedPage: vi.fn(),
+  teamJoinedLibrary: vi.fn(),
 }));
 
 function renderPage() {
@@ -42,6 +43,19 @@ describe("TeamJoinedPage", () => {
     expect(document.body).not.toHaveTextContent("secret words");
   });
 
+  it("UX-VIEW-3: keeps a teammate's details for AI in one closed section", async () => {
+    vi.mocked(teamJoinedPage).mockResolvedValue({
+      state: "ready",
+      page: { id: "p1", title: "How we release", body: "Tag, then release.\n\n## Details for AI\n\nRun scripts/tag.sh first.", space: null, published_by: { id: "person-1", name: "Alex", owner: true }, published_at: "2026-11-26T12:00:00Z", read_only: true },
+      sources: { page_id: "p1", sources: [] },
+    });
+    renderPage();
+    expect(await screen.findByText("Tag, then release.")).toBeVisible();
+    expect(screen.getByText("Run scripts/tag.sh first.")).not.toBeVisible();
+    await userEvent.click(screen.getByText("Details for AI"));
+    expect(screen.getByText("Run scripts/tag.sh first.")).toBeVisible();
+  });
+
   it("UX-TEAM-MEMBER-5: hides the Citations heading when the page cites nothing", async () => {
     vi.mocked(teamJoinedPage).mockResolvedValue({
       state: "ready",
@@ -61,6 +75,15 @@ describe("TeamJoinedPage", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(teamJoinedPage).toHaveBeenCalledTimes(2);
+  });
+
+  it("UX-TEAM-MEMBER-8: an ended link says so and asks for a new one, without Retry", async () => {
+    vi.mocked(teamJoinedPage).mockResolvedValue({ state: "unreachable", reason: "link_ended" });
+    vi.mocked(teamJoinedLibrary).mockResolvedValue({ teams: [{ team: { id: "t1", name: "Acme" }, library: { state: "unreachable", reason: "link_ended" } }] });
+    renderPage();
+    expect(await screen.findByText("Your link to Acme stopped working. Ask the team's owner for a new one.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(screen.queryByText("This page is no longer shared with you.")).not.toBeInTheDocument();
   });
 
   it("UX-TEAM-MEMBER-3: a page that was withdrawn says so, without Retry", async () => {

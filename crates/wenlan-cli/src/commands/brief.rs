@@ -362,6 +362,9 @@ fn format_ready_brief_body(
                 ));
             }
         }
+        if related.words_only {
+            output.push_str(&format!("\n{}\n", wenlan_types::responses::WORDS_ONLY_NOTE));
+        }
     }
     output
 }
@@ -527,6 +530,7 @@ mod tests {
             related_context: Some(BriefRelatedContext {
                 query: "release".into(),
                 results: vec![result()],
+                words_only: true,
             }),
             code_basis_pending: None,
             code_basis_pending_explained: false,
@@ -537,6 +541,8 @@ mod tests {
 
         assert!(output.contains("open PR"));
         assert!(output.contains("Related Context: release"));
+        // UX-FIND-12: without the search model it says what it could not see.
+        assert!(output.contains("only matched words, not meaning"));
         assert!(!output.contains("secret-space-id"));
         assert!(!output.contains("secret-item-id"));
     }

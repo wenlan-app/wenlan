@@ -88,6 +88,8 @@ pub(crate) struct Entry {
     pub confirmed: bool,
     pub stability: Option<String>,
     pub last_modified: i64,
+    #[serde(default)]
+    pub pinned: bool,
     pub state: String,
 }
 
@@ -251,6 +253,17 @@ fn replacement(answer: &Value, content: &str) -> Result<Change, LeftReason> {
         _ => return Err(LeftReason::Unsure),
     };
     if becomes.is_empty() || was == becomes {
+        return Err(LeftReason::Unsure);
+    }
+    let span =
+        crate::contradiction_fix::unique_word_span(content, &was).ok_or(LeftReason::Unsure)?;
+    // One sentence was wrong: an answer that rewrites its neighbours too is no
+    // correction of it.
+    let sentences = crate::authorship::sentence_units(content)
+        .into_iter()
+        .filter(|unit| overlap(&(unit.start..unit.end), &span))
+        .count();
+    if sentences > 1 {
         return Err(LeftReason::Unsure);
     }
     let corrected = with_words_replaced(content, &was, &becomes).ok_or(LeftReason::Unsure)?;
@@ -500,13 +513,19 @@ async fn correct_page(
         return Err(LeftReason::Unsure);
     }
     let saved = save_page(db, &page, change.corrected.clone(), None, knowledge_path).await;
+    // Without a clear answer the page may still have been written: only one that
+    // stands at its old version was not.
+    let untouched = saved.is_none()
+        && matches!(db.get_page(&page.id).await, Ok(Some(now)) if now.version == page.version);
     let entry = &mut receipt.pages[at];
     match &saved {
         Some(saved) => {
             entry.new_digest = digest(&saved.content);
             entry.state = "done".into();
         }
-        None => entry.state = "undone".into(),
+        None if untouched => entry.state = "undone".into(),
+        // Undo compares the text and puts it back, or names the page.
+        None => {}
     }
     // "started" is enough for Undo, which compares the text itself.
     let _ = db.save_correction_receipt(receipt).await;
@@ -614,6 +633,8 @@ pub async fn correct_at_source(
             confirmed: detail.confirmed,
             stability: detail.stability.clone(),
             last_modified: detail.last_modified,
+            // Read when the two are linked.
+            pinned: false,
             state: "started".into(),
         });
         if db.save_correction_receipt(&receipt).await.is_err() {

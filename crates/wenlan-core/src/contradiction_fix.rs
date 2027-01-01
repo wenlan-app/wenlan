@@ -334,18 +334,31 @@ pub struct Waiting {
 
 /// How much [`check_next`] would check now.
 pub async fn waiting(db: &MemoryDB) -> Result<Waiting, WenlanError> {
+    waiting_for_reader(db, &crate::truth_contract::TruthGrant::Automatic.for_tool()).await
+}
+
+pub async fn waiting_for_reader(
+    db: &MemoryDB,
+    grant: &crate::truth_contract::TruthGrant,
+) -> Result<Waiting, WenlanError> {
     let decisions = match decision_cursor(db).await? {
         Some(cursor) => db.count_unchecked_decisions(&cursor).await?,
         None => 0,
     };
     let facts = look_at_facts(db, Some(FACTS_TIME)).await;
     let mut pages: HashSet<String> = HashSet::new();
-    for page in db.list_stale_pages("source_updated").await? {
+    for page in db
+        .list_stale_pages_for(grant, "source_updated", None, None)
+        .await?
+    {
         if only_replaced(db, &page).await? {
             pages.insert(page.id);
         }
     }
     pages.extend(unfinished_pages(db).await?);
+    let ids = pages.iter().cloned().collect::<Vec<_>>();
+    let stopped = db.stopped_pages(grant, &ids).await?;
+    pages.retain(|id| !stopped.contains(id));
     Ok(Waiting {
         decisions: decisions + facts + db.unnamed_decisions().await?.len(),
         pages: pages.len(),
@@ -1920,7 +1933,14 @@ async fn closest_pages(
         return Ok(Vec::new());
     };
     let mut pages = db
-        .search_pages_scoped(&memory.content, PAGES_IN_ALL, None, &place)
+        .search_pages_for(
+            &memory.content,
+            PAGES_IN_ALL,
+            None,
+            &place,
+            crate::db::PageReader::Internal,
+            &crate::truth_contract::TruthGrant::Automatic.for_tool(),
+        )
         .await?;
     let mut at = 0;
     pages.retain(|page| {
@@ -1973,7 +1993,9 @@ async fn fix_closest_pages(
 fn not_for_it(facts: &SpaceFacts, page: &Page) -> bool {
     facts.shared_alone(&page.id)
         || page.status != "active"
-        || crate::skill_grow::page_is_not_for_ai_tools(&page.content)
+        || !crate::truth_contract::TruthGrant::Automatic
+            .for_tool()
+            .allows_page(&page.content)
 }
 
 /// Put the pages of a decision that just took another one's place ahead of all
@@ -2000,12 +2022,23 @@ pub(crate) async fn put_first_except(
     };
     let mut pages: Vec<Page> = Vec::new();
     for id in db.pages_from_replaced(decision).await? {
-        pages.extend(db.get_page(&id).await?);
+        pages.extend(
+            db.get_page(&id)
+                .await?
+                .filter(|page| !not_for_it(&facts, page)),
+        );
     }
     let full_search = db.embedder_ready();
     if let Some(place) = own_place(&facts, memory.space.clone()) {
         let close = db
-            .search_pages_scoped(&memory.content, PAGES_IN_ALL, None, &place)
+            .search_pages_for(
+                &memory.content,
+                PAGES_IN_ALL,
+                None,
+                &place,
+                crate::db::PageReader::Internal,
+                &crate::truth_contract::TruthGrant::Automatic.for_tool(),
+            )
             .await?;
         for page in close {
             if pages.len() < PAGES_IN_ALL && !pages.iter().any(|known| known.id == page.id) {
@@ -2086,6 +2119,12 @@ pub async fn waiting_for(
             continue;
         }
         if let Some(page) = db.get_page(&page_id).await? {
+            if !crate::truth_contract::TruthGrant::Automatic
+                .for_tool()
+                .allows_page(&page.content)
+            {
+                continue;
+            }
             waits.push(wenlan_types::steep::WaitingPage {
                 page_id,
                 title: page.title,
@@ -2136,7 +2175,7 @@ fn own_place(facts: &SpaceFacts, space: Option<String>) -> Option<ReadScope> {
 }
 
 /// Whether both are in one Space, or both in none.
-async fn same_place(db: &MemoryDB, a: Option<&str>, b: Option<&str>) -> bool {
+pub(crate) async fn same_place(db: &MemoryDB, a: Option<&str>, b: Option<&str>) -> bool {
     let filed = |space: Option<&str>| {
         crate::space_context::normalize_unfiled_space(space.map(str::to_string))
     };
@@ -2468,6 +2507,7 @@ async fn check_page_now(
     // Proposals first: they leave the page's version alone, so the version the
     // note was read at still holds for each of them.
     let mut in_place = Vec::new();
+    let mut not_filed = 0;
     'groups: for group in groups {
         let memory_id = group[0].point.memory_id.as_str();
         // A point that no longer stands (replaced or hidden since it was kept)
@@ -2518,6 +2558,7 @@ async fn check_page_now(
                 None => ask_first.push(item),
             }
         }
+        let mut filed = 0;
         for item in ask_first {
             let Some(text) = with_changes(
                 &item.sentence.text,
@@ -2543,17 +2584,24 @@ async fn check_page_now(
             )
             .await
             {
-                Ok(Some(_)) => report.proposed += 1,
-                Ok(None) => log::info!(
-                    "[contradiction-fix] a proposal for {} is already waiting; not filed again",
-                    page.id
-                ),
+                Ok(Some(_)) => {
+                    report.proposed += 1;
+                    filed += 1;
+                }
+                Ok(None) => {
+                    filed += 1;
+                    log::info!(
+                        "[contradiction-fix] a proposal for {} is already waiting; not filed again",
+                        page.id
+                    );
+                }
                 Err(error) => {
                     log::warn!(
                         "[contradiction-fix] a proposal for {} not filed: {error}",
                         page.id
                     );
-                    report.left += count;
+                    not_filed += count - filed;
+                    report.left += count - filed;
                     continue 'groups;
                 }
             }
@@ -2730,7 +2778,7 @@ async fn check_page_now(
         .iter()
         .filter(|p| silent.contains(&point_key(p)));
     report.open.extend(unsure.map(|p| p.memory_id.clone()));
-    if report.did_something() || report.held > 0 {
+    if report.did_something() || report.held + not_filed > 0 {
         // Nobody listens to the automatic refresh.
         let _ = TELL.try_with(|tell| {
             tell(CheckedPage {
@@ -2738,7 +2786,7 @@ async fn check_page_now(
                 title: page.title.clone(),
                 changed: report.changed,
                 suggested: report.proposed + report.staged,
-                left: report.held,
+                left: report.held + not_filed,
                 before: sentences.version,
                 version,
                 own,

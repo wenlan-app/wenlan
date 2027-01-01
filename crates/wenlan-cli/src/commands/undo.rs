@@ -675,7 +675,7 @@ async fn undo(
                     "warning: The page is back as it was, but where its words came from couldn't be checked: {error}\n"
                 ),
             };
-            let said = Session::start(caller)?.call_text(
+            let said = Session::start_for_pages(caller)?.call_text(
                 "restore_page_version",
                 serde_json::json!({ "page_id": id, "version": earlier, "expected_version": version }),
             )?;

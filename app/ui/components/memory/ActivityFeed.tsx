@@ -927,6 +927,10 @@ export default function ActivityFeed({
     const counts = new Map<string, number>();
     // Seed from observed activity (the 100-event window).
     for (const a of activities) {
+      // Reads "by Wenlan, from Codex": under Wenlan as well as the tool.
+      if (privateActivity && a.action === "page_grow" && entryKey(a.agent_name) !== APP) {
+        counts.set("wenlan", (counts.get("wenlan") ?? 0) + 1);
+      }
       if (entryKey(a.agent_name) === null) continue;
       counts.set(a.agent_name, (counts.get(a.agent_name) ?? 0) + 1);
     }
@@ -1033,7 +1037,8 @@ export default function ActivityFeed({
     privateActivity ? entryKey(name) === who : sameTool(name, who);
 
   const visibleActivities = activities.filter((a) => {
-    if (agentFilter && !byWriter(a.agent_name, agentFilter)) return false;
+    if (agentFilter && !byWriter(a.agent_name, agentFilter)
+      && !(privateActivity && agentFilter === APP && a.action === "page_grow")) return false;
     if (actionFilter && !readView && actionLabel(a.action, t) !== actionFilter) return false;
     return true;
   });

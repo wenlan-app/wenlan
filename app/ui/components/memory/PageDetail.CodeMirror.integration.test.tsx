@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import PageDetail from "./PageDetail";
+import { i18n } from "../../i18n";
 import { loadCodeMirrorEditor } from "./editor/loadCodeMirrorEditor";
 import { handOverPage } from "./editor/pageHandover";
 import { leaveUnsavedWords, takeUnsavedWords } from "../../lib/unsavedPageWords";
@@ -34,6 +35,9 @@ const tauriMocks = vi.hoisted(() => ({
   deletePage: vi.fn(),
   clipboardWrite: vi.fn(),
   exportPageToObsidian: vi.fn(),
+  getPageLook: vi.fn(async (): Promise<unknown> => ({ look: null, versions: [] })),
+  getPageLookData: vi.fn(),
+  restorePageLook: vi.fn(),
 }));
 
 vi.mock("../../lib/tauri", async (importOriginal) => ({
@@ -1343,6 +1347,64 @@ describe("PageDetail with the real MarkdownEditor and CodeMirror", () => {
     expect(screen.queryByRole("button", { name: "Retry loading latest" })).toBeNull();
     expect(editorViewFromTextbox(textbox).state.doc.toString()).toBe("Local document with more typing.");
     expect(tauriMocks.updatePage).toHaveBeenCalledTimes(1);
+  });
+
+  const openWithLook = () => {
+    tauriMocks.getPageLook.mockResolvedValue({ look: { id: 4, html: "<p>look</p>", api: 1, kept_at: 1 }, versions: [] });
+    tauriMocks.getPageLookData.mockResolvedValue({
+      api: 1,
+      page: { id: PAGE.id, title: PAGE.title, space: "", created: "", modified: "", text: "", html: "", sections: [], links: [] },
+      space: { name: "", pages: [], more: false },
+      theme: { mode: "dark" },
+    });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <PageDetail pageId={PAGE.id} initialMode="edit" onBack={vi.fn()} onMemoryClick={vi.fn()} onPageClick={vi.fn()} />
+      </QueryClientProvider>,
+    );
+  };
+
+  it("UX-LOOK-2 a refused edit keeps the text open and says so when the pencil is pressed", async () => {
+    tauriMocks.updatePage.mockResolvedValueOnce({ outcome: "conflict", message: "Remote edit" });
+    openWithLook();
+    await screen.findByTestId("page-look-frame");
+    const pencil = () => screen.getByRole("button", { name: "Edit page" });
+    fireEvent.click(pencil());
+    const textbox = await screen.findByRole("textbox", { name: "Page editor" });
+    act(() => replaceDocument(editorViewFromTextbox(textbox), "My own line."));
+    fireEvent.click(pencil());
+    await screen.findByText("This page changed elsewhere.");
+    expect(screen.queryByTestId("page-look-frame")).toBeNull();
+    expect(editorViewFromTextbox(textbox).state.doc.toString()).toBe("My own line.");
+  });
+
+  it("UX-LOOK-2 putting an earlier design back never covers words that could not be saved", async () => {
+    openWithLook();
+    tauriMocks.getPageLook.mockResolvedValue({ look: null, versions: [{ id: 4, kept_at: 1, active: false, bytes: 9 }] });
+    tauriMocks.updatePage.mockResolvedValue({ outcome: "conflict", message: "Remote edit" });
+    tauriMocks.restorePageLook.mockImplementation(async () => {
+      tauriMocks.getPageLook.mockResolvedValue({ look: { id: 4, html: "<p>look</p>", api: 1, kept_at: 1 }, versions: [] });
+    });
+    const textbox = await screen.findByRole("textbox", { name: "Page editor" });
+    act(() => replaceDocument(editorViewFromTextbox(textbox), "My own line."));
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("pageDetail.actions") }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: i18n.t("pageLook.putBack") }));
+    await screen.findByText("This page changed elsewhere.");
+    await screen.findByRole("button", { name: "Edit page" });
+    expect(screen.queryByTestId("page-look-frame")).toBeNull();
+    tauriMocks.updatePage.mockReset();
+  });
+
+  it("UX-LOOK-2 a saved edit brings the design back when the pencil is pressed", async () => {
+    openWithLook();
+    await screen.findByTestId("page-look-frame");
+    const pencil = () => screen.getByRole("button", { name: "Edit page" });
+    fireEvent.click(pencil());
+    const textbox = await screen.findByRole("textbox", { name: "Page editor" });
+    act(() => replaceDocument(editorViewFromTextbox(textbox), "My own line."));
+    fireEvent.click(pencil());
+    await screen.findByTestId("page-look-frame");
+    expect(tauriMocks.updatePage).toHaveBeenCalledWith(expect.objectContaining({ content: "My own line." }));
   });
 
   it("offers no discard escape during a pending or ambiguous write", async () => {

@@ -20,6 +20,7 @@ pub enum ServerError {
     Upstream(String),
     Conflict(String),
     AgentDisabled(String),
+    PageStopped,
     NotFound(String),
     ValidationError(String),
     QualityGateRejected {
@@ -51,6 +52,7 @@ impl std::fmt::Display for ServerError {
             ServerError::Internal(msg) => write!(f, "Internal error: {}", msg),
             ServerError::Upstream(msg) => write!(f, "Upstream error: {}", msg),
             ServerError::Conflict(msg) => write!(f, "Conflict: {}", msg),
+            ServerError::PageStopped => f.write_str(wenlan_types::responses::PAGE_STOPPED),
             ServerError::AgentDisabled(msg) => write!(f, "Agent disabled: {}", msg),
             ServerError::NotFound(msg) => write!(f, "Not found: {}", msg),
             ServerError::ValidationError(msg) => write!(f, "Validation error: {}", msg),
@@ -133,6 +135,10 @@ impl ServerError {
             ServerError::Internal(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg),
             ServerError::Upstream(msg) => (StatusCode::BAD_GATEWAY, msg),
             ServerError::Conflict(msg) => (StatusCode::CONFLICT, msg),
+            ServerError::PageStopped => {
+                return (StatusCode::FORBIDDEN, wenlan_types::responses::PAGE_STOPPED)
+                    .into_response()
+            }
             ServerError::AgentDisabled(msg) => (StatusCode::FORBIDDEN, msg),
             ServerError::NotFound(msg) => (StatusCode::NOT_FOUND, msg),
             ServerError::ValidationError(msg) => (StatusCode::UNPROCESSABLE_ENTITY, msg),
@@ -178,6 +184,11 @@ impl ServerError {
 impl From<wenlan_core::WenlanError> for ServerError {
     fn from(err: wenlan_core::WenlanError) -> Self {
         match err {
+            wenlan_core::WenlanError::AgentDisabled(msg)
+                if msg == wenlan_types::responses::PAGE_STOPPED =>
+            {
+                ServerError::PageStopped
+            }
             wenlan_core::WenlanError::AgentDisabled(msg) => ServerError::AgentDisabled(msg),
             wenlan_core::WenlanError::Conflict(msg) => ServerError::Conflict(msg),
             wenlan_core::WenlanError::Validation(msg) => ServerError::ValidationError(msg),

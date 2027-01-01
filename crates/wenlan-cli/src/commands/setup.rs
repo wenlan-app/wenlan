@@ -1679,7 +1679,12 @@ async fn another_program_or(error: anyhow::Error) -> anyhow::Error {
 }
 
 async fn get_json(path: &str) -> anyhow::Result<serde_json::Value> {
-    let resp = match run_http_client().get(origin_url(path)).send().await {
+    let request = if matches!(path, "/api/steep/sentences" | "/api/pages/basis-pending") {
+        WenlanClient::run_page_get(path).await?
+    } else {
+        run_http_client().get(origin_url(path))
+    };
+    let resp = match request.send().await {
         Ok(resp) => resp,
         Err(error) if error.is_connect() => return Err(error.into()),
         Err(error) => return Err(another_program_or(error.into()).await),

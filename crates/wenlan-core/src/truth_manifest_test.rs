@@ -475,7 +475,9 @@ fn manifest_counts_match_the_spec() {
     // +1: GET `/api/pages/{id}/files` (other pages that use the same original).
     // +1: GET `/api/changes/untold` (titles and changed sentences of pages).
     // +2: POST `/api/pages/{id}/fix/source` and its undo (titles of a page's sources).
-    assert_eq!(bearing, 129, "page-bearing HTTP routes");
+    // +3: a page's waiting change by id, their list and the refinement queue
+    // (page titles and bodies).
+    assert_eq!(bearing, 132, "page-bearing HTTP routes");
 }
 
 #[test]

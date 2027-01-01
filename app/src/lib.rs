@@ -406,7 +406,10 @@ fn validate_debug_runtime_isolation() -> Result<(), String> {
 }
 
 #[cfg(debug_assertions)]
-#[cfg_attr(target_os = "linux", allow(dead_code))]
+#[cfg_attr(
+    any(not(feature = "dev-control"), target_os = "linux"),
+    allow(dead_code)
+)]
 fn resolve_tauri_mcp_socket_path(override_path: Option<&std::ffi::OsStr>) -> std::path::PathBuf {
     override_path
         .map(std::path::PathBuf::from)
@@ -937,7 +940,7 @@ pub fn run() {
         }));
 
     // Not on Linux: see the tauri-plugin-mcp entry in app/Cargo.toml.
-    #[cfg(all(debug_assertions, not(target_os = "linux")))]
+    #[cfg(all(feature = "dev-control", debug_assertions, not(target_os = "linux")))]
     let builder = {
         let socket_override = std::env::var_os("WENLAN_DEV_TAURI_MCP_SOCKET");
         let socket_path = resolve_tauri_mcp_socket_path(socket_override.as_deref());
@@ -1708,7 +1711,7 @@ pub fn run() {
                 // Initialize local state (activities, config, file sources)
                 let paths = {
                     let mut state = init_state.write().await;
-                    match state.initialize_local().await {
+                    match state.initialize_local() {
                         Ok(paths) => paths,
                         Err(e) => {
                             log::error!("Failed to initialize local state: {}", e);

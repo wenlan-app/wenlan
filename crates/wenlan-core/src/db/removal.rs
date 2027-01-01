@@ -103,6 +103,37 @@ impl MemoryDB {
         Self::import_source_is_forgotten_on(&conn, source_id).await
     }
 
+    /// Every stored message of an imported chat as (row id, place, text), also
+    /// of one Wenlan tidied away or the person forgot, so that an import never
+    /// takes a stored message for a new one. Only for that comparison.
+    pub(crate) async fn stored_rows(
+        &self,
+        source_id: &str,
+    ) -> Result<Vec<(String, i64, String)>, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT id, chunk_index, content FROM memories
+                 WHERE source = 'memory' AND source_id = ?1 ORDER BY chunk_index",
+                libsql::params![source_id],
+            )
+            .await
+            .map_err(db_err("read stored import"))?;
+        let mut stored = Vec::new();
+        while let Some(row) = rows
+            .next()
+            .await
+            .map_err(db_err("read stored import row"))?
+        {
+            stored.push((
+                row.get(0).map_err(db_err("stored import id"))?,
+                row.get(1).map_err(db_err("stored import place"))?,
+                row.get(2).map_err(db_err("stored import text"))?,
+            ));
+        }
+        Ok(stored)
+    }
+
     pub(super) async fn import_source_is_forgotten_on(
         conn: &libsql::Connection,
         source_id: &str,

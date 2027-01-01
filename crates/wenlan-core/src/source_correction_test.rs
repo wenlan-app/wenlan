@@ -223,6 +223,55 @@ async fn ux_who_19_undo_restores_the_memory() {
 }
 
 #[tokio::test]
+async fn ux_who_19_a_corrected_memory_keeps_its_pin_and_tags_and_undo_too() {
+    for confirmed in [true, false] {
+        let (db, _dir) = test_db().await;
+        save(&db, "memory", "kite", BEFORE).await;
+        if !confirmed {
+            let conn = db.test_primary_session().await;
+            conn.execute("UPDATE memories SET confirmed = 0", ())
+                .await
+                .unwrap();
+        }
+        db.pin_memory("kite").await.unwrap();
+        db.set_document_tags("memory", "kite", vec!["toys".into()])
+            .await
+            .unwrap();
+        let report = correct_at_source(&db, request("kite"), &model(REPLY), None)
+            .await
+            .unwrap();
+        let new_id = &report.corrected[0].id;
+        let new = db.get_memory_detail(new_id).await.unwrap().unwrap();
+        assert!(new.pinned);
+        let tags = db.list_document_tags().await.unwrap();
+        assert_eq!(tags[&format!("memory::{new_id}")], ["toys"]);
+        undo_source_correction(&db, &report.undo_id, None)
+            .await
+            .unwrap();
+        let old = db.get_memory_detail("kite").await.unwrap().unwrap();
+        assert_eq!((old.confirmed, old.pinned), (confirmed, true));
+    }
+}
+
+#[tokio::test]
+async fn ux_who_19_an_answer_over_two_sentences_changes_nothing() {
+    let both = r#"[{"source":1,"was":"Mira keeps the blue kite. The ribbon is still yellow.","becomes":"Mira keeps the green kite. The ribbon is gone."}]"#;
+    let text = "Mira keeps the blue kite. The ribbon is still yellow.";
+    let (db, _dir) = test_db().await;
+    save(&db, "memory", "kite", text).await;
+    page_citing(&db, "base-page", text, None).await;
+    for id in ["kite", "base-page"] {
+        let report = correct_at_source(&db, request(id), &model(both), None)
+            .await
+            .unwrap();
+        assert!(report.corrected.is_empty(), "{id}");
+        assert_eq!(report.left[0].why, LeftReason::Unsure, "{id}");
+    }
+    assert_eq!(text_of(&db, "base-page").await, text);
+    assert!(db.memory_stands("kite").await.unwrap());
+}
+
+#[tokio::test]
 async fn ux_who_19_undo_does_not_wait_for_another_correction() {
     let (db, _dir) = test_db().await;
     save(&db, "memory", "kite", BEFORE).await;

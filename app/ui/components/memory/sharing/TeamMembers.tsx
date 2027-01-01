@@ -17,10 +17,6 @@ import {
 import { TEAM_KEY, activeMembers, useTeamStatus } from "./team";
 import "./sharing.css";
 
-export function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 /** The code to hand over: the join code, or the bare key when the server has
  *  no address to put in it. */
 export function codeOf(key: TeamMemberKey): string {
@@ -218,7 +214,7 @@ export function IssuedCode({ name, code, kind = "key", onDone }: {
 /** Who can use one Space of the team this computer hosts: everyone on the
  *  team, or only some people, picked from the team. New people come in only
  *  through the team page's invite. */
-export function TeamSpaceAccess({ space, team, onError }: { readonly space: string; readonly team: string; readonly onError: (message: string | null) => void }) {
+export function TeamSpaceAccess({ space, team, onError }: { readonly space: string; readonly team: string; readonly onError: (error: unknown) => void }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const status = useTeamStatus();
@@ -236,7 +232,7 @@ export function TeamSpaceAccess({ space, team, onError }: { readonly space: stri
       await action();
       await queryClient.invalidateQueries({ queryKey: TEAM_KEY });
     } catch (caught) {
-      onError(errorText(caught));
+      onError(caught);
     }
     setPending(false);
   };

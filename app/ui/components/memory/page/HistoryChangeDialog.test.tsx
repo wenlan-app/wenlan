@@ -146,6 +146,14 @@ describe("page history", () => {
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Couldn't put this text back");
   });
 
+  it("gives Wenlan's own reason when it refuses to put the text back", async () => {
+    vi.mocked(updatePage).mockResolvedValueOnce({ outcome: "failure", kind: "validation", status: 422, message: "This page is locked." });
+    const latest = saved(3, "Three.");
+    const dialog = await openWithPutBack(latest, [latest, saved(2, "Two.")]);
+    await userEvent.click(await within(dialog).findByRole("button", { name: PUT_BACK }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("This page is locked.");
+  });
+
   it("UX-HIST-2: an edit compares with the edit before it, a source with its own earlier version", () => {
     expect(historyTexts(history, history[0])).toEqual({ before: "Tram 28 runs late.", after: "Tram 28 runs late. Book Sintra early." });
     expect(historyTexts(history, history[1])).toEqual({ before: "Tram 28 runs until 10 pm.", after: "Tram 28 runs until 11 pm." });

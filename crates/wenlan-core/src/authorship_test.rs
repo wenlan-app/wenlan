@@ -17,7 +17,8 @@ fn authors(rows: &[SentenceAuthorship]) -> Vec<SentenceAuthor> {
 }
 
 fn derive(kind: &str, versions: &[VersionText<'_>]) -> Vec<SentenceAuthorship> {
-    derive_authorship("p", kind, versions, &HashMap::new(), &HashMap::new(), false)
+    let none = HashMap::new();
+    derive_authorship("p", kind, versions, &none, &none, &HashMap::new(), false)
 }
 
 #[test]
@@ -191,6 +192,7 @@ fn accepted_proposals_are_the_persons_with_ai_origin_and_unknown_writers_are_unc
         ],
         &accepted,
         &HashMap::new(),
+        &HashMap::new(),
         false,
     );
     assert_eq!(authors(&rows), [Person, Unknown]);
@@ -210,9 +212,99 @@ fn a_truncated_history_starts_from_unknown() {
         ],
         &HashMap::new(),
         &HashMap::new(),
+        &HashMap::new(),
         true,
     );
     assert_eq!(authors(&rows), [Unknown, Ai]);
+}
+
+/// `versions`, where each pair of `back` is a version and the one it put back.
+fn after_undo(versions: &[VersionText<'_>], back: &[(i64, i64)]) -> Vec<SentenceAuthor> {
+    let none = HashMap::new();
+    let back = back.iter().copied().collect();
+    let kind = "authored";
+    authors(&derive_authorship(
+        "p", kind, versions, &none, &none, &back, false,
+    ))
+}
+
+#[test]
+fn restore_matches_each_copy_including_one_already_on_the_page() {
+    let versions = [
+        v(1, "create", "See the list.\nGo."),
+        v(2, "manual_edit", "Go.\nSee the list.\nGo."),
+        v(3, "manual_edit", "See the list.\nGo."),
+        v(4, "manual_edit", "Go."),
+        v(5, "person_asked", "Go.\nSee the list.\nGo."),
+    ];
+    let none = HashMap::new();
+    let back = HashMap::from([(5, 2)]);
+    let rows = derive_authorship("p", "distilled", &versions, &none, &none, &back, false);
+    assert_eq!(authors(&rows), [Person, Ai, Ai]);
+    // A card edited down to one of two adjacent copies cannot distinguish them.
+    let versions = [
+        v(1, "create", "Go."),
+        v(2, "manual_edit", "Go.\nGo."),
+        v(3, "distill", "Wait."),
+        v(4, "person_asked", "Go."),
+    ];
+    let rows = derive_authorship(
+        "p",
+        "distilled",
+        &versions,
+        &none,
+        &none,
+        &HashMap::from([(4, 2)]),
+        false,
+    );
+    assert_eq!(authors(&rows), [Person]);
+}
+
+#[test]
+fn a_restore_leaves_a_persons_sentence_on_the_page_theirs() {
+    // The person took the AI's line out and wrote the same words themself.
+    let versions = [
+        v(1, "agent_create", "See the list.\nGo."),
+        v(2, "manual_edit", "See the list."),
+        v(3, "manual_edit", "See the list.\nGo."),
+        v(4, "distill", "Go."),
+        v(5, "person_asked", "See the list.\nGo."),
+    ];
+    assert_eq!(after_undo(&versions, &[(5, 1)]), [Ai, Person]);
+}
+
+#[test]
+fn ux_who_2_what_an_undo_brings_back_has_the_writer_it_had_there() {
+    // The same words twice: each copy keeps its own writer.
+    let twice = "Go.\nSee the list.\nGo.";
+    let mut versions = vec![
+        v(1, "create", "Go.\nSee the list."),
+        v(2, "distill", twice),
+        v(3, "manual_edit", "Go.\nSee the list.\nGo.\nWait."),
+        v(4, "person_asked", twice),
+    ];
+    assert_eq!(after_undo(&versions, &[(4, 2)]), [Person, Person, Ai]);
+    // Both gone, and both back.
+    versions.push(v(5, "distill", "Something else entirely here."));
+    versions.push(v(6, "person_asked", twice));
+    let back = [(4, 2), (6, 2)];
+    assert_eq!(after_undo(&versions, &back), [Person, Person, Ai]);
+    // An undo of the undo, from a version that was one itself.
+    versions.push(v(7, "person_asked", "Something else entirely here."));
+    versions.push(v(8, "person_asked", twice));
+    assert_eq!(after_undo(&versions[..7], &[(4, 2), (6, 2), (7, 5)]), [Ai]);
+    let back = [(4, 2), (6, 2), (7, 5), (8, 6)];
+    assert_eq!(after_undo(&versions, &back), [Person, Person, Ai]);
+
+    // The person's words, which the AI wrote again later.
+    let versions = [
+        v(1, "create", "Go.\nSee the list."),
+        v(2, "manual_edit", "See the list."),
+        v(3, "distill", "Go.\nSee the list."),
+        v(4, "distill", "See the list."),
+        v(5, "manual_edit", "Go.\nSee the list."),
+    ];
+    assert_eq!(after_undo(&versions, &[(5, 1)]), [Person, Person]);
 }
 
 #[test]

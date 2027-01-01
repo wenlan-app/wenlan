@@ -2419,6 +2419,8 @@ struct Try {
     edited_by: &'static str,
     locked: bool,
     shared: bool,
+    /// The page and the decision are in no Space.
+    unfiled: bool,
 }
 
 impl Try {
@@ -2430,6 +2432,7 @@ impl Try {
             edited_by: "manual_edit",
             locked: false,
             shared: false,
+            unfiled: false,
         }
     }
 }
@@ -2497,12 +2500,28 @@ async fn change_theirs(how: Try) -> Came {
     std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join("s1.jsonl");
     std::fs::write(&path, how.transcript).unwrap();
-    save(
+    let space = (!how.unfiled).then_some("wenlan");
+    if how.unfiled {
+        let version = db.get_page("page_a").await.unwrap().unwrap().version;
+        db.set_page_space(
+            "page_a",
+            None,
+            version,
+            &crate::read_scope::ReadScope::Global,
+        )
+        .await
+        .unwrap();
+        // Only the pass over new decisions finds such a page, and it starts
+        // with the second it is first asked in.
+        super::decision_cursor(&db).await.unwrap();
+    }
+    save_in(
         &db,
         "new",
         "The banner says one brain.",
         "decision",
         Some("old"),
+        space,
     )
     .await;
     db.upsert_session_metadata(&wenlan_types::sessions::UpsertSessionRequest {
@@ -2614,6 +2633,14 @@ async fn ux_ask_7_their_sentence_stays_when_they_did_not_type_the_decision() {
             Try {
                 reply: NOT_QUOTED,
                 ..Try::new(typed.clone())
+            },
+        ),
+        // On 2026-12-30 the suggestion was refused there, and nobody was told.
+        (
+            "a page in no Space",
+            Try {
+                unfiled: true,
+                ..new("read the mail and save it".into())
             },
         ),
         (

@@ -163,7 +163,22 @@ pub async fn page_write_with_citation_snapshot(
     write: PageWrite<'_>,
     snapshots: &[crate::db::CitationSourceSnapshot],
 ) -> Result<WriteResult, WenlanError> {
-    page_write_checked(db, write, snapshots, false).await
+    page_write_for(
+        db,
+        write,
+        snapshots,
+        &crate::truth_contract::TruthGrant::Automatic,
+    )
+    .await
+}
+
+pub async fn page_write_for(
+    db: &MemoryDB,
+    write: PageWrite<'_>,
+    snapshots: &[crate::db::CitationSourceSnapshot],
+    grant: &crate::truth_contract::TruthGrant,
+) -> Result<WriteResult, WenlanError> {
+    page_write_checked(db, write, snapshots, false, grant).await
 }
 
 /// [`page_write_with_citation_snapshot`] for a writer that may not add to a
@@ -175,7 +190,14 @@ pub(crate) async fn page_write_new_only(
     write: PageWrite<'_>,
     snapshots: &[crate::db::CitationSourceSnapshot],
 ) -> Result<WriteResult, WenlanError> {
-    page_write_checked(db, write, snapshots, true).await
+    page_write_checked(
+        db,
+        write,
+        snapshots,
+        true,
+        &crate::truth_contract::TruthGrant::Automatic,
+    )
+    .await
 }
 
 async fn page_write_checked(
@@ -183,6 +205,7 @@ async fn page_write_checked(
     write: PageWrite<'_>,
     snapshots: &[crate::db::CitationSourceSnapshot],
     new_page_only: bool,
+    grant: &crate::truth_contract::TruthGrant,
 ) -> Result<WriteResult, WenlanError> {
     match write {
         PageWrite::Attach {
@@ -232,6 +255,7 @@ async fn page_write_checked(
                     member_write,
                     research_write,
                     new_page_only,
+                    grant,
                 },
             )
             .await

@@ -12,6 +12,8 @@ use assert_cmd::Command;
 use predicates::prelude::*;
 use serde_json::{json, Value};
 
+mod common;
+
 /// A stand-in `wenlan-mcp`. Reply `n` (1-based) answers request id `n + 1`,
 /// since id 1 is `initialize`.
 fn stand_in(dir: &Path, replies: &[Value]) -> PathBuf {
@@ -813,4 +815,157 @@ fn ux_cli_2_help_keeps_advanced_commands_on_a_second_page() {
         .assert()
         .success()
         .stdout(predicate::str::contains("\n  share "));
+}
+
+/// A page the person stopped AI tools from reading: the undo they type in
+/// their own terminal goes on as theirs.
+#[cfg(target_os = "linux")]
+#[test]
+fn in_the_persons_terminal_undo_puts_a_stopped_page_back() {
+    const KEY: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("person.key"), KEY).unwrap();
+    let mut refusal = text(wenlan_types::responses::PAGE_STOPPED);
+    refusal["isError"] = json!(true);
+    let mcp = stand_in(dir.path(), &[refusal]);
+    let edit = |version: i64| {
+        json!({"kind": "ai_edit", "at": 1_800_000_000 + version, "version": version,
+               "edited_by": "agent_refresh", "text": format!("Text {version}")})
+    };
+    let revisions = json!({"page_id": "page_a", "current_version": 2, "user_edited": false,
+                           "entries": [], "history": [edit(2), edit(1)]})
+    .to_string();
+    let theirs = |body: Value| format!("AUTH403 x-wenlan-person-key {KEY} {body}");
+    let (host, requests) = common::spawn_stub(vec![
+        (
+            "GET /api/health",
+            json!({"status": "ok", "db_initialized": true, "version": "test",
+                   "data_root": dir.path()})
+            .to_string(),
+        ),
+        (
+            "GET /api/pages/recent-changes?limit=100",
+            json!([{"page_id": "page_a", "title": "Atlas", "change_kind": "revised",
+                    "changed_at_ms": 1_800_000_002_000_i64}])
+            .to_string(),
+        ),
+        (
+            "GET /api/pages/page_a/revisions?include=text",
+            revisions.clone(),
+        ),
+        ("GET /api/pages/page_a/revisions?include=text", revisions),
+        (
+            "GET /api/activities?actions=forget,memory_restore",
+            json!({"activities": []}).to_string(),
+        ),
+        ("GET /api/rules/setup/review?with_also=true", "{}".into()),
+        (
+            "POST /api/pages/page_a/restore-version",
+            theirs(json!({"restored_from": 1, "write": {"ok": true, "write_outcome": "wrote"}})),
+        ),
+    ]);
+    let mut command = cli(&mcp);
+    command
+        .env("WENLAN_HOST", host)
+        .env("WENLAN_DATA_DIR", dir.path());
+    let code = wenlan_types::undo::undo_code("page", "page_a", 2);
+    let said = common::in_terminal(&command, &["undo", &code], "");
+    assert!(
+        requests
+            .try_iter()
+            .any(|(line, _)| line == "POST /api/pages/page_a/restore-version"),
+        "{said}"
+    );
+    assert!(
+        said.contains("Atlas") && said.contains("version 1"),
+        "{said}"
+    );
+}
+
+/// Run with no terminal at all, as a program does, a page request is not the
+/// person's even when nothing names an AI tool.
+#[cfg(target_os = "linux")]
+#[test]
+fn with_no_terminal_a_page_request_is_not_the_persons() {
+    const KEY: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("person.key"), KEY).unwrap();
+    let mcp = stand_in(dir.path(), &[]);
+    let (host, _requests) = common::spawn_stub(vec![
+        (
+            "GET /api/health",
+            json!({"status": "ok", "db_initialized": true, "version": "test",
+                   "data_root": dir.path()})
+            .to_string(),
+        ),
+        (
+            "GET /api/pages/recent-changes?limit=100",
+            format!("AUTH403 x-wenlan-person-key {KEY} []"),
+        ),
+    ]);
+    let mut command = cli(&mcp);
+    command
+        .env("WENLAN_HOST", host)
+        .env("WENLAN_DATA_DIR", dir.path());
+    for name in [
+        "WENLAN_SESSION",
+        "CODEX_THREAD_ID",
+        "CLAUDECODE",
+        "CODEX_SANDBOX",
+        "CODEX_CI",
+        "CURSOR_AGENT",
+        "GEMINI_CLI",
+    ] {
+        command.env_remove(name);
+    }
+    command.arg("undo").assert().failure();
+    // The same request from the person's terminal is answered.
+    let said = common::in_terminal(&command, &["undo"], "");
+    assert!(!said.contains("requires auth"), "{said}");
+}
+
+#[test]
+fn ux_cli_18_json_receipts_carry_the_undo() {
+    let page = text(&json!({ "page": { "id": "page_a", "title": "Install notes", "version": 1 }, "sources": [] }).to_string());
+    let archived = "Page page_a archived.\nUndo wenlan undo abc123";
+    let forgotten = "Memory forgotten: it can be restored\nUndo wenlan undo def456";
+    let mut written = text("Refreshed page page_a");
+    written["_meta"] = json!({"wenlan/updated": {"count": 1, "items": [{
+        "kind": "page", "title": "Install notes", "action": "updated", "from": "Terminal",
+        "sent_to": [], "undo_code": "ghi789"
+    }]}});
+    for (replies, args, said, code) in [
+        (
+            vec![page.clone(), text(archived)],
+            &["pages", "delete", "page_a", "--yes"][..],
+            archived,
+            "abc123",
+        ),
+        (
+            vec![text(forgotten)],
+            &["memories", "forget", "mem_1", "--yes"][..],
+            forgotten,
+            "def456",
+        ),
+        (
+            vec![page, written],
+            &["pages", "write", "page_a"][..],
+            "Refreshed page page_a",
+            "ghi789",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mcp = stand_in(dir.path(), &replies);
+        let output = cli(&mcp)
+            .args(["--format", "json"])
+            .args(args)
+            .write_stdin("Body.\n")
+            .output()
+            .unwrap();
+        let shown: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            shown,
+            json!({ "text": said, "undo": format!("wenlan undo {code}") })
+        );
+    }
 }

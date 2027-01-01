@@ -14,7 +14,7 @@ use wenlan_types::lint::LintProfile;
 #[command(
     name = "wenlan",
     version,
-    about = "Tell one agent, and the others know it. Wenlan remembers your decisions, keeps docs current with sources, and syncs rules and skills to your agents."
+    about = "Tell one agent, and the others know it. Wenlan remembers your decisions,\nkeeps docs current with sources, and syncs rules and skills to your agents."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -408,6 +408,7 @@ const FIRST_PAGE_LINES: &[(&str, &str)] = &[
     ("init", "Set this repository up (once per repo)"),
     ("status", "Is Wenlan running, and which Space is this"),
     ("team", "Start, invite, or join a team"),
+    ("login", "Connect an AI tool here to a team with a code"),
 ];
 
 /// Build a clap help template that lists the subcommands by `HELP_GROUPS`
@@ -596,6 +597,8 @@ fn parse_cli() -> anyhow::Result<Option<Cli>> {
         .collect();
     let matches = cmd
         .clone()
+        // One sentence of it: the short help fits a small window.
+        .about("Tell one agent, and the others know it.")
         .help_template(template)
         .try_get_matches()
         .unwrap_or_else(|error| with_tip_instead(without_hidden_tips(error, &hidden), &cmd).exit());
