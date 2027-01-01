@@ -3730,7 +3730,7 @@ jobs:
       # The CI half of the address check in .githooks/pre-push, for a push that
       # skipped it. Says which commits, never the address. Forks keep theirs.
       - name: Commits carry a no-reply address
-        if: github.event_name == 'pull_request' && github.event.pull_request.number >= 2445 && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'dependabot/')
+        if: github.event_name == 'pull_request' && github.event.pull_request.number >= 2445 && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'release-please--') && !startsWith(github.head_ref, 'dependabot/')
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}

@@ -25,7 +25,7 @@ SAME_CAUSE = re.compile(r"^(?![^\n]*(?:<what>|<each place, or none>|<fixed here,
 
 
 # Which AI did most of the building, so who builds what is counted, not guessed.
-BUILT_BY = re.compile(r"^[ \t>*+-]*Built by:?\**:?[ \t]+\**(Terra|Muse|Claude|Luna|Sonnet|a person|automation)\b(?! or )", re.M | re.I)
+BUILT_BY = re.compile(r"^[ \t>*+-]*Built by:?\**:?[ \t]+\**(Terra|Muse|Claude|Luna|Sonnet|a person|automation)\b(?!\**[ \t]*(?:or\b|/))", re.M | re.I)
 
 
 def intent_ids():
@@ -48,7 +48,9 @@ def problems(body, ids, must_name=(), fix=False, built=False):
                    "(" + ", ".join(sorted(ids)) + ") or the spec requirement id, or write none for internal work.")
     if not section(body, "How verified"):
         out.append("How verified is missing or empty: say what you ran and what it showed, or none and why.")
-    if built and not BUILT_BY.search(section(body, "What this PR does") or ""):
+    # A name inside a code block is an example, not an answer.
+    says = re.sub(r"^[ \t]*(```|~~~).*?(?:^[ \t]*\1|\Z)", "", section(body, "What this PR does") or "", flags=re.M | re.S)
+    if built and not BUILT_BY.search(says):
         out.append('"What this PR does" has no line that says who built this: add "Built by: Terra", "Built by: Muse" or "Built by: Claude, <why neither of them>".')
     overlap = section(body, "Overlaps checked") or ""
     for number in must_name:

@@ -52,7 +52,8 @@ class PrBodyCheck(unittest.TestCase):
 
     def test_the_builder_is_named(self):
         for line, ok in (("Built by: Muse", True), ("- Built by Terra, from a brief", True), ("**Built by:** Claude, it could not wait", True),
-                         ("Built by: ", False), ("Built by: me", False), ("Built by: Terra or Muse", False), ("<!-- Built by: Muse -->", False)):
+                         ("Built by: ", False), ("Built by: me", False), ("Built by: Terra or Muse", False),
+                         ("Built by: **Terra** or Muse", False), ("Built by: Terra/Muse", False), ("```\nBuilt by: Muse\n```", False), ("<!-- Built by: Muse -->", False)):
             with self.subTest(line=line):
                 body = filled("none", "ran it").replace("Built by: Terra", line)
                 self.assertEqual(check.problems(body, IDS, built=True) == [], ok)
