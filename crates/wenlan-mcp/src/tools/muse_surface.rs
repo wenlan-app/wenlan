@@ -396,6 +396,16 @@ fn project_page_list(listing: &mut serde_json::Value) {
     }
 }
 
+/// The shared words-only note tells the model to search again and run a
+/// terminal command. This surface keeps the fact and drops the advice.
+fn plain_words_only_note(found: &mut serde_json::Value) {
+    if let Some(note) = found.get_mut("note").filter(|note| !note.is_null()) {
+        *note =
+            "Wenlan's search model is not loaded, so this search only matched words, not meaning."
+                .into();
+    }
+}
+
 /// One successful reply as this surface returns it: the two page reads
 /// projected by allowlist, the text copy of the structured part kept in step
 /// with it, and the notice first — saved content for a read, a receipt for
@@ -415,14 +425,16 @@ pub(crate) fn finish(tool: &str, mut result: CallToolResult) -> CallToolResult {
             "list_pages" => project_page_list(value),
             "recall" => {
                 // `saved_from` itself is a fact about a result; the note
-                // beside it tells the model how to write its answer, and
-                // the words-only note tells it to search again and run a
-                // terminal command. Neither is this connector's to say.
+                // beside it tells the model how to write its answer, which
+                // is not this connector's to say.
                 if let Some(object) = value.as_object_mut() {
                     object.remove("saved_from_note");
-                    if object.contains_key("note") {
-                        object["note"] = "Wenlan's search model is not loaded, so this search only matched words, not meaning.".into();
-                    }
+                }
+                plain_words_only_note(value);
+            }
+            "brief" => {
+                if let Some(related) = value.get_mut("related_context") {
+                    plain_words_only_note(related);
                 }
             }
             _ => {}
@@ -490,6 +502,36 @@ mod tests {
                 "waiting_for_update": true,
             })
         );
+    }
+
+    #[test]
+    fn a_words_only_note_states_the_fact_and_gives_no_advice() {
+        let said = wenlan_types::responses::WORDS_ONLY_NOTE;
+        for (tool, reply, place) in [
+            (
+                "recall",
+                serde_json::json!({"results": [], "note": said}),
+                "/note",
+            ),
+            (
+                "brief",
+                serde_json::json!({"related_context": {"results": [], "note": said}}),
+                "/related_context/note",
+            ),
+        ] {
+            let done = finish(tool, CallToolResult::structured(reply));
+            let note = done.structured_content.as_ref().unwrap().pointer(place);
+            assert_eq!(
+                note.and_then(|note| note.as_str()),
+                Some("Wenlan's search model is not loaded, so this search only matched words, not meaning."),
+                "{tool}"
+            );
+            for block in &done.content {
+                let text = &block.as_text().unwrap().text;
+                assert!(!text.contains("wenlan doctor"), "{tool}: {text}");
+                assert!(!text.contains("Search again"), "{tool}: {text}");
+            }
+        }
     }
 
     #[test]
