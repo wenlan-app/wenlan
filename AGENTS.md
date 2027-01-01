@@ -151,7 +151,7 @@ through: `.github/ci-time-budget.txt` waits for the maintainer's yes. The rest i
 
 ## Repository invariants
 
-- `wenlan-core` stays framework-agnostic: no Tauri or Axum dependencies.
+- `wenlan-core` stays framework-agnostic: no Tauri or Axum (`deny.toml`; CI refuses them).
 - `wenlan-types` stays lightweight: its production dependencies are only `anyhow`,
   `serde`, and `serde_json`. Shared wire shapes live there; do not add `chrono`,
   `tokio`, or other heavy dependencies.
