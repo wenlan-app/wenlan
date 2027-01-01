@@ -7909,7 +7909,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   and says why, and a restore that stopped part way keeps the library closed
   until the same command finishes it. Seven are kept, plus any that hold more
   than twice as much as the newest, so a library that came back empty never
-  pushes out the whole ones. `wenlan status` names the last one, and why the last
+  pushes out the whole ones, and the newest copy of rules, skills or added files that are gone now. `wenlan status` names the last one, and why the last
   try failed when it did. Tests
   `ux_cli_22_a_damaged_library_comes_back_whole_and_the_restore_can_be_undone`,
   `going_back_keeps_which_tools_are_on_and_can_be_undone`,

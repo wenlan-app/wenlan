@@ -213,13 +213,21 @@ impl Part {
         }
     }
 
-    /// Where the part is, behind a link the person put in its place.
-    fn live(&self, places: &Places) -> PathBuf {
-        let mut path = match self.root {
+    fn place(&self, places: &Places) -> PathBuf {
+        match self.root {
             Root::Data => places.data.join(self.path),
             Root::Home => places.home.join(self.path),
             Root::Pages => places.pages.clone(),
-        };
+        }
+    }
+
+    fn is_link(&self, places: &Places) -> bool {
+        std::fs::read_link(self.place(places)).is_ok()
+    }
+
+    /// Where the part is, behind a link the person put in its place.
+    fn live(&self, places: &Places) -> PathBuf {
+        let mut path = self.place(places);
         // Followed by hand: mid-restore the link points at nothing.
         for _ in 0..8 {
             let Ok(to) = std::fs::read_link(&path) else {
@@ -462,6 +470,24 @@ fn separate(places: &Places) -> Result<(), WenlanError> {
             "your pages folder holds Wenlan's own folders. Give your pages a folder of their own.",
         ));
     }
+    // A link to another part would bring here what that part leaves out.
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let all: Vec<(&Part, PathBuf)> = PARTS
+        .iter()
+        .map(|part| (part, real(&part.live(places))))
+        .collect();
+    for (part, folder) in all.iter().filter(|(part, _)| part.is_link(places)) {
+        let meets = |other: &PathBuf| folder.starts_with(other) || other.starts_with(folder);
+        if all
+            .iter()
+            .any(|(other, at)| !std::ptr::eq(*other, *part) && meets(at))
+        {
+            return Err(invalid(format!(
+                "{} is a link to another of Wenlan's own folders. Make it a folder of its own.",
+                part.path
+            )));
+        }
+    }
     Ok(())
 }
 
@@ -617,6 +643,14 @@ pub fn list(backups: &Path) -> Vec<Backup> {
     found
 }
 
+/// Whether there is a file at `path` or anywhere under it.
+fn holds_files(path: &Path) -> bool {
+    path.is_file()
+        || std::fs::read_dir(path).is_ok_and(|mut entries| {
+            entries.any(|entry| entry.is_ok_and(|e| holds_files(&e.path())))
+        })
+}
+
 /// Records why the last try made no backup, for `wenlan backup`, or clears it.
 pub fn note_failure(backups: &Path, reason: Option<String>) {
     let file = backups.join(FAILURE_FILE);
@@ -635,6 +669,7 @@ pub fn last_failure(backups: &Path) -> Option<String> {
 /// Removes daily copies past the newest [`KEEP`]. One that holds more than
 /// twice the pages or memories of the newest stays: a library that came back
 /// damaged or empty must not push out the copies it could be restored from.
+/// Nor does the last copy go of rules, skills or added files that are gone.
 pub fn prune(backups: &Path) -> Result<usize, WenlanError> {
     let daily: Vec<Backup> = list(backups)
         .into_iter()
@@ -644,9 +679,22 @@ pub fn prune(backups: &Path) -> Result<usize, WenlanError> {
         return Ok(0);
     };
     let collapsed = |then: usize, now: usize| then >= COLLAPSE_FLOOR && now * 2 < then;
+    // What the newest lacks and no copy before this one in the list has.
+    let mut gone: Vec<String> = PARTS
+        .iter()
+        .filter(|part| part.root != Root::Pages && part.path != DATABASE)
+        .map(Part::name)
+        .filter(|name| !holds_files(&newest.dir.join(name)))
+        .collect();
     let mut removed = 0;
-    for old in daily.iter().skip(KEEP) {
-        if collapsed(old.pages, newest.pages) || collapsed(old.memories, newest.memories) {
+    for (at, old) in daily.iter().enumerate() {
+        let before = gone.len();
+        gone.retain(|name| !holds_files(&old.dir.join(name)));
+        if at < KEEP
+            || gone.len() < before
+            || collapsed(old.pages, newest.pages)
+            || collapsed(old.memories, newest.memories)
+        {
             continue;
         }
         remove(&old.dir)?;

@@ -582,3 +582,52 @@ fn a_week_is_kept_and_a_shrunken_library_pushes_nothing_out() {
     assert!(left.contains(&"day-2".to_string()));
     assert!(!left.contains(&"day-9".to_string()));
 }
+
+/// The pages stay as many and every skill vanishes: the newest copy that has
+/// them stays, and only that one.
+#[test]
+fn ux_cli_22_the_last_copy_of_skills_that_vanished_is_kept() {
+    let root = tempfile::tempdir().unwrap();
+    for day in 0..12 {
+        let dir = root.path().join(format!("day-{day:02}"));
+        std::fs::create_dir(&dir).unwrap();
+        let record = Record {
+            format: FORMAT,
+            taken_at: NOON + day * DAY,
+            schema: 1,
+            pages: 100,
+            memories: 100,
+            bytes: 0,
+            parts: Vec::new(),
+            left_out: Vec::new(),
+        };
+        write_record(&dir, &record).unwrap();
+        put(&dir.join("home/rules/tone.md"), "Short.");
+        if day < 4 {
+            put(&dir.join("home/skills/plan/SKILL.md"), "Plan.");
+        } else {
+            std::fs::create_dir_all(dir.join("home/skills")).unwrap();
+        }
+    }
+    assert_eq!(prune(root.path()).unwrap(), 12 - KEEP - 1);
+    let left = list(root.path());
+    assert_eq!(left.last().unwrap().name, "day-03");
+    assert_eq!(prune(root.path()).unwrap(), 0);
+}
+
+/// A part that is a link to another one would take along what that one leaves
+/// out, so no backup is made and the person is told which it is.
+#[cfg(unix)]
+#[tokio::test]
+async fn ux_cli_22_a_folder_linked_to_another_of_wenlans_is_refused() {
+    let library = Library::new().await;
+    let places = library.places.clone();
+    let added = places.home.join("sources");
+    std::fs::rename(&added, places.home.join("elsewhere")).unwrap();
+    std::os::unix::fs::symlink(places.data.join("rulesync"), &added).unwrap();
+    let error = library.take(NOON).await.unwrap_err().to_string();
+    assert!(error.contains("sources is a link"), "{error}");
+    std::fs::remove_file(&added).unwrap();
+    std::os::unix::fs::symlink(places.home.join("elsewhere"), &added).unwrap();
+    library.take(NOON).await.unwrap();
+}
