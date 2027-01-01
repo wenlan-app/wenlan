@@ -13,6 +13,10 @@ use crate::output::ResolvedFormat;
 
 #[derive(Subcommand)]
 pub enum EntitiesCmd {
+    /// List the topic moves of a memory.
+    TopicChanges { memory_id: String },
+    /// Undo a topic move using its number in topic-changes.
+    UndoTopicChange { id: i64 },
     /// List entities in every state, with their type, status, and memory count.
     List {
         /// Only this entity type (e.g. person, project).
@@ -77,6 +81,29 @@ pub async fn run(
     cmd: EntitiesCmd,
 ) -> Result<()> {
     match cmd {
+        EntitiesCmd::TopicChanges { memory_id } => {
+            let response = client.topic_changes(&memory_id).await?;
+            if !quiet {
+                match format {
+                    ResolvedFormat::Json => crate::output::print_json(&response)?,
+                    ResolvedFormat::Table => print!("{}", topic_changes_text(&response)),
+                }
+            }
+            Ok(())
+        }
+        EntitiesCmd::UndoTopicChange { id } => {
+            let response = client.undo_topic_change(id).await?;
+            if !quiet {
+                match format {
+                    ResolvedFormat::Json => crate::output::print_json(&response)?,
+                    ResolvedFormat::Table => println!(
+                        "Topic move {id} undone. The undo is move {}.",
+                        response.undo_id
+                    ),
+                }
+            }
+            Ok(())
+        }
         EntitiesCmd::List {
             entity_type,
             status,
@@ -332,4 +359,58 @@ async fn alias_cmd(
         }
     }
     Ok(())
+}
+
+fn topic_changes_text(response: &wenlan_types::responses::TopicChangesResponse) -> String {
+    if response.changes.is_empty() {
+        return "No topic moves for this memory.\n".into();
+    }
+    let mut text = String::new();
+    for change in &response.changes {
+        let writer = match change.writer.as_str() {
+            "kg_extract" => "Topic extraction",
+            "entity_enrichment" => "Topic enrichment",
+            "entity_link" | "auto_link" => "Automatic linking",
+            "reweave" => "Reweave",
+            "night_links" => "Nightly linking",
+            "link_entity_route" => "A person or tool",
+            "capture" => "Capture",
+            "merge_entities" => "Topic merge",
+            "lint_repair" => "Repair",
+            "eval" => "Evaluation",
+            "refile_archived_primaries" => "Refiling",
+            "undo_topic_change" => "Undo",
+            "restore_entity" => "Topic restoration",
+            _ => change.writer.as_str(),
+        };
+        let writer = writer.replace('_', " ");
+        let reason = match change.reason.as_str() {
+            "topic_archived" => "topic archived",
+            "archived_primary" => "archived topic repaired",
+            "topic_restored" => "topic restored",
+            "hub_primary" => "more specific topic found",
+            "re_extracted" => "topics extracted again",
+            "undo" => "earlier move undone",
+            "linked" => "linked to a topic",
+            _ => "reason not known",
+        };
+        let when = chrono::DateTime::from_timestamp(change.created_at, 0)
+            .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
+            .unwrap_or_else(|| "time not known".into());
+        text.push_str(&format!(
+            "{}  {} → {}  |  {}  |  {}  |  {}{}\n",
+            change.id,
+            topic_label(&change.old_topic_name, &change.old_topic_id),
+            topic_label(&change.new_topic_name, &change.new_topic_id),
+            writer,
+            reason,
+            when,
+            if change.undone { "  |  undone" } else { "" }
+        ));
+    }
+    text
+}
+
+fn topic_label<'a>(name: &'a Option<String>, id: &'a Option<String>) -> &'a str {
+    name.as_deref().or(id.as_deref()).unwrap_or("Unfiled")
 }

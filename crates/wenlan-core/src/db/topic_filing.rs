@@ -719,6 +719,50 @@ impl MemoryDB {
         Ok(changes)
     }
 
+    /// Whether the memory named by the history still exists.
+    pub async fn topic_history_memory_exists(&self, memory_id: &str) -> Result<bool, WenlanError> {
+        let conn = self.conn.lock().await;
+        Ok(Self::primary_topic_on(&conn, memory_id).await?.is_some())
+    }
+
+    /// Find the memory addressed by a topic change.
+    pub async fn topic_change_memory(&self, change_id: i64) -> Result<Option<String>, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT memory_id FROM memory_topic_changes WHERE id = ?1",
+                libsql::params![change_id],
+            )
+            .await
+            .map_err(db_err("topic change memory"))?;
+        match rows
+            .next()
+            .await
+            .map_err(db_err("topic change memory row"))?
+        {
+            Some(row) => Ok(Some(
+                row.get::<String>(0)
+                    .map_err(db_err("topic change memory id"))?,
+            )),
+            None => Ok(None),
+        }
+    }
+
+    /// A topic's name, including archived topics.
+    pub async fn topic_name(&self, id: &str) -> Result<Option<String>, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn.query(
+            "SELECT p.title FROM entity_page_map epm JOIN pages p ON p.id = epm.page_id WHERE epm.entity_id = ?1 AND p.kind = 'entity'",
+            libsql::params![id],
+        ).await.map_err(db_err("topic name"))?;
+        match rows.next().await.map_err(db_err("topic name row"))? {
+            Some(row) => Ok(Some(
+                row.get::<String>(0).map_err(db_err("topic name title"))?,
+            )),
+            None => Ok(None),
+        }
+    }
+
     /// Put a logged main-topic change back: the memory returns to the topic
     /// it had before, and the undo is itself logged (its id is returned).
     /// Refused when the change was already undone, when the memory has been

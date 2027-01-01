@@ -2503,7 +2503,12 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   memories to another shown, specific topic they are linked to, or leaves them
   unfiled, and restoring the topic puts them back unless you filed them under
   another shown topic since. Every move of a memory's main topic
-  records who moved it, why and when, and can be undone.
+  records who moved it, why and when, and can be undone. Tests:
+  `ux_graph_8_move_is_listed_and_undone_through_route`,
+  `ux_graph_8_undo_twice_is_refused`,
+  `ux_graph_8_filed_elsewhere_refuses_undo_without_changes`,
+  `ux_graph_8_other_space_matches_missing_for_both_routes`,
+  `ux_graph_8_terminal_prints_topic_names`.
   原文：「都同意，請根據這去解決根本問題」（2026-11-08，回覆信任檢查清單：記憶的主題看內容決定，歸錯可以查、可以退回）
 - **UX-GRAPH-9** `shipped` The AI does not make a topic out of something that
   only looks like code, a pull request number or a sentence (five words or

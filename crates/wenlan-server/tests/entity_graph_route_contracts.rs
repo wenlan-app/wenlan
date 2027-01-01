@@ -1602,3 +1602,197 @@ async fn delete_entity_route_deletes_an_archived_entity() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+async fn graph_8_fixture() -> (
+    common::AppRouter,
+    tempfile::TempDir,
+    Arc<wenlan_core::db::MemoryDB>,
+    String,
+    String,
+    i64,
+) {
+    let (router, tmp, db) = common::test_app_no_gate().await;
+    db.create_space("work", None, false).await.unwrap();
+    db.create_space("home", None, false).await.unwrap();
+    db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "graph-8-memory".into(),
+        title: "A memory".into(),
+        content: "A memory about Alpha and Beta".into(),
+        space: Some("work".into()),
+        last_modified: 1,
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    let alpha = db
+        .store_entity("Alpha", "concept", Some("work"), Some("test"), Some(1.0))
+        .await
+        .unwrap();
+    let beta = db
+        .store_entity("Beta", "concept", Some("work"), Some("test"), Some(1.0))
+        .await
+        .unwrap();
+    db.update_memory_entity_id_as("graph-8-memory", &alpha, "link_entity_route")
+        .await
+        .unwrap();
+    db.update_memory_entity_id_as("graph-8-memory", &beta, "link_entity_route")
+        .await
+        .unwrap();
+    let changes = db.memory_topic_changes("graph-8-memory").await.unwrap();
+    assert_eq!(changes.len(), 1);
+    (router, tmp, db, alpha, beta, changes[0].id)
+}
+
+#[tokio::test]
+async fn ux_graph_8_move_is_listed_and_undone_through_route() {
+    let (router, _tmp, db, alpha, beta, id) = graph_8_fixture().await;
+    let (status, list): (StatusCode, wenlan_types::responses::TopicChangesResponse) =
+        request_typed_with_space(
+            &router,
+            Method::GET,
+            "/api/memory/graph-8-memory/topic-changes",
+            "work",
+            Body::empty(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list.changes.len(), 1);
+    let change = &list.changes[0];
+    assert_eq!(change.id, id);
+    assert_eq!(change.old_topic_name.as_deref(), Some("Alpha"));
+    assert_eq!(change.new_topic_name.as_deref(), Some("Beta"));
+    assert_eq!(change.old_topic_id.as_deref(), Some(alpha.as_str()));
+    assert_eq!(change.new_topic_id.as_deref(), Some(beta.as_str()));
+    assert_eq!(change.writer, "link_entity_route");
+    assert_eq!(change.reason, "linked");
+    assert!(change.created_at > 0);
+    assert!(!change.undone);
+    let (status, _): (StatusCode, wenlan_types::responses::UndoTopicChangeResponse) =
+        request_typed_with_space(
+            &router,
+            Method::POST,
+            &format!("/api/memory/topic-changes/{id}/undo"),
+            "work",
+            Body::empty(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        db.get_memory_detail("graph-8-memory")
+            .await
+            .unwrap()
+            .unwrap()
+            .entity_id
+            .as_deref(),
+        Some(alpha.as_str())
+    );
+    let (status, after): (StatusCode, wenlan_types::responses::TopicChangesResponse) =
+        request_typed_with_space(
+            &router,
+            Method::GET,
+            "/api/memory/graph-8-memory/topic-changes",
+            "work",
+            Body::empty(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(after.changes[0].undone);
+}
+
+#[tokio::test]
+async fn ux_graph_8_undo_twice_is_refused() {
+    let (router, _tmp, db, alpha, _, id) = graph_8_fixture().await;
+    let uri = format!("/api/memory/topic-changes/{id}/undo");
+    let (status, _): (StatusCode, serde_json::Value) =
+        request_typed_with_space(&router, Method::POST, &uri, "work", Body::empty()).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, error): (StatusCode, ErrorEnvelope) =
+        request_typed_with_space(&router, Method::POST, &uri, "work", Body::empty()).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(error.error.contains("already undone"));
+    assert_eq!(
+        db.get_memory_detail("graph-8-memory")
+            .await
+            .unwrap()
+            .unwrap()
+            .entity_id
+            .as_deref(),
+        Some(alpha.as_str())
+    );
+}
+
+#[tokio::test]
+async fn ux_graph_8_filed_elsewhere_refuses_undo_without_changes() {
+    let (router, _tmp, db, _, _, id) = graph_8_fixture().await;
+    let gamma = db
+        .store_entity("Gamma", "concept", Some("work"), Some("test"), Some(1.0))
+        .await
+        .unwrap();
+    db.update_memory_entity_id_as("graph-8-memory", &gamma, "link_entity_route")
+        .await
+        .unwrap();
+    let before = db.memory_topic_changes("graph-8-memory").await.unwrap();
+    let (status, error): (StatusCode, ErrorEnvelope) = request_typed_with_space(
+        &router,
+        Method::POST,
+        &format!("/api/memory/topic-changes/{id}/undo"),
+        "work",
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(error.error.contains("filed elsewhere"));
+    assert_eq!(
+        db.memory_topic_changes("graph-8-memory").await.unwrap(),
+        before
+    );
+    assert_eq!(
+        db.get_memory_detail("graph-8-memory")
+            .await
+            .unwrap()
+            .unwrap()
+            .entity_id
+            .as_deref(),
+        Some(gamma.as_str())
+    );
+}
+
+#[tokio::test]
+async fn ux_graph_8_other_space_matches_missing_for_both_routes() {
+    let (router, _tmp, db, _, beta, id) = graph_8_fixture().await;
+    let before = db.memory_topic_changes("graph-8-memory").await.unwrap();
+    for (method, actual, missing) in [
+        (
+            Method::GET,
+            "/api/memory/graph-8-memory/topic-changes".to_string(),
+            "/api/memory/missing/topic-changes".to_string(),
+        ),
+        (
+            Method::POST,
+            format!("/api/memory/topic-changes/{id}/undo"),
+            "/api/memory/topic-changes/999999999/undo".to_string(),
+        ),
+    ] {
+        let (actual_status, actual_body): (StatusCode, serde_json::Value) =
+            request_typed_with_space(&router, method.clone(), &actual, "home", Body::empty()).await;
+        let (missing_status, missing_body): (StatusCode, serde_json::Value) =
+            request_typed_with_space(&router, method, &missing, "home", Body::empty()).await;
+        assert_eq!(actual_status, StatusCode::NOT_FOUND);
+        assert_eq!(actual_status, missing_status);
+        assert_eq!(actual_body, missing_body);
+    }
+    assert_eq!(
+        db.memory_topic_changes("graph-8-memory").await.unwrap(),
+        before
+    );
+    assert_eq!(
+        db.get_memory_detail("graph-8-memory")
+            .await
+            .unwrap()
+            .unwrap()
+            .entity_id
+            .as_deref(),
+        Some(beta.as_str())
+    );
+}

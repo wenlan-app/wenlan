@@ -3463,3 +3463,30 @@ fn stale_plist_cannot_control_a_loaded_foreign_or_running_job() {
         assert!(!runtime.data.path().join("autostart.off").exists());
     }
 }
+
+#[test]
+fn ux_graph_8_terminal_prints_topic_names() {
+    let body = serde_json::json!({"changes": [{
+        "id": 7, "memory_id": "memory", "old_topic_id": "old-id",
+        "old_topic_name": "Alpha", "new_topic_id": "new-id", "new_topic_name": "Beta",
+        "writer": "link_entity_route", "reason": "linked", "created_at": 0, "undone": false
+    }]})
+    .to_string();
+    let (host, requests) = common::spawn_stub(vec![("GET /api/memory/memory/topic-changes", body)]);
+    cli()
+        .env("WENLAN_HOST", host)
+        .env_remove("WENLAN_SPACE")
+        .env_remove("WENLAN_DEFAULT_SPACE")
+        .args(["entities", "topic-changes", "memory", "--format", "table"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("7  Alpha → Beta"))
+        .stdout(predicate::str::contains("A person or tool"))
+        .stdout(predicate::str::contains("linked to a topic"))
+        .stdout(predicate::str::contains("old-id").not())
+        .stdout(predicate::str::contains("new-id").not());
+    assert_eq!(
+        requests.recv().unwrap().0,
+        "GET /api/memory/memory/topic-changes"
+    );
+}

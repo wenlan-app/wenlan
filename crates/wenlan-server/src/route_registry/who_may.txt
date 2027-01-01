@@ -98,6 +98,7 @@ post|/api/memory/revision/{id}/dismiss|handler
 post|/api/memory/search|handler
 post|/api/memory/sort-topics|handler
 post|/api/memory/store|handler
+post|/api/memory/topic-changes/{id}/undo|free
 post|/api/memory/{id}/correct|person
 post|/api/memory/{id}/pin|free
 put|/api/memory/{id}/stability|handler

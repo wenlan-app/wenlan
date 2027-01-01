@@ -242,6 +242,7 @@ fn route_catalog_freezes_exact_global_and_scoped_keys() {
         (Method::Get, "/api/tags"),
         (Method::Post, "/api/documents/{source_id}/tags"),
         (Method::Get, "/api/suggest-tags"),
+        (Method::Get, "/api/memory/{source_id}/topic-changes"),
         (Method::Get, "/api/memory/{id}/detail"),
         (Method::Get, "/api/memory/{id}/whole"),
         (Method::Get, "/api/memory/{id}/notes"),

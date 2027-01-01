@@ -549,3 +549,5 @@ main|get|/api/account|wenlan_server::account_routes::status
 main|post|/api/account|wenlan_server::account_routes::sign_in
 main|delete|/api/account|wenlan_server::account_routes::delete_account
 main|delete|/api/account/computers/{id}|wenlan_server::account_routes::remove_computer
+main|get|/api/memory/{source_id}/topic-changes|wenlan_server::entity_graph_routes::handle_topic_changes
+main|post|/api/memory/topic-changes/{id}/undo|wenlan_server::entity_graph_routes::handle_undo_topic_change

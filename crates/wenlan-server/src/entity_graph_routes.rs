@@ -41,6 +41,10 @@ pub(crate) fn register_writes(router: TrackedRouter<SharedState>) -> TrackedRout
         )
         .route("/api/memory/observations", post(handle_add_observation))
         .route("/api/memory/link-entity", post(handle_link_entity))
+        .route(
+            "/api/memory/topic-changes/{id}/undo",
+            post(handle_undo_topic_change),
+        )
 }
 
 pub(crate) fn register_reads(router: TrackedRouter<SharedState>) -> TrackedRouter<SharedState> {
@@ -55,6 +59,10 @@ pub(crate) fn register_reads(router: TrackedRouter<SharedState>) -> TrackedRoute
         .route(
             "/api/memory/entities/{entity_id}",
             get(handle_get_entity_detail),
+        )
+        .route(
+            "/api/memory/{source_id}/topic-changes",
+            get(handle_topic_changes),
         )
 }
 
@@ -763,4 +771,74 @@ pub async fn handle_confirm_observation(
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
     Ok(Json(wenlan_types::responses::SuccessResponse { ok: true }))
+}
+
+/// The history of one memory's main topic.
+pub async fn handle_topic_changes(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(source_id): Path<String>,
+) -> Result<Json<wenlan_types::responses::TopicChangesResponse>, ServerError> {
+    let db = state
+        .read()
+        .await
+        .db
+        .clone()
+        .ok_or(ServerError::DbNotInitialized)?;
+    crate::memory_routes::refuse_memory_outside_space(&state, &headers, &source_id).await?;
+    if !db.topic_history_memory_exists(&source_id).await? {
+        return Err(ServerError::NotFound("memory not found".into()));
+    }
+    let mut changes = Vec::new();
+    for change in db.memory_topic_changes(&source_id).await? {
+        let old_topic_name = match &change.old_entity_id {
+            Some(id) => db.topic_name(id).await?,
+            None => None,
+        };
+        let new_topic_name = match &change.new_entity_id {
+            Some(id) => db.topic_name(id).await?,
+            None => None,
+        };
+        changes.push(wenlan_types::responses::TopicChange {
+            id: change.id,
+            memory_id: change.memory_id,
+            old_topic_id: change.old_entity_id,
+            old_topic_name,
+            new_topic_id: change.new_entity_id,
+            new_topic_name,
+            writer: change.writer,
+            reason: change.reason,
+            created_at: change.created_at,
+            undone: change.undone_by.is_some(),
+        });
+    }
+    Ok(Json(wenlan_types::responses::TopicChangesResponse {
+        changes,
+    }))
+}
+
+pub async fn handle_undo_topic_change(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Result<Json<wenlan_types::responses::UndoTopicChangeResponse>, ServerError> {
+    let db = state
+        .read()
+        .await
+        .db
+        .clone()
+        .ok_or(ServerError::DbNotInitialized)?;
+    let _space_write_guard = db.lock_space_writes().await;
+    let memory_id = db
+        .topic_change_memory(id)
+        .await?
+        .ok_or_else(|| ServerError::NotFound("memory not found".into()))?;
+    crate::memory_routes::refuse_memory_outside_space(&state, &headers, &memory_id).await?;
+    let undo_id = db.undo_memory_topic_change(id).await.map_err(|e| match e {
+        wenlan_core::WenlanError::NotFound(_) => ServerError::NotFound("memory not found".into()),
+        other => other.into(),
+    })?;
+    Ok(Json(wenlan_types::responses::UndoTopicChangeResponse {
+        undo_id,
+    }))
 }

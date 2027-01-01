@@ -1484,6 +1484,29 @@ impl WenlanClient {
         Ok(self.path_of(&url)?.to_string())
     }
 
+    pub async fn topic_changes(
+        &self,
+        id: &str,
+    ) -> Result<wenlan_types::responses::TopicChangesResponse> {
+        let path = self.memory_path(id, "topic-changes")?;
+        let url = format!("{}{}", self.base_url, path);
+        let response = self
+            .send(self.http.get(&url), "Could not read topic moves")
+            .await?;
+        Ok(ensure_ok(response, &url).await?.json().await?)
+    }
+
+    pub async fn undo_topic_change(
+        &self,
+        id: i64,
+    ) -> Result<wenlan_types::responses::UndoTopicChangeResponse> {
+        let url = format!("{}/api/memory/topic-changes/{id}/undo", self.base_url);
+        let response = self
+            .send(self.http.post(&url), "Could not undo topic move")
+            .await?;
+        Ok(ensure_ok(response, &url).await?.json().await?)
+    }
+
     /// GET /api/memory/{id}/detail — the assembled (chunks-joined) memory by source_id.
     /// Used by `wenlan curate` to fetch the ORIGINAL a revision would replace, so the
     /// card can show an original->revision diff.

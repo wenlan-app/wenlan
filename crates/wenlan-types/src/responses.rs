@@ -3782,3 +3782,28 @@ mod restore_page_error_code_tests {
 }
 
 pub const PAGE_STOPPED: &str = "The person stopped AI tools from reading this page.";
+
+/// A recorded move of a memory's main topic.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct TopicChange {
+    pub id: i64,
+    pub memory_id: String,
+    pub old_topic_id: Option<String>,
+    pub old_topic_name: Option<String>,
+    pub new_topic_id: Option<String>,
+    pub new_topic_name: Option<String>,
+    pub writer: String,
+    pub reason: String,
+    pub created_at: i64,
+    pub undone: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct TopicChangesResponse {
+    pub changes: Vec<TopicChange>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct UndoTopicChangeResponse {
+    pub undo_id: i64,
+}
