@@ -8332,7 +8332,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   for the seven backups, no longer. `wenlan status` names the last one, and why the last
   try failed when it did. Settings says it too while the last try has failed, with the reason and the day of the
   newest backup, where it shows the library's folder, and says nothing about backups when it worked. A page left open
-  follows within a minute. Tests
+  follows within a minute. When Wenlan can't be read at that moment, Settings says nothing about backups, because an old failure is not shown as today's. Tests
   `ux_cli_22_a_damaged_library_comes_back_whole_and_the_restore_can_be_undone`,
   `going_back_keeps_which_tools_are_on_and_can_be_undone`,
   `going_back_keeps_what_the_person_stopped_wenlan_from_reading`,
@@ -8345,7 +8345,10 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   `ux_cli_22_added_files_are_copied_after_the_database`,
   `the_list_says_what_there_is_and_how_to_go_back`,
   `ux_cli_22_the_backup_holds_the_teams_pages`,
-  `UX-CLI-22: settings says that the last daily backup failed, and why`.
+  `cleanup_failure_does_not_note_a_failed_backup`,
+  `UX-CLI-22: settings says that the last daily backup failed, and why`,
+  `UX-CLI-22: a page left open shows a new failure while offline`,
+  `UX-CLI-22: a failed refresh hides an old failure until it can be read again`.
   原文：card "Yes, in this order"（2026-12-24），item 3 "A daily backup you can
   restore: one copy a day, and one step to go back".
 

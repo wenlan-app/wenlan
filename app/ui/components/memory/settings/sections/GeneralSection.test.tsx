@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import GeneralSection from "./GeneralSection";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
@@ -213,6 +213,36 @@ describe("GeneralSection daily backup", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("UX-CLI-22: a page left open shows a new failure while offline", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { queryClient } = renderGeneralSection();
+      await waitFor(() => expect(queryClient.getQueryState(["indexStatus"])?.status).toBe("success"));
+      expect(screen.queryByText(/last daily backup failed/)).not.toBeInTheDocument();
+      onlineManager.setOnline(false);
+      vi.mocked(getIndexStatus).mockResolvedValue(indexStatus({ failure: "the library was busy" }));
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(await screen.findByText(/last daily backup failed/)).toBeInTheDocument();
+    } finally {
+      onlineManager.setOnline(true);
+      vi.useRealTimers();
+    }
+  });
+
+  it("UX-CLI-22: a failed refresh hides an old failure until it can be read again", async () => {
+    const failure = indexStatus({ failure: "the library was busy" });
+    vi.mocked(getIndexStatus).mockResolvedValue(failure);
+    const { queryClient } = renderGeneralSection();
+    expect(await screen.findByText(/last daily backup failed/)).toBeInTheDocument();
+
+    vi.mocked(getIndexStatus).mockRejectedValueOnce(new Error("daemon unavailable"));
+    await act(() => queryClient.refetchQueries({ queryKey: ["indexStatus"] }));
+    await waitFor(() => expect(screen.queryByText(/last daily backup failed/)).not.toBeInTheDocument());
+
+    await act(() => queryClient.refetchQueries({ queryKey: ["indexStatus"] }));
+    expect(await screen.findByText(/last daily backup failed/)).toBeInTheDocument();
   });
 });
 

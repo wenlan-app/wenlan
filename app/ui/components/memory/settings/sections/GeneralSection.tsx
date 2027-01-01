@@ -509,6 +509,8 @@ function LocalDataSettingsBlock() {
   const statusQuery = useQuery({
     queryKey: ["indexStatus"],
     queryFn: getIndexStatus,
+    // The daemon is local and remains reachable while the machine is offline.
+    networkMode: "always",
     // A backup can fail, or work again, while this page is open.
     refetchInterval: 60_000,
   });
