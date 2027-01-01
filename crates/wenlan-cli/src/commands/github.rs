@@ -342,7 +342,7 @@ fn named(item: &NotSynced) -> String {
         NotSyncedKind::Picture => name,
         NotSyncedKind::Skill => format!("the skill {name}"),
         NotSyncedKind::Rules => match name.split_once('-') {
-            _ if name.is_empty() => "rules from your other computer".into(),
+            _ if name.is_empty() => "rules in your library".into(),
             Some(("tool", tool)) => format!("your rules for {tool}"),
             Some(("when", rule)) => format!("the rule {rule}"),
             _ => "your shared rules".into(),
@@ -359,7 +359,7 @@ fn named(item: &NotSynced) -> String {
         Unsupported => "something Wenlan can't sync",
         NeedsAnswer => "an edit in an AI tool's rules waits for you: `wenlan rules review`",
         NotWritten => "couldn't be saved here; Wenlan tries again",
-        AllGone => "every rule here is gone, so nothing was removed there",
+        AllGone => "your rules here are gone, so the library keeps its own",
         Differs => "your other computer has another version",
     };
     format!("{what} ({why})")

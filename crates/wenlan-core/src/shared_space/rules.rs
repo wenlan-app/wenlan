@@ -826,11 +826,14 @@ fn pass(
     let mine = mine.unwrap_or(&none);
     if emptied(mine, held) {
         log::warn!("[shared_space] every rule here is gone at once; none is removed elsewhere");
-        stay.push(NotSynced {
-            kind: NotSyncedKind::Rules,
-            name: String::new(),
-            why: NotSyncedWhy::AllGone,
-        });
+        // A part that is kept as it is here may be one that is not gone.
+        if kept.is_empty() {
+            stay.push(NotSynced {
+                kind: NotSyncedKind::Rules,
+                name: String::new(),
+                why: NotSyncedWhy::AllGone,
+            });
+        }
         return Ok(Texts::new());
     }
     let parts: BTreeSet<&Part> = mine.keys().chain(read.parts.keys()).collect();
