@@ -2465,3 +2465,82 @@ fn ux_skill_42_a_long_skills_folder_is_one_that_still_has_it() {
     assert_eq!(tool_folder_of(&f.setup, "ship").unwrap(), None);
     assert_eq!(tool_folder_of(&f.setup, "another").unwrap(), None);
 }
+
+#[test]
+fn regression_held_and_removed_saved_tool_ids_match_personal_targets() {
+    let old = skill_md("eli5", "Original");
+    let new = skill_md("eli5", "Updated");
+    let personal = [adopted(
+        "eli5",
+        false,
+        &["claudecode", "antigravity-ide"],
+        &old,
+    )];
+    let scope = |tools: &[&str]| HeldSkillScope::Tools {
+        tools: tools.iter().map(|tool| (*tool).into()).collect(),
+    };
+    for (tools, expected) in [
+        (vec!["claude_code", "antigravity"], "Updated"),
+        (vec!["claude_code"], "Original"),
+    ] {
+        let held = held_skills(
+            &personal,
+            vec![("eli5".into(), scope(&tools), files(&[("SKILL.md", &new)]))],
+            HeldRegistrySkills::default(),
+            &BTreeMap::new(),
+        );
+        assert!(read_one(&held, "eli5", None)
+            .unwrap()
+            .text
+            .contains(expected));
+    }
+}
+
+#[test]
+fn regression_held_and_removed_absent_keep_own_tool_is_not_expected_in_skills() {
+    let f = crate::rulesync_routes::tests::Fixture::new();
+    let body = skill_md("eli5", "Example");
+    for folder in [
+        ".claude/skills/eli5",
+        ".codex/skills/eli5",
+        ".config/muse/skills/eli5",
+    ] {
+        f.write(&format!("{folder}/SKILL.md"), &body);
+    }
+    f.adopt_from_plan();
+    let mut manifest = f.setup.load().unwrap().unwrap();
+    manifest
+        .master
+        .kept_own_rule_files
+        .insert("musecode".into());
+    f.setup.save(&manifest).unwrap();
+    std::fs::remove_dir_all(f.setup.home.join(".config/muse")).unwrap();
+    let registry = tempfile::tempdir().unwrap();
+    let (held, tools, _) = gather_in(&f.setup, registry.path(), true, false).unwrap();
+    assert!(!tools.iter().any(|tool| tool == "musecode"), "{tools:?}");
+    let mut summary = held
+        .iter()
+        .find(|skill| skill.summary.name == "eli5")
+        .unwrap()
+        .summary
+        .clone();
+    assert!(summary.shared, "{summary:?}");
+    summary.shared = false;
+    let removed = BTreeSet::from([PathBuf::from(".config/muse/skills/eli5")]);
+    assert!(not_in_tools(
+        &f.setup.home,
+        &removed,
+        &BTreeSet::new(),
+        &manifest,
+        &summary
+    )
+    .is_none());
+    assert!(f
+        .setup
+        .load()
+        .unwrap()
+        .unwrap()
+        .master
+        .kept_own_rule_files
+        .contains("musecode"));
+}

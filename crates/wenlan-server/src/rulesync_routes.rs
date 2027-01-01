@@ -1923,6 +1923,11 @@ fn append_brought_in_rule_notes(plan: &mut AdoptionPlan, notes: &BroughtInRuleNo
     }
 }
 
+fn absent_kept_own_tool(home: &Path, manifest: &Manifest, target: &PersonalTarget) -> bool {
+    manifest.master.kept_own_rule_files.contains(target.id)
+        && matches!(home.join(target.folder()).try_exists(), Ok(false))
+}
+
 impl Setup {
     /// No setup is in use here and no backup waits to be restored.
     fn never_brought_in(&self) -> bool {
@@ -2381,6 +2386,17 @@ impl Setup {
                 .notes
                 .extend(dead_pointer_notes(&self.home, &manifest));
         }
+        // An absent tool may have stale skill receipts. Keep its history, but
+        // omit its empty keep-own row when there is no issue to review.
+        status.tools.retain(|row| {
+            row.state == RulesToolState::NeedsReview
+                || row.reason_code != Some(Code::RuleFileOwnVersion)
+                || row.counts != RulesToolCounts::default()
+                || !PERSONAL_TARGETS.iter().any(|target| {
+                    target.agent == row.tool.id
+                        && absent_kept_own_tool(&self.home, &manifest, target)
+                })
+        });
         status.applied = personal_rules::applied::result_lines(&manifest);
         status.waiting_plans = personal_rules::pending_page_plans(self)?
             .into_iter()
@@ -12395,6 +12411,49 @@ mod tests {
         *rule = "Different rules.\n".into();
         f.setup.save(&manifest).unwrap();
         assert!(!f.setup.status().unwrap().in_sync);
+    }
+
+    #[test]
+    fn regression_held_and_removed_absent_tool_with_own_rules_is_not_active() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        manifest
+            .master
+            .kept_own_rule_files
+            .insert("musecode".into());
+        manifest
+            .master
+            .kept_own_rule_files
+            .insert("claudecode".into());
+        manifest.delivered.insert(
+            PathBuf::from(".config/muse/skills/example/SKILL.md"),
+            Delivery {
+                kind: Kind::Skill,
+                delivered: Snapshot::file(b"Old skill".to_vec()),
+                observed: None,
+                reviewed: false,
+                at: 0,
+                rule_revision: None,
+            },
+        );
+        f.setup.save(&manifest).unwrap();
+        let status = f.setup.status().unwrap();
+        assert!(status.tools.iter().all(|row| row.tool.id != "muse-code"));
+        let claude = status
+            .tools
+            .iter()
+            .find(|row| row.tool.id == "claude-code")
+            .unwrap();
+        assert_eq!(claude.reason_code, Some(Code::RuleFileOwnVersion));
+        assert!(f
+            .setup
+            .load()
+            .unwrap()
+            .unwrap()
+            .master
+            .kept_own_rule_files
+            .contains("musecode"));
     }
 
     #[test]

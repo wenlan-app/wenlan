@@ -11,7 +11,7 @@ use axum::{http::HeaderMap, Json};
 use sha2::{Digest, Sha256};
 use wenlan_core::rulesync_adopt::AdoptedSkill;
 use wenlan_core::rulesync_personal::credentials::contains_credential_bytes;
-use wenlan_core::rulesync_personal::{PersonalTarget, PERSONAL_TARGETS};
+use wenlan_core::rulesync_personal::{personal_target, PersonalTarget, PERSONAL_TARGETS};
 use wenlan_core::rulesync_skill::SkillFiles;
 use wenlan_core::rulesync_team::skills::ToAllTools;
 use wenlan_core::skill_registry::{self, HeldRegistrySkills};
@@ -346,6 +346,16 @@ pub(super) struct ForTeam<'a> {
     pub(super) on_disk: &'a dyn Fn(&Path) -> Option<SkillFiles>,
 }
 
+// Adopted targets use rulesync IDs (claudecode). Saved variants use
+// SavedSkillTool's wire names (claude_code). Accept both forms.
+fn saved_for_target(tools: &[String], id: &str) -> bool {
+    tools.iter().any(|tool| tool == id)
+        || personal_target(id).is_some_and(|target| {
+            serde_json::to_value(target.tool)
+                .is_ok_and(|name| tools.iter().any(|tool| name == tool.as_str()))
+        })
+}
+
 /// [`held_skills`], and the names left out because a file in some store
 /// looks like a password or key. With `team`, a copy saved in Wenlan wins
 /// over an adopted one, since that is the copy the tools get, and an adopted
@@ -477,7 +487,7 @@ fn held_and_key_like(
                             HeldSkillScope::Tools { tools } => {
                                 !skill.shared
                                     && !skill.targets.is_empty()
-                                    && skill.targets.iter().all(|tool| tools.contains(tool))
+                                    && skill.targets.iter().all(|id| saved_for_target(tools, id))
                             }
                             HeldSkillScope::Space { .. } => false,
                         }
@@ -1127,7 +1137,10 @@ pub(super) fn stated_reasons(
         }
         let skipped: Vec<&str> = PERSONAL_TARGETS
             .iter()
-            .filter(|target| manifest.master.enrolls_target(target.id))
+            .filter(|target| {
+                manifest.master.enrolls_target(target.id)
+                    && !super::absent_kept_own_tool(home, manifest, target)
+            })
             .filter(|target| {
                 let roots: Vec<_> = target.skill_roots().collect();
                 !roots.iter().any(|root| {
@@ -1200,7 +1213,10 @@ fn not_in_tools(
     let gone = |folder: &Path| !home.join(folder).join("SKILL.md").is_file();
     let enabled: Vec<&PersonalTarget> = PERSONAL_TARGETS
         .iter()
-        .filter(|target| manifest.master.enrolls_target(target.id))
+        .filter(|target| {
+            manifest.master.enrolls_target(target.id)
+                && !super::absent_kept_own_tool(home, manifest, target)
+        })
         .collect();
     // Only enabled tools: a tool the person turned off lacks nothing.
     let saved = super::saved_skill_folders(manifest);
@@ -1690,8 +1706,11 @@ fn gather_in(
                 config_dir.as_deref(),
                 PERSONAL_TARGETS
                     .iter()
-                    .map(|target| target.id)
-                    .filter(|id| manifest.master.enrolls_target(id)),
+                    .filter(|target| {
+                        manifest.master.enrolls_target(target.id)
+                            && !super::absent_kept_own_tool(&setup.home, manifest, target)
+                    })
+                    .map(|target| target.id),
             );
             let isolated =
                 std::env::var_os("WENLAN_DEV_STATE_DIR").is_some_and(|path| !path.is_empty());
