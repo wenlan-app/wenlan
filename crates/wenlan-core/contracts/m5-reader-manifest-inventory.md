@@ -121,7 +121,8 @@ The scan of section "How `page_bearing` was determined" matched on response
 marked `yes` regardless of where those bytes came from. Thirty-four rows were
 demoted here on 2026-07-28; pre-merge review then returned two of them to
 page-bearing and the provenance re-audit returned twelve more (both reversal
-sections below), leaving **20**. Each remaining bullet was traced from handler
+sections below), leaving **20**. The two pending-revision readers followed on
+2026-12-31, leaving **18**. Each remaining bullet was traced from handler
 to the SQL or core function it actually reads, and cites the data-source line
 rather than the response type.
 
@@ -140,10 +141,8 @@ What actually holds up the memories-backed demotions is narrower and has to be
 checked per row: the revision card is written with `pending_revision = 1`, and
 the ordinary memory readers filter it out. `list_memories_scoped`
 (`db.rs:28545`) and `get_memories_by_source_ids_scoped` (`db.rs:28834`) both
-carry `AND pending_revision = 0`; the two pending-revision readers require
-`EXISTS (SELECT 1 FROM memories target WHERE target.source_id =
-revision.supersedes …)` (`db.rs:35595`, `db.rs:35454`), which a `page_…` id
-does not satisfy. So a demotion is sound only where the reader carries that
+carry `AND pending_revision = 0`. The two pending-revision readers return the
+card itself, so they are page-bearing. So a demotion is sound only where the reader carries that
 filter — **the question is the provenance of the bytes, not the name of the
 table.**
 
@@ -155,7 +154,7 @@ title and full body. It is now page-bearing.
 Audit status, stated plainly: this section listed 32 source-traced demotions and
 `GET /ws/updates` carries a 33rd, demoted higher up for a different reason. All
 **33** were re-checked under the provenance question on 2026-07-28. **Twelve
-were wrong and are reversed below; 21 stand**, 20 of them still listed here. The
+were wrong and are reversed below; 21 stood**, 18 of them still listed here. The
 twelve failed the same way: asking which table the handler reads returns
 `memories`, which is true and decides nothing, because `stage_page_revision_card`
 (`post_write.rs:3060`) writes a full copy of a human-owned page *into* `memories`,
@@ -179,10 +178,6 @@ The "26 under-audited" follow-up this paragraph used to carry is closed.
   `config_to_response(&cfg)` (`config_routes.rs:15`, `config_routes.rs:116`).
 - **`GET /api/decisions`.** `list_memories_scoped` (`db.rs:28498`) reads
   `memories` joined to `enrichment_steps`.
-- **`GET /api/memory/pending-revision/{source_id}`.**
-  `get_pending_revision_for_scoped` (`db.rs:35448`) selects `FROM memories`.
-- **`GET /api/memory/pending-revisions`.** `list_pending_revisions_scoped`
-  (`db.rs:35589`) selects `FROM memories`.
 - **`GET /api/memory/rejections`.** `handle_get_rejections`
   (`memory_routes.rs:1404`) calls `get_rejections` (`db.rs:41112`), which
   selects `FROM rejected_memories`.
@@ -654,8 +649,8 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `DELETE` | `/api/memory/observations/{id}` | main | no | not_applicable | `none` | — | no prose fields |
 | `PUT` | `/api/memory/observations/{id}` | main | no | not_applicable | `none` | — | no prose fields |
 | `PUT` | `/api/memory/observations/{id}/confirm` | main | no | not_applicable | `none` | — | no prose fields |
-| `GET` | `/api/memory/pending-revision/{source_id}` | main | no | not_applicable | `none` | — | DEMOTED — proof in the inventory doc |
-| `GET` | `/api/memory/pending-revisions` | main | no | not_applicable | `none` | — | DEMOTED — proof in the inventory doc |
+| `GET` | `/api/memory/pending-revision/{source_id}` | main | yes | automatic | `none` | `handle_get_pending_revision` | a waiting page change holds the page title and body; refused by its id |
+| `GET` | `/api/memory/pending-revisions` | main | yes | automatic | `none` | `handle_list_pending_revisions` | waiting page changes hold page titles and bodies; stopped pages left out |
 | `GET` | `/api/memory/pinned` | main | yes | automatic | `none` | `handle_list_pinned_memories` | MemoryItem.title/content via dismissed pinned card |
 | `GET` | `/api/memory/recent` | main | yes | automatic | `none` | `handle_recent_memories` | RecentActivityItem.title/snippet via revision card |
 | `POST` | `/api/memory/reclassify/{source_id}` | main | no | not_applicable | `none` | — | no prose fields |
@@ -899,7 +894,7 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `PUT` | `/api/profile` | main | no | not_applicable | `none` | — | no prose fields |
 | `GET` | `/api/profile/narrative` | main | no | not_applicable | `none` | — | DEMOTED — proof in the inventory doc |
 | `POST` | `/api/profile/narrative/regenerate` | main | no | not_applicable | `none` | — | DEMOTED — proof in the inventory doc |
-| `GET` | `/api/refinery/queue` | main | no | not_applicable | `none` | — | validated query/header Space filters research dispute/classification payloads; legacy generic proposals remain global; no Wenlan Page prose |
+| `GET` | `/api/refinery/queue` | main | yes | automatic | `none` | `handle_list_refinements` | proposal rows name pages by title; stopped pages left out |
 | `GET` | `/api/refinery/queue` | repair | no | not_applicable | `none` | `handle_list_repair_queue` | validated durable repair review row only |
 | `POST` | `/api/refinery/queue/{id}/accept` | main | no | not_applicable | `none` | — | no prose fields |
 | `POST` | `/api/refinery/queue/{id}/reject` | main | no | not_applicable | `none` | — | no prose fields |
