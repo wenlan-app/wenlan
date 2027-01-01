@@ -492,6 +492,39 @@ async fn ux_sign_9_a_lock_left_by_a_power_cut_stops_nothing() {
     assert!(world.text("Pages/Trips/Japan.md").contains("After all."));
 }
 
+/// Git 2.54 finds damage in an empty lock, and the whole copy was fetched again.
+#[tokio::test]
+async fn ux_sign_9_a_lock_in_the_way_is_no_damage() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    let plan = laptop.write("Japan", "Day 0.").await;
+    laptop.sync().await;
+    laptop.edit(&plan, "Day 1.").await;
+    laptop.sync().await;
+    let folder = laptop.folder();
+    let lock = folder.join(".git/refs/heads/main.lock");
+    std::fs::write(&lock, "").unwrap();
+    let broken = || {
+        let said = "git update-ref: fatal: update_ref failed for ref 'refs/heads/main': cannot \
+                    lock ref 'refs/heads/main': Unable to create \
+                    '/x/.git/refs/heads/main.lock': File exists.";
+        is_broken(&folder, &End::Failed(said.into()))
+    };
+    assert!(!broken());
+    // A page that is damaged too is still found.
+    let names = git(&folder, &["ls-tree", "-r", "--name-only", "HEAD~1"]);
+    let path = names.lines().find(|path| path.ends_with(".wlv")).unwrap();
+    let sha = git(&folder, &["rev-parse", &format!("HEAD:{path}")]);
+    let object = folder.join(format!(".git/objects/{}/{}", &sha[..2], &sha[2..]));
+    let whole = std::fs::read(&object).unwrap();
+    std::fs::remove_file(&object).unwrap();
+    assert!(broken(), "gone");
+    std::fs::write(&object, &whole[..whole.len() / 2]).unwrap();
+    assert!(broken(), "cut off");
+    std::fs::write(&object, whole).unwrap();
+    assert!(!broken());
+}
+
 /// It would take the place of the good one on GitHub, and the page would not
 /// sync again.
 #[tokio::test]

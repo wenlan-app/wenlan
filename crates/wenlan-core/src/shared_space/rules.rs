@@ -648,6 +648,8 @@ struct Step {
     in_step: Option<Option<String>>,
     /// The text the rules here should have.
     take: Option<String>,
+    /// The two sides cannot be put together, so each keeps its own.
+    apart: bool,
 }
 
 /// The newest versions, and their text put together the same way on every
@@ -697,7 +699,12 @@ fn step(part: &Part, mine: &str, versions: &[RuleVersion], held: Option<&RHeld>)
         None if mine.is_empty() => tip.clone(),
         base => match joined(part, base.as_deref().unwrap_or(""), &tip, mine) {
             Some(text) => text,
-            None => return Step::default(),
+            None => {
+                return Step {
+                    apart: true,
+                    ..Step::default()
+                }
+            }
         },
     };
     let mut step = Step::default();
@@ -734,8 +741,12 @@ fn apart(mine: &str, leaves: &[&RuleVersion], held: Option<&RHeld>) -> Step {
             }),
             in_step: Some(None),
             take: None,
+            apart: true,
         },
-        _ => Step::default(),
+        _ => Step {
+            apart: true,
+            ..Step::default()
+        },
     }
 }
 
@@ -746,8 +757,8 @@ fn apart(mine: &str, leaves: &[&RuleVersion], held: Option<&RHeld>) -> Step {
 /// `mine` is `None` when Wenlan keeps no rules here yet, or its record of
 /// them is lost: then the library's are taken, and nothing counts as removed.
 /// When more than [`FEW_LINES`] rules are all gone at once, nothing moves
-/// either way until there is a rule here again. The parts in `kept` are left
-/// as they are on both sides.
+/// either way until there is a rule here again, and the person is told. The
+/// parts in `kept` are left as they are on both sides.
 pub async fn exchange(
     db: &MemoryDB,
     settings_path: &Path,
@@ -815,6 +826,14 @@ fn pass(
     let mine = mine.unwrap_or(&none);
     if emptied(mine, held) {
         log::warn!("[shared_space] every rule here is gone at once; none is removed elsewhere");
+        // A part that is kept as it is here may be one that is not gone.
+        if kept.is_empty() {
+            stay.push(NotSynced {
+                kind: NotSyncedKind::Rules,
+                name: String::new(),
+                why: NotSyncedWhy::AllGone,
+            });
+        }
         return Ok(Texts::new());
     }
     let parts: BTreeSet<&Part> = mine.keys().chain(read.parts.keys()).collect();
@@ -827,6 +846,13 @@ fn pass(
         let text = mine.get(part).map(String::as_str).unwrap_or_default();
         let id = part.id();
         let next = step(part, text, versions, held.get(&id));
+        if next.apart && *part != Part::Undone && !text.is_empty() {
+            stay.push(NotSynced {
+                kind: NotSyncedKind::Rules,
+                name: id.clone(),
+                why: NotSyncedWhy::Differs,
+            });
+        }
         let result = next
             .write
             .as_ref()
