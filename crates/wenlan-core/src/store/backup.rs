@@ -212,21 +212,13 @@ impl Part {
         }
     }
 
-    fn place(&self, places: &Places) -> PathBuf {
-        match self.root {
+    /// Where the part is, behind a link the person put in its place.
+    fn live(&self, places: &Places) -> PathBuf {
+        let mut path = match self.root {
             Root::Data => places.data.join(self.path),
             Root::Home => places.home.join(self.path),
             Root::Pages => places.pages.clone(),
-        }
-    }
-
-    fn is_link(&self, places: &Places) -> bool {
-        std::fs::read_link(self.place(places)).is_ok()
-    }
-
-    /// Where the part is, behind a link the person put in its place.
-    fn live(&self, places: &Places) -> PathBuf {
-        let mut path = self.place(places);
+        };
         // Followed by hand: mid-restore the link points at nothing.
         for _ in 0..8 {
             let Ok(to) = std::fs::read_link(&path) else {
@@ -469,31 +461,17 @@ fn separate(places: &Places) -> Result<(), WenlanError> {
             "your pages folder holds Wenlan's own folders. Give your pages a folder of their own.",
         ));
     }
-    // Overlapping another part, or the folders of Spaces a team shares the
-    // older way, would bring here what those leave out.
-    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let all: Vec<(&Part, PathBuf)> = PARTS
-        .iter()
-        .map(|part| (part, real(&part.live(places))))
-        .collect();
-    let team_spaces = real(&places.data.join(crate::team::SPACES_DIR));
-    for (part, folder) in &all {
-        let meets = |other: &PathBuf| folder.starts_with(other) || other.starts_with(folder);
-        let others = all.iter().filter(|(other, _)| !std::ptr::eq(*other, *part));
-        if !others.map(|(_, at)| at).chain([&team_spaces]).any(meets) {
-            continue;
-        }
-        if part.root == Root::Pages {
+    // What a team shares is never put back, and the older kind of shared Space
+    // is left out. Through the pages folder both would be.
+    let real = |path: PathBuf| path.canonicalize().unwrap_or(path);
+    let pages = real(part(Root::Pages, "").live(places));
+    for team in [TEAM.live(places), places.data.join(crate::team::SPACES_DIR)] {
+        let team = real(team);
+        if pages.starts_with(&team) || team.starts_with(&pages) {
             return Err(invalid(
-                "your pages folder is, holds or lies in another of Wenlan's own folders. Give \
-                 your pages a folder of their own.",
+                "your pages folder is, holds or lies in a folder a team shares. Give your \
+                 pages a folder of their own.",
             ));
-        }
-        if part.is_link(places) {
-            return Err(invalid(format!(
-                "{} is a link to another of Wenlan's own folders. Make it a folder of its own.",
-                part.path
-            )));
         }
     }
     Ok(())

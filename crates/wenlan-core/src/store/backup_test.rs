@@ -629,23 +629,6 @@ fn ux_cli_22_the_last_copy_of_skills_that_vanished_is_kept() {
     assert_eq!(prune(root.path()).unwrap(), 0);
 }
 
-/// A part that is a link to another one would take along what that one leaves
-/// out, so no backup is made and the person is told which it is.
-#[cfg(unix)]
-#[tokio::test]
-async fn ux_cli_22_a_folder_linked_to_another_of_wenlans_is_refused() {
-    let library = Library::new().await;
-    let places = library.places.clone();
-    let added = places.home.join("sources");
-    std::fs::rename(&added, places.home.join("elsewhere")).unwrap();
-    std::os::unix::fs::symlink(places.data.join("rulesync"), &added).unwrap();
-    let error = library.take(NOON).await.unwrap_err().to_string();
-    assert!(error.contains("sources is a link"), "{error}");
-    std::fs::remove_file(&added).unwrap();
-    std::os::unix::fs::symlink(places.home.join("elsewhere"), &added).unwrap();
-    library.take(NOON).await.unwrap();
-}
-
 /// What a team has here, in any layout: on another disk it is copied and seen
 /// from there, and a pages folder that overlaps it is refused.
 #[cfg(unix)]
@@ -669,6 +652,13 @@ async fn ux_cli_22_a_teams_folders_never_come_in_through_the_pages() {
         let error = library.take(NOON).await.unwrap_err().to_string();
         assert!(error.contains("your pages folder"), "{error}");
     }
+    // Nothing of a team is in the other places of Wenlan, so a pages folder
+    // someone picked there keeps its backup.
+    library.places.pages = library.places.home.join("spaces/Notes");
+    std::fs::create_dir_all(&library.places.pages).unwrap();
+    std::fs::write(library.places.pages.join("mine.md"), "Mine.").unwrap();
+    let backup = library.take(NOON + 2 * DAY).await.unwrap();
+    assert!(backup.dir.join("pages/mine.md").is_file());
     // The older kind of shared Space, moved into the pages behind a link.
     library.places.pages = pages.clone();
     std::fs::create_dir_all(pages.join("old/spaces")).unwrap();

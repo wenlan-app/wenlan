@@ -7901,7 +7901,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   copy is, and a page from it is shared again by hand for now. Who is in the team is in
   no backup, nor are the folders of Spaces an older Wenlan hosted for a team, which name
   everyone in them (proposed by the agents, 2027-01-01). A pages folder that overlaps one
-  of Wenlan's own folders gets no backup, and Wenlan says why. Saved keys, sign-ins and settings are
+  a team shares gets no backup, and Wenlan says why. Saved keys, sign-ins and settings are
   in no backup and stay as they are: rules sync that was turned off stays off,
   and so does a tool that was turned off, or whose notes Wenlan was told not to
   read; memories from those notes that the backup holds come back with it.
