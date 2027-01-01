@@ -69,13 +69,14 @@ export function renamePinnedPage(id: string, title: string): void {
   write(pages.map((page) => (page.id === id ? { id, title } : page)));
 }
 
-/** Moves `id` to sit just before `beforeId`, or to the end when null. */
-export function movePinnedPage(id: string, beforeId: string | null): void {
+/** Drops a page after a lower target or before a higher target. */
+export function movePinnedPage(id: string, targetId: string | null): void {
   const pages = readPinnedPages();
   const moved = pages.find((page) => page.id === id);
-  if (!moved || id === beforeId) return;
+  if (!moved || id === targetId) return;
   const rest = pages.filter((page) => page.id !== id);
-  const at = beforeId === null ? -1 : rest.findIndex((page) => page.id === beforeId);
+  const target = targetId === null ? -1 : pages.findIndex((page) => page.id === targetId);
+  const at = target < 0 ? -1 : rest.findIndex((page) => page.id === targetId) + (pages.findIndex((page) => page.id === id) < target ? 1 : 0);
   const next = at < 0 ? [...rest, moved] : [...rest.slice(0, at), moved, ...rest.slice(at)];
   if (next.every((page, index) => page.id === pages[index]?.id)) return;
   write(next);
