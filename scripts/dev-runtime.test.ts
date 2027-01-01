@@ -158,6 +158,7 @@ describe("scoped dev runtime", () => {
     ["WENLAN_DEV_STATE_DIR", "Wenlan"],
     ["WENLAN_DEV_STATE_DIR", "wenlan"],
     ["WENLAN_DEV_DATA_DIR", "Wenlan/PAGES"],
+    ["WENLAN_DEV_DATA_DIR", "Wenlan/.WENLAN"],
   ])(
     "rejects the library folder itself as %s (%s)",
     (name, folder) => {

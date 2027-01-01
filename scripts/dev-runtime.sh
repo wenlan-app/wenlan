@@ -973,7 +973,8 @@ for library_choice in "$STATE_DIR" "$DEV_DATA_DIR"; do
     "error: could not compare $library_choice with the library folder"
   if [[ -z "$library_choice_small" || "$library_choice_small" == "$LIBRARY_SMALL" \
     || "$library_choice_small" == "$LIBRARY_SMALL/pages" || "$library_choice_small" == "$LIBRARY_SMALL/pages/"* \
-    || "$library_choice_small" == "$LIBRARY_SMALL/spaces" || "$library_choice_small" == "$LIBRARY_SMALL/spaces/"* ]]; then
+    || "$library_choice_small" == "$LIBRARY_SMALL/spaces" || "$library_choice_small" == "$LIBRARY_SMALL/spaces/"* \
+    || "$library_choice_small" == "$LIBRARY_SMALL/.wenlan" || "$library_choice_small" == "$LIBRARY_SMALL/.wenlan/"* ]]; then
     refuse_unsafe "error: refusing the library folder: $library_choice"
   fi
 done
