@@ -94,7 +94,7 @@ clients must point at that port; otherwise the test can reach your own library. 
 "Real data, logins and worktrees" in [AGENTS.md](AGENTS.md).
 
 **Planned, not built:** one visible folder, `~/Wenlan/`, with a folder per Space that holds
-its pages, memories, rules and skills, and a hidden `.wenlan/` inside it for the library's own
+its pages, memories, rules and skills, `agents/` and `connectors/` beside them at the top, and a hidden `.wenlan/` inside it for the library's own
 files. Pages, rules, skills and `USER.md` move there once, after the person says yes: from
 `~/.wenlan/`, and the rules also from the store in the data folder (`rulesync/`). The data folder, with the log, the file copy and the database, stays where it is.
 The layout is UX-ANYWHERE-25 in the [UX spec](docs/ux/spec.md#your-library-from-anywhere), and the reasons are in
