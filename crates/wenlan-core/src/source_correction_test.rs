@@ -860,7 +860,7 @@ async fn ux_who_19_a_page_one_check_changed_for_two_reasons_stays_and_is_named()
 }
 
 #[tokio::test]
-async fn ux_who_19_a_suggestion_from_an_undone_correction_cannot_be_accepted() {
+async fn ux_who_19_undo_takes_away_the_suggestions_the_correction_made() {
     let (db, _dir) = test_db().await;
     let report = corrected_with_two_pages(&db).await;
     let page = db.get_page("first-page").await.unwrap().unwrap();
@@ -878,6 +878,16 @@ async fn ux_who_19_a_suggestion_from_an_undone_correction_cannot_be_accepted() {
     undo_source_correction(&db, &report.undo_id, None)
         .await
         .unwrap();
+    let view = crate::sentences::page_sentences(&db, "first-page").await;
+    assert!(view.unwrap().proposals.is_empty());
+    let turned_down = crate::sentences::turned_down(&db, "first-page").await;
+    assert!(
+        turned_down.unwrap().is_empty(),
+        "the person did not say no to it"
+    );
+    // One that a check files while the Undo runs is refused.
+    db.execute_batch_for_test("DELETE FROM sentence_history WHERE op = 'sentence.reject'")
+        .await;
     let late =
         crate::sentences::accept_sentence_proposal(&db, "first-page", &asked[0].id, None, None);
     assert!(matches!(late.await, Err(crate::WenlanError::Conflict(_))));

@@ -137,6 +137,38 @@ impl MemoryDB {
         Ok(())
     }
 
+    /// Withdraw every suggestion `memory_id` made that nobody answered, in the
+    /// caller's transaction. Closed like a turned-down one, but marked, since
+    /// the person did not say no.
+    pub(super) async fn withdraw_suggestions_of(
+        conn: &libsql::Connection,
+        memory_id: &str,
+    ) -> Result<(), libsql::Error> {
+        conn.execute(
+            "INSERT INTO sentence_history
+                 (ts, tx, actor, op, target_type, target_id, version, why, digest_before, data)
+             SELECT unixepoch(), 'tx_' || lower(hex(randomblob(16))),
+                    json_object('kind', 'system', 'name', 'undo'), 'sentence.reject',
+                    p.target_type, p.target_id, p.version, 'the correction behind it was undone',
+                    p.digest_before,
+                    json_object('proposal_id', json_extract(p.data, '$.proposal_id'),
+                                'sentence_hash', json_extract(p.data, '$.sentence_hash'),
+                                'withdrawn', json('true'))
+               FROM sentence_history p
+              WHERE p.op = 'sentence.propose' AND json_valid(p.data)
+                AND json_extract(p.data, '$.contradicted_by') = ?1
+                AND NOT EXISTS (
+                    SELECT 1 FROM sentence_history a
+                     WHERE a.target_type = p.target_type AND a.target_id = p.target_id
+                       AND a.op IN ('sentence.accept', 'sentence.reject') AND json_valid(a.data)
+                       AND json_extract(a.data, '$.proposal_id')
+                           = json_extract(p.data, '$.proposal_id'))",
+            libsql::params![memory_id],
+        )
+        .await?;
+        Ok(())
+    }
+
     pub async fn append_sentence_history(
         &self,
         entry: NewHistoryEntry<'_>,

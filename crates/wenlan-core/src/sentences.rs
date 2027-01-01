@@ -438,7 +438,8 @@ async fn unit_reasons(
         .collect())
 }
 
-/// The proposals of a page, oldest first, with their state.
+/// The proposals of a page, oldest first, with their state. One an Undo took
+/// away is left out: nobody said no to it, so it may be made again.
 fn proposals_from(entries: &[HistoryEntry], page_id: &str) -> Vec<SentenceProposal> {
     let mut decided: HashMap<&str, SentenceProposalStatus> = HashMap::new();
     for entry in entries {
@@ -451,11 +452,16 @@ fn proposals_from(entries: &[HistoryEntry], page_id: &str) -> Vec<SentencePropos
             decided.insert(id, status);
         }
     }
+    let withdrawn: HashSet<&str> = entries
+        .iter()
+        .filter(|entry| entry.data["withdrawn"] == true)
+        .filter_map(|entry| str_field(entry, "proposal_id"))
+        .collect();
     entries
         .iter()
         .filter(|entry| entry.op == OP_SENTENCE_PROPOSE)
         .filter_map(|entry| {
-            let id = str_field(entry, "proposal_id")?;
+            let id = str_field(entry, "proposal_id").filter(|id| !withdrawn.contains(id))?;
             Some(SentenceProposal {
                 id: id.to_string(),
                 page_id: page_id.to_string(),
@@ -1180,6 +1186,7 @@ async fn pending_proposal(
 
 /// A suggestion made because of a memory that was taken back since (an Undo,
 /// or forgetting it) would bring the undone words in.
+/// An Undo withdraws them; this stops one filed or accepted at that moment.
 async fn refuse_if_taken_back(
     db: &MemoryDB,
     page_id: &str,
