@@ -4857,6 +4857,7 @@ impl WenlanMcpServer {
         &self,
         client: &WenlanClient,
         space: Option<&str>,
+        replaced: bool,
     ) -> Option<String> {
         if self.agent_identity.team_member().is_some() {
             return None;
@@ -4871,9 +4872,25 @@ impl WenlanMcpServer {
             .ok()?;
         // Asked at zero too: a page that starts to wait later is news.
         let waiting_is_due = self.steep_waiting_is_due(space, list.total);
+        let replaced = replaced && self.transport != TransportMode::Http;
+        let waiting = steep_waiting_text(list.total, &self.transport).map(|text| {
+            if replaced {
+                let pages = if list.total == 1 {
+                    "this page may still say the old decision and is"
+                } else {
+                    "these pages may still say the old decision and are"
+                };
+                text.replace(
+                    "If not, mention it only when the user asks, and never ask them to run it.",
+                    &format!("If not, say in one short line that {pages} checked in a later conversation, and never ask them to run it."),
+                )
+            } else {
+                text
+            }
+        });
         let lines: Vec<String> = [
             steep_new_text(list.new_total, &self.transport).filter(|_| self.steep_new_is_due()),
-            steep_waiting_text(list.total, &self.transport).filter(|_| waiting_is_due),
+            waiting.filter(|_| waiting_is_due || replaced),
         ]
         .into_iter()
         .flatten()
@@ -4924,10 +4941,11 @@ impl WenlanMcpServer {
         client: &WenlanClient,
         space: Option<&str>,
         mut output: String,
+        replaced: bool,
     ) -> String {
         if let Ok(Some(line)) = tokio::time::timeout(
             OPTIONAL_LINE_DEADLINE,
-            self.steep_waiting_line(client, space),
+            self.steep_waiting_line(client, space, replaced),
         )
         .await
         {
@@ -5101,8 +5119,13 @@ impl WenlanMcpServer {
             // This conversation is at it now; no second ask.
             Some(line) => format!("{saved}\n\n{line}"),
             None => {
-                self.with_steep_line(&client, space_arg.as_deref(), saved)
-                    .await
+                self.with_steep_line(
+                    &client,
+                    space_arg.as_deref(),
+                    saved,
+                    req.supersedes.is_some() && !resp.gated,
+                )
+                .await
             }
         };
         let output = self.with_saved_in_line(&client, output, None).await;
@@ -5457,7 +5480,7 @@ impl WenlanMcpServer {
             output.push_str(wenlan_types::responses::WORDS_ONLY_NOTE);
         }
         let output = self
-            .with_steep_line(&client, req.space.as_deref(), output)
+            .with_steep_line(&client, req.space.as_deref(), output, false)
             .await;
 
         Ok(CallToolResult::success(vec![ContentBlock::text(output)]))
@@ -5689,7 +5712,7 @@ impl WenlanMcpServer {
         let mut output = match response.state {
             wenlan_types::BriefReadState::SpaceNotResolved => output,
             _ => {
-                self.with_steep_line(&client, response.space.as_deref(), output)
+                self.with_steep_line(&client, response.space.as_deref(), output, false)
                     .await
             }
         };
@@ -6853,7 +6876,7 @@ impl WenlanMcpServer {
                 let msg = self
                     .with_page_files(&client, &page_id, &req.content, msg)
                     .await;
-                let msg = self.with_steep_line(&client, None, msg).await;
+                let msg = self.with_steep_line(&client, None, msg, false).await;
                 let msg = self
                     .with_saved_in_line(
                         &client,
@@ -6946,7 +6969,7 @@ impl WenlanMcpServer {
                 let text = self
                     .with_page_files(&client, &page_id, &req.create.content, text)
                     .await;
-                let text = self.with_steep_line(&client, None, text).await;
+                let text = self.with_steep_line(&client, None, text, false).await;
                 let text = self
                     .with_saved_in_line(
                         &client,
@@ -21822,6 +21845,98 @@ mod tests {
         assert!(updated.contains("action claim"), "{updated}");
         let remote = steep_page_hint(Some("source_updated"), &TransportMode::Http).unwrap();
         assert!(!remote.contains("action claim"), "{remote}");
+    }
+
+    #[tokio::test]
+    async fn ux_hand_9_a_saved_change_says_which_pages_still_wait() {
+        use wiremock::matchers::{method, path, query_param};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let _guard = crate::lock_state::ENV_LOCK.lock().await;
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/memory/store"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "source_id": "mem_new", "chunks_created": 1, "memory_type": "fact",
+                "entity_id": null, "quality": null, "warnings": []
+            })))
+            .mount(&mock)
+            .await;
+        for (space, total) in [("one", 1), ("work", 2)] {
+            Mock::given(method("GET"))
+                .and(path("/api/steep/worklist"))
+                .and(query_param("space", space))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "items": [], "total": total
+                })))
+                .mount(&mock)
+                .await;
+        }
+        let params = |space: &str, replacing: bool| CaptureParams {
+            content: "The deploy runs on Fridays".into(),
+            memory_type: None,
+            space: Some(space.into()),
+            confidence: None,
+            supersedes: replacing.then(|| "mem_old".into()),
+            entity: None,
+            entity_type: None,
+            entity_id: None,
+            structured_fields: None,
+            retrieval_cue: None,
+            session: None,
+            said: None,
+            unasked: None,
+        };
+        let local = WenlanMcpServer::new(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Stdio,
+            "claude".into(),
+            None,
+        );
+        for (space, expected) in [
+            (
+                "one",
+                "this page may still say the old decision and is checked",
+            ),
+            (
+                "work",
+                "these pages may still say the old decision and are checked",
+            ),
+        ] {
+            for _ in 0..2 {
+                let text = text_of(&local.capture_impl(params(space, true)).await.unwrap());
+                assert!(text.contains(expected), "{text}");
+                assert!(text.contains("never ask them to run it"), "{text}");
+            }
+        }
+        let ordinary = WenlanMcpServer::new(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Stdio,
+            "claude".into(),
+            None,
+        );
+        let first = text_of(&ordinary.capture_impl(params("work", false)).await.unwrap());
+        assert!(
+            first.contains("mention it only when the user asks"),
+            "{first}"
+        );
+        let second = text_of(&ordinary.capture_impl(params("work", false)).await.unwrap());
+        assert!(!second.contains("Steep: 2 pages are waiting"), "{second}");
+
+        let web = WenlanMcpServer::new(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Http,
+            "claude".into(),
+            None,
+        );
+        for _ in 0..2 {
+            let text = text_of(&web.capture_impl(params("work", true)).await.unwrap());
+            assert!(
+                text.contains("A local AI tool or automatic steep brings them up to date."),
+                "{text}"
+            );
+            assert!(!text.contains("old decision"), "{text}");
+        }
     }
 
     #[tokio::test]

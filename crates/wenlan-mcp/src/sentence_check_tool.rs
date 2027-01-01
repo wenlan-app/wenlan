@@ -171,6 +171,12 @@ fn check_text(check: &SentenceCheck) -> String {
             AiMemorySessionState::Question | AiMemorySessionState::Waiting
         ),
     ));
+    if matches!(check.state, AiMemorySessionState::Question)
+        && check.question.is_some()
+        && check.waits.is_empty()
+    {
+        parts.push("If you stop before this is answered, tell the user in one short line that some pages may still say the old decision and are checked in a later conversation, and never ask them to run anything.".into());
+    }
     parts.push(next);
     parts.join("\n\n")
 }
@@ -266,6 +272,30 @@ impl WenlanMcpServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ux_hand_9_a_check_left_halfway_is_said() {
+        let mut check = SentenceCheck {
+            state: AiMemorySessionState::Question,
+            decisions: 0,
+            pages: 0,
+            question: Some(wenlan_types::ai_memory_import::AiMemoryQuestion {
+                id: "t".into(),
+                text: "Which?".into(),
+            }),
+            waits: Vec::new(),
+            still_said: Vec::new(),
+            checked: Vec::new(),
+        };
+        let sentence = "If you stop before this is answered, tell the user in one short line that some pages may still say the old decision and are checked in a later conversation, and never ask them to run anything.";
+        assert!(check_text(&check).contains(sentence));
+        check.waits.push(WaitingPage {
+            page_id: "page_1".into(),
+            title: "Plan".into(),
+            tried: false,
+        });
+        assert!(!check_text(&check).contains(sentence));
+    }
 
     #[test]
     fn ux_hand_16_what_a_check_could_not_finish_is_not_handed_to_the_person() {
