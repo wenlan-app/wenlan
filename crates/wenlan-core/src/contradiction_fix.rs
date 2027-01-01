@@ -3405,10 +3405,12 @@ fn without_marks(text: &str, code: bool) -> String {
 pub(crate) fn unique_word_span(text: &str, words: &str) -> Option<std::ops::Range<usize>> {
     let joins = |c: char| c.is_alphanumeric() && u32::from(c) < 0x2E80;
     let mut places = text.char_indices().map(|(at, _)| at).filter(|at| {
-        !words.is_empty()
-            && text[*at..].starts_with(words)
-            && !(words.starts_with(joins) && text[..*at].ends_with(joins))
-            && !(words.ends_with(joins) && text[*at + words.len()..].starts_with(joins))
+        if words.is_empty() || !text[*at..].starts_with(words) {
+            return false;
+        }
+        let joined_before = words.starts_with(joins) && text[..*at].ends_with(joins);
+        let joined_after = words.ends_with(joins) && text[*at + words.len()..].starts_with(joins);
+        !joined_before && !joined_after
     });
     let at = places.next()?;
     if places.next().is_some() {
