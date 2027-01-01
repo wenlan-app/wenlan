@@ -31,7 +31,30 @@ struct NeedsReview;
 
 /// A change that could not be written is tried again after this long.
 const TRY_AGAIN: Duration = Duration::from_secs(10 * 60);
-static COULD_NOT: Mutex<Option<(Texts, Instant)>> = Mutex::new(None);
+static COULD_NOT: Tried = Tried::new();
+
+/// The last change that could not be written, and when.
+pub(super) struct Tried(Mutex<Option<(Texts, Instant)>>);
+
+impl Tried {
+    pub(super) const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    fn last(&self) -> std::sync::MutexGuard<'_, Option<(Texts, Instant)>> {
+        self.0.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    pub(super) fn too_soon(&self, take: &Texts) -> bool {
+        self.last()
+            .as_ref()
+            .is_some_and(|(same, at)| same == take && at.elapsed() < TRY_AGAIN)
+    }
+
+    pub(super) fn note(&self, take: Texts, failed: bool) {
+        *self.last() = failed.then(|| (take, Instant::now()));
+    }
+}
 
 /// What the last pass found: rules and skills do not travel yet.
 static STAYS_HERE: AtomicBool = AtomicBool::new(false);
@@ -96,7 +119,7 @@ async fn pass(state: &SharedState, db: &wenlan_core::db::MemoryDB) -> Result<()>
         to_come("rules to come", Vec::new());
         return Ok(());
     }
-    if waited_too_little(&take) {
+    if COULD_NOT.too_soon(&take) {
         return Ok(());
     }
     let generated = tool_lines_within(state, LIBRARY_WAIT).await?;
@@ -109,8 +132,7 @@ async fn pass(state: &SharedState, db: &wenlan_core::db::MemoryDB) -> Result<()>
         })
     })
     .await?;
-    *COULD_NOT.lock().unwrap_or_else(|error| error.into_inner()) =
-        result.is_err().then(|| (take, Instant::now()));
+    COULD_NOT.note(take, result.is_err());
     let why = result.as_ref().err().map(|error| NotSynced {
         kind: NotSyncedKind::Rules,
         name: String::new(),
@@ -202,14 +224,6 @@ async fn exchange(db: &wenlan_core::db::MemoryDB) -> Result<Option<(Texts, Rules
     };
     let take = shared::exchange(db, &settings, seen.0.as_ref(), &seen.1).await?;
     Ok(take.map(|take| (take, seen)))
-}
-
-fn waited_too_little(take: &Texts) -> bool {
-    COULD_NOT
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .as_ref()
-        .is_some_and(|(same, at)| same == take && at.elapsed() < TRY_AGAIN)
 }
 
 /// The person's rules here, and the parts that stay as they are.

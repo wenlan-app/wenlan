@@ -86,6 +86,11 @@ impl RulesWatch {
                 None
             }
         };
+        // What the person typed in a rule file of a whole library goes in
+        // first, so this round brings it to the tools.
+        if let Some(generated) = &generated {
+            super::personal_rules::files::files_tick(generated.clone()).await;
+        }
         match tokio::task::spawn_blocking(move || {
             let result = self.round(true, &data, Setup::tool_home, |setup, root, manifest| {
                 let Some(generated) = generated.as_ref() else {

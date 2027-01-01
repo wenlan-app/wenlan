@@ -8,6 +8,7 @@ use wenlan_types::personal_rules::{PersonalRuleEdit, PersonalRuleLayer};
 
 mod applied;
 mod carry;
+mod files;
 mod library;
 mod real_shapes;
 mod stuck_tool;

@@ -4,6 +4,7 @@
 pub(crate) mod ai_tool;
 pub(crate) mod applied;
 mod carry;
+pub(in crate::rulesync_routes) mod files;
 pub(crate) mod library;
 mod pages;
 #[cfg(test)]

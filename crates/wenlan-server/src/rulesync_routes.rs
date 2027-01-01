@@ -2149,7 +2149,8 @@ impl Setup {
             .iter()
             .filter(|(path, _)| !credentials.contains_key(*path))
             .map(|(path, (_, reason))| format!("{}: {reason}", path.display()));
-        for note in removed.chain(unreadable).collect::<Vec<_>>() {
+        let edits = personal_rules::files::left_notes();
+        for note in removed.chain(unreadable).chain(edits).collect::<Vec<_>>() {
             if !status.notes.contains(&note) {
                 status.notes.push(note);
             }
