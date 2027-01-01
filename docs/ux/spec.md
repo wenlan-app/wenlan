@@ -1263,8 +1263,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   rebuild waits as one card for that page; only you accept it, in the Wenlan
   app, and an AI write that could not land on your sentences says which ones.
   A line you wrote twice is kept twice (test
-  `ux_who_2_a_line_written_twice_is_kept_twice`), and a change to it is named in
-  the AI's answer instead of proposed, since a proposal could reach the wrong copy
+  `ux_who_2_a_line_written_twice_is_kept_twice`), and an AI write's change to it is
+  named in the answer instead of proposed, since a proposal could reach the wrong copy
   (test `a_change_to_a_line_written_twice_is_dropped_not_proposed`).
   When a source changes, the automatic update goes sentence by sentence
   instead, on a page you edited too: the AI's own sentences change in place

@@ -4248,7 +4248,9 @@ pub(crate) fn edits_not_applied_warning(
             let what = match (&edit.proposal_id, edit.after.is_empty()) {
                 (Some(id), _) => format!("waits as proposal {id}"),
                 (None, true) => "a deletion, dropped".to_string(),
-                (None, false) => "a rewording, dropped".to_string(),
+                (None, false) => {
+                    "dropped, a rewording or a line that is there more than once".to_string()
+                }
             };
             format!("{} ({what})", quote(&edit.before))
         })
