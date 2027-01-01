@@ -725,6 +725,18 @@ export default function PageDetail({
       toast.error(t("pageLook.removeFailed"));
     }
   };
+  // Back to the design: what was just typed is saved first, so the design shows
+  // it. A refused save stays on the text, where its message shows.
+  const backToLook = () => {
+    if (!editDirtyRef.current) {
+      pageLook.choose("look");
+      return;
+    }
+    const savedPageId = activePageIdRef.current;
+    void flushEditor().then((saved) => {
+      if (saved && activePageIdRef.current === savedPageId) pageLook.choose("look");
+    });
+  };
   const putBackPageLookWithUndo = async (version: number) => {
     if (!page) return;
     const id = page.id;
@@ -733,9 +745,7 @@ export default function PageDetail({
       await restorePageLook(id, version);
       await pageLook.refresh();
       if (activePageIdRef.current === id) {
-        // As with the pencil: what was just typed is saved, so the look shows it.
-        void flushEditor();
-        pageLook.choose("look");
+        backToLook();
       }
       toast(t("pageLook.restored"), {
         action: {
@@ -3413,16 +3423,8 @@ export default function PageDetail({
     ? <LookPencil
         editing={!pageLook.shown}
         onChange={(next) => {
-          if (next !== "look" || !editDirtyRef.current) {
-            pageLook.choose(next);
-            return;
-          }
-          // Back to the design: save what was just typed so the design shows
-          // it. A refused save stays on the text, where its message shows.
-          const savedPageId = page.id;
-          void flushEditor().then((saved) => {
-            if (saved && activePageIdRef.current === savedPageId) pageLook.choose(next);
-          });
+          if (next === "look") backToLook();
+          else pageLook.choose(next);
         }}
       />
     : null;

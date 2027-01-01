@@ -50,6 +50,14 @@ describe("UX-LOOK-7 ticking a checklist item from a look", () => {
     expect(setTaskDone(boxed, "Call home", 0, true)!.split("\n")[6]).toBe("> > 1. [x] Call home");
   });
 
+  it("UX-LOOK-7 never ticks a line of a code block, in a box or out of it", () => {
+    const openInBox = ["> ```", "> code", "", "- [ ] Pack", "", "```", "- [ ] Pack", "```"].join("\n");
+    expect(setTaskDone(openInBox, "Pack", 0, true)!.split("\n")[3]).toBe("- [x] Pack");
+    expect(setTaskDone(openInBox, "Pack", 1, true)).toBeNull();
+    const boxInCode = ["```md", "> ```", "> - [ ] Pack", "```", "- [ ] Pack"].join("\n");
+    expect(setTaskDone(boxInCode, "Pack", 0, true)!.split("\n")[4]).toBe("- [x] Pack");
+  });
+
   it("matches an item whose text carries on to the next line", () => {
     expect(setTaskDone(PAGE, "Two lines carry on", 0, true)!.split("\n")[5]).toBe("* [x] Two lines");
   });

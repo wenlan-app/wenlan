@@ -8,7 +8,7 @@
 // A list can stand in a quote or a callout box, whose lines start with ">".
 const TASK_LINE = /^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+\[)( |x|X)(\]\s+)(.*)$/;
 const QUOTE_MARKS = /^(?:\s*>)+ ?/;
-const FENCE = /^(?:\s*>)*\s*(```|~~~)/;
+const FENCE = /^\s*(`{3,}|~{3,})(.*)$/;
 
 /** A task's text as a look sees it: links reduced to their words, no marks. */
 export function plainTaskText(markdown: string): string {
@@ -47,11 +47,21 @@ function itemText(lines: string[], start: number, first: string): string {
 export function setTaskDone(markdown: string, text: string, occurrence: number, done: boolean): string | null {
   const want = plainTaskText(text);
   const lines = markdown.split("\n");
-  let inFence = false;
+  let fence: { depth: number; marks: string } | null = null;
   let seen = 0;
   for (let i = 0; i < lines.length; i++) {
-    if (FENCE.test(lines[i])) { inFence = !inFence; continue; }
-    if (inFence) continue;
+    const depth = quoteDepth(lines[i]);
+    // A box that ends closes the code block opened in it.
+    if (fence && depth < fence.depth) fence = null;
+    const marks = FENCE.exec(lines[i].replace(QUOTE_MARKS, ""));
+    if (fence) {
+      if (marks && depth === fence.depth && marks[1].startsWith(fence.marks) && !marks[2].trim()) fence = null;
+      continue;
+    }
+    if (marks) {
+      fence = { depth, marks: marks[1] };
+      continue;
+    }
     const match = TASK_LINE.exec(lines[i]);
     if (!match || plainTaskText(itemText(lines, i, match[4])) !== want) continue;
     if (seen++ !== occurrence) continue;
