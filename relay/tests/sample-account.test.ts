@@ -272,7 +272,7 @@ test('extending a made-up device keeps its credential, generation and grants', a
     await tx.put(deviceKey(device.id), { ...record, expiresAt: soon });
   });
   assert.equal(await authorizationGrantEnd(store, identity, grant), soon);
-  const extended = await extendSampleDevice(store, [account], device.id, device.managementToken);
+  const extended = await extendSampleDevice(store, [[account]], device.id, device.managementToken);
   assert.ok(extended && extended.expiresAt > soon + 80 * day, 'a bounded 90-day step from now');
   assert.ok(extended.expiresAt <= Date.now() + 90 * day);
   assert.equal(await authorizationGrantActive(store, identity, grant), true);
@@ -283,14 +283,19 @@ test('extending a made-up device keeps its credential, generation and grants', a
   assert.equal(live?.generation, 0);
   assert.equal(live?.credentialExpiresAt, extended.expiresAt);
   // Idempotent at the same moment, and never past the login that pins it.
-  assert.deepEqual(await extendSampleDevice(store, [account], device.id, device.managementToken,
+  assert.deepEqual(await extendSampleDevice(store, [[account]], device.id, device.managementToken,
     () => extended.expiresAt - 90 * day), extended);
   const short = { ...account, expiresAt: extended.expiresAt + 10 * day };
-  assert.deepEqual(await extendSampleDevice(store, [short], device.id, device.managementToken,
+  assert.deepEqual(await extendSampleDevice(store, [[short]], device.id, device.managementToken,
     () => extended.expiresAt - day), { expiresAt: short.expiresAt }, 'capped by the login');
-  assert.deepEqual(await extendSampleDevice(store, [{ ...account, expiresAt: extended.expiresAt + day }],
+  assert.deepEqual(await extendSampleDevice(store, [[{ ...account, expiresAt: extended.expiresAt + day }]],
     device.id, device.managementToken, () => extended.expiresAt), { expiresAt: short.expiresAt },
     'a shorter login never shrinks the credential');
+  // One library, a login on each host: the longer one decides, in any order.
+  for (const lists of [[[short], [account]], [[account], [short]]]) {
+    assert.ok((await extendSampleDevice(store, lists, device.id, device.managementToken,
+      () => extended.expiresAt - day))!.expiresAt > short.expiresAt);
+  }
 });
 
 test('no other device can be extended, and a lapsed one cannot be revived', async () => {
@@ -303,23 +308,23 @@ test('no other device can be extended, and a lapsed one cannot be revived', asyn
   const real = await enrollDevice(store, { ...candidate, tunnelOrigin: 'https://real.trycloudflare.com' },
     { fetch: backend(), clock });
   assert.ok(real);
-  assert.equal(await extendSampleDevice(store, [account], real.id, real.managementToken, clock), null);
+  assert.equal(await extendSampleDevice(store, [[account]], real.id, real.managementToken, clock), null);
   assert.equal(await extendSampleDevice(store, [], device.id, device.managementToken, clock), null);
-  assert.equal(await extendSampleDevice(store, 'nope', device.id, device.managementToken, clock), null);
-  assert.equal(await extendSampleDevice(store, [account], device.id, 'f'.repeat(64), clock), null);
-  assert.equal(await extendSampleDevice(store, [account], device.id, candidate.backendToken, clock), null);
+  assert.equal(await extendSampleDevice(store, ['nope', null], device.id, device.managementToken, clock), null);
+  assert.equal(await extendSampleDevice(store, [[account]], device.id, 'f'.repeat(64), clock), null);
+  assert.equal(await extendSampleDevice(store, [[account]], device.id, candidate.backendToken, clock), null);
   // A binding that no longer matches the live device pins nothing.
   for (const changed of [{ generation: 1 }, { space: 'other' }, { managementHash: 'a'.repeat(64) },
     { expiresAt: now + day }]) {
-    assert.equal(await extendSampleDevice(store, [{ ...account, ...changed }], device.id,
+    assert.equal(await extendSampleDevice(store, [[{ ...account, ...changed }]], device.id,
       device.managementToken, at(now + 2 * day)), null, JSON.stringify(changed));
   }
   // After the wall there is nothing to extend; rotation ends the binding too.
-  assert.equal(await extendSampleDevice(store, [account], device.id, device.managementToken,
+  assert.equal(await extendSampleDevice(store, [[account]], device.id, device.managementToken,
     at(device.expiresAt)), null);
   const rotated = await rotateDeviceCredential(store, device.id, device.managementToken, clock);
   assert.ok(rotated);
-  assert.equal(await extendSampleDevice(store, [account], device.id, rotated.managementToken, clock), null);
+  assert.equal(await extendSampleDevice(store, [[account]], device.id, rotated.managementToken, clock), null);
 });
 
 test('only a grant still pinned to a made-up write library is a sample write grant', async () => {

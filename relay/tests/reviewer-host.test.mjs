@@ -107,10 +107,11 @@ test('a failed lookup never saves a second copy', async () => {
   const api = async (method, path) => {
     calls.push(`${method} ${path}`);
     if (path === '/api/spaces') return { spaces: [{ name: 'atlas-review' }] };
+    if (path === '/api/brief') return { brief: null };
     throw Object.assign(new Error('busy'), { status: 503 });
   };
   await assert.rejects(ensureLibrary(state, { api, addRule: async () => {} }), /busy/);
-  // Reading the Brief is a POST; nothing that saves, restores or patches ran.
+  assert.ok(calls.some(call => call.startsWith('GET /api/memory/')), 'the lookup itself failed');
   assert.deepEqual(calls.filter(call => /store|restore|PATCH|pages$/.test(call)), []);
 });
 

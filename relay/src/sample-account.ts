@@ -213,11 +213,11 @@ export async function approveSamplePairing(
  * that signing in again still works.
  */
 export async function extendSampleDevice(
-  store: PairingStore, configuredAccounts: unknown, deviceId: string, managementToken: string,
+  store: PairingStore, configuredLists: unknown[], deviceId: string, managementToken: string,
   clock = Date.now,
 ): Promise<{ expiresAt: number } | null> {
-  const accounts = parseSampleAccounts(configuredAccounts);
-  if (!accounts) return null;
+  const accounts = configuredLists.flatMap(list => parseSampleAccounts(list) ?? []);
+  if (!accounts.length) return null;
   return authenticatedDeviceTransaction(store, deviceId, managementToken, async tx => {
     const device = await tx.get<DeviceRecord>(deviceKey(deviceId));
     const route = await tx.get<ConnectorRoute>(connectorKey(deviceId));

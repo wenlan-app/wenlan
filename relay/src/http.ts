@@ -332,14 +332,11 @@ export async function handlePublicRequest(
     const { id, token } = deviceCredential(request);
     if (Object.keys(await jsonObject(request)).length) throw new HttpFailure(400, 'Invalid request fields');
     // The device API lives on this host alone, but a made-up library may
-    // be pinned by a login from either host; each list is checked as the
-    // operator configured it, never merged.
+    // be pinned by a login from either host, and the one that lives longest
+    // decides how far the credential goes.
     const lists = [configuredSampleAccounts(env, publicOrigin),
       typeof env.MUSE_ORIGIN === 'string' ? configuredSampleAccounts(env, env.MUSE_ORIGIN, true) : null];
-    let extended = null;
-    for (const accounts of lists) {
-      if (accounts && !extended) extended = await extendSampleDevice(store, accounts, id, token);
-    }
+    const extended = await extendSampleDevice(store, lists, id, token);
     return extended ? Response.json(extended, { headers: { 'cache-control': 'no-store' } })
       : failure(401, 'Device authentication failed');
   }
