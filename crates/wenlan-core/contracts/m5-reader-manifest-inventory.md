@@ -2200,6 +2200,7 @@ carrying the authority of agreement.
 | `core/source_correction.rs::put_page_back` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/source_correction.rs::save_page` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/source_correction.rs::source` | `private` | no | no | `cli/commands/service.rs::is_shutdown_disconnect`, `mcp/client.rs::unreachable`, `server/refinery_routes.rs::bound_repair_review_ids`, `server/repair_read_routes.rs::handle_get_repair_recovery`, `server/repair_read_routes.rs::handle_list_repair_queue`, `server/repair_read_routes.rs::repair_context`, `server/repair_read_routes.rs::validate_bound_review_with_status`, `server/repair_routes.rs::validate_handoff`, `server/repair_routes.rs::validate_manifest_scope_binding` | `core/db.rs::get_page` |
+| `core/source_correction.rs::stopped_halfway` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/source_correction.rs::undo_source_correction` | `pub` | no | no | — | `core/db/page_basis.rs::confirm_corrected_bases` |
 | `core/sources/page_watcher.rs::archive_deleted_pages` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/sources/page_watcher.rs::bring_back_archived_page` | `private` | no | no | — | `core/db.rs::get_page` |

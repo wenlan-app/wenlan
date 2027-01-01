@@ -840,13 +840,6 @@ async fn ux_who_19_source_page_edited_since_stays_on_undo() {
     assert_eq!(text_of(&db, "base-page").await, LATER);
 }
 
-/// As if Wenlan stopped before it noted how this correction's page save ended.
-async fn ended_before_it_knew(db: &MemoryDB, undo_id: &str) {
-    let mut receipt = db.correction_receipt(undo_id).await.unwrap().unwrap();
-    receipt.pages[0].state = "started".into();
-    db.save_correction_receipt(&receipt).await.unwrap();
-}
-
 #[tokio::test]
 async fn ux_who_19_undo_leaves_the_same_words_somebody_else_saved_first() {
     let (db, _dir) = test_db().await;
@@ -877,31 +870,6 @@ async fn ux_who_19_undo_leaves_the_same_words_somebody_else_saved_first() {
         .unwrap();
     assert!(undo.put_back.is_empty() && undo.left.is_empty());
     assert_eq!(text_of(&db, id).await, AFTER);
-
-    ended_before_it_knew(&db, &report.undo_id).await;
-    let undo = undo_source_correction(&db, &report.undo_id, None)
-        .await
-        .unwrap();
-    assert!(undo.put_back.is_empty());
-    assert_eq!(undo.left[0].id, id);
-    assert_eq!(undo.left[0].why, LeftReason::ChangedSince);
-    assert_eq!(text_of(&db, id).await, AFTER);
-}
-
-#[tokio::test]
-async fn ux_who_19_undo_knows_its_own_page_save_after_a_stop() {
-    let (db, _dir) = test_db().await;
-    page_citing(&db, "base-page", BEFORE, None).await;
-    let report = correct_at_source(&db, request("base-page"), &model(REPLY), None)
-        .await
-        .unwrap();
-    ended_before_it_knew(&db, &report.undo_id).await;
-    let undo = undo_source_correction(&db, &report.undo_id, None)
-        .await
-        .unwrap();
-    assert!(undo.left.is_empty(), "{:?}", undo.left);
-    assert_eq!(undo.put_back[0].id, "base-page");
-    assert_eq!(text_of(&db, "base-page").await, BEFORE);
 }
 
 #[tokio::test]
@@ -954,43 +922,55 @@ async fn ux_who_19_undo_works_after_the_page_got_a_new_name() {
 }
 
 #[tokio::test]
-async fn ux_who_19_undo_names_a_page_whose_file_is_ahead_of_it() {
+async fn ux_who_19_undo_changes_nothing_of_a_correction_that_was_stopped() {
     let (db, _dir) = test_db().await;
-    let pages = tempfile::tempdir().unwrap();
+    let report = corrected_with_two_pages(&db).await;
+    let memory = report.corrected[0].id.clone();
     page_citing(&db, "base-page", BEFORE, None).await;
     let page = db.get_page("base-page").await.unwrap().unwrap();
-    let mut next = page.clone();
-    next.content = AFTER.into();
-    next.version += 1;
-    {
-        let files = crate::export::knowledge::KnowledgeProjectionWrite::new(
-            pages.path().to_path_buf(),
-            &db,
-        );
-        files.write_page_gated(&db, &page).await.unwrap().unwrap();
-        // The correction stopped here: the file is written, the database not.
-        let first = files.write_page_first(&db, &next).await.unwrap().unwrap();
-        first.keep();
+    save_text(&db, &page, AFTER.into()).await;
+    // Wenlan stopped while it saved the page, before it knew how that ended.
+    let mut receipt = db.correction_receipt(&report.undo_id).await.unwrap();
+    let stopped = receipt.as_mut().unwrap();
+    stopped.finished = false;
+    stopped.pages.push(super::PageEntry {
+        id: page.id,
+        old_version: page.version,
+        old_digest: super::digest(BEFORE),
+        new_digest: super::digest(AFTER),
+        state: "started".into(),
+    });
+    db.save_correction_receipt(stopped).await.unwrap();
+
+    let undo = undo_source_correction(&db, &report.undo_id, None)
+        .await
+        .unwrap();
+    assert!(undo.put_back.is_empty());
+    assert!(undo.left.iter().all(|left| left.why == LeftReason::Stopped));
+    let named: Vec<&str> = undo.left.iter().map(|left| left.id.as_str()).collect();
+    for id in ["base-page", "first-page", "second-page"] {
+        assert!(named.contains(&id), "{id} is not in {named:?}");
     }
-    let receipt = super::Receipt {
-        undo_id: "stopped".into(),
-        page_id: "kite-page".into(),
-        pages: vec![super::PageEntry {
-            id: page.id.clone(),
-            old_version: page.version,
-            old_digest: super::digest(BEFORE),
-            new_digest: super::digest(AFTER),
-            state: "started".into(),
-        }],
-        ..Default::default()
-    };
-    db.save_correction_receipt(&receipt).await.unwrap();
-    let undo = undo_source_correction(&db, "stopped", Some(pages.path()))
+    assert_eq!(text_of(&db, "base-page").await, AFTER);
+    assert!(db.memory_stands(&memory).await.unwrap());
+}
+
+#[tokio::test]
+async fn ux_who_19_undo_leaves_a_page_made_again_under_the_same_id() {
+    let (db, _dir) = test_db().await;
+    page_citing(&db, "base-page", BEFORE, None).await;
+    let report = correct_at_source(&db, request("base-page"), &model(REPLY), None)
+        .await
+        .unwrap();
+    db.delete_page("base-page").await.unwrap();
+    page_citing(&db, "base-page", BEFORE, None).await;
+    let page = db.get_page("base-page").await.unwrap().unwrap();
+    save_text(&db, &page, AFTER.into()).await;
+    let undo = undo_source_correction(&db, &report.undo_id, None)
         .await
         .unwrap();
     assert!(undo.put_back.is_empty());
     assert_eq!(undo.left[0].id, "base-page");
-    assert_eq!(undo.left[0].why, LeftReason::ChangedSince);
     assert_eq!(text_of(&db, "base-page").await, AFTER);
 }
 
