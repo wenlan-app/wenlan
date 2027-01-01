@@ -337,7 +337,7 @@ fn ux_cli_5_status_shows_the_space_and_repository_of_this_folder() {
 }
 
 #[test]
-fn status_in_a_repository_with_no_space_says_how_it_gets_one() {
+fn ux_cli_7_status_in_a_repository_with_no_space_names_no_setup() {
     let (_dir, repo, home) = repository("acme-api");
     let (host, _requests) = spawn_stub(vec![
         health_call(),
@@ -355,9 +355,10 @@ fn status_in_a_repository_with_no_space_says_how_it_gets_one() {
     let (_ok, stdout, _stderr) = run(&host, &repo, &home, &["status"]);
 
     assert!(
-        stdout.contains("  No Space here. The first save in a repository of yours makes one, unless you removed it; `wenlan init` makes one now."),
+        stdout.contains("  No Space here. The first save in a repository of yours makes one, unless you removed it.\n"),
         "{stdout}"
     );
+    assert!(!stdout.contains("wenlan init"), "{stdout}");
 }
 
 /// UX-CLI-2 with the new command: `init` is on the first help page, and
@@ -450,4 +451,80 @@ fn ux_cli_5_a_capture_in_someone_else_s_repository_makes_no_space() {
     assert!(requests
         .try_iter()
         .all(|(route, _)| route != "POST /api/spaces"));
+}
+
+/// The repository as a printed command names it.
+fn named_root(repo: &Path) -> String {
+    let root = top(repo).to_string_lossy().into_owned();
+    match root.strip_prefix(r"\\?\") {
+        Some(plain) => plain.replace('\\', "/"),
+        None => root,
+    }
+}
+
+/// With nobody to ask, a first publish leaves the daily run off and names the
+/// command beside the reply. A later publish and a quiet one say nothing.
+#[test]
+fn ux_cli_5_a_first_publish_with_nobody_to_ask_names_the_daily_command() {
+    let result = json!({"status": "pr_opened", "pages": 2, "left_out": 0, "at": 0,
+        "pr_url": "https://github.com/acme/api/pull/1"});
+    for (published_before, extra, named) in [
+        (false, vec!["--format", "table"], true),
+        (false, vec!["--format", "json"], true),
+        (false, vec!["--quiet"], false),
+        (true, vec!["--format", "table"], false),
+    ] {
+        let (_dir, repo, home) = repository("acme-api");
+        let mut tied: serde_json::Value =
+            serde_json::from_str(&binding("acme-api", &top(&repo))).unwrap();
+        tied["remote_url"] = json!("https://github.com/acme/api.git");
+        if published_before {
+            tied["last_publish"] = result.clone();
+        }
+        let tie = ("GET /api/spaces/acme-api/wiki/repo", tied.to_string());
+        let (host, requests) = spawn_stub(vec![
+            ("GET /api/spaces", json!([space("acme-api")]).to_string()),
+            tie.clone(),
+            tie,
+            ("POST /api/spaces/acme-api/wiki/publish", result.to_string()),
+        ]);
+        // Claude Code is looked for first, and only looked for, never run.
+        let bin = home.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let claude = format!("claude{}", std::env::consts::EXE_SUFFIX);
+        std::fs::copy(which::which("git").unwrap(), bin.join(claude)).unwrap();
+        let path = std::env::var_os("PATH").unwrap();
+        let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path)));
+        let output = Command::cargo_bin("wenlan")
+            .unwrap()
+            .env("WENLAN_NO_AUTOSTART", "1")
+            .env("WENLAN_HOST", &host)
+            .env("HOME", &home)
+            .env("PATH", path.unwrap())
+            .env_remove("WENLAN_SPACE")
+            .env_remove("WENLAN_DEFAULT_SPACE")
+            .current_dir(&repo)
+            .args([vec!["repo", "publish"], extra.clone()].concat())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+
+        assert!(
+            output.status.success(),
+            "{extra:?} stdout: {stdout}\nstderr: {stderr}"
+        );
+        let line = format!(
+            "No daily pull request. To turn it on, run: wenlan repo bind --space acme-api --repo {} --daily 9 --agent claude\n",
+            named_root(&repo)
+        );
+        assert_eq!(stderr.contains(&line), named, "{extra:?} {stderr}");
+        assert!(!stdout.contains("--daily"), "{extra:?} {stdout}");
+        assert!(
+            requests
+                .try_iter()
+                .all(|(route, _)| !route.starts_with("PUT ")),
+            "{extra:?}: the daily run stays off"
+        );
+    }
 }

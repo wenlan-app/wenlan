@@ -437,7 +437,9 @@ fn hole_count(text: &str) -> usize {
 
 // ---- Sentences --------------------------------------------------------------
 
-/// A sentence body, its end mark, and the space after it.
+/// A sentence body, its end mark, and the space after it. A line ends a
+/// sentence too, and stays a line: AI tools often write a summary as lines or
+/// bullets, and run together they read as one broken sentence (UX-SPACE-1).
 fn sentences(text: &str) -> Vec<(String, String, String)> {
     let chars: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
@@ -448,7 +450,13 @@ fn sentences(text: &str) -> Vec<(String, String, String)> {
         let next = chars.get(i + 1).copied();
         let abbreviation = {
             let lower = body.to_lowercase();
-            lower.ends_with("e.g") || lower.ends_with("i.e")
+            // A number that opens a line is a list mark, not a sentence.
+            let list_number =
+                !body.trim().is_empty() && body.trim().chars().all(|c| c.is_ascii_digit());
+            list_number
+                || lower.ends_with("e.g")
+                || lower.ends_with("i.e")
+                || lower.ends_with(" vs")
         };
         let ends = matches!(c, '。' | '！' | '？')
             || c == '\n'
@@ -465,10 +473,24 @@ fn sentences(text: &str) -> Vec<(String, String, String)> {
             term.push(c);
         }
         i += 1;
+        // "！！" and "。」" end one sentence, not two.
+        while matches!(c, '。' | '！' | '？')
+            && chars
+                .get(i)
+                .is_some_and(|c| "。！？」』”’）)】》".contains(*c))
+        {
+            term.push(chars[i]);
+            i += 1;
+        }
         let mut after = String::new();
+        let mut line_ends = c == '\n';
         while i < chars.len() && chars[i].is_whitespace() {
+            line_ends |= chars[i] == '\n';
             after.push(chars[i]);
             i += 1;
+        }
+        if line_ends {
+            after = "\n".to_string();
         }
         out.push((std::mem::take(&mut body), term, after));
     }
@@ -624,6 +646,9 @@ pub fn plain_summary(text: &str) -> String {
     clean_sentences(text, 2)
 }
 
+/// The marks that make a line a heading.
+static HEADING: LazyLock<Regex> = LazyLock::new(|| re(r"^#{1,6}\s+"));
+
 /// The first `count` sentences of `text`, cleaned.
 fn clean_sentences(text: &str, count: usize) -> String {
     let text = UUID.replace_all(text, "").into_owned();
@@ -633,14 +658,18 @@ fn clean_sentences(text: &str, count: usize) -> String {
         if kept == count {
             break;
         }
-        let cleaned = clean_sentence(&body);
+        // A heading keeps its words, not its marks, and is no sentence.
+        let named = HEADING.replace(&body, "");
+        let cleaned = clean_sentence(&named);
         if cleaned.trim().is_empty() {
             continue;
         }
-        kept += 1;
+        if body.chars().any(char::is_alphanumeric) && named.len() == body.len() {
+            kept += 1;
+        }
         out.push_str(&cleaned);
         out.push_str(&term);
-        if after.is_empty() && !term.is_empty() && !matches!(term.as_str(), "。" | "！" | "？") {
+        if after.is_empty() && !term.is_empty() && !term.starts_with(['。', '！', '？']) {
             out.push(' ');
         }
         out.push_str(&after);
@@ -652,16 +681,14 @@ fn clean_sentences(text: &str, count: usize) -> String {
 /// characters with an ellipsis. Cleaning comes first so an id is never half
 /// kept by the cut.
 pub fn plain_fallback(text: &str, max: usize) -> String {
-    let text = clean(text);
-    let end = text
-        .char_indices()
-        .find(|(i, c)| {
-            matches!(c, '。' | '！' | '？')
-                || (matches!(c, '.' | '!' | '?') && text[i + c.len_utf8()..].starts_with(' '))
-        })
-        .map(|(i, c)| i + c.len_utf8())
-        .unwrap_or(text.len());
-    let sentence = text[..end].trim();
+    // A heading only names what follows, and one line has room for one thing.
+    let under: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty() && !HEADING.is_match(line.trim_start()))
+        .collect();
+    let under = under.join("\n");
+    let sentence = clean_sentences(if under.is_empty() { text } else { &under }, 1);
+    let sentence = sentence.as_str();
     if sentence.chars().count() <= max {
         return sentence.to_string();
     }
@@ -724,6 +751,25 @@ mod tests {
                 "修正都合併了。Windows 簽章還沒好！",
             ),
             ("One sentence only.", "One sentence only."),
+            ("修好了！！\n下一步\n再下一步", "修好了！！\n下一步"),
+            ("Fixed x\nDone y\n```\ncargo test", "Fixed x\nDone y"),
+            (
+                "他說「停。」\n然後我們停了。\n接著回家。",
+                "他說「停。」\n然後我們停了。",
+            ),
+            // Written as lines or bullets: every line stays a line.
+            (
+                "Starter is lively\nRye loaves still come out dense\nNext is a longer proof",
+                "Starter is lively\nRye loaves still come out dense",
+            ),
+            (
+                "## Done\n\n- Starter is lively\n## Not done\n- Rye is dense\n- Oven",
+                "Done\n- Starter is lively\nNot done\n- Rye is dense",
+            ),
+            (
+                "1. Water the bed\n2. Compare rye vs. wheat\n3. Weed",
+                "1. Water the bed\n2. Compare rye vs. wheat",
+            ),
             ("", ""),
         ] {
             assert_eq!(plain_summary(summary), shown);
@@ -873,6 +919,15 @@ mod tests {
         assert!(line.ends_with('…') && !line.contains("PR"), "{line}");
         assert!(line.chars().count() <= 61);
         assert_eq!(plain_fallback("One thing. Two things.", 80), "One thing.");
+        for (item, shown) in [
+            ("## Summary\nFixed the login bug.", "Fixed the login bug."),
+            ("## Blocked", "Blocked"),
+            ("1. Fix the login. Then rest.", "1. Fix the login."),
+            ("Compare rye vs. wheat\nThen bake", "Compare rye vs. wheat"),
+            ("他說「停。」\n然後我們停了。", "他說「停。」"),
+        ] {
+            assert_eq!(plain_fallback(item, 80), shown);
+        }
     }
 
     #[test]
