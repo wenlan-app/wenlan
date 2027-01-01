@@ -2958,7 +2958,8 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   numbers, version numbers, hashes or paths; until then an item shows the
   first sentence the AI wrote. The night closes an item only when a note
   written in the Space after that item was added says, word for word, that it
-  is done (test `ux_space_2_a_note_older_than_the_item_never_closes_it`), and
+  is done (tests `ux_space_2_a_note_older_than_the_item_never_closes_it`,
+  `ux_space_2_a_renamed_space_does_not_make_an_old_note_new`), and
   records the close in the Brief's history. The Brief text the AI tool wrote is kept as
   it is.
   原文：同 UX-SPACE-1：選擇卡「照做，連 Brief 清理一起」，問：「照這張草圖做 Space 頁面，並讓每晚整理順便清理 Brief？」（2026-11-10 23:15Z）
