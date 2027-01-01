@@ -829,6 +829,18 @@ PRODUCTION_ROOTS=(
   "$HOME/.config/origin-mcp"
   "$HOME/.wenlan"
   "$HOME/.origin"
+  # Not all of ~/Wenlan: on a Mac that is ~/wenlan too, maybe this checkout.
+  "$HOME/Wenlan/pages"
+  "$HOME/Wenlan/memories"
+  "$HOME/Wenlan/rules"
+  "$HOME/Wenlan/skills"
+  "$HOME/Wenlan/spaces"
+  "$HOME/Wenlan/agents"
+  "$HOME/Wenlan/connectors"
+  "$HOME/Wenlan/sources"
+  "$HOME/Wenlan/knowledge"
+  "$HOME/Wenlan/USER.md"
+  "$HOME/Wenlan/.wenlan"
 )
 # The Windows half of the same list the app enforces in
 # `production_runtime_roots`. Only appended when the variable is actually set:
@@ -948,6 +960,24 @@ fi
 refuse_production_path "WENLAN_DEV_STATE_DIR" "$STATE_DIR"
 refuse_production_path "WENLAN_DEV_DATA_DIR" "$DEV_DATA_DIR"
 refuse_production_path "WENLAN_DEV_TAURI_MCP_SOCKET" "$DEV_TAURI_MCP_SOCKET"
+LIBRARY_CANONICAL="$(canonicalize_path "$HOME/Wenlan")" || refuse_unsafe \
+  "error: could not resolve the library folder"
+LIBRARY_SMALL="$(printf '%s' "$LIBRARY_CANONICAL" | tr '[:upper:]' '[:lower:]')" || refuse_unsafe \
+  "error: could not compare with the library folder"
+for library_choice in "$STATE_DIR" "$DEV_DATA_DIR"; do
+  library_choice_canonical="$(canonicalize_path "$library_choice")" || refuse_unsafe \
+    "error: could not resolve $library_choice"
+  # On a Mac and on Windows ~/wenlan is the same folder, and one that is not
+  # there yet keeps the capitals it was written with.
+  library_choice_small="$(printf '%s' "$library_choice_canonical" | tr '[:upper:]' '[:lower:]')" || refuse_unsafe \
+    "error: could not compare $library_choice with the library folder"
+  if [[ -z "$library_choice_small" || "$library_choice_small" == "$LIBRARY_SMALL" \
+    || "$library_choice_small" == "$LIBRARY_SMALL/pages" || "$library_choice_small" == "$LIBRARY_SMALL/pages/"* \
+    || "$library_choice_small" == "$LIBRARY_SMALL/spaces" || "$library_choice_small" == "$LIBRARY_SMALL/spaces/"* \
+    || "$library_choice_small" == "$LIBRARY_SMALL/.wenlan" || "$library_choice_small" == "$LIBRARY_SMALL/.wenlan/"* ]]; then
+    refuse_unsafe "error: refusing the library folder: $library_choice"
+  fi
+done
 
 # The three native spellings are resolved before anything is printed, so a
 # `cygpath` that fails cannot leave a consumer holding an empty path -- which

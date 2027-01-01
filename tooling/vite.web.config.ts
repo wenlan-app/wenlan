@@ -65,5 +65,16 @@ export default defineConfig({
     "@tauri-apps/plugin-notification": stubs,
     "tauri-plugin-clipboard-x-api": stubs,
   } },
-  build: { outDir: local("../dist/web"), emptyOutDir: true },
+  build: {
+    outDir: local("../dist/web"),
+    emptyOutDir: true,
+    rollupOptions: {
+      // Page export is desktop only, so nothing here calls React's server
+      // renderer. It is CommonJS, which Rollup keeps even when unused unless it
+      // is told the files have no side effects. A real use still bundles it.
+      treeshake: {
+        moduleSideEffects: (id) => !/\/react-dom\/(?:server\.browser\.js|cjs\/react-dom-server)/u.test(id),
+      },
+    },
+  },
 });

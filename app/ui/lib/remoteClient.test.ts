@@ -9,6 +9,8 @@ describe("clientIdentity", () => {
     ["chatgpt.com", "ChatGPT"],
     ["chat.openai.com", "ChatGPT"],
     ["agent.meta.ai", "Muse"],
+    ["muse.ai", "Muse"],
+    ["platform.muse.ai", "Muse"],
     ["CLAUDE.AI", "Claude"],
   ])("names %s as %s when the relay agrees", (redirectHost, name) => {
     expect(clientIdentity({ knownClient: true, redirectHost })).toEqual({ kind: "known", name });
