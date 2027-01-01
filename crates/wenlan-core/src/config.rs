@@ -456,10 +456,11 @@ fn home_pages_root() -> PathBuf {
     Place::Pages.under(&dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")))
 }
 
-/// The real pages folders in the home folder `home`: today's, and every part of
-/// the visible library.
+/// The real pages folders in the home folder `home`: today's, the one the
+/// desktop app picks when nothing is chosen, and every part of the visible
+/// library.
 fn real_page_roots(home: &std::path::Path) -> Vec<PathBuf> {
-    let mut roots = vec![Place::Pages.under(home)];
+    let mut roots = vec![Place::Pages.under(home), home.join("Wenlan/knowledge")];
     roots.extend(wenlan_types::places::library_parts(home));
     roots
 }
@@ -1390,6 +1391,7 @@ mod tests {
             library.join("pages"),
             library.join("spaces/Work/pages"),
             library.join("memories"),
+            library.join("knowledge"),
             home.path().join(".wenlan/pages"),
         ] {
             check_isolated_page_root(&scratch, &page_root, &protected).unwrap_err();

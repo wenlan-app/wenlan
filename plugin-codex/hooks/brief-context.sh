@@ -58,7 +58,7 @@ case "$sid" in
   *) session="$tool:$sid" ;;
 esac
 import_note=""
-wenlan_bin="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan || true)"
+wenlan_bin="$(PATH="$PATH:$HOME/.wenlan/bin:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin"; command -v wenlan || true)"
 if [ -n "$space" ] && [ -n "$cwd" ] && [ -n "$wenlan_bin" ]; then
   import_note=$(WENLAN_IMPORT_BIN="$wenlan_bin" WENLAN_IMPORT_CWD="$cwd" WENLAN_IMPORT_SPACE="$space" python3 -I -c '
 import os, subprocess

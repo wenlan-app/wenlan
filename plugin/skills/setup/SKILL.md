@@ -25,8 +25,8 @@ stop. Leave installations, sharing and disabled choices alone.
 
 1. On the same local library, compare the names in `list_skills().skills`
    with the names marked `held` in `wenlan --format json skills list`.
-   If the CLI is off PATH, try `~/.local/bin/wenlan`, then
-   `~/.wenlan/bin/wenlan`. Report local-only skills separately.
+   If the CLI is off PATH, try `~/.wenlan/bin/wenlan`, then
+   `~/.local/bin/wenlan`. Report local-only skills separately.
 2. Compare the CLI's `delivered` entries for this tool with the skills
    it has enabled. Match by installed file or provider and declared name.
    A folder name can differ from the command. Recheck after providers
@@ -85,7 +85,7 @@ comparing numerically per component with build metadata (`+g<sha>`) stripped.
 
 ```bash
 npx -y wenlan@0.24.10 setup
-export PATH="$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin:$PATH"
+export PATH="$HOME/.wenlan/bin:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$PATH"
 ```
 
 That is the same pinned package step 3 uses; the same platform limits and
@@ -98,7 +98,7 @@ newer runtime to match a stale plugin cache.
 Detect whether the `wenlan` CLI is installed:
 
 ```bash
-[ -n "$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan)" ] && echo present || echo absent
+[ -n "$(PATH="$PATH:$HOME/.wenlan/bin:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin"; command -v wenlan)" ] && echo present || echo absent
 ```
 
 If absent, install and configure local memory with the `wenlan` npm package,
@@ -108,7 +108,7 @@ finds and says what each got:
 
 ```bash
 npx -y wenlan@0.24.10 setup
-export PATH="$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin:$PATH"
+export PATH="$HOME/.wenlan/bin:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$PATH"
 ```
 
 The package supports macOS Apple Silicon, Linux x64 or ARM64, and Windows x64,
@@ -121,7 +121,7 @@ then run `/wenlan` again.
 If present but the local runtime is down:
 
 ```bash
-export PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"
+export PATH="$PATH:$HOME/.wenlan/bin:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin"
 wenlan background on
 ```
 
@@ -154,7 +154,7 @@ while [ "$SECONDS" -lt "$deadline" ]; do
   sleep 1
 done
 if [ -z "$healthy" ]; then
-  W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan || echo "$HOME/.local/bin/wenlan")"
+  W="$(PATH="$PATH:$HOME/.wenlan/bin:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin"; command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
   "$W" doctor
   exit 1
 fi
@@ -183,7 +183,7 @@ code.
 Run the Wenlan CLI doctor through the resolved binary path:
 
 ```bash
-W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan || echo "$HOME/.local/bin/wenlan")"
+W="$(PATH="$PATH:$HOME/.wenlan/bin:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin"; command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
 "$W" doctor
 ```
 

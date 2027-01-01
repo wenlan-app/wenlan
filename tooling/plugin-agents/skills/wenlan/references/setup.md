@@ -14,8 +14,8 @@ stop. Leave installations, sharing and disabled choices alone.
 
 1. On the same local library, compare the names in `list_skills().skills`
    with the names marked `held` in `wenlan --format json skills list`.
-   If the CLI is off PATH, try `~/.local/bin/wenlan`, then
-   `~/.wenlan/bin/wenlan`. Report local-only skills separately.
+   If the CLI is off PATH, try `~/.wenlan/bin/wenlan`, then
+   `~/.local/bin/wenlan`. Report local-only skills separately.
 2. Compare the CLI's `delivered` entries for this tool with the skills
    it has enabled. Match by installed file or provider and declared name.
    A folder name can differ from the command. Recheck after providers
@@ -51,7 +51,7 @@ done
 Detect whether the `wenlan` CLI is installed:
 
 ```bash
-[ -n "$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan)" ] && echo present || echo absent
+[ -n "$(PATH="$PATH:$HOME/.wenlan/bin:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin"; command -v wenlan)" ] && echo present || echo absent
 ```
 
 If absent, the runtime is not installed. Do not fetch or run an installer
@@ -62,7 +62,7 @@ then run `/wenlan` again.
 If present but the local runtime is down:
 
 ```bash
-export PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"
+export PATH="$PATH:$HOME/.wenlan/bin:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin"
 wenlan background on
 ```
 
@@ -95,7 +95,7 @@ while [ "$SECONDS" -lt "$deadline" ]; do
   sleep 1
 done
 if [ -z "$healthy" ]; then
-  W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan || echo "$HOME/.local/bin/wenlan")"
+  W="$(PATH="$PATH:$HOME/.wenlan/bin:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin"; command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
   "$W" doctor
   exit 1
 fi
@@ -111,7 +111,7 @@ launchd load failure, port 7878 already in use, or a local runtime crash.
 Run the Wenlan CLI doctor through the resolved binary path:
 
 ```bash
-W="$(PATH="$PATH:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$HOME/.wenlan/bin"; command -v wenlan || echo "$HOME/.local/bin/wenlan")"
+W="$(PATH="$PATH:$HOME/.wenlan/bin:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin"; command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
 "$W" doctor
 ```
 
