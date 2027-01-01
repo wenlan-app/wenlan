@@ -923,7 +923,15 @@ async fn vault_links_lead_the_link_targets() {
         .iter()
         .map(|s| (s.memory_id.clone(), s.text.clone()))
         .collect();
-    let without = link_targets(&db, &ReadScope::Global, None, &sources, Some("vl_kiln")).await;
+    let without = link_targets(
+        &crate::truth_contract::TruthGrant::Automatic,
+        &db,
+        &ReadScope::Global,
+        None,
+        &sources,
+        Some("vl_kiln"),
+    )
+    .await;
     assert!(!without.contains(&"Kiln care".to_string()), "{without:?}");
     release_new(&claim.token).unwrap();
 
@@ -939,7 +947,15 @@ async fn vault_links_lead_the_link_targets() {
     .unwrap();
     temp_env::async_with_vars([("WENLAN_DATA_DIR", Some(root.path()))], async {
         for (space, offered) in [("team", 0), ("solo", 3), ("test", 3)] {
-            let targets = link_targets(&db, &ReadScope::Global, Some(space), &sources, None).await;
+            let targets = link_targets(
+                &crate::truth_contract::TruthGrant::Automatic,
+                &db,
+                &ReadScope::Global,
+                Some(space),
+                &sources,
+                None,
+            )
+            .await;
             assert_eq!(targets.len(), offered, "{space}: {targets:?}");
         }
     })
@@ -969,19 +985,28 @@ async fn getting_started_follows_a_new_library_from_adding_to_asking() {
     let (db, _dir) = test_db().await;
     let step = |s: &wenlan_types::GettingStarted| (s.pages, s.waiting, s.held, s.next);
 
-    let empty = getting_started(&db).await.unwrap().unwrap();
+    let empty = getting_started(&db, &crate::truth_contract::TruthGrant::Automatic)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(step(&empty), (0, 0, 0, Step::AddMaterial));
 
     capture(&db, "gs_a", BREAD_1).await;
     capture(&db, "gs_b", BREAD_2).await;
-    let waiting = getting_started(&db).await.unwrap().unwrap();
+    let waiting = getting_started(&db, &crate::truth_contract::TruthGrant::Automatic)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(step(&waiting), (0, 2, 0, Step::WritePages));
 
     let items = vec!["gs_a".to_string(), "gs_b".to_string()];
     let claim = claim_new(&db, &ReadScope::Global, &items, None)
         .await
         .unwrap();
-    let writing = getting_started(&db).await.unwrap().unwrap();
+    let writing = getting_started(&db, &crate::truth_contract::TruthGrant::Automatic)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(step(&writing), (0, 2, 2, Step::Writing));
 
     commit_new(
@@ -994,12 +1019,105 @@ async fn getting_started_follows_a_new_library_from_adding_to_asking() {
     )
     .await
     .unwrap();
-    let written = getting_started(&db).await.unwrap().unwrap();
+    let written = getting_started(&db, &crate::truth_contract::TruthGrant::Automatic)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(step(&written), (1, 0, 0, Step::Ask));
 
     // Asking about the pages is the last step: the next step goes away.
     db.record_milestone(crate::onboarding::MilestoneId::FirstRecall, None)
         .await
         .unwrap();
-    assert!(getting_started(&db).await.unwrap().is_none());
+    assert!(
+        getting_started(&db, &crate::truth_contract::TruthGrant::Automatic)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn tool_attach_to_stopped_page_refuses_before_writing() {
+    let (db, _dir) = test_db().await;
+    page(&db, "p_stop_attach", "Sourdough starter").await;
+    let conn = db.test_primary_session().await;
+    conn.execute("UPDATE pages SET space = 'test', workspace = 'test', content = '#not-for-ai-tools' WHERE id = 'p_stop_attach'", ()).await.unwrap();
+    drop(conn);
+    capture(&db, "stop_attach_source", BREAD_1).await;
+    is_decision(&db, "stop_attach_source").await;
+    let claim = claim_new_on(
+        &db,
+        &ReadScope::Global,
+        &["stop_attach_source".into()],
+        None,
+        Some("Sourdough starter"),
+    )
+    .await
+    .unwrap();
+    let before = db.get_page("p_stop_attach").await.unwrap().unwrap();
+    let result = attach_new_for(
+        &crate::truth_contract::TruthGrant::Automatic.for_tool(),
+        &db,
+        &claim.token,
+        "test",
+    )
+    .await;
+    assert!(result.is_err());
+    let after = db.get_page("p_stop_attach").await.unwrap().unwrap();
+    assert_eq!(before.content, after.content);
+    assert_eq!(before.version, after.version);
+    assert_eq!(before.source_memory_ids, after.source_memory_ids);
+    release_new(&claim.token).unwrap();
+}
+
+#[tokio::test]
+async fn retried_tool_save_does_not_return_a_page_stopped_since_the_write() {
+    let (db, _dir) = test_db().await;
+    capture(&db, "retry_stop_a", BREAD_1).await;
+    capture(&db, "retry_stop_b", BREAD_2).await;
+    let claim = claim_new(
+        &db,
+        &ReadScope::Global,
+        &["retry_stop_a".into(), "retry_stop_b".into()],
+        None,
+    )
+    .await
+    .unwrap();
+    let grant = crate::truth_contract::TruthGrant::Automatic.for_tool();
+    let first = commit_new_for(&grant, &db, &claim.token, "Bread", BODY, "test", None)
+        .await
+        .unwrap();
+    let id = first.page_id.unwrap();
+    page(&db, "retry_target", "Hidden target").await;
+    let cached = holds().saves.get(&claim.token).unwrap().done.clone();
+    cached
+        .lock()
+        .await
+        .as_mut()
+        .unwrap()
+        .1
+        .link_targets
+        .push("Hidden target".into());
+    db.update_page_content("retry_target", "#not-for-ai-tools\nprivate", &[], "person")
+        .await
+        .unwrap();
+    assert!(
+        commit_new_for(&grant, &db, &claim.token, "Bread", BODY, "test", None)
+            .await
+            .is_err()
+    );
+    cached.lock().await.as_mut().unwrap().1.link_targets.clear();
+    db.update_page_content(&id, "#not-for-ai-tools\nprivate", &[], "person")
+        .await
+        .unwrap();
+    let before = db.get_page(&id).await.unwrap().unwrap();
+    assert!(
+        commit_new_for(&grant, &db, &claim.token, "Bread", BODY, "test", None)
+            .await
+            .is_err()
+    );
+    let after = db.get_page(&id).await.unwrap().unwrap();
+    assert_eq!(before.version, after.version);
+    assert_eq!(before.content, after.content);
 }

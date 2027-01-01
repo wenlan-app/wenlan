@@ -598,12 +598,16 @@ async fn handle_unbind(
 
 /// GET /api/spaces/{name}/wiki/suggest
 async fn handle_suggest(
+    view: crate::truth_guard::TruthView,
     State(state): State<Arc<RwLock<ServerState>>>,
     Path(space): Path<String>,
 ) -> Result<Json<RepoWikiSuggestion>, ServerError> {
     let db = db_of(&state).await?;
     let space = registered_space(&db, &space).await?;
     let pages = exportable_pages(&db, &space).await?;
+    let pages =
+        wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, pages, |page| &page.id)
+            .await?;
     let code_bases = db
         .repository_code_bases()
         .await
@@ -614,12 +618,14 @@ async fn handle_suggest(
 
 /// POST /api/spaces/{name}/wiki/publish
 async fn handle_publish(
+    view: crate::truth_guard::TruthView,
     State(state): State<Arc<RwLock<ServerState>>>,
     Path(space): Path<String>,
 ) -> Result<Json<RepoWikiPublishResult>, ServerError> {
     let db = db_of(&state).await?;
     let space = registered_space(&db, &space).await?;
     let page_root = page_root_of(&state).await;
+    db.require_space_pages(&view.grant, &space).await?;
     let result = publish_space(&db, &space, page_root.as_deref()).await?;
     Ok(Json(result))
 }
@@ -633,6 +639,7 @@ pub(crate) async fn page_root_of(state: &Arc<RwLock<ServerState>>) -> Option<std
 
 /// POST /api/spaces/{name}/wiki/docs
 async fn handle_docs(
+    view: crate::truth_guard::TruthView,
     State(state): State<Arc<RwLock<ServerState>>>,
     Path(space): Path<String>,
     Json(req): Json<RepoDocsRequest>,
@@ -651,7 +658,7 @@ async fn handle_docs(
             other => other,
         }
     };
-    if let Err(error) = check_followed_page(&db, &space, &req).await? {
+    if let Err(error) = check_followed_page(&db, &view, &space, &req).await? {
         return Err(refused(error).into());
     }
     let reply =
@@ -665,6 +672,7 @@ async fn handle_docs(
 /// page's current one (a version an AI tool says it followed may be older).
 async fn check_followed_page(
     db: &MemoryDB,
+    view: &crate::truth_guard::TruthView,
     space: &str,
     req: &RepoDocsRequest,
 ) -> Result<Result<(), wenlan_core::WenlanError>, ServerError> {
@@ -678,6 +686,7 @@ async fn check_followed_page(
         _ => return Ok(Ok(())),
     };
     let scope = crate::read_scope::effective_read_scope(db, Some(space), None).await?;
+    view.require_pages(db, &[page_id.to_string()]).await?;
     let Some(page) = db
         .get_page_scoped(page_id, &scope)
         .await
@@ -786,11 +795,13 @@ async fn handle_github_setup(
 
 /// POST /api/spaces/{name}/wiki/run
 async fn handle_run_now(
+    view: crate::truth_guard::TruthView,
     State(state): State<Arc<RwLock<ServerState>>>,
     Path(space): Path<String>,
 ) -> Result<Json<serde_json::Value>, ServerError> {
     let db = db_of(&state).await?;
     let space = registered_space(&db, &space).await?;
+    db.require_space_pages(&view.grant, &space).await?;
     let lookup = space.clone();
     let binding = blocking(move || repo_wiki::binding_at(&repo_wiki::store_path(), &lookup))
         .await?

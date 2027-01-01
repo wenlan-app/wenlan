@@ -3259,6 +3259,15 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   reported changing its approach or Wenlan recorded the read, with no counts.
   Stop makes the page unreadable to AI tools at once but leaves it in Wenlan so
   it can be started again.
+  Which pages AI tools read is decided by the current page, including for
+  older versions. A page marked "not for AI tools" stays out of lists, searches
+  and their counts. A direct read or edit by anyone other than the person,
+  including a forwarded team call, answers "The person stopped AI tools from
+  reading this page." The person can still read and edit it in the app, their
+  connected browser and their own terminal. A rule the person asks an AI tool
+  to save still goes on such a page, stays silent there, and is taken out
+  again as on any page (UX-SKILL-14). Checks `ux_skill_2_page_reads` and
+  `ux_skill_14_a_locked_page_takes_a_card_and_the_mark_silences_it`.
   After the move, the person's accept, edit or Stop changes the shared
   rules used in every Space and can be undone in rule history.
   原文：「可以」（2026-11-15 17:33Z，回覆[草圖](https://claude.ai/artifact/EqEaFuewDn2qBRyBrG7eHn)）。
