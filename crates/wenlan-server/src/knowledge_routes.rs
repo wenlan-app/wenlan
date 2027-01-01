@@ -1061,6 +1061,7 @@ pub async fn handle_delete_knowledge_folder(
             format!("“{folder}” is still there: something in it changed or could not be moved yet. Pages already archived stay in Archived pages. Try again in a moment."),
         )
     };
+    knowledge::remember_rules_folder_pages(&db, &root).await?;
     let under = format!("{folder}/");
     let mut archived_pages = 0;
     let mut archived = Vec::new();

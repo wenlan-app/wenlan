@@ -267,15 +267,15 @@ async fn sync_pass(
     if !knowledge_path.exists() {
         return Ok(stats);
     }
-    if let Err(error) =
-        crate::export::knowledge::remember_rules_folder_pages(db, knowledge_path).await
-    {
-        log::warn!("[page-watcher] could not note the pages in a Rules folder: {error}");
-    }
     // A page the person moved or renamed in the folder keeps its identity:
     // its record follows the file before edits are looked for, so an edit
-    // made together with the move is read back too.
-    match crate::export::knowledge::follow_external_moves(knowledge_path) {
+    // made together with the move is read back too. No record follows a move
+    // before the folder it leaves is noted, because the record forgets that.
+    let noted = crate::export::knowledge::remember_rules_folder_pages(db, knowledge_path).await;
+    let may_move = noted.is_ok();
+    let followed =
+        noted.and_then(|_| crate::export::knowledge::follow_external_moves(knowledge_path));
+    match followed {
         Ok(0) => {}
         Ok(followed) => {
             log::info!("[page-watcher] followed {followed} page(s) moved in the folder")
@@ -299,7 +299,10 @@ async fn sync_pass(
                 log::warn!("[space-folders] could not turn off: {error}");
             }
         }
-        if config.space_folders == Some(true) && crate::space_folders::is_on(knowledge_path) {
+        if may_move
+            && config.space_folders == Some(true)
+            && crate::space_folders::is_on(knowledge_path)
+        {
             let skip: Vec<String> = config
                 .linked_vaults
                 .into_iter()
@@ -2133,6 +2136,14 @@ mod tests {
         }
         let listed = db.pages_kept_from_a_directory().await.unwrap().0;
         assert!(listed.contains(&page.id));
+        // A list that cannot be read is an error, and no record follows a move.
+        db.upsert_sync_state("skills", "held-rules", 0, "damaged")
+            .await
+            .unwrap();
+        assert!(db.pages_kept_from_a_directory().await.is_err());
+        std::fs::rename(dir.path().join(&at), dir.path().join(&file)).unwrap();
+        sync_filesystem_edits(&db, dir.path()).await.unwrap();
+        assert_eq!(writer.page_filename(&page.id).unwrap(), at);
     }
 
     #[tokio::test]

@@ -5255,14 +5255,15 @@ pub(crate) fn pages_may_lack_files(path: &Path) -> bool {
 const FIRST_FILES_AT_ONCE: usize = 500;
 
 /// Puts every page that sits in a folder named Rules, or sat there when it was
-/// archived, on the database's list of pages that held rules, and returns
-/// them. Called before anything moves pages, so leaving the folder takes none
+/// archived, or was started there as a draft, on the database's list of pages
+/// that held rules, and returns them. Called before anything moves pages, so leaving the folder takes none
 /// off the list. `None` when the pages folder has no record.
 pub async fn remember_rules_folder_pages(
     database: &crate::db::MemoryDB,
     path: &Path,
 ) -> Result<Option<Vec<String>>, WenlanError> {
     let path = path.to_path_buf();
+    let drafts = database.initial_folder_paths().await?;
     let pages = tokio::task::spawn_blocking(move || {
         let read = || {
             let control = folders::read_root(&path)?.open_dir_nofollow(".wenlan")?;
@@ -5277,6 +5278,7 @@ pub async fn remember_rules_folder_pages(
             files
                 .chain(state.archived_from)
                 .chain(state.pending_adoptions)
+                .chain(drafts.into_iter().map(|(id, dir)| (id, dir + "/")))
                 .filter(|(_, file)| crate::skill_grow::may_be_in_rules_folder(file))
                 .map(|(id, _)| id)
                 .collect::<Vec<_>>()

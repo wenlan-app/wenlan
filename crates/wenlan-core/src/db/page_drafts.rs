@@ -432,6 +432,24 @@ impl MemoryDB {
         Ok(ids)
     }
 
+    /// Each page with the folder it was asked to go to when it was started.
+    pub async fn initial_folder_paths(&self) -> Result<Vec<(String, String)>, WenlanError> {
+        let conn = self.conn.lock().await;
+        let failed = |e: libsql::Error| WenlanError::VectorDb(format!("draft folders: {e}"));
+        let mut rows = conn
+            .query(
+                "SELECT page_id, folder_path FROM page_draft_create_requests WHERE folder_path <> ''",
+                (),
+            )
+            .await
+            .map_err(failed)?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next().await.map_err(failed)? {
+            out.push((row.get(0).map_err(failed)?, row.get(1).map_err(failed)?));
+        }
+        Ok(out)
+    }
+
     /// Pages not in a file yet, meant for a folder that is gone, go to the
     /// top level.
     pub async fn clear_initial_folder_paths(&self, folder: &str) -> Result<u64, WenlanError> {

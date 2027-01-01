@@ -6936,8 +6936,8 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   and no rules ride in the connection's instructions or tell the model to follow
   them; rules read with a tool come back labelled as the person's saved content.
   The pages that hold rules are not among the pages it lists, finds, reads or
-  changes, nor one that held rules before or that the person archived, so a rule
-  for every Space is not read that way either. A page in a folder named Rules
+  changes, nor one that held rules before, that the person archived or that is
+  still a draft, so a rule for every Space is not read that way either. A page in a folder named Rules
   counts as one that holds rules, and still does after anyone moves it out.
   What stays
   readable is the library itself: a saved memory is a memory, a saved preference

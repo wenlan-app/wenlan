@@ -249,8 +249,8 @@ impl MemoryDB {
             .find(|state| state.space_id == space_id))
     }
 
-    /// Every page that holds rules now or held them before, and every archived
-    /// page: what a reader that gets no rules leaves out. Ledger rows from
+    /// Every page that holds rules now or held them before, and every page that
+    /// is archived or still a draft: what a reader that gets no rules leaves out. Ledger rows from
     /// before `HELD_RULES_KEY` forgot the pages they replaced, nearly always
     /// because the person archived them. The flag says whether any page must have a file.
     pub async fn pages_kept_from_a_directory(
@@ -263,11 +263,11 @@ impl MemoryDB {
         ids.extend(self.held_rules_pages().await?);
         let conn = self.conn.lock().await;
         let mut rows = conn
-            .query("SELECT id FROM pages WHERE status = 'archived'", ())
+            .query("SELECT id FROM pages WHERE status <> 'active'", ())
             .await
-            .map_err(db_err("archived pages"))?;
-        while let Some(row) = rows.next().await.map_err(db_err("archived page row"))? {
-            ids.insert(row.get(0).map_err(db_err("archived page id"))?);
+            .map_err(db_err("pages not active"))?;
+        while let Some(row) = rows.next().await.map_err(db_err("page row not active"))? {
+            ids.insert(row.get(0).map_err(db_err("page id not active"))?);
         }
         drop(rows);
         let has_files = conn
@@ -286,12 +286,13 @@ impl MemoryDB {
     }
 
     async fn held_rules_pages(&self) -> Result<Vec<String>, WenlanError> {
-        Ok(self
-            .skill_ledger_rows::<Vec<String>>(HELD_RULES_KEY)
-            .await?
-            .into_iter()
-            .flat_map(|(_, ids)| ids)
-            .collect())
+        let row = self.get_sync_state(LEDGER, HELD_RULES_KEY).await?;
+        // Unlike the other rows, one that cannot be read is an error: taken for
+        // an empty list, it would show the pages it names.
+        row.map_or(Ok(Vec::new()), |row| {
+            serde_json::from_str(&row.content_hash)
+                .map_err(|error| WenlanError::Generic(format!("held rules pages: {error}")))
+        })
     }
 
     /// Writes only when a page is new to the list.

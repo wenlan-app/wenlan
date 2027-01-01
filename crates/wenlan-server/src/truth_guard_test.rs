@@ -986,6 +986,41 @@ async fn ux_cloud_12_a_directory_connection_reads_no_rules_page() {
         let (status, text) = call(false, "POST", format!("{uri}/move"), &body.to_string()).await;
         assert!(status.is_success(), "{text}");
     }
+    // A draft is left out too, and one started in such a folder stays out once
+    // the folder is deleted and the page published outside it.
+    std::fs::create_dir_all(pages.join("Rules/Temporary")).unwrap();
+    let id = "page_00000000-0000-4000-8000-00000000c012";
+    let draft = db
+        .create_page_draft_with_id_in_registered_space_and_folder(
+            id,
+            "Atlas habit",
+            "Atlas zebra habit",
+            None,
+            "Rules/Temporary",
+        )
+        .await
+        .unwrap();
+    let uri_draft = format!("/api/pages/{id}");
+    let (status, text) = call(true, "GET", uri_draft.clone(), "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{text}");
+    let by_the_person = Request::post("/api/knowledge/folders/delete")
+        .header("content-type", "application/json")
+        .header(wenlan_types::requests::CALLER_HEADER, "person")
+        .header(
+            wenlan_types::requests::PERSON_KEY_HEADER,
+            crate::person_key::test_key(),
+        )
+        .body(Body::from(
+            r#"{"path":"Rules/Temporary","archive_pages":true}"#,
+        ))
+        .unwrap();
+    let status = app.clone().oneshot(by_the_person).await.unwrap().status();
+    assert!(status.is_success(), "{status}");
+    db.publish_page_draft(id, draft.version).await.unwrap();
+    let (status, text) = call(false, "GET", uri_draft.clone(), "").await;
+    assert!(status.is_success(), "{text}");
+    let (status, text) = call(true, "GET", uri_draft, "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{text}");
     for lost in [false, true] {
         if lost {
             std::fs::write(control.join("state.json"), &plain).unwrap();
