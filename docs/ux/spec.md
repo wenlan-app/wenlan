@@ -3064,6 +3064,23 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   has each one. Search shows no saves. With nothing saved it says "No pages yet". No count.
   Approved by the maintainer from a picture of it: "Yes for all" (2026-12-29 07:20Z).
   Test `UX-SPACE-5 a Space with no page yet shows what was saved in it`.
+- **UX-SPACE-7** `planned` When you ask an AI tool to change a Space, it does it there
+  and then, and so does the terminal. You are not sent to the app.
+  - It renames a Space. All that names the Space follows, and its description stays.
+  - It gives a Space a description or changes it, also while making the Space.
+  - It moves all of one Space into another: its pages and the memories saved in it
+    together. The emptied Space stays until you delete it. When both Spaces have a page
+    with the same title, nothing moves and the answer names the page.
+  It does only what you asked for and says what changed in one line, with the way to undo
+  it. Undo of a move takes back just what that move brought, never what the other Space had
+  before or got since. Deleting a Space stays your own yes.
+  A Space other people can read is not renamed by an AI tool, and nothing moves into or out of it
+  this way: the answer says so and that you can do it in Wenlan. An AI tool limited to one
+  Space, or connected from the web, can do none of this.
+  Asked for by the maintainer with an AI tool's answer that it could not turn the Space
+  "twitter" into one for all social accounts: "That we can't rename a space, and more"
+  (2027-01-01 21:27Z). The list, Undo and the limits are proposed by the agents, not yet
+  confirmed by Qi-Xuan.
 
 ## Memories shared across your AI tools
 
