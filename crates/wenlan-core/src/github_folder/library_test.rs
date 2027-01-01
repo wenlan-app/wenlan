@@ -493,16 +493,67 @@ async fn ux_sign_9_a_lock_left_by_a_power_cut_stops_nothing() {
 }
 
 /// Git 2.54 finds damage in an empty lock, and the whole copy was fetched again.
-#[test]
-fn ux_sign_9_a_lock_in_the_way_is_no_damage() {
-    // Git finds damage in a folder that is no repository.
-    let folder = tempfile::tempdir().unwrap();
-    let failed = |said: &str| is_broken(folder.path(), &End::Failed(said.into()));
-    assert!(failed("git read-tree: fatal: unable to read tree"));
-    assert!(!failed(
-        "git update-ref: fatal: update_ref failed for ref 'refs/heads/main': cannot lock ref \
-         'refs/heads/main': Unable to create '/x/.git/refs/heads/main.lock': File exists."
-    ));
+#[tokio::test]
+async fn ux_sign_9_a_lock_in_the_way_is_no_damage() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    let plan = laptop.write("Japan", "Day 0.").await;
+    laptop.sync().await;
+    laptop.edit(&plan, "Day 1.").await;
+    laptop.sync().await;
+    let folder = laptop.folder();
+    let lock = folder.join(".git/refs/heads/main.lock");
+    std::fs::write(&lock, "").unwrap();
+    let broken = || {
+        let said = "git update-ref: fatal: update_ref failed for ref 'refs/heads/main': cannot \
+                    lock ref 'refs/heads/main': Unable to create \
+                    '/x/.git/refs/heads/main.lock': File exists.";
+        is_broken(&folder, &End::Failed(said.into()))
+    };
+    assert!(!broken());
+    // A page that is damaged too is still found.
+    let object = older_version(&folder).1;
+    let whole = std::fs::read(&object).unwrap();
+    std::fs::remove_file(&object).unwrap();
+    assert!(broken(), "gone");
+    std::fs::write(&object, &whole[..whole.len() / 2]).unwrap();
+    assert!(broken(), "cut off");
+    std::fs::write(&object, whole).unwrap();
+    assert!(!broken());
+}
+
+/// The path of a version that is not the newest, and what Git keeps it in.
+fn older_version(folder: &Path) -> (String, PathBuf) {
+    let names = git(folder, &["ls-tree", "-r", "--name-only", "HEAD~1"]);
+    let path = names.lines().find(|path| path.ends_with(".wlv")).unwrap();
+    let sha = git(folder, &["rev-parse", &format!("HEAD:{path}")]);
+    let object = folder.join(format!(".git/objects/{}/{}", &sha[..2], &sha[2..]));
+    (path.to_owned(), object)
+}
+
+/// Else the next pass sends the file that is missing here as deleted.
+#[tokio::test]
+async fn ux_sign_9_damage_behind_a_lock_deletes_nothing_on_github() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    let plan = laptop.write("Japan", "Day 0.").await;
+    laptop.sync().await;
+    laptop.edit(&plan, "Day 1.").await;
+    laptop.sync().await;
+    let (path, object) = older_version(&laptop.folder());
+    let sent = world.text(&path);
+    std::fs::remove_file(object).unwrap();
+    std::fs::remove_file(laptop.folder().join(&path)).unwrap();
+    let lock = laptop.folder().join(format!(".git/{MADE}.lock"));
+    std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    std::fs::write(&lock, "").unwrap();
+    laptop.pass().await;
+    if let Ok(lock) = std::fs::File::options().write(true).open(&lock) {
+        lock.set_modified(SystemTime::now() - Duration::from_secs(120))
+            .unwrap();
+    }
+    laptop.sync().await;
+    assert_eq!(world.text(&path), sent);
 }
 
 /// It would take the place of the good one on GitHub, and the page would not

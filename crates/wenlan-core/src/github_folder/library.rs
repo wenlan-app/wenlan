@@ -148,8 +148,14 @@ fn is_broken(folder: &Path, end: &End) -> bool {
         // GitHub did not answer, before anything here was read.
         End::Failed(said) if said.starts_with("git ls-remote") => false,
         // A lock in the way is no damage, and one that was left goes by itself
-        // a minute later. Newer Git calls an empty one damage when it looks.
-        End::Failed(said) if said.contains(".lock': File exists") => false,
+        // a minute later. Newer Git calls an empty one damage when it looks at
+        // the names, so only what they hold is read.
+        End::Failed(said) if said.contains(".lock': File exists") => {
+            let look = ["rev-list", "--quiet", "--verify-objects", "--all"];
+            // Of a file that is cut off it only complains.
+            plain_git_output(folder, &look)
+                .is_ok_and(|output| output.status.code().is_some() && !output.stderr.is_empty())
+        }
         // Git reads all it has here, which takes a moment.
         End::Failed(_) => finds_damage(folder, &["fsck", "--no-dangling", "--no-progress"]),
         End::Later(_) | End::Busy(_) => false,
