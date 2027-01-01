@@ -320,8 +320,8 @@ pub(crate) async fn rename_space(
     if renaming {
         // The Space has its new name by now, so the share below follows it even
         // when this fails.
-        if let Err(error) = wenlan_core::config::rename_source_space(name, &space.name) {
-            tracing::warn!("[spaces] the sources of a renamed Space did not follow it: {error}");
+        if let Err(error) = wenlan_core::config::follow_renamed_space(name, &space.name) {
+            tracing::warn!("[spaces] the sources, skills or folders of a renamed Space did not follow it: {error}");
         }
     }
     if let Some(root) = page_root.filter(|_| renaming) {

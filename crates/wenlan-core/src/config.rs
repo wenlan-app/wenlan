@@ -629,8 +629,50 @@ pub fn update_config<R>(
     update_config_at(&config_path(), change)
 }
 
+/// What names a Space outside the library follows its new name: the sources
+/// that file into it, the skills kept for it and the folders on this computer
+/// that are tied to it. Each is tried, whatever happens to the others.
+pub fn follow_renamed_space(from: &str, to: &str) -> Result<(), WenlanError> {
+    if from == to {
+        return Ok(());
+    }
+    let home = wenlan_home();
+    let in_home = follow_in_home(&home, from, to);
+    rename_source_space(from, to).and(in_home)
+}
+
+fn follow_in_home(home: &std::path::Path, from: &str, to: &str) -> Result<(), WenlanError> {
+    let skills = crate::skill_registry::follow_renamed_space(home, from, to)
+        .map(|_| ())
+        .map_err(|error| WenlanError::Validation(format!("skills: {error}")));
+    let folders = rename_in_spaces_file(&home.join("spaces.toml"), from, to);
+    skills.and(folders)
+}
+
+/// The person's own `spaces.toml`, written in one step where it really is.
+fn rename_in_spaces_file(file: &std::path::Path, from: &str, to: &str) -> Result<(), WenlanError> {
+    let Ok(file) = std::fs::canonicalize(file) else {
+        return Ok(());
+    };
+    let body = std::fs::read_to_string(&file)?;
+    let Some(renamed) = wenlan_types::folder_space::with_renamed_space(&body, from, to) else {
+        return Ok(());
+    };
+    if to.contains('"') {
+        return Err(WenlanError::Validation(format!(
+            "spaces.toml can't hold the name {to}, so its folders still name {from}"
+        )));
+    }
+    let folder = file.parent().unwrap_or(&file);
+    let mut staged = tempfile::NamedTempFile::new_in(folder)?;
+    std::io::Write::write_all(&mut staged, renamed.as_bytes())?;
+    std::fs::set_permissions(staged.path(), std::fs::metadata(&file)?.permissions())?;
+    staged.persist(&file).map_err(|error| error.error)?;
+    Ok(())
+}
+
 /// Sources name the Space they file into; a renamed Space takes them along.
-pub fn rename_source_space(from: &str, to: &str) -> Result<(), WenlanError> {
+fn rename_source_space(from: &str, to: &str) -> Result<(), WenlanError> {
     let names_it = |source: &crate::sources::Source| source.space.as_deref() == Some(from);
     if from == to || !load_config().sources.iter().any(names_it) {
         return Ok(());

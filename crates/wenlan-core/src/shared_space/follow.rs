@@ -227,7 +227,7 @@ pub(super) async fn follow_renames(
         db.update_space(&local, &new_local, description.as_deref())
             .await?;
         super::rename_share(settings_path, &local, &new_local)?;
-        crate::config::rename_source_space(&local, &new_local)?;
+        crate::config::follow_renamed_space(&local, &new_local)?;
     }
     Ok(())
 }

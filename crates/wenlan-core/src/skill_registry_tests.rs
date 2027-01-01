@@ -1735,3 +1735,35 @@ fn ux_skill_42_a_long_skill_is_listed_as_too_large() {
         assert_eq!(refused.is_empty(), !large, "{name}: {refused}");
     }
 }
+
+#[test]
+fn ux_space_6_skills_kept_for_a_renamed_space_follow_it() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("home");
+    let kept_for = |name: &str| Scope::Space { name: name.into() };
+    for (name, space) in [("pack", "Trips"), ("plan", "Trips"), ("cook", "Home")] {
+        let source = scratch.path().join(name);
+        std::fs::create_dir(&source).unwrap();
+        std::fs::write(
+            source.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: Words.\n---\n\nDo it.\n"),
+        )
+        .unwrap();
+        import_local_fully_shown(&root, &source, 1).unwrap();
+        set_scope(&root, name, kept_for(space)).unwrap();
+    }
+    set_additions(&root, "pack", "My own line.").unwrap();
+
+    assert_eq!(follow_renamed_space(&root, "Trips", "Journeys").unwrap(), 2);
+
+    let scopes: Vec<_> = list_installed(&root).into_iter().map(|s| s.scope).collect();
+    assert_eq!(
+        scopes,
+        [kept_for("Home"), kept_for("Journeys"), kept_for("Journeys")]
+    );
+    let ready = root.join("spaces/Journeys/skills/pack/SKILL.md");
+    let ready = std::fs::read_to_string(ready).unwrap();
+    assert!(ready.contains("My own line."), "{ready}");
+    assert!(ready.contains("Space \"Journeys\""), "{ready}");
+    assert!(!root.join("spaces/Trips").exists());
+}

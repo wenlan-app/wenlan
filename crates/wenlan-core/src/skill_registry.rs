@@ -1515,6 +1515,30 @@ pub fn set_scope(root: &Path, name: &str, scope: Scope) -> Result<InstalledSkill
     Ok(record)
 }
 
+/// Every skill kept for the Space `from` is kept for `to` from now on, its new
+/// name. One that can't move stays where it is, and the error names it.
+pub fn follow_renamed_space(root: &Path, from: &str, to: &str) -> Result<usize, RegistryError> {
+    let kept_for = |scope: &Scope| matches!(scope, Scope::Space { name } if name == from);
+    let mut followed = 0;
+    let mut failed = None;
+    for (_, record) in all_records(root) {
+        if !kept_for(&record.scope) {
+            continue;
+        }
+        let scope = Scope::Space { name: to.into() };
+        match set_scope(root, &record.name, scope) {
+            Ok(_) => followed += 1,
+            Err(error) => failed = Some(error),
+        }
+    }
+    // The old folder goes once nothing is left in it.
+    let skills = skills_dir(root, &Scope::Space { name: from.into() });
+    if followed > 0 && std::fs::remove_dir(&skills).is_ok() {
+        let _ = skills.parent().map(std::fs::remove_dir);
+    }
+    failed.map_or(Ok(followed), Err)
+}
+
 /// Copy the ready copy into each tool skills folder. A same-named folder
 /// without Wenlan's marker belongs to the person: it is skipped and named in
 /// the result. Returns (written folders, skipped folders).
