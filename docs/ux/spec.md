@@ -7469,7 +7469,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     files (`收件匣` today), is open.
   - **The old `~/.wenlan`** shrinks to a few links, because installed plugins and terminals
     look there for the program. On Windows, where such a link may need special rights, it keeps a
-    copy of the program. Wenlan never promises that it will disappear.
+    copy of the program. Wenlan never promises that it will disappear. Suggested by the agents, no answer
+    yet: a fresh install never makes that folder. Its programs go where the system keeps a person's
+    programs (`~/.local/bin`), one release after the plugins learned to look there.
   - **How people get there:** first a version that understands both layouts and moves nothing.
     Then Wenlan asks once, and moves pages, Spaces, rules, skills, agents, connectors and About you together.
     Proposed by the agents, not yet confirmed by Qi-Xuan, the rest: if one
