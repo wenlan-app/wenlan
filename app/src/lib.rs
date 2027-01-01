@@ -306,6 +306,8 @@ fn production_runtime_roots(
             home.join(".config/origin-mcp"),
             wenlan_types::places::Place::Whole.under(&home),
             home.join(".origin"),
+            // Where the app keeps pages today when nothing else is chosen.
+            home.join("Wenlan/knowledge"),
         ]);
         roots.extend(wenlan_types::places::library_parts(&home));
     }
@@ -313,6 +315,13 @@ fn production_runtime_roots(
         roots.extend([local_app_data.join("wenlan"), local_app_data.join("origin")]);
     }
     roots
+}
+
+/// Whether one of `dirs`, already resolved, is the visible library folder.
+#[cfg(debug_assertions)]
+fn is_library(home: &std::path::Path, dirs: &[&std::path::Path]) -> bool {
+    std::fs::canonicalize(home.join(wenlan_types::places::LIBRARY))
+        .is_ok_and(|library| dirs.contains(&library.as_path()))
 }
 
 #[cfg(debug_assertions)]
@@ -392,9 +401,7 @@ fn validate_debug_runtime_isolation() -> Result<(), String> {
 
     // The visible library itself too, but not what else is in there: on a Mac
     // that is ~/wenlan, maybe this checkout.
-    let library = dirs::home_dir()
-        .and_then(|home| std::fs::canonicalize(home.join(wenlan_types::places::LIBRARY)).ok());
-    if library.is_some_and(|library| [&state_dir, &data_dir].contains(&&library)) {
+    if dirs::home_dir().is_some_and(|home| is_library(&home, &[&state_dir, &data_dir])) {
         return Err("WENLAN_DEV_STATE_DIR must not use the library folder".to_string());
     }
     for protected in production_runtime_roots(dirs::home_dir(), dirs::data_local_dir()) {
@@ -2702,6 +2709,18 @@ mod platform_tests {
 
         assert!(roots.contains(&fake_local_app_data.join("wenlan")));
         assert!(roots.contains(&fake_local_app_data.join("origin")));
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn ux_anywhere_25_a_dev_run_is_never_the_library_folder_itself() {
+        let home = tempfile::tempdir().unwrap();
+        let library = home.path().join("Wenlan");
+        let checkout = library.join("target/dev");
+        std::fs::create_dir_all(&checkout).unwrap();
+        let [library, checkout] = [library, checkout].map(|dir| dir.canonicalize().unwrap());
+        assert!(is_library(home.path(), &[&checkout, &library]));
+        assert!(!is_library(home.path(), &[&checkout]));
     }
 }
 

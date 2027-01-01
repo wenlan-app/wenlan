@@ -294,7 +294,7 @@ pub(super) async fn prepare_startup_state(
             }
 
             let legacy_pages = home.join("Origin/knowledge");
-            let new_pages = wenlan_dot.join("pages");
+            let new_pages = Place::Pages.under(&home);
             let legacy_has_md = std::fs::read_dir(&legacy_pages)
                 .map(|entries| {
                     entries
