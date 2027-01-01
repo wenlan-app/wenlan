@@ -41,7 +41,14 @@ async fn folder_space(
             return Ok(Some(mapped.clone()));
         }
     } else {
-        for space in registered {
+        let preferred = hint.registered(|name| registered.contains(name));
+        let mut spaces: Vec<_> = registered.iter().collect();
+        spaces.sort_unstable_by(|a, b| {
+            (Some(a.as_str()) != preferred)
+                .cmp(&(Some(b.as_str()) != preferred))
+                .then_with(|| a.cmp(b))
+        });
+        for space in spaces {
             if let Some(binding) = client.repo_wiki_binding(space).await? {
                 if repo_wiki::same_root(&binding.repo_root, &top.to_string_lossy()) {
                     return Ok(Some(space.clone()));
@@ -849,6 +856,47 @@ pub async fn print_folder(client: &WenlanClient) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn init_prefers_folder_name_then_alphabetical_repository_binding() {
+        use std::io::{Read, Write};
+
+        for (folder, expected) in [("trips", "trips"), ("other", "alpha")] {
+            for _ in 0..10 {
+                let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                let address = listener.local_addr().unwrap();
+                let server = std::thread::spawn(move || {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut request = [0; 4096];
+                    let size = stream.read(&mut request).unwrap();
+                    let request = String::from_utf8_lossy(&request[..size]);
+                    assert!(request.starts_with(&format!("GET /api/spaces/{expected}/wiki/repo ")));
+                    let body = format!(
+                        r#"{{"space":"{expected}","repo_root":"/src/trips","folder":"wiki"}}"#
+                    );
+                    write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(), body
+                    )
+                    .unwrap();
+                });
+                let keys = tempfile::tempdir().unwrap();
+                let client = WenlanClient::for_test(&format!("http://{address}"))
+                    .with_person_key_root(keys.path());
+                let hint = FolderSpaceHint {
+                    mapped: None,
+                    repository: Some(folder.into()),
+                };
+                let registered = HashSet::from(["alpha".to_string(), "trips".to_string()]);
+                let selected = folder_space(&client, &hint, &registered, Path::new("/src/trips"))
+                    .await
+                    .unwrap();
+                assert_eq!(selected.as_deref(), Some(expected));
+                server.join().unwrap();
+            }
+        }
+    }
 
     #[tokio::test]
     async fn init_finds_renamed_space_from_repository_binding() {
