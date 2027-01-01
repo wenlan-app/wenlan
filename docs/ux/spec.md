@@ -7297,7 +7297,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   syncing, every line a person typed is on the page, in a suggestion, on a second page
   or in an archived page they are told about, never only in a file or a history nobody
   shows. What they delete for good or have forgotten is not lost, it is gone: an old copy
-  with no new edit never brings it back, also after months away.
+  with no new edit never brings it back, also after months away. A copy with a new edit is kept as an archived
+  page, as said below, and the deleted text is in it until they delete that one too.
   Changes to different lines both stay, whoever made them. Where a person and an AI
   changed the same lines, the person's stay and the AI's become a suggestion. Where two
   people did, both pages stay. Where two AIs did, the newer stays and the other becomes
@@ -7311,9 +7312,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   rename here and an edit there end as one page.
   A page deleted in one place and edited in another by someone who had not seen the
   delete: a person's edit brings the page back, an AI's is kept in an
-  archived page and said. A page deleted for good stays deleted: the words
-  the person put in without knowing of it, and only those, become an archived page, on every
-  computer, and Wenlan says so. A second page made from it in the meantime goes the same way (agreed by Qi-Xuan,
+  archived page and said. A page deleted for good stays deleted: a version
+  a person wrote without knowing of it is kept whole as an archived page, on every
+  computer, and Wenlan says so and offers to delete that one for good too (agreed by Qi-Xuan,
   2027-01-01 08:53Z, 「Sure」). Clocks decide which version is on top, never whether something is kept.
   This holds whichever computer wakes first, with three computers, and when the
   connection, the power or the disk gives out in the middle. All computers end with the
