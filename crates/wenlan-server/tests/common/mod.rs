@@ -119,6 +119,8 @@ async fn copy_migrated_db(dir: &Path) {
             !build.path().join(format!("{DB_FILE}-wal")).exists(),
             "the built test database still has a write-ahead log"
         );
+        // A run stopped halfway through the copy must not leave it named whole.
+        let _ = std::fs::remove_file(&built_by);
         std::fs::copy(build.path().join(DB_FILE), &image).expect("keep the test database");
         std::fs::write(&built_by, run).expect("record the test database run");
     }
