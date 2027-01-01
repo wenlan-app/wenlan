@@ -22,11 +22,13 @@ describe("pinned pages", () => {
     expect(JSON.parse(localStorage.getItem(PINNED_PAGES_PREFERENCE_KEY) ?? "[]")).toEqual([{ id: "b", title: "Agents" }]);
   });
 
-  it("moves a pin before another, or to the end", () => {
+  it("moves a pin before a higher row, after a lower one, and nowhere when the row is gone", () => {
     for (const id of ["a", "b", "c"]) pinPage({ id, title: id });
     movePinnedPage("c", "a");
     expect(readPinnedPages().map((page) => page.id)).toEqual(["c", "a", "b"]);
-    movePinnedPage("c", null);
+    movePinnedPage("c", "b");
+    expect(readPinnedPages().map((page) => page.id)).toEqual(["a", "b", "c"]);
+    movePinnedPage("a", "gone");
     expect(readPinnedPages().map((page) => page.id)).toEqual(["a", "b", "c"]);
   });
 

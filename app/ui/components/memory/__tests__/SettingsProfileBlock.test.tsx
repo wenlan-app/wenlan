@@ -33,6 +33,7 @@ vi.mock("../../../lib/tauri", () => ({
   removeAvatar: vi.fn().mockResolvedValue(null),
   getCaptureStats: vi.fn().mockResolvedValue({ clipboard: 0, screen: 0 }),
   getKnowledgePath: vi.fn().mockResolvedValue("/Users/test/Wenlan/pages"),
+  getIndexStatus: vi.fn().mockResolvedValue({}),
   listAgents: vi.fn().mockResolvedValue([]),
   updateAgent: vi.fn().mockResolvedValue(null),
   deleteAgent: vi.fn().mockResolvedValue(null),

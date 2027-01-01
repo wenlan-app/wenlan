@@ -136,6 +136,23 @@ fn queue_status_wire(
     }
 }
 
+/// The daily backup for `/api/status`: there only when the last try failed,
+/// with the reason the daemon kept and when the newest daily copy was taken.
+/// A copy a restore set aside is not a daily one, as in `wenlan status`.
+fn daily_backup_status(
+    backups: &std::path::Path,
+) -> Option<wenlan_types::responses::DailyBackupStatus> {
+    use wenlan_core::store::backup;
+    let failure = backup::last_failure(backups)?;
+    Some(wenlan_types::responses::DailyBackupStatus {
+        last_taken_at: backup::list(backups)
+            .into_iter()
+            .find(|copy| !copy.before_restore)
+            .map(|copy| copy.taken_at),
+        failure,
+    })
+}
+
 /// GET /api/status - Get indexing status
 pub async fn handle_status(
     State(state): State<Arc<RwLock<ServerState>>>,
@@ -234,6 +251,7 @@ pub async fn handle_status(
         capabilities: vec!["default_save_space".to_string()],
         truth,
         files_mirror: crate::files_mirror::read_status(),
+        daily_backup: daily_backup_status(&wenlan_core::store::backup::backups_dir()),
     }))
 }
 
@@ -2223,6 +2241,55 @@ mod recent_endpoints_tests {
         assert_eq!(
             super::queue_status_wire(working),
             QueueStatus::Active { pending: 4, failed }
+        );
+    }
+
+    /// Settings can only say the daily backup failed if the status carries
+    /// it: the reason the daemon kept, and the newest daily copy (never one
+    /// a restore set aside). Once a backup worked the field is gone, so
+    /// nothing on screen keeps reporting an old failure. The folder is the
+    /// test's own, so no real library's backups are read or touched.
+    #[test]
+    fn ux_cli_22_the_status_carries_why_the_last_daily_backup_failed() {
+        use wenlan_core::store::backup;
+        let backups = tempfile::tempdir().unwrap();
+        for (name, taken_at) in [
+            ("2026-12-30-120000", 1_798_632_000),
+            ("before-restore-2026-12-31-120000", 1_798_718_400),
+        ] {
+            let dir = backups.path().join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let record = serde_json::json!({"format": 1, "taken_at": taken_at, "schema": 1,
+                                            "pages": 1, "memories": 1, "bytes": 1, "parts": []});
+            std::fs::write(dir.join(backup::RECORD_FILE), record.to_string()).unwrap();
+        }
+        let mut status: wenlan_types::responses::StatusResponse = serde_json::from_str(
+            r#"{"is_running":true,"files_indexed":0,"files_total":0,"sources_connected":[]}"#,
+        )
+        .unwrap();
+
+        backup::note_failure(
+            backups.path(),
+            Some("not enough free disk space".to_string()),
+        );
+        status.daily_backup = super::daily_backup_status(backups.path());
+        let wire = serde_json::to_value(&status).unwrap();
+        assert_eq!(
+            wire["daily_backup"]["failure"],
+            "not enough free disk space"
+        );
+        assert_eq!(
+            wire["daily_backup"]["last_taken_at"].as_i64(),
+            Some(1_798_632_000),
+            "the newest daily copy, not the newer one a restore set aside"
+        );
+
+        backup::note_failure(backups.path(), None);
+        status.daily_backup = super::daily_backup_status(backups.path());
+        let wire = serde_json::to_value(&status).unwrap();
+        assert!(
+            wire.get("daily_backup").is_none(),
+            "a backup that worked leaves no such field: {wire}"
         );
     }
 

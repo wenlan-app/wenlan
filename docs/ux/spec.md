@@ -1265,6 +1265,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   sentence you wrote, edited or accepted, the page stays as it is and the
   rebuild waits as one card for that page; only you accept it, in the Wenlan
   app, and an AI write that could not land on your sentences says which ones.
+  A line you wrote twice is kept twice (test
+  `ux_who_2_a_line_written_twice_is_kept_twice`), and an AI write's change to it is
+  named in the answer instead of proposed, since a proposal could reach the wrong copy
+  (test `a_change_to_a_line_written_twice_is_dropped_not_proposed`).
   When a source changes, the automatic update goes sentence by sentence
   instead, on a page you edited too: the AI's own sentences change in place
   and yours stay, with a proposal only when their facts changed. A page that
@@ -3060,6 +3064,33 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   has each one. Search shows no saves. With nothing saved it says "No pages yet". No count.
   Approved by the maintainer from a picture of it: "Yes for all" (2026-12-29 07:20Z).
   Test `UX-SPACE-5 a Space with no page yet shows what was saved in it`.
+- **UX-SPACE-7** `planned` When you ask an AI tool to change a Space, it does it there
+  and then, and so does the terminal. You are not sent to the app.
+  - It renames a Space. Its pages, memories, folders, repository and skills follow, and the description stays. An empty
+    name, or one another Space has in any capitals, is refused and nothing changes.
+  - It gives a Space a description, changes or clears it, also while making the Space.
+  - It moves all of one Space into another: every page, drafts too, and every memory, all of them or
+    none. The old Space stays, empty, with its name, description and settings, until you
+    delete it. When both Spaces have pages with the same title, nothing moves and the
+    answer names them.
+  It does only what you asked for. The answer says in one line what changed, with how many pages and
+  memories moved. After a new name or description it gives the old one, so you can ask for it back.
+  After a move it gives the `wenlan undo CODE` line of `UX-CLI-19`, which you run, never an AI
+  tool. That takes back just what the move brought and is still there, as it reads now, never what the
+  other Space had before or got since. It works until the old Space is deleted or renamed, and
+  then says why it can't. Deleting a Space stays your own yes.
+  A Space that is shared with anyone, or waits to be, is left alone by an AI tool, also when it
+  runs the terminal command: no new name or description, and nothing moves into or out of it. The answer says so and that you can do
+  it in Wenlan or type it in your own terminal. An AI tool limited to one Space, or connected from the web, can do none of this.
+  Tests to come: `ux_space_7_a_rename_keeps_the_description`,
+  `ux_space_7_a_move_takes_pages_and_memories`,
+  `ux_space_7_two_pages_with_one_title_stop_the_move`,
+  `ux_space_7_undo_takes_back_only_what_the_move_brought` and
+  `ux_space_7_an_ai_tool_leaves_a_shared_space_alone`.
+  Asked for by the maintainer with an AI tool's answer that it could not turn the Space
+  "twitter" into one for all social accounts: "That we can't rename a space, and more"
+  (2027-01-01 21:27Z). The list, Undo and the limits are proposed by the agents, not yet
+  confirmed by Qi-Xuan.
 
 ## Memories shared across your AI tools
 
@@ -7593,8 +7624,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     07:53Z), suggested by the agents, no answer yet: files the person added to Wenlan as a source are
     copied to `~/.wenlan/sources`. Their text is in the library, and the files are in no shared copy. The
     daily backup holds them (UX-CLI-22). They get a folder `sources` and stay on their computer. A theme the person made, and their picture, stay on their computer.
-  - **Later:** the Brief and handoffs (settled 2027-01-01 02:19Z, 「Handoffs and briefs put them
-    in the todo later」). Suggested by the agents: people and topics the person named or joined, and
+  - **Will be added** (decided by Qi-Xuan, 2027-01-01 18:44Z): the Brief and handoffs, to the
+    person's own computers and their GitHub or Drive, in the second of two steps (UX-ANYWHERE-31). It takes the place of
+    「Handoffs and briefs put them in the todo later」 (02:19Z).
+  - **Later,** suggested by the agents: people and topics the person named or joined, and
     the other suggestions that wait for the person, so they can be answered on any computer.
   - **Stays out** (suggested by the agents): sign-ins and keys, always. Settings of one computer.
     Conversations kept whole, which are large and the most private. Files and folders that are only connected stay where the
@@ -7610,14 +7643,14 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 
 - **UX-ANYWHERE-25** `planned` One folder a person can see, `Wenlan`, holds their whole
   library, and each Space is one folder in it. Decided by Qi-Xuan, 2027-01-01 07:33Z, `agents` and
-  `connectors` at 07:52Z.
+  `connectors` at 07:52Z, `BRIEF.md` and `handoffs` at 18:44Z.
   Nothing has moved yet.
 
   ```text
   ~/Wenlan/
     spaces/
-      Trips/     pages/  memories/  rules/  skills/
-      Work/      pages/  memories/  rules/  skills/
+      Trips/     BRIEF.md  handoffs/  pages/  memories/  rules/  skills/
+      Work/      BRIEF.md  handoffs/  pages/  memories/  rules/  skills/
     pages/       pages in no Space
     memories/    memories in no Space
     rules/       rules that count everywhere
@@ -7638,7 +7671,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     this place, until the move.
   - **What counts there:** pages, rules, skills, agents, connectors and About you in this folder are
     the real files, and an edit made in any editor stands. A person who has no agents or no connectors never sees
-    that folder. Memories are for reading. About you, rules,
+    that folder. Memories are for reading, and so are the Brief and handoffs (UX-ANYWHERE-31). About you, rules,
     skills, agents, connectors and memories are never taken for pages, so what shares or exports pages
     never meets them (UX-YOU-5). Pages are read and written only in `pages` folders. A connected
     Obsidian vault keeps its copy inside `pages/`, whatever its name is, and a folder that lies in the library
@@ -7700,9 +7733,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     versions, `Sync data` (「can it be more better named?」, 06:22Z), and keeping `.wenlan` beside
     `Wenlan` (「I mean why .wenlan not sit under wenlan」, 07:27Z).
   - **What has no place yet,** suggested by the agents, no answer yet:
-    - The Brief of a Space becomes `BRIEF.md` in the folder of the Space, written by Wenlan and only for reading,
-      as `sessions/_status/<Space>.md` is today. A handoff is not a file. It updates the Brief and
-      leaves memories. Where the Brief's earlier states go is open.
+    - Where the Brief's earlier states go is open. The Brief and handoffs themselves have a place
+      (UX-ANYWHERE-31).
     - Session logs of older versions, in `~/.wenlan/sessions`, stay where they are. Wenlan writes them no
       more, and people let their AI tools keep their own handoffs there.
     - Files added as a source go to `sources` at the top, and the pages' links to them follow.
@@ -7812,6 +7844,42 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_anywhere_30_the_line_says_when_the_library_was_last_complete`,
   `ux_anywhere_30_an_exported_space_has_its_pictures`.
 
+- **UX-ANYWHERE-31** `planned` A person can read where each job stands as files in the folder of its
+  Space (UX-ANYWHERE-25): `BRIEF.md`, a short overview with one line per job, and `handoffs/`, one
+  page per open job with the details. Decided by Qi-Xuan, 2027-01-01 18:44Z, to the folder picture and the two
+  steps told before the yes.
+  - **Today** there are no such files. The Brief is in the library, a line per job and, when an AI tool
+    wrote them (UX-HAND-1) or Wenlan filled them in (UX-HAND-3), its details.
+  - AI tools write both through Wenlan, and the person only reads the files.
+  - A finished job's page leaves `handoffs/` and stays findable in Wenlan.
+  - **Two steps.** First the files on each computer, each showing its own Brief. Then the same folders on the person's
+    other computers and in their own GitHub or Drive, with the rest of the joining work, because two chats can change
+    the same Brief at once.
+  - A team Space gets neither for now, so private work never lands where a team looks.
+  - Proposed by the agents, not yet confirmed by Qi-Xuan, the rest:
+    - The files show what the Brief already holds, so there is no second copy to keep current. Each says at the
+      top that Wenlan writes it and that a change made there is not taken in, as for memories (UX-ANYWHERE-27).
+      They are never taken for pages, so what shares or exports pages never meets them.
+    - A Space that is given to a team or to someone else goes without them.
+    - Every open job has a page. One without details says so there.
+    - A finished job's line leaves `BRIEF.md` too. A search in Wenlan for words of its line finds it,
+      with the day it was finished, and for words of its details on a computer that has them.
+    - Text Wenlan took from a chat word for word, which it does when a chat stopped without a handoff and no AI could sum it up, stays on
+      its computer. The page in the shared copy has the line, and says that the details are on that computer.
+    - The second step waits until a Space is the same Space everywhere (UX-ANYWHERE-29). Jobs are then joined
+      one by one. Two new jobs both stay. When one job was changed on two computers, the newest words are in the Brief and the others in its
+      history. One that was finished here and changed there is open again.
+    - `docs/PRIVACY.md` says that the Brief and handoffs go along before a version does it.
+    - Handoffs that people's AI tools keep in `~/.wenlan/sessions` stay where they are.
+  Tests to write: `ux_anywhere_31_every_open_job_has_its_line_and_its_page`,
+  `ux_anywhere_31_a_finished_job_leaves_the_files_and_a_search_finds_it`,
+  `ux_anywhere_31_an_edit_in_a_file_changes_no_job`,
+  `ux_anywhere_31_a_team_space_gets_no_brief_file`,
+  `ux_anywhere_31_a_space_given_to_a_team_goes_without_brief_and_handoffs`,
+  `ux_anywhere_31_words_taken_from_a_chat_stay_on_the_computer`,
+  `ux_anywhere_31_jobs_changed_on_two_computers_are_joined_one_by_one`.
+  原文：「Let's address the saved location with the file structures together」（2027-01-01 18:36Z）；「Yes!」（18:44Z, to the folder picture with `BRIEF.md` and `handoffs/`, after the two steps were told）
+
 ### How a build is checked against this section
 
 A requirement marked `planned` here becomes `shipped` only when its row has passed on the
@@ -7830,6 +7898,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
 |24 what travels|First|the tests named there|two computers and the shared copy opened side by side, on a made-up library with every kind|
 |25 one folder, a folder per Space|First: the version that moves nothing. Later, in a release after it: the question and the move|the tests named there|a copy of a real library moved, and moved back, on a Mac and on Windows, the folder open in Obsidian, and an installed plugin of 0.24.10 still finding Wenlan|
 |27 memories readable on the computer|Later, with the move of 25, so that no folder appears before the question|the tests named there|the folder opened in a file manager on a made-up library with two Spaces|
+|31 the Brief and open jobs readable|Later, with the move of 25: the files on one computer. After 29: the other computers and the shared copy|the tests named there|both files read in a plain editor with Wenlan stopped, on a made-up library with two Spaces; then one job changed on two computers, both offline|
 |29 a Space by any name|First: a late edit follows its Space. Later, with the move of 25: the folders|the tests named there|a Space renamed on one of two computers while the other is off|
 |30 what could be brought back|First: the line and its list. Later: the export|the tests named there|the line read on a computer that is behind|
 |28 About you on the person's other computers|First|the tests named there|one line added to a made-up About you on one computer, read by an AI tool on the other|
@@ -8293,8 +8362,8 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   exact change has an undo today: a page an AI tool or the terminal updated, an
   archived page, a forgotten memory, a removed skill, a rule an AI tool
   changed. New items, waiting changes, page text
-  the person asked for in their own words (UX-WHO-2), a rename, a move to another
-  Space, a waiting change the person accepted, and changes without an undo show no such line
+  the person asked for in their own words (UX-WHO-2), a rename, a page's move to another
+  Space (a whole Space's move will have one, UX-SPACE-7), a waiting change the person accepted, and changes without an undo show no such line
   (a link Wenlan updated after a rename is new text, so it has one). `wenlan undo CODE` runs the undo
   the item already had, with its questions and person-only checks, and prints a
   receipt ("page put back"). The code is made from the item and the change;
@@ -8388,7 +8457,9 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   pushes out the whole ones. When all rules, all skills or all added files are gone, the
   newest copy that has them stays too. One file deleted among others that stay is kept
   for the seven backups, no longer. `wenlan status` names the last one, and why the last
-  try failed when it did. Tests
+  try failed when it did. Settings says it too while the last try has failed, with the reason and the day of the
+  newest backup, where it shows the library's folder, and says nothing about backups when it worked. A page left open
+  follows within a minute. When Wenlan can't be read at that moment, Settings says nothing about backups, because an old failure is not shown as today's. Tests
   `ux_cli_22_a_damaged_library_comes_back_whole_and_the_restore_can_be_undone`,
   `going_back_keeps_which_tools_are_on_and_can_be_undone`,
   `going_back_keeps_what_the_person_stopped_wenlan_from_reading`,
@@ -8400,7 +8471,11 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   `ux_cli_22_a_file_added_in_the_app_comes_back`,
   `ux_cli_22_added_files_are_copied_after_the_database`,
   `the_list_says_what_there_is_and_how_to_go_back`,
-  `ux_cli_22_the_backup_holds_the_teams_pages`.
+  `ux_cli_22_the_backup_holds_the_teams_pages`,
+  `cleanup_failure_does_not_note_a_failed_backup`,
+  `UX-CLI-22: settings says that the last daily backup failed, and why`,
+  `UX-CLI-22: a page left open shows a new failure while offline`,
+  `UX-CLI-22: a failed refresh hides an old failure until it can be read again`.
   原文：card "Yes, in this order"（2026-12-24），item 3 "A daily backup you can
   restore: one copy a day, and one step to go back".
 
@@ -8655,12 +8730,16 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   Activity's "ready for review" count (also in Settings and Diagnostics). On the
   Review screen, each chip counts exactly the rows its filter shows, "All" is
   the sum of the chips, and the header is the "All" number. Pages counts the
-  page decisions, the pages whose sources changed (all of them, with the true
-  total from the daemon, not only the first ten listed) and the notes whose
-  source note or code changed. Each section heading counts only its own rows.
+  page decisions and the notes whose source note or code changed. Pages that are
+  only out of date are nobody's decision (UX-HAND-16) and count nowhere: one
+  quiet line under the decisions says how many there are, with the true total
+  from the daemon ("54 pages may be out of date."), and Show opens the list,
+  where a page can still be updated. Nothing else to decide reads as all caught
+  up, also when that line is there. That they count nowhere is proposed by the
+  agents, shown to Qi-Xuan as a picture on 2027-01-01. Test
+  `ux_review_2_pages_only_out_of_date_are_one_line_and_not_counted`. Each section heading counts only its own rows.
   A "+" shows only when a total is genuinely unknown. Known gap, not yet equal
-  with Activity: pages to refresh and notes whose code changed count in Review
-  only (the first comes from a distill run the Review screen starts, the second
+  with Activity: notes whose code changed count in Review only (that
   re-reads the files behind every code basis and depends on the everyday model,
   so Activity cannot count them without doing that work on every refresh). The
   AI-tool listing (`list_refinements`) lists only the proposals waiting for a
@@ -8668,7 +8747,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   source or code, or pages to refresh, and it leaves what Wenlan found out
   unless `action` names it. There is no terminal listing of the queue and no
   sidebar count. The dialog's "3 of N" counts only the items the dialog walks
-  (decisions and pages to refresh), so it is lower than "All" by the notes with
+  (the decisions; opened from the out-of-date list, that list), so it is lower than "All" by the notes with
   a changed source or code, which are decided on the note.
   Summary of the maintainer's 2026-12-09 ask (not his words): the same number
   everywhere on one screen.

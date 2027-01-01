@@ -69,7 +69,7 @@ type PrimaryNavigationProps = {
   readonly activeRecentTile?: { readonly kind: "skill" | "rule" | "team-page"; readonly id: string } | null;
   readonly onOpenPinnedPage?: (id: string) => void;
   readonly onUnpinPage?: (id: string) => void;
-  readonly onMovePinnedPage?: (id: string, beforeId: string | null) => void;
+  readonly onMovePinnedPage?: (id: string, targetId: string) => void;
   readonly newSidebar?: boolean;
   readonly onNavigateActivity?: () => void;
   readonly activityNeedsYou?: boolean;
@@ -223,11 +223,7 @@ export function PrimaryNavigation({
               onDrop={(event) => {
                 event.preventDefault();
                 if (draggedPin) {
-                  // Dragged down, the page lands below the row it is dropped on,
-                  // so one row down moves it and the last place can be reached.
-                  const from = pinnedPages.findIndex((pin) => pin.id === draggedPin);
-                  const to = pinnedPages.findIndex((pin) => pin.id === page.id);
-                  onMovePinnedPage?.(draggedPin, from !== -1 && from < to ? pinnedPages[to + 1]?.id ?? null : page.id);
+                  onMovePinnedPage?.(draggedPin, page.id);
                 }
                 setDraggedPin(null);
               }}
