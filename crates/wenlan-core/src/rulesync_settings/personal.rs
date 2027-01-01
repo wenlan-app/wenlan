@@ -1688,6 +1688,21 @@ fn exact_reference(tool: &str, value: &str) -> bool {
     }
 }
 
+/// How a person writes an environment variable in this tool's settings, in the
+/// one form `exact_reference` and the Codex fields below take. `None` for a
+/// tool whose references Wenlan doesn't read.
+pub fn reference_form(tool: &str) -> Option<&'static str> {
+    Some(match tool {
+        "claudecode" | "geminicli" => "write ${NAME} in its place",
+        "cursor" => "write ${env:NAME} in its place",
+        "opencode" => "write {env:NAME} in its place",
+        "codexcli" => {
+            "name that variable in env_vars (env_http_headers for a server on the web) in its place"
+        }
+        _ => return None,
+    })
+}
+
 /// Whether a string in a setting may hold a key. Every string leaf and name
 /// goes through this: a token-looking part (`leaf_safe`), a flag or
 /// assignment that carries a value (`command_risky`), a credential word
@@ -3189,6 +3204,27 @@ pub fn enrolled(home: &Path, location: &Location, tools: &BTreeSet<&str>) -> boo
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn ux_skill_27_the_advice_is_a_form_the_tool_itself_takes() {
+        for tool in ["claudecode", "geminicli", "cursor", "opencode"] {
+            let advice = reference_form(tool).unwrap();
+            let form = advice.split(' ').nth(1).unwrap();
+            assert!(exact_reference(tool, form), "{tool}: {advice}");
+        }
+        for (field, value) in [
+            ("env_vars", serde_json::json!(["API_KEY"])),
+            ("env_http_headers", serde_json::json!({"X-Key": "API_KEY"})),
+        ] {
+            assert!(reference_form("codexcli").unwrap().contains(field));
+            assert!(safe_field("codexcli", field, &value), "{field}");
+        }
+        // Wenlan reads no reference there, so it gives no advice.
+        for tool in ["copilotcli", "musecode", "antigravity-ide"] {
+            assert!(!exact_reference(tool, "${NAME}"));
+            assert_eq!(reference_form(tool), None);
+        }
+    }
 
     #[test]
     fn putting_an_mcp_server_back_keeps_the_comments_inside_it() {

@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 use wenlan_core::rulesync_personal::personal_target;
 use wenlan_core::rulesync_personal::{check_delivery_paths, fingerprint, DeliveryWorktrees};
 use wenlan_core::rulesync_settings::personal::{
-    can_create_settings, codex_env_fix, enrolled, equivalent, project, project_update, reviewable,
-    Adoption, Catalog, Document, Entry, Feature, Key, Location, ReceiptLayoutError, RecordedEntry,
-    Refusal,
+    can_create_settings, codex_env_fix, enrolled, equivalent, project, project_update,
+    reference_form, reviewable, Adoption, Catalog, Document, Entry, Feature, Key, Location,
+    ReceiptLayoutError, RecordedEntry, Refusal,
 };
 use wenlan_types::rulesync::{
     KeptInPlace, PullbackAction, PullbackCard, PullbackDecision, PullbackKind,
@@ -716,12 +716,15 @@ pub(super) struct SettingShares {
 }
 
 fn key_notice(tool: &str, name: Option<&str>) -> String {
+    let advice = reference_form(tool).map_or_else(String::new, |form| {
+        format!(" Put that value in an environment variable and {form}. Then Wenlan looks again.")
+    });
     format!(
-        "{} keeps its key in {}, so it isn't shared. {}",
+        "{} has a value in {} {}{advice}",
         name.filter(|s| !s.is_empty() && !s.contains(char::is_control))
             .unwrap_or("A server"),
         tool_name(tool),
-        SharingStay::KEY_GUIDANCE,
+        SharingStay::MAY_BE_A_KEY,
     )
 }
 

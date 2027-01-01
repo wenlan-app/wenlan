@@ -5069,7 +5069,7 @@ mod tests {
         assert_eq!(plan.stays.len(), 1);
         assert!(plan.stays[0]
             .reason
-            .starts_with("held keeps its key in Codex,"));
+            .starts_with("held has a value in Codex that may be a key,"));
         let shown = serde_json::to_string(&plan).unwrap();
         assert!(!shown.contains("synthetic-sentinel"));
         assert_eq!(tree(&home), adopted, "a preview writes nothing");
@@ -5497,7 +5497,7 @@ mod tests {
         (f, before)
     }
 
-    const KEY_NOTICE: &str = "keyed keeps its key in Codex, so it isn't shared. Put the key in an environment variable and refer to it as ${NAME}; then it's shared to the tools that can read an environment reference.";
+    const KEY_NOTICE: &str = "keyed has a value in Codex that may be a key, so it isn't shared. Put that value in an environment variable and name that variable in env_vars (env_http_headers for a server on the web) in its place. Then Wenlan looks again.";
 
     // The old writer inserted a comma before existing whitespace and a
     // newline-indented member just before the close of mcpServers.
