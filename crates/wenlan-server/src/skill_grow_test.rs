@@ -5452,6 +5452,8 @@ async fn ux_skill_6_undo_of_a_night_finds_a_line_a_second_refresh_changed() {
         night_adds_a_line(&scratch, &space, true).await;
 
         let mut rules = rules_of(&scratch, &space).await;
+        // As saved by a version that did not keep the ids.
+        rules.undo.as_mut().unwrap().added.clear();
         let mut lines = rules.lines.clone();
         let night = lines.iter().position(|line| line.text == NIGHT).unwrap();
         if stays_on_the_page {
@@ -5473,6 +5475,34 @@ async fn ux_skill_6_undo_of_a_night_finds_a_line_a_second_refresh_changed() {
         assert!(!left.contains(NIGHT), "{stays_on_the_page}: {left}");
         assert!(left.contains(GENERAL_QUOTE), "{left}");
     }
+}
+
+/// A line that was for this Space only, and that the night made one for every
+/// Space, goes back to this Space only.
+#[tokio::test]
+async fn ux_skill_6_undo_of_a_night_takes_back_a_line_it_made_general() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(true).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
+    let space = space_with_one_shared_line(&scratch).await;
+    night_adds_a_line(&scratch, &space, true).await;
+    let mut rules = rules_of(&scratch, &space).await;
+    let undo = rules.undo.as_mut().unwrap();
+    undo.added.clear();
+    let mut own = rules.lines.iter().find(|line| line.text == NIGHT).cloned();
+    own.as_mut().unwrap().general = false;
+    undo.before_lines.extend(own);
+    scratch.db.set_space_rules_state(&rules).await.unwrap();
+
+    let (status, undone) = undo_night(&scratch, &space).await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{undone}");
+    let left = shared_rules(&scratch).await;
+    assert!(!left.contains(NIGHT), "{left}");
+    assert!(left.contains(GENERAL_QUOTE), "{left}");
 }
 
 /// The Undo only takes out of the shared rules what the night put there. A

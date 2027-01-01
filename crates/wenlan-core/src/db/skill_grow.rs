@@ -86,9 +86,9 @@ pub struct RulesPageUndo {
     pub before_deleted_fingerprints: Vec<String>,
     pub applied_version: i64,
     pub applied_at: i64,
-    /// The id of every line put on the page since `before_lines`, also one a
-    /// later refresh gave another id or took off: the shared rules keep a line
-    /// under the id it came with.
+    /// The id of every line for all Spaces that `before_lines` did not have as
+    /// such, also one a later refresh gave another id or took off: the shared
+    /// rules keep a line under the id it came with.
     #[serde(default)]
     pub added: std::collections::BTreeSet<String>,
 }
@@ -96,9 +96,11 @@ pub struct RulesPageUndo {
 impl RulesPageUndo {
     /// Adds to [`Self::added`] what `lines`, now on the page, has new.
     pub fn note_added(&mut self, lines: &[SkillLine]) {
-        let new = lines
-            .iter()
-            .filter(|line| !self.before_lines.iter().any(|old| old.id == line.id));
+        let had = |id: &str| {
+            let mut before = self.before_lines.iter();
+            before.any(|old| old.general && old.id == id)
+        };
+        let new = lines.iter().filter(|line| line.general && !had(&line.id));
         self.added.extend(new.map(|line| line.id.clone()));
     }
 }

@@ -586,13 +586,15 @@ async fn write_maintained_rules_page(
             .write_page_gated(db, &written)
             .await?;
     }
-    state.lines = reconciled.lines;
-    state.deleted_fingerprints = reconciled.deleted_fingerprints;
     let mut undo = RulesPageUndo {
         applied_version: written.version,
         applied_at: now,
         ..undo
     };
+    // What an earlier refresh of the day added, then what this one did.
+    undo.note_added(&state.lines);
+    state.lines = reconciled.lines;
+    state.deleted_fingerprints = reconciled.deleted_fingerprints;
     undo.note_added(&state.lines);
     state.undo = Some(undo);
     Ok(true)
