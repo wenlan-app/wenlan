@@ -114,12 +114,18 @@ function normalizeEntries(
     }
   }
 
+  const counts = new Map<string | null, number>();
   return [...newestById.values()]
     .sort((left, right) => {
       if (left.visitedAt !== right.visitedAt) return right.visitedAt - left.visitedAt;
       return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
     })
-    .slice(0, HISTORY_LIMIT);
+    .filter(({ id }) => {
+      const team = id.startsWith(TEAM_PAGE) ? id.slice(TEAM_PAGE.length).split(":", 1)[0] : null;
+      const count = counts.get(team) ?? 0;
+      counts.set(team, count + 1);
+      return count < HISTORY_LIMIT;
+    });
 }
 
 function writeHistory(
