@@ -21,12 +21,13 @@ interface SessionSourceSectionProps extends Navigation {
   readonly headingClassName?: string;
 }
 
-export function SessionLine({ session, onOpen }: { session: AgentSession; onOpen: () => void }) {
+/** `at`: the day to name, in Unix seconds, when it is not the conversation's first. */
+export function SessionLine({ session, at, onOpen }: { session: AgentSession; at?: number; onOpen: () => void }) {
   const { t, i18n } = useTranslation();
   const place = sessionPlaceName(session);
   const text = [
     t("sessionSource.from", { tool: sessionToolLabel(session.tool) }),
-    formatSessionDay(session.first_write_at, i18n.language),
+    formatSessionDay(at ?? session.first_write_at, i18n.language),
     place,
   ]
     .filter(Boolean)
