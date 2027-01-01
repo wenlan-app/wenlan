@@ -627,18 +627,33 @@ fn drive_copy_of(name: &str) -> Option<&str> {
 }
 
 pub fn sub_dirs(dir: &Path) -> Vec<(String, PathBuf)> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
+    listed_sub_dirs(dir).unwrap_or_default()
+}
+
+/// [`sub_dirs`] for who must know that there are none: a folder that is there
+/// and can't be listed is an error.
+pub fn listed_sub_dirs(dir: &Path) -> std::io::Result<Vec<(String, PathBuf)>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
     };
-    let mut out: Vec<(String, PathBuf)> = entries
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter_map(|entry| Some((entry.file_name().into_string().ok()?, entry.path())))
-        .map(|(name, path)| (drive_copy_of(&name).unwrap_or(&name).to_string(), path))
-        .filter(|(name, _)| is_safe_id(name))
-        .collect();
+    let mut out = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let name = drive_copy_of(&name).unwrap_or(&name);
+        if is_safe_id(name) {
+            out.push((name.to_string(), entry.path()));
+        }
+    }
     out.sort();
-    out
+    Ok(out)
 }
 
 /// Reads every member's versions. A file that cannot be read is skipped and

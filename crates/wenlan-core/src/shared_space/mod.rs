@@ -1471,15 +1471,24 @@ fn ensure_space_file_if(
 }
 
 /// Sets `me`'s name in the folder's `space.json`, which must be there
-/// already: the person changed the name others see.
+/// already: the person changed the name others see. A list that does not
+/// name them stays as it is: it can be another library's, just arrived.
 pub fn rename_space_member(folder: &Path, me: &SpaceMember) -> Result<(), WenlanError> {
-    add_space_members(folder, std::slice::from_ref(me))
+    set_space_members(folder, std::slice::from_ref(me), false)
 }
 
 /// Adds `members` (or their new names) to the folder's `space.json`, which
 /// must be there already. Members not named stay. For a team server, which
 /// lists everyone who can use a Space it hosts.
 pub fn add_space_members(folder: &Path, members: &[SpaceMember]) -> Result<(), WenlanError> {
+    set_space_members(folder, members, true)
+}
+
+fn set_space_members(
+    folder: &Path,
+    members: &[SpaceMember],
+    may_add: bool,
+) -> Result<(), WenlanError> {
     use std::io::Write;
     let path = folder.join(SPACE_FILE);
     let Some(mut file) = read_space_file(folder)? else {
@@ -1493,7 +1502,8 @@ pub fn add_space_members(folder: &Path, members: &[SpaceMember]) -> Result<(), W
             .find(|member| member.id == wanted.id)
         {
             Some(member) => member.name = wanted.name.clone(),
-            None => file.members.push(wanted.clone()),
+            None if may_add => file.members.push(wanted.clone()),
+            None => {}
         }
     }
     if file != before {
@@ -1991,7 +2001,7 @@ pub fn peek_folder(
         Some(file) => file,
         None => match read_space_file(&library::engine_folder(folder)) {
             Ok(Some(file)) if file.library => file,
-            Ok(None) if meeting::has_files(&library::engine_folder(folder)) => {
+            Ok(None) if meeting::has_files(&library::engine_folder(folder))? => {
                 return Err(WenlanError::Conflict(STILL_ARRIVING.into()));
             }
             _ => return Ok(None),

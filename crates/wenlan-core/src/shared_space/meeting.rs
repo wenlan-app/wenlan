@@ -48,16 +48,16 @@ struct There {
 }
 
 impl There {
-    fn look(folder: &Path, file: Option<&SpaceFile>) -> Self {
-        let members = version::sub_dirs(&folder.join(version::MEMBERS_DIR));
+    fn look(folder: &Path, file: Option<&SpaceFile>) -> Result<Self, WenlanError> {
+        let members = version::listed_sub_dirs(&folder.join(version::MEMBERS_DIR))?;
         let named = file.into_iter().flat_map(|file| {
             let members = file.members.iter().map(|member| &member.id);
             members.chain(&file.brought_in).cloned()
         });
-        Self {
+        Ok(Self {
             named: named.collect(),
             with_files: members.into_iter().map(|(id, _)| id).collect(),
-        }
+        })
     }
 
     fn all(self) -> BTreeSet<String> {
@@ -66,8 +66,8 @@ impl There {
 }
 
 /// Whether a library's files are in `folder`.
-pub(super) fn has_files(folder: &Path) -> bool {
-    !There::look(folder, None).with_files.is_empty()
+pub(super) fn has_files(folder: &Path) -> Result<bool, WenlanError> {
+    Ok(!There::look(folder, None)?.with_files.is_empty())
 }
 
 impl SettingsStore {
@@ -90,7 +90,7 @@ pub(super) fn strangers_in(
     folder: &Path,
     file: Option<&SpaceFile>,
 ) -> Result<BTreeSet<String>, WenlanError> {
-    strangers_of(settings_path, &There::look(folder, file))
+    strangers_of(settings_path, &There::look(folder, file)?)
 }
 
 fn strangers_of(settings_path: &Path, there: &There) -> Result<BTreeSet<String>, WenlanError> {
@@ -152,7 +152,7 @@ pub(super) async fn still_no_strangers(
     let (settings_path, folder) = (settings_path.to_path_buf(), folder.to_path_buf());
     blocking(move || {
         let file = read_space_file(&folder)?;
-        no_strangers(&settings_path, &There::look(&folder, file.as_ref()))
+        no_strangers(&settings_path, &There::look(&folder, file.as_ref())?)
     })
     .await
 }
@@ -170,7 +170,7 @@ pub(super) fn open_library(
     let Ok(Some(file)) = read_space_file(&folder) else {
         return Ok(None);
     };
-    let there = There::look(&folder, Some(&file));
+    let there = There::look(&folder, Some(&file))?;
     let open = !settings.read_only && strangers_of(settings_path, &there)?.is_empty();
     let mut members = there.all();
     members.insert(settings.member_id.clone());
@@ -186,7 +186,7 @@ pub(super) fn ensure_library_file(
 ) -> Result<SpaceFile, WenlanError> {
     ensure_space_file_if(folder, &Scope::Library, LIBRARY_NAME, me, |file| {
         // One look for both: what arrives after it is asked about later.
-        let there = There::look(folder, Some(file));
+        let there = There::look(folder, Some(file))?;
         no_strangers(settings_path, &there)?;
         let listed = |id: &String| file.members.iter().any(|member| member.id == *id);
         let files = there.with_files.into_iter();
@@ -204,7 +204,7 @@ async fn there_at(
     let settings_path = settings_path.to_path_buf();
     blocking(move || {
         let file = read_space_file(&folder)?;
-        let there = There::look(&folder, file.as_ref());
+        let there = There::look(&folder, file.as_ref())?;
         let strangers = strangers_of(&settings_path, &there)?;
         Ok((!there.all().is_empty(), strangers))
     })

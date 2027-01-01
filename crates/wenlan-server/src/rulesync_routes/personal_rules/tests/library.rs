@@ -168,6 +168,13 @@ fn ux_anywhere_14_a_computer_with_only_rules_or_skills_is_not_an_empty_one() {
     };
     let picture = only("", vec![skill]);
     assert!(picture.any && picture.skills == 0);
+    // Nor is one whose own record can't be read.
+    let record = registry.path().join("skills/broken/.wenlan");
+    std::fs::create_dir_all(&record).unwrap();
+    std::fs::write(record.join("skill.json"), "{").unwrap();
+    let broken = only("", Vec::new());
+    assert!(broken.any && broken.skills == 0);
+    std::fs::remove_dir_all(registry.path().join("skills/broken")).unwrap();
 
     let mut manifest = f.setup.load().unwrap().unwrap();
     manifest

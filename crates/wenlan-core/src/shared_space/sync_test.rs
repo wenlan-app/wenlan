@@ -4520,6 +4520,48 @@ async fn ux_anywhere_14_a_library_that_arrives_late_is_mixed_with_nothing_before
     }
 }
 
+/// What can't be looked at is not an empty place.
+#[tokio::test]
+async fn ux_anywhere_14_computers_that_can_t_be_listed_are_not_none() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    let b = Member::new("h1646").await;
+    b.write("Trip", "Lisbon.", WriteSpaceTarget::Uncategorized)
+        .await;
+    let engine = library::engine_folder(folder);
+    std::fs::create_dir_all(&engine).unwrap();
+    // Listing a file fails for everyone, also for root.
+    std::fs::write(engine.join(version::MEMBERS_DIR), "").unwrap();
+    let met = super::meet(&b.db, &b.settings(), folder, Default::default()).await;
+    assert!(matches!(met, Err(WenlanError::Io(_))), "{met:?}");
+    assert!(peek_folder(folder).is_err());
+    join_as(&b.settings(), &library(), folder, "h1646", None).unwrap();
+    sync_shared_spaces(&b.db, &b.settings(), None, None, &[], None).await;
+    assert!(!engine.join(SPACE_FILE).exists());
+}
+
+/// A list that changed since it was looked at can be another library's.
+#[tokio::test]
+async fn ux_anywhere_14_a_new_name_puts_this_computer_into_no_list() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    let a = Member::new("Lucian").await;
+    a.write("Bread", "Rye.", WriteSpaceTarget::Uncategorized)
+        .await;
+    a.lib_sync(folder, None).await.unwrap();
+    let engine = library::engine_folder(folder);
+    let list = || std::fs::read_to_string(engine.join(SPACE_FILE)).unwrap();
+    let before = list();
+    let named = |id: &str| SpaceMember {
+        id: id.to_owned(),
+        name: "Ben".into(),
+    };
+    rename_space_member(&engine, &named("someone-else")).unwrap();
+    assert_eq!(list(), before);
+    rename_space_member(&engine, &named(&a.library_member_id())).unwrap();
+    assert!(list().contains("Ben"));
+}
+
 /// Libraries that came together before Wenlan asked go on without a question.
 #[tokio::test]
 async fn ux_anywhere_14_an_update_asks_nothing_about_what_is_one_already() {
