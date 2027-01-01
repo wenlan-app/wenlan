@@ -2083,7 +2083,7 @@ impl SkillState<Vec<u8>> {
                         Ok(Some(copy)) => {
                             found = true;
                             if !saved.is_some_and(|files| {
-                                crate::rulesync_routes::skill_files_equal_ignoring_blank_lines(
+                                wenlan_core::rulesync_skill::same_skill_reading(
                                     files,
                                     &copy.files(),
                                 )
