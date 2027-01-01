@@ -1697,7 +1697,7 @@ pub fn reference_form(tool: &str) -> Option<&'static str> {
         "cursor" => "write ${env:NAME} in its place",
         "opencode" => "write {env:NAME} in its place",
         "codexcli" => {
-            "name that variable in env_vars (env_http_headers for a server on the web) in its place"
+            "name that variable in env_vars (bearer_token_env_var or env_http_headers for a server on the web) in its place"
         }
         _ => return None,
     })

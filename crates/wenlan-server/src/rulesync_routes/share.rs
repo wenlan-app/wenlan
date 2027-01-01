@@ -5497,7 +5497,7 @@ mod tests {
         (f, before)
     }
 
-    const KEY_NOTICE: &str = "keyed has a value in Codex that may be a key, so it isn't shared. Put that value in an environment variable and name that variable in env_vars (env_http_headers for a server on the web) in its place. Then Wenlan looks again.";
+    const KEY_NOTICE: &str = "keyed has a value in Codex that may be a key, so it isn't shared. Put that value in an environment variable and name that variable in env_vars (bearer_token_env_var or env_http_headers for a server on the web) in its place. Then Wenlan looks again.";
 
     // The old writer inserted a comma before existing whitespace and a
     // newline-indented member just before the close of mcpServers.

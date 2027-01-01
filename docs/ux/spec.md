@@ -8186,7 +8186,8 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   message, and for one that follows changes a row that says it couldn't be synced, and what Wenlan took from it before stays. An
   import says how many chats came in without all their files. Joining a team says
   how many pages were edited here too, where the team's version was taken and the
-  person's is in the page's history, and how many could not be read yet.
+  person's is in the page's history or on a page of its own, and how many could not be
+  taken yet.
   Proposed by an agent (2027-01-01), not yet settled by the maintainer. Tests
   `UX-ADD-8 a folder that is gone is not shown as synced`,
   `UX-ADD-8 says when a chat came in without all its files`,

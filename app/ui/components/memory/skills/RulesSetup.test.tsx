@@ -695,7 +695,7 @@ it.each([
   ["zh-Hans", "3 个工具在用", "2 项等你决定"],
 ])("UX-SKILL-30: the tools line names who uses the rules and its pill counts the rows of the one list in %s", async (locale, line, pill) => {
   await i18n.changeLanguage(locale);
-  const keyNotice = "billing has a value in Codex that may be a key, so it isn't shared. Put that value in an environment variable and name that variable in env_vars (env_http_headers for a server on the web) in its place. Then Wenlan looks again.";
+  const keyNotice = "billing has a value in Codex that may be a key, so it isn't shared. Put that value in an environment variable and name that variable in env_vars (bearer_token_env_var or env_http_headers for a server on the web) in its place. Then Wenlan looks again.";
   const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
   const other = "A server has a value in OpenCode that may be a key, so it isn't shared. Put that value in an environment variable and write {env:NAME} in its place. Then Wenlan looks again.";
   const plain = "notes has a value in Copilot that may be a key, so it isn't shared.";

@@ -1174,14 +1174,14 @@ fn pages_taken(counts: &wenlan_types::shared_space::SharedSyncCounts) -> String 
     if counts.conflicts > 0 {
         let both = counts.conflicts;
         let yours = if both == 1 {
-            "yours is in the page's history"
+            "yours is in the page's history or on a page of its own"
         } else {
-            "yours are in each page's history"
+            "yours are in each page's history or on a page of their own"
         };
         line += &format!(", {both} also edited here (the team's version was taken, {yours})");
     }
     if counts.skipped > 0 {
-        line += &format!(", {} could not be read yet", pages(counts.skipped));
+        line += &format!(", {} could not be taken yet", pages(counts.skipped));
     }
     line
 }
@@ -1371,7 +1371,7 @@ mod tests {
         assert_eq!(
             pages_taken(&counts),
             "1 page taken, 1 also edited here (the team's version was taken, yours is in the \
-             page's history), 2 pages could not be read yet"
+             page's history or on a page of its own), 2 pages could not be taken yet"
         );
     }
 

@@ -148,7 +148,7 @@ describe("JoinSharedDialog code mode", () => {
     await userEvent.paste("https://team.example.com/join#wlt_abc");
     await userEvent.click(await screen.findByRole("button", { name: "Join Acme" }));
     await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringContaining("2 pages were edited here too.")));
-    expect(toast).toHaveBeenCalledWith("4 pages could not be read yet.");
+    expect(toast).toHaveBeenCalledWith("4 pages could not be taken yet.");
   });
 
   it("lists team-only library Spaces instead of saying nothing is open, and never syncs them", async () => {

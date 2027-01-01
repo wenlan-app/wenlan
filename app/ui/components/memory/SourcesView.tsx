@@ -805,6 +805,10 @@ function FolderDetail({ node }: { node: Extract<SourcesNode, { kind: "folder" }>
       queryClient.invalidateQueries({ queryKey: ["registeredSources"] });
       queryClient.invalidateQueries({ queryKey: ["sourceDir"] });
     },
+    onError: (error) => {
+      console.warn("[sources] sync failed", error);
+      toast(t("sourceContainer.refreshFailed"));
+    },
     onSuccess: () => {
       setSyncedFlash(true);
       setTimeout(() => setSyncedFlash(false), 1600);
