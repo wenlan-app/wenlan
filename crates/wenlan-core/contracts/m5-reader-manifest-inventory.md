@@ -2134,6 +2134,7 @@ carrying the authority of agreement.
 | `core/shared_space/mod.rs::sync_missing` | `private` | yes | no | — | `core/db.rs::get_page`, `core/shared_space/member_import.rs::apply_hosted_create` |
 | `core/shared_space/mod.rs::sync_space` | `pub` | no | **yes** | `server/rulesync_routes/personal_rules/tests/library.rs::ux_sign_17_the_sidebar_order_stays_here_until_people_can_sign_in`, `server/spaces_routes.rs::host_sync`, `server/spaces_routes.rs::shared_sync` | `core/db.rs::get_page` |
 | `core/source_check.rs::claim` | `pub(crate)` | yes | no | — | `core/source_check.rs::readable_sources` |
+| `core/source_correction.rs::checked_page` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/source_correction.rs::correct_page` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/source_correction.rs::put_page_back` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/source_correction.rs::save_page` | `private` | no | no | — | `core/db.rs::get_page` |

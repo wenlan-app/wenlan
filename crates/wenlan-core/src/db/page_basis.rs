@@ -946,6 +946,10 @@ pub struct BasisWrite {
     pub person_asked: Option<String>,
     /// The earlier version this write puts back ("restored version N").
     pub restored_from: Option<i64>,
+    /// The memory this write follows. The write lands only while that memory
+    /// still stands, and the version names it, so undoing the memory finds
+    /// every page it changed.
+    pub decision: Option<String>,
     /// An on-demand steep rewrite bringing a note in line with the pages it
     /// follows. The person chose to have this note follow those pages, so on
     /// a note that is not locked the rewrite lands on every sentence, theirs

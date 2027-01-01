@@ -762,7 +762,102 @@ pub async fn undo_source_correction(
             Err(left) => undo.left.push(left),
         }
     }
+    let taken_back = receipt
+        .entries
+        .iter()
+        .filter(|entry| entry.state == "undone");
+    let undone: Vec<String> = taken_back.map(|entry| entry.new_id.clone()).collect();
+    crate::contradiction_fix::stop_waiting_for(db, &undone).await?;
+    let mut done: HashSet<String> = receipt.pages.into_iter().map(|page| page.id).collect();
+    done.insert(receipt.page_id);
+    for memory_id in &undone {
+        for page_id in db.pages_changed_for(memory_id).await? {
+            if !done.insert(page_id.clone()) {
+                continue;
+            }
+            let Some(entry) = checked_page(db, &page_id, &undone).await? else {
+                continue;
+            };
+            match put_page_back(db, &entry, knowledge_path).await {
+                Ok(put_back) => undo.put_back.extend(put_back),
+                Err(left) => undo.left.push(left),
+            }
+        }
+    }
     Ok(undo)
+}
+
+/// What checks wrote on this page because of these memories, read from its
+/// history. `None` when that was put back already. Without a digest of the new
+/// text when something else was written in between or since: the page stays.
+async fn checked_page(
+    db: &MemoryDB,
+    page_id: &str,
+    undone: &[String],
+) -> Result<Option<PageEntry>, WenlanError> {
+    let Some(page) = db.get_page(page_id).await? else {
+        return Ok(None);
+    };
+    let history: Vec<Value> = serde_json::from_str(&db.get_page_changelog(page_id).await?)?;
+    let ours = |entry: &Value| {
+        let decision = entry["decision"].as_str();
+        decision.is_some_and(|id| undone.iter().any(|undone| undone == id))
+    };
+    let (Some(first), Some(newest)) = (
+        history.iter().position(ours),
+        history.iter().rposition(ours),
+    ) else {
+        return Ok(None);
+    };
+    let written = &history[first..];
+    let Some(first_version) = written[0]["version"].as_i64() else {
+        return Ok(None);
+    };
+    let old_version = first_version - 1;
+    let put_back = |entry: &Value| entry["restored_from"].as_i64() == Some(old_version);
+    if history[newest..].iter().any(put_back) {
+        return Ok(None);
+    }
+    let last = written.last().and_then(|entry| entry["version"].as_i64());
+    let untouched = written.iter().all(ours) && last == Some(page.version);
+    let old = db.get_page_history_at(page_id, old_version).await?;
+    Ok(Some(PageEntry {
+        id: page_id.to_string(),
+        old_version,
+        old_digest: old.map(|old| digest(&old.content)).unwrap_or_default(),
+        new_digest: if untouched {
+            digest(&page.content)
+        } else {
+            String::new()
+        },
+        state: "done".into(),
+    }))
+}
+
+/// Check the pages that wait because of this correction, one after another.
+pub async fn settle_after_correction(
+    db: &MemoryDB,
+    undo_id: &str,
+    model: &dyn LlmProvider,
+    knowledge_path: Option<&Path>,
+) -> Result<Vec<(String, crate::contradiction_fix::FixReport)>, WenlanError> {
+    let mut checked = Vec::new();
+    let Some(receipt) = db.correction_receipt(undo_id).await? else {
+        return Ok(checked);
+    };
+    for entry in receipt.entries {
+        for page in crate::contradiction_fix::waiting_for(db, &entry.new_id).await? {
+            let report = crate::contradiction_fix::settle_first_page(
+                db,
+                &page.page_id,
+                model,
+                knowledge_path,
+            )
+            .await?;
+            checked.extend(report.map(|report| (page.page_id, report)));
+        }
+    }
+    Ok(checked)
 }
 
 #[cfg(test)]

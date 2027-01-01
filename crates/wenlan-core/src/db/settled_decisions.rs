@@ -101,6 +101,29 @@ pub(super) fn stands() -> String {
     )
 }
 
+/// Inside a page write's own transaction: the memory the write follows may have
+/// been undone after the check last looked.
+pub(super) async fn refuse_if_fallen(
+    conn: &libsql::Connection,
+    memory_id: &str,
+) -> Result<(), WenlanError> {
+    let err = |e: libsql::Error| WenlanError::VectorDb(format!("decision of a page write: {e}"));
+    let sql = format!(
+        "SELECT 1 FROM memories m WHERE m.source_id = ?1 AND {} LIMIT 1",
+        stands()
+    );
+    let mut rows = conn
+        .query(&sql, libsql::params![memory_id])
+        .await
+        .map_err(err)?;
+    if rows.next().await.map_err(err)?.is_none() {
+        return Err(WenlanError::Conflict(
+            "the memory this page change follows no longer stands".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// A plain fact someone saved: a chat often saves a correction as one that does
 /// not say what it corrects. Also a decision that is not settled: one from an AI
 /// app on the web carries no line of the person's.
@@ -806,27 +829,26 @@ impl MemoryDB {
         Ok(was.is_some_and(|at| at == decision.at.to_string()))
     }
 
-    /// Record the decision one version of a page was changed for.
-    pub(crate) async fn note_page_decision(
-        &self,
-        page_id: &str,
-        version: i64,
-        decision: &str,
-    ) -> Result<(), WenlanError> {
-        let err = |e: libsql::Error| WenlanError::VectorDb(format!("note page decision: {e}"));
+    /// The pages with a version that was written for this memory.
+    pub(crate) async fn pages_changed_for(&self, id: &str) -> Result<Vec<String>, WenlanError> {
+        let err = |e: libsql::Error| WenlanError::VectorDb(format!("pages changed for: {e}"));
         let conn = self.conn.lock().await;
-        conn.execute(
-            "UPDATE pages SET changelog = (
-                 SELECT json_group_array(json(CASE
-                            WHEN json_extract(value, '$.version') = ?2
-                            THEN json_set(value, '$.decision', ?3) ELSE value END))
-                   FROM (SELECT value FROM json_each(pages.changelog) ORDER BY key))
-              WHERE id = ?1 AND json_valid(changelog)",
-            libsql::params![page_id, version, decision],
-        )
-        .await
-        .map_err(err)?;
-        Ok(())
+        let mut rows = conn
+            .query(
+                "SELECT p.id FROM pages p
+                  WHERE EXISTS (SELECT 1 FROM json_each(
+                          CASE WHEN json_valid(p.changelog) THEN p.changelog ELSE '[]' END) e
+                         WHERE json_extract(e.value, '$.decision') = ?1)
+                  ORDER BY p.id",
+                libsql::params![id],
+            )
+            .await
+            .map_err(err)?;
+        let mut pages = Vec::new();
+        while let Some(row) = rows.next().await.map_err(err)? {
+            pages.push(row.get::<String>(0).map_err(err)?);
+        }
+        Ok(pages)
     }
 
     /// The active pages ever written from a memory this one replaced, itself or

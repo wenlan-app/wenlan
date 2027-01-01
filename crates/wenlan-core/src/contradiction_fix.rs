@@ -1478,9 +1478,42 @@ async fn set_unfinished(
             ..waits
         })
     };
-    if let Some(unfinished) = unfinished {
-        all.insert(page_id.to_string(), unfinished);
+    if let Some(mut unfinished) = unfinished {
+        // Undone while the page was checked: nothing waits for it any more.
+        let mut undone = Vec::new();
+        for id in &unfinished.points {
+            if db.forgotten_version(id).await?.is_some() {
+                undone.push(id.clone());
+            }
+        }
+        if !stops_waiting(&mut unfinished, &undone) {
+            all.insert(page_id.to_string(), unfinished);
+        }
     }
+    db.set_app_metadata(UNFINISHED_KEY, &serde_json::to_string(&all)?)
+        .await
+}
+
+/// Take these memories off what a page waits for. `true` when it waited for
+/// nothing else.
+fn stops_waiting(waits: &mut Unfinished, undone: &[String]) -> bool {
+    let gone = |id: &String| undone.contains(id);
+    if !waits.points.iter().any(gone) {
+        return false;
+    }
+    for points in [&mut waits.points, &mut waits.fresh, &mut waits.asked] {
+        points.retain(|id| !gone(id));
+    }
+    // What a check found so far may be about them.
+    waits.so_far = None;
+    waits.points.is_empty()
+}
+
+/// No page waits to be checked against these memories any more.
+pub(crate) async fn stop_waiting_for(db: &MemoryDB, undone: &[String]) -> Result<(), WenlanError> {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let mut all = all_unfinished(db).await?;
+    all.retain(|_, waits| !stops_waiting(waits, undone));
     db.set_app_metadata(UNFINISHED_KEY, &serde_json::to_string(&all)?)
         .await
 }
@@ -2652,6 +2685,11 @@ async fn check_page_now(
             }
             Err(error) => {
                 log::warn!("[contradiction-fix] note {} not changed: {error}", page.id);
+                if !db.memory_stands(&point.memory_id).await? {
+                    // Undone meanwhile: it contradicts nothing any more.
+                    waiting -= group.len();
+                    continue;
+                }
                 break;
             }
         }
@@ -3105,6 +3143,7 @@ async fn change_in_place_now(
                     basis: crate::db::BasisWrite {
                         actor: NIGHT_AGENT.to_string(),
                         person_asked: Some(said.to_string()),
+                        decision: Some(memory_id.to_string()),
                         ..crate::db::BasisWrite::default()
                     },
                     citations,
@@ -3113,12 +3152,11 @@ async fn change_in_place_now(
             .await
         }
         None => {
-            Box::pin(crate::post_write::update_page(
+            Box::pin(crate::post_write::update_page_for_decision(
                 db,
                 page_id,
                 req,
-                "re_distill",
-                false,
+                memory_id,
                 knowledge_path,
                 citations,
             ))
@@ -3128,12 +3166,7 @@ async fn change_in_place_now(
     .map_err(|e| e.to_string())?;
     if result.wrote {
         // Its own version, not one somebody wrote right after it.
-        let now = expected_version + 1;
-        // The change stands either way; only its history says less.
-        if let Err(error) = db.note_page_decision(page_id, now, memory_id).await {
-            log::warn!("[contradiction-fix] page {page_id}: {error}");
-        }
-        return Ok(InPlace::Wrote(now));
+        return Ok(InPlace::Wrote(expected_version + 1));
     }
     if let Some(card) = result.revision_card_id {
         return Ok(InPlace::Staged {
