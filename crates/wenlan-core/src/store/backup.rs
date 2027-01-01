@@ -63,6 +63,10 @@ struct Part {
     /// Part of a restore, never of a daily copy: what an older database must
     /// not find next to it.
     only_moved_aside: bool,
+    /// What a team on this computer shares. It goes back only when it is gone
+    /// here: an older copy over today's would show teammates a page that was
+    /// taken back since.
+    only_when_gone: bool,
 }
 
 const fn part(root: Root, path: &'static str) -> Part {
@@ -70,6 +74,16 @@ const fn part(root: Root, path: &'static str) -> Part {
         root,
         path,
         only_moved_aside: false,
+        only_when_gone: false,
+    }
+}
+
+const fn team(path: &'static str) -> Part {
+    Part {
+        root: Root::Data,
+        path,
+        only_moved_aside: false,
+        only_when_gone: true,
     }
 }
 
@@ -78,6 +92,7 @@ const fn aside(path: &'static str) -> Part {
         root: Root::Data,
         path,
         only_moved_aside: true,
+        only_when_gone: false,
     }
 }
 
@@ -87,6 +102,9 @@ const fn aside(path: &'static str) -> Part {
 /// The switch for rules sync, the prompts, the themes and `intelligence.toml`
 /// are settings, so they are not here: going back must not turn on again what
 /// the person turned off. A backup that still holds them keeps them unused.
+///
+/// A team's member list is not here either: it says who may read, and an older
+/// one would let in someone who was removed.
 const PARTS: &[Part] = &[
     part(Root::Pages, ""),
     part(Root::Data, "rulesync"),
@@ -101,6 +119,8 @@ const PARTS: &[Part] = &[
     part(Root::Data, DATABASE),
     // After the database, so none it names is missing.
     part(Root::Data, "originals"),
+    team(crate::team_library::TEAMS_DIR),
+    team(crate::team::SPACES_DIR),
     aside("memorydb/origin_memory.db-wal"),
     aside("memorydb/origin_memory.db-shm"),
     // Its log would put the later writes back into the older database.
@@ -669,6 +689,9 @@ pub struct Restored {
     /// they were before. False when they went back too: undoing a restore, or
     /// a library that could not be read.
     pub settings_kept: bool,
+    /// The backup holds a team's pages, and the team's pages here stayed as
+    /// they are today.
+    pub team_left_as_it_is: bool,
 }
 
 /// Puts `backup` in place of what is there. The caller holds the data
@@ -694,13 +717,22 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
              after that.",
         ));
     }
-    let parts: Vec<&Part> = PARTS
-        .iter()
-        .filter(|part| part.only_moved_aside || record.parts.contains(&part.name()))
-        .collect();
-
     let earlier = unfinished(&places.data).filter(|earlier| !earlier.before_restore.is_empty());
     let resumed = earlier.is_some();
+    let (parts, left): (Vec<&Part>, Vec<&Part>) = PARTS
+        .iter()
+        .filter(|part| part.only_moved_aside || record.parts.contains(&part.name()))
+        .partition(|part| {
+            !part.only_when_gone
+                || !exists(&part.live(places))
+                // An earlier try of this restore may have put it back already.
+                || earlier
+                    .as_ref()
+                    .is_some_and(|earlier| earlier.absent.contains(&part.name()))
+        });
+    let team_left_as_it_is = left
+        .iter()
+        .any(|part| exists(&backup.dir.join(part.name())));
     let started = earlier.unwrap_or_else(|| Unfinished {
         backup: backup.name.clone(),
         before_restore: format!("{BEFORE_RESTORE}{}", stamp(now)),
@@ -869,6 +901,7 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
         before_restore: before,
         rules_need_a_new_start,
         settings_kept,
+        team_left_as_it_is,
     })
 }
 

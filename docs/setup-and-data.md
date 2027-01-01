@@ -92,7 +92,7 @@ Your pages and session notes are Markdown files; memories and the graph live in 
 
 ### Going back to an earlier day
 
-Once a day, when something changed, Wenlan makes a backup of your pages, memories, rules and skills. The backups are in `wenlan-backups`, next to the database folder (with `WENLAN_DATA_DIR` set, in `backups` inside your own data folder).
+Once a day, when something changed, Wenlan makes a backup of your pages, memories, rules and skills. When a team is kept on this computer, its pages, rules and skills are in it too. The backups are in `wenlan-backups`, next to the database folder (with `WENLAN_DATA_DIR` set, in `backups` inside your own data folder).
 
 - `wenlan backup` lists them.
 - `wenlan backup restore` goes back to the newest one; add a name from the list for another day. It asks first, in your own terminal. It works too when a damaged library keeps Wenlan from starting. What was there before is kept, and the command prints how to undo the restore.
@@ -100,6 +100,8 @@ Once a day, when something changed, Wenlan makes a backup of your pages, memorie
 Wenlan keeps the last seven. An older one that holds more than twice the pages or memories of the newest stays longer, so that a library that came back empty does not push out the whole ones. What a restore set aside stays until you delete it.
 
 Your saved keys, sign-ins and settings are not in a backup, and a restore leaves them as they are. That includes the copies Wenlan keeps of a tool's own file when it holds something that looks like a key. Which AI tools are on stays too; it goes back only when you undo a restore, or when the library that was there can't be read, and the command says so. Tool settings you share through Wenlan go back together with your rules. A `.git` folder in your pages folder is left alone too. Rules and skills that you or a tool changed since the backup are still in that tool's own files, so Wenlan can bring them in again. In a Space or folder you share, the newer versions that others have come back too.
+
+A team's pages come back only when they are gone from this computer. Otherwise they stay as they are today, so that a page taken back since is not shown to teammates again, and the command says where the older copy is. The list of who is in the team is in no backup.
 
 The backups are on the same disk as your library: they help against damage and mistakes, not a lost computer. For that, copy the folders yourself:
 

@@ -407,6 +407,38 @@ async fn a_restore_that_stopped_part_way_is_finished_by_running_it_again() {
 }
 
 #[tokio::test]
+async fn ux_cli_22_the_backup_holds_the_teams_pages() {
+    let library = Library::new().await;
+    let places = library.places.clone();
+    let pages = places.data.join("teams/acme/library.json");
+    let space = places.data.join("team-spaces/wedding/space.json");
+    put(&pages, "with the page");
+    put(&space, "{}");
+    put(&places.data.join("team.json"), "secret");
+    let backup = library.take(NOON).await.unwrap();
+    no_secret_in(&backup.dir);
+    let copy = backup.dir.join("data/teams/acme/library.json");
+    assert_eq!(read(&copy), "with the page");
+
+    // The page was taken back since: going back does not show it again.
+    put(&pages, "the page was taken back");
+    std::fs::remove_dir_all(places.data.join("team-spaces")).unwrap();
+    let done = restore(&places, &backup, NOON + DAY).await.unwrap();
+    assert!(done.team_left_as_it_is);
+    assert_eq!(read(&pages), "the page was taken back");
+    assert_eq!(read(&space), "{}");
+
+    // Gone here: it comes back.
+    std::fs::remove_dir_all(places.data.join("teams")).unwrap();
+    let done = restore(&places, &backup, NOON + 2 * DAY).await.unwrap();
+    assert_eq!(read(&pages), "with the page");
+    // The Space that came back before is today's now.
+    assert!(done.team_left_as_it_is);
+    // Who may read is in no backup.
+    assert_eq!(read(&places.data.join("team.json")), "secret");
+}
+
+#[tokio::test]
 async fn a_backup_that_cannot_be_restored_changes_nothing() {
     let mut library = Library::new().await;
     let backup = library.take(NOON).await.unwrap();

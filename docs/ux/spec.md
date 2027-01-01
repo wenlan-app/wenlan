@@ -7883,7 +7883,11 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   to a named one, also when a damaged library keeps Wenlan from starting. Going
   back is the person's own: it says what will happen and asks in their terminal,
   and an AI tool is told the command to pass on. What was there is kept, and the
-  receipt names the command that undoes it. Saved keys, sign-ins and settings are
+  receipt names the command that undoes it. The pages, rules and skills of a team
+  kept on this computer are in it too. They go back only when they are gone here,
+  so a page taken back since is never shown to teammates again, and the receipt
+  says where the older copy is; who is in the team is in no backup (proposed by the
+  agents, 2027-01-01). Saved keys, sign-ins and settings are
   in no backup and stay as they are: rules sync that was turned off stays off,
   and so does a tool that was turned off, or whose notes Wenlan was told not to
   read; memories from those notes that the backup holds come back with it.
@@ -7903,7 +7907,8 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   `a_restore_that_stopped_part_way_is_finished_by_running_it_again`,
   `a_backup_that_cannot_be_restored_changes_nothing`,
   `a_week_is_kept_and_a_shrunken_library_pushes_nothing_out`,
-  `the_list_says_what_there_is_and_how_to_go_back`.
+  `the_list_says_what_there_is_and_how_to_go_back`,
+  `ux_cli_22_the_backup_holds_the_teams_pages`.
   原文：card "Yes, in this order"（2026-12-24），item 3 "A daily backup you can
   restore: one copy a day, and one step to go back".
 

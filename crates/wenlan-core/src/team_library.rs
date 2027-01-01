@@ -628,9 +628,12 @@ fn fresh_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
 
+/// What teams on this computer hold, under the data root.
+pub const TEAMS_DIR: &str = "teams";
+
 /// The host folder for one team's library records, beside `library.json`.
 pub(crate) fn team_dir(team_path: &std::path::Path, team_id: &str) -> Option<PathBuf> {
-    Some(team_path.parent()?.join("teams").join(team_id))
+    Some(team_path.parent()?.join(TEAMS_DIR).join(team_id))
 }
 
 fn read_manifest(path: &std::path::Path) -> Result<Manifest> {
