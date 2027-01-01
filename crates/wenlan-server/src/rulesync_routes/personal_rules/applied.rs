@@ -1815,6 +1815,27 @@ pub(in crate::rulesync_routes) async fn undo(
     .map_err(server_error)
 }
 
+/// Whether any of `ids` stands in the shared rules. A change that still waits
+/// wrote nothing yet, so its undo touches no tool's file.
+pub(crate) async fn any_applied(ids: Vec<String>) -> Result<bool, ServerError> {
+    tokio::task::spawn_blocking(move || {
+        let setup = data_only_setup();
+        let manifest = {
+            let _lock = setup.lock()?;
+            setup.load_if_present()?.unwrap_or_else(empty_manifest)
+        };
+        anyhow::Ok(
+            manifest
+                .auto_changes
+                .iter()
+                .any(|change| change.state == AutoState::Applied && ids.contains(&change.id)),
+        )
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map_err(server_error)
+}
+
 /// Undo each of `ids` that is not undone yet. The caller holds
 /// [`crate::skill_grow::SKILLS_MUTATION_LOCK`] and checked that the person
 /// asked.

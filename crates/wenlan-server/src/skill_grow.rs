@@ -5021,7 +5021,11 @@ pub async fn handle_undo_space_rules(
                 "Only the person in the Wenlan app on this computer can undo this.".into(),
             ));
         }
-        crate::rulesync_routes::personal_rules::page_change_ready()?;
+        if crate::rulesync_routes::personal_rules::applied::any_applied(undo.shared_changes.clone())
+            .await?
+        {
+            crate::rulesync_routes::personal_rules::page_change_ready()?;
+        }
     }
     // The night's changes to the shared rules go back first: pressed again
     // after a failure, the ones already undone are passed over.
