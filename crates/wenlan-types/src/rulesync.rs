@@ -514,11 +514,11 @@ pub struct SharingStay {
 }
 
 impl SharingStay {
-    pub const KEY_GUIDANCE: &'static str =
-        "Put the key in an environment variable and refer to it as ${NAME}; then it's shared to the tools that can read an environment reference.";
+    /// What every refusal for a possible key says.
+    pub const MAY_BE_A_KEY: &'static str = "that may be a key, so it isn't shared.";
 
     pub fn is_key_refusal(&self) -> bool {
-        self.reason.ends_with(Self::KEY_GUIDANCE)
+        self.reason.contains(Self::MAY_BE_A_KEY)
     }
 }
 

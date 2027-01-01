@@ -948,8 +948,8 @@ pub async fn arrange(
                     if let Err(error) = moved {
                         log::warn!("[space-folders] the share of {space} did not follow its new name {folder}: {error}");
                     }
-                    if let Err(error) = crate::config::rename_source_space(&space, &folder) {
-                        log::warn!("[space-folders] the sources of {space} did not follow its new name {folder}: {error}");
+                    if let Err(error) = crate::config::follow_renamed_space(&space, &folder) {
+                        log::warn!("[space-folders] the sources, skills or folders of {space} did not follow its new name {folder}: {error}");
                     }
                     if let Some(from) = layout.get(&space) {
                         let followed =

@@ -800,9 +800,16 @@ function FolderDetail({ node }: { node: Extract<SourcesNode, { kind: "folder" }>
 
   const syncMutation = useMutation({
     mutationFn: () => syncRegisteredSource(source.id),
-    onSuccess: () => {
+    // Also after a failure: its status then says so.
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["registeredSources"] });
       queryClient.invalidateQueries({ queryKey: ["sourceDir"] });
+    },
+    onError: (error) => {
+      console.warn("[sources] sync failed", error);
+      toast(t("sourceContainer.refreshFailed"));
+    },
+    onSuccess: () => {
       setSyncedFlash(true);
       setTimeout(() => setSyncedFlash(false), 1600);
     },

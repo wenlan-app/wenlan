@@ -3043,6 +3043,15 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   Approved by the maintainer from a picture of it: "Yes for all" (2026-12-29 07:20Z).
   Test `UX-SPACE-5 a Space with no page yet shows what was saved in it`.
 
+- **UX-SPACE-6** `shipped` A renamed Space takes along what names it: its pages and memories, the
+  folders and repositories on this computer that are tied to it (`spaces.toml`, `wenlan init`), the
+  sources that file into it, and the skills kept for it, in the AI tools too. So nothing has to be set up again. It is the same when the person renames it in Wenlan,
+  renames its folder, or a teammate renames a Space they share.
+  Tests: `ux_space_6_skills_kept_for_a_renamed_space_follow_it`,
+  `ux_space_6_folders_tied_to_a_renamed_space_follow_it`,
+  `ux_space_6_a_repository_tied_to_a_renamed_space_follows_it`,
+  `ux_space_6_everything_that_names_a_renamed_space_follows_in_one_call`.
+
 ## Memories shared across your AI tools
 
 Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
@@ -5451,12 +5460,17 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   confirms sharing. A server with environment references remains shareable;
   Wenlan translates and checks each reference for the destination tool.
   Each surface shows one line per refused server:
-  "<server> keeps its key in <tool>, so it isn't shared. Put the key in an
-  environment variable and refer to it as ${NAME}; then it's shared to the
-  tools that can read an environment reference." Use "A server" when the
+  "<server> has a value in <tool> that may be a key, so it isn't shared. Put that
+  value in an environment variable and write ${NAME} in its place. Then Wenlan looks
+  again." What to write is said in the way that tool itself takes, because Codex,
+  Cursor and OpenCode don't read ${NAME}
+  (`ux_skill_27_the_advice_is_a_form_the_tool_itself_takes`). For a tool whose
+  references Wenlan doesn't read, the line ends after its first sentence.
+  Wenlan can't tell a key from another value there, so it never says there is
+  one. Use "A server" when the
   name is unsafe to display. Wenlan's own entry never gets this line, also
   with a value of the person's in it. On the web Rules page those lines sit under one
-  short line, "2 servers with a key stay in their own tool", which opens to
+  short line, "2 servers that may hold a key stay in their own tool", which opens to
   show them.
 
   Existing key-copy receipts remain available. Status compares each old copy
@@ -8166,6 +8180,19 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   out and that restoring them and importing again brings them in. A note file
   that is renamed or moved counts as a new note, so its text comes in again.
   Proposed by the agents, not yet confirmed by Qi-Xuan.
+- **UX-ADD-8** `shipped` Wenlan says "Synced" or "Imported" only for what came
+  in. A source whose folder is missing, can't be read or is Wenlan's own export
+  is an error with the reason, in the terminal a failure, in Settings a short
+  message, and for one that follows changes a row that says it couldn't be synced, and what Wenlan took from it before stays. An
+  import says how many chats came in without all their files. Joining a team says
+  how many pages were edited here too, where the team's version was taken and the
+  person's is in the page's history or on a page of its own, and how many could not be
+  taken yet.
+  Proposed by an agent (2027-01-01), not yet settled by the maintainer. Tests
+  `UX-ADD-8 a folder that is gone is not shown as synced`,
+  `UX-ADD-8 says when a chat came in without all its files`,
+  `UX-ADD-8 joining a team says what did not come in` and
+  `ux_add_8_joining_a_team_says_what_did_not_come_in`.
 
 ## Signing in to sync
 

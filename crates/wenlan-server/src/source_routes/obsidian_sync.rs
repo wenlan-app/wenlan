@@ -41,9 +41,8 @@ use wenlan_core::sources::{logseq, obsidian};
 use wenlan_core::sources::{RawDocument, Source, SourceType};
 
 use super::{
-    content_hash, directory_root_is_live, finalize_sync, is_google_drive_path,
-    mark_source_unavailable, SkippedFile, SyncStatsResponse, SKIPPED_FILES_LIMIT,
-    SKIP_REASON_UNREADABLE,
+    content_hash, directory_root_is_live, finalize_sync, is_google_drive_path, not_there,
+    SkippedFile, SyncStatsResponse, NOT_THERE, SKIPPED_FILES_LIMIT, SKIP_REASON_UNREADABLE,
 };
 use crate::error::ServerError;
 
@@ -258,19 +257,7 @@ async fn sync_obsidian_source_locked(
     // "every note deleted". Nothing is removed; a later sync against a live
     // root flips the source back to Active.
     let Some(scan) = scan else {
-        mark_source_unavailable(&id, "source path is missing or unreadable");
-        return Ok(SyncStatsResponse {
-            files_found: 0,
-            ingested: 0,
-            skipped: 0,
-            errors: 0,
-            error_detail: None,
-            paused: None,
-            queued_files: None,
-            waiting_files: None,
-            skipped_files: Vec::new(),
-            left_out: None,
-        });
+        return Ok(not_there(&id, NOT_THERE));
     };
 
     let md_files = &scan.files;

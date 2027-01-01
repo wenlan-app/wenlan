@@ -460,6 +460,22 @@ pub fn unbind_at(path: &Path, space: &str) -> Result<bool, WenlanError> {
     })
 }
 
+/// The repository tied to the Space `from` is tied to `to`, its new name.
+pub fn follow_renamed_space_in(data: &Path, from: &str, to: &str) -> Result<(), WenlanError> {
+    let store = data.join(STORE_FILE);
+    if binding_at(&store, from)?.is_none() {
+        return Ok(());
+    }
+    update_store_at(&store, |bindings| {
+        // Left by a Space of that name that is gone.
+        bindings.retain(|binding| binding.space != to);
+        for binding in bindings.iter_mut().filter(|binding| binding.space == from) {
+            binding.space = to.into();
+        }
+        Ok(())
+    })
+}
+
 /// Record a publish result on the binding of `space`.
 pub fn record_publish_at(
     path: &Path,
