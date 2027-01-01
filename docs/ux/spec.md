@@ -7014,7 +7014,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **UX-ANYWHERE-4** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: a
   save leaves the computer soon enough that closing the lid does not strand it,
   and a device or tool that may not have the newest says how fresh its copy is
-  instead of passing it off as current. With #2120 a page edit takes 2 to 5 minutes
+  instead of passing it off as current. The person can see whether a change is on this
+  computer only, on its way, or everywhere. With #2120 a page edit takes 2 to 5 minutes
   to reach another computer.
   Test to write:
   `ux_anywhere_4_a_copy_that_may_be_behind_says_so`.
@@ -7038,7 +7039,12 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   again, read from a second tool, wake two computers of which one holds a clashing
   edit by the person. One saved item, none of the person's writing lost, the save
   processed once, and the service has only added versions, never changed or removed
-  one that was there.
+  one that was there. Also proposed (design reviews, 2026-12-31): a tool is told
+  "saved" only once the person's other AI tools can read it, otherwise that it is
+  saved on this computer and not everywhere yet; the same save sent twice is one
+  save; text that was forgotten, archived or replaced is never found online as
+  current, and where the person forgets or deletes, Wenlan says that GitHub's own
+  history still holds the old text.
   原文：「think that would be bad experiences. People would still expect to see those without their computers on.」（2026-12-31 21:39Z）
 - **UX-ANYWHERE-6** `planned` The person picks one of two ways. In the first, AI
   tools on the web read and save whether the computer is on or off, and the person
@@ -7050,6 +7056,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   encrypted where it sits. The first way starts as soon as the person connects a
   web AI tool, with no second switch to find: the screen where they connect says
   that Wenlan can then open their pages, and one switch turns it off.
+  Proposed by the agents, not yet confirmed by Qi-Xuan: that screen names both, what
+  the AI tool may see (one Space, say) and that Wenlan itself can open the whole
+  library on GitHub, since GitHub gives access per repository; turning on end-to-end
+  encryption starts a new repository and says what stays readable in the old one.
   Proposed by the agents, not yet confirmed by Qi-Xuan: in the first way
   the library in the person's GitHub stays text they can open and read, and the
   end-to-end encrypted way is not part of 0.25. Neither way is built.
@@ -7065,9 +7075,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   named by a code, sit beside it in `Sync data`. `Pages` is for reading: an edit
   made to it on GitHub does not come into Wenlan. With end-to-end encryption on
   (UX-ANYWHERE-6, not built) these files could not be read on GitHub.
-  `planned`, proposed by the agents, not yet confirmed by Qi-Xuan: an edit the person
-  makes to a page's file on GitHub counts as theirs, the same as an edit to the page's
-  file on their computer.
+  Later, not now, proposed by the agents: an edit the person makes to a page's file on
+  GitHub counts as theirs. Both design reviews of 2026-12-31 advise against a third
+  place to edit before saving and reading work everywhere.
   Test: `ux_sign_9_the_library_is_there_on_the_second_computer`.
   原文：「What if users like to see what stored on github」（2026-12-31 22:18Z）；to "Should the GitHub side also become a tidy folder named by page titles?"：「Yes, why not the tidy one...」（2026-12-31 22:21Z）；「And the member/... ? whjy showing that for personal」（2026-12-31 22:22Z）
 - **UX-ANYWHERE-8** `planned` Upkeep, such as bringing a page up to date after a
@@ -7091,15 +7101,17 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   on any computer ends it for all. Connections made earlier keep working. Today a tool
   is tied to one computer. Not built.
   Without signing in, web access stays as it is: a web AI tool reaches the library
-  while that computer is on. Signed in, a computer that is on answers first, since it
-  finds by meaning and has the newest change; the person's storage answers when none
-  is on, also in the middle of a chat. The person never chooses between them. The app
+  while that computer is on. Signed in, a computer that is on answers only when it
+  has everything that is in the person's storage, since it finds by meaning; the
+  person's storage answers when no such computer is on, also in the middle of a chat.
+  A computer that just woke up and is still behind does not answer. The person never chooses between them. The app
   and AI tools on a computer always use that computer's own library. Pages, memories,
   rules and skills are the same in both places. Keys never leave the computer; which
   tool may see what is kept by the service; the search index stays on the computer
   until an encrypted copy with Wenlan is wanted; settings about one computer stay on it.
   Tests to write:
   `ux_anywhere_9_another_computer_answers_when_the_first_is_off`,
+  `ux_anywhere_9_a_computer_that_is_behind_does_not_answer`,
   `ux_anywhere_9_a_computer_taken_out_of_the_account_stops_answering`.
   原文：「what if user not sign-in, they can still open web access with the limitation computer should be on?」；「whether we still let chatgpt.com reach relay the to the computer or cut it, let .com reach the github instead?」（2026-12-31 23:47Z，提問）
 
