@@ -1064,15 +1064,15 @@ of its own (Debian 13 or Ubuntu 24.04, Node 24). On every start it takes the
 newest public release, checked against the SHA-256 GitHub lists for it, and keeps the
 one it has when that fails. It keeps everything under `REVIEWER_ROOT`, enrolls
 once as a new device for the whole made-up library, and opens no network port. It
-fills the library with the Atlas items, one rule and one old memory, and every hour
-puts back what a reviewer removed. It needs `REVIEWER_SYNTHETIC_LIBRARY=1` and
+fills the library with the Atlas items, one rule and one old memory, looks every hour,
+and puts back what a reviewer removed once it has been gone for two hours. It needs `REVIEWER_SYNTHETIC_LIBRARY=1` and
 `REVIEWER_LOGIN_PUBLIC_KEY`, an RSA public key in PEM. The prepared account, its
 password and the device credential are printed only sealed for that key; open them on the operator's own
 computer. `REVIEWER_OFFLINE=1` skips the relay for a local try. Running it does not
 turn the login on: that is still step 4 above.
 
-Memories and the Atlas page come back; edits, extra saves, Brief items and rules
-do not. Nothing renews the login: it ends 30 days after enrollment at the latest.
+Memories, the Atlas page and the seeded Brief items come back; edits, extra saves
+and rules do not. Nothing renews the login: it ends 30 days after enrollment at the latest.
 To end a review, remove the `SAMPLE_ACCOUNT` secret, then revoke the device
 (`POST /devices/revoke` with the sealed device credential), and only then delete
 the volume. For a new
