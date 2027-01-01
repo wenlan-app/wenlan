@@ -34,7 +34,7 @@
 //! marker, then the basis lines.
 
 use super::{normalize_line_ends, render_frontmatter, scalar_text, split_frontmatter, text_list};
-use crate::error::WenlanError;
+use crate::error::FormatError;
 
 /// The sources block keeps the delimiters today's export writes.
 pub const SOURCES_START: &str = "<!-- origin:sources:start -->";
@@ -86,7 +86,7 @@ impl Locator {
         Locator::Other(text.to_string())
     }
 
-    pub(crate) fn render(&self) -> String {
+    pub fn render(&self) -> String {
         match self {
             Locator::Wenlan { id, version } => format!("wenlan:{id}@{version}"),
             Locator::Other(text) => text.clone(),
@@ -148,7 +148,7 @@ impl PageFile {
 
 /// Reads a page file. `fallback_title` (the file's stem) is used when the
 /// frontmatter names no title, as for a file someone made in Obsidian.
-pub fn parse(text: &str, fallback_title: &str) -> Result<PageFile, WenlanError> {
+pub fn parse(text: &str, fallback_title: &str) -> Result<PageFile, FormatError> {
     let text = normalize_line_ends(text);
     let (mut frontmatter, body) = match split_frontmatter(&text)? {
         Some(split) => (

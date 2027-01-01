@@ -15,8 +15,11 @@ mod saved_skills;
 pub(crate) use saved_skills::ai_tool as skill_ai_tool;
 #[cfg(test)]
 pub(crate) use saved_skills::all_renderers;
+pub(crate) use saved_skills::has_waiting_agent_save;
 pub(crate) use saved_skills::remove_saved_source_in;
 pub(crate) use saved_skills::require_personal_scope;
+pub(crate) use saved_skills::waits_for_the_persons_yes;
+pub(crate) use saved_skills::MissingSkillCopy;
 #[cfg(test)]
 pub(crate) use saved_skills::{
     accept_only_tool_proposal, cut_off_for_test, flow_agent_save_where, hold_for_test,

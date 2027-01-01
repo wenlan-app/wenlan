@@ -280,6 +280,22 @@ describe("ReviewDialog page-target revision card", () => {
     },
   );
 
+  it("UX-HIST-1 leaves a rename and a move to another Space out of the page's history", async () => {
+    vi.mocked(getPageRevisions).mockResolvedValue({
+      page_id: PAGE_ID,
+      current_version: 4,
+      entries: [
+        { version: 4, at: 1_760_000_200, edited_by: "space_move" },
+        { version: 3, at: 1_760_000_100, edited_by: "title_rename" },
+        { version: 2, at: 1_760_000_000, edited_by: "manual_edit" },
+      ],
+    } as never);
+    const dialog = await openDialog(pageItem);
+    expect(await within(dialog).findByText("History · 1 earlier version")).toBeVisible();
+    expect(within(dialog).getByText("v2")).toBeVisible();
+    expect(within(dialog).queryByText(/^v[34]$/)).toBeNull();
+  });
+
   it("labels history rows by writer and localizes numeric summaries", async () => {
     vi.mocked(getPageRevisions).mockResolvedValue({
       page_id: PAGE_ID,

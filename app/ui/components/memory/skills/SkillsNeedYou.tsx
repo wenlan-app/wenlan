@@ -334,6 +334,7 @@ export function TileUpdate({ line: raw, otherWaiting = false, onNote }: { readon
   return <div className="skills-tile-state" data-updated={raw.name}>
       <span>{answerText ?? (line.from_ai_tool ? t(line.added ? "rulesSetup.skillList.answer_added" : "rulesSetup.skillList.aiUpdated", { name: line.name }) : days === 0 ? t("rulesSetup.skillList.updatedToday") : t("rulesSetup.skillList.updatedDays", { count: days }))}{separator}</span>
       <button type="button" className="rules-need-link" disabled={busy} aria-label={t(undoLabel, { name: line.name })} onClick={() => void undo()}>{t("rulesSetup.need.undoUpdate")}</button>
+      {(line.left_out ?? []).filter((left) => left.why === "folder_gone").map((left) => <span key={left.tool}> {t("rulesSetup.need.folderGone", { tool: left.tool })}</span>)}
     </div>;
 }
 

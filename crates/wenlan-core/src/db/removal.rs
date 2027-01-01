@@ -100,6 +100,13 @@ impl MemoryDB {
         source_id: &str,
     ) -> Result<bool, WenlanError> {
         let conn = self.conn.lock().await;
+        Self::import_source_is_forgotten_on(&conn, source_id).await
+    }
+
+    pub(super) async fn import_source_is_forgotten_on(
+        conn: &libsql::Connection,
+        source_id: &str,
+    ) -> Result<bool, WenlanError> {
         let mut rows = conn
             .query(
                 "SELECT 1 FROM memories WHERE source = 'memory' AND source_id = ?1

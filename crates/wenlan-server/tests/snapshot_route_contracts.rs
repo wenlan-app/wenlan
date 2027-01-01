@@ -2,7 +2,7 @@
 mod common;
 
 use axum::body::Body;
-use axum::http::{Method, Request, StatusCode};
+use axum::http::{Method, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use std::sync::Arc;
@@ -26,7 +26,7 @@ async fn request_bytes(
     marked: bool,
     space: Option<&str>,
 ) -> (StatusCode, Vec<u8>) {
-    let mut request = Request::builder().method(method).uri(uri);
+    let mut request = common::person_request().method(method).uri(uri);
     if let Some(space) = space {
         request = request.header("x-wenlan-space", space);
     }
@@ -219,7 +219,12 @@ async fn moved_snapshot_handlers_preserve_typed_contracts() {
         let (status, bytes) = request_bytes(&router, method.clone(), uri, true, None).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         let refusal: ErrorEnvelope = serde_json::from_slice(&bytes).unwrap();
-        assert!(refusal.error.contains("reader-intent marker"));
+        // An AI tool sent it: the delete is the person's before anything else.
+        let why = match *method {
+            Method::POST => "needs_the_person",
+            _ => "reader-intent marker",
+        };
+        assert!(refusal.error.contains(why), "{uri}: {}", refusal.error);
     }
 
     let no_db = build_router(Arc::new(RwLock::new(ServerState::default())));

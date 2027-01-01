@@ -33,6 +33,13 @@ fn ux_skill_40_removed_file_returned_after_preview_refuses_apply() {
     refused_as_out_of_date(&f, &plan);
     assert_eq!(f.text(CLAUDE), claude);
     assert_eq!(f.text(CODEX), original);
+    // Suggested again, it is made new, takes the old one's place and applies.
+    let again = add_shared_line(&f, LINE);
+    assert_ne!(again.id, plan.id);
+    super::super::drop_refused(&f.setup, &again).unwrap();
+    assert!(super::super::find_plan(&f.setup, &plan.id, false).is_err());
+    apply(&f, &again).unwrap();
+    assert!(f.text(CLAUDE).contains(LINE));
 }
 
 #[test]
@@ -53,20 +60,19 @@ fn ux_skill_40_removed_card_answered_after_preview_refuses_apply() {
     assert_eq!(f.text(CODEX), codex);
 }
 
-/// Apply is refused because the plan no longer matches, and its card leaves.
+/// Apply is refused because the plan no longer matches, and its card stays.
 fn refused_as_out_of_date(f: &Fixture, plan: &super::PersonalRulePlan) {
     let error = apply(f, plan).unwrap_err();
-    assert!(
-        error
-            .downcast_ref::<super::super::PlanOutOfDate>()
-            .is_some(),
-        "{error:#}"
+    assert_eq!(
+        error.to_string(),
+        wenlan_types::personal_rules::refusal::WAITING_PLAN_OUT_OF_DATE
     );
-    assert!(
-        error.to_string().ends_with("Propose the change again."),
-        "{error:#}"
+    assert_eq!(
+        super::super::find_plan(&f.setup, &plan.id, false)
+            .unwrap()
+            .response,
+        *plan
     );
-    assert!(super::super::find_plan(&f.setup, &plan.id, false).is_err());
 }
 
 /// The yes is bound to what was shown: a client shown the plan without its
@@ -548,7 +554,7 @@ fn ux_skill_39_stuck_tool_reviewed_after_the_preview_must_be_proposed_again() {
     let error = apply(&f, &plan).expect_err("out of date");
     assert_eq!(
         error.to_string(),
-        "A tool was reviewed after this preview, so the change must be proposed again."
+        wenlan_types::personal_rules::refusal::WAITING_PLAN_OUT_OF_DATE
     );
     assert!(!f.text(CLAUDE).contains(LINE));
 }
@@ -610,7 +616,7 @@ fn ux_skill_39_stuck_tool_needing_review_after_the_preview_must_be_proposed_agai
     let error = apply(&f, &plan).expect_err("out of date");
     assert_eq!(
         error.to_string(),
-        "The rules or tool files changed after the preview. Propose the change again."
+        wenlan_types::personal_rules::refusal::WAITING_PLAN_OUT_OF_DATE
     );
     assert!(!f.text(CLAUDE).contains(LINE));
 }

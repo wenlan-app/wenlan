@@ -33,6 +33,7 @@ export function SkillUpdatedLine({ line: raw, gone = false, onAnswer }: { readon
   return <div className="skills-updated" data-skill-updated={line.name}>
     <p>{said}{" · "}<button type="button" className="rules-need-link" aria-expanded={open} aria-controls={words}
       aria-label={t(open ? "rulesSetup.skillList.hideWhatChangedNamed" : "rulesSetup.skillList.seeWhatChangedNamed", { name: line.name })} onClick={() => setOpen(!open)}>{t(open ? "rulesSetup.need.hideChanges" : "rulesSetup.skillList.seeWhatChanged")}</button>{" · "}<button type="button" className="rules-need-link" disabled={busy} aria-label={t("rulesSetup.need.undoSentNamed", { name: line.name })} onClick={() => void undo()}>{t("rulesSetup.need.undoUpdate")}</button></p>
+    {(line.left_out ?? []).filter((left) => left.why === "folder_gone").map((left) => <p key={left.tool}>{t("rulesSetup.need.folderGone", { tool: left.tool })}</p>)}
     {result && <p role="alert">{result.message}</p>}
     <div id={words} hidden={!open}>
       {shown.flatMap((change, at) => ([["old", change.old], ["new", change.new]] as const).flatMap(([side, text]) => text

@@ -638,6 +638,45 @@ pub async fn run_periodic_steep_with_api(
         knowledge_path,
         trigger,
         None,
+        &|| None,
+    )
+    .await
+}
+
+/// The full pass the person asked for (UX-QUIET-1). `stop_reason` is asked
+/// before every phase and between the pages of page writing and page
+/// refreshing. Once it gives a reason no further phase or page starts, also
+/// if the reason clears, and the result ends with a `steep` entry that says
+/// why. A phase under way finishes its own short list first (closest-page
+/// fixes, the refinement queue, entities, recaps and decision logs).
+#[allow(clippy::too_many_arguments)]
+pub async fn run_requested_steep_with_api(
+    db: &MemoryDB,
+    llm: Option<&Arc<dyn LlmProvider>>,
+    api_llm: Option<&Arc<dyn LlmProvider>>,
+    synthesis_llm: Option<&Arc<dyn LlmProvider>>,
+    external_llm: Option<&Arc<dyn LlmProvider>>,
+    prompts: &PromptRegistry,
+    tuning: &crate::tuning::RefineryConfig,
+    confidence_cfg: &crate::tuning::ConfidenceConfig,
+    distillation: &crate::tuning::DistillationConfig,
+    knowledge_path: Option<&std::path::Path>,
+    stop_reason: &(dyn Fn() -> Option<String> + Send + Sync),
+) -> Result<SteepResult, WenlanError> {
+    run_periodic_steep_with_api_scope(
+        db,
+        llm,
+        api_llm,
+        synthesis_llm,
+        external_llm,
+        prompts,
+        tuning,
+        confidence_cfg,
+        distillation,
+        knowledge_path,
+        TriggerKind::Backstop,
+        None,
+        stop_reason,
     )
     .await
 }
@@ -824,6 +863,7 @@ pub async fn run_periodic_steep_phase_with_api(
         knowledge_path,
         trigger,
         Some(phase),
+        &|| None,
     )
     .await?;
     let selected = !result.phases.is_empty();
@@ -852,6 +892,7 @@ async fn run_periodic_steep_with_api_scope(
     knowledge_path: Option<&std::path::Path>,
     trigger: TriggerKind,
     only_phase: Option<Phase>,
+    stop_reason: &(dyn Fn() -> Option<String> + Send + Sync),
 ) -> Result<SteepResult, WenlanError> {
     let steep_start = std::time::Instant::now();
     let deadline = trigger.deadline_secs(tuning.steep_deadline_secs);
@@ -862,8 +903,18 @@ async fn run_periodic_steep_with_api_scope(
     let synthesis_pin = SynthesisSource::parse(routing_config.synthesis_source.as_deref());
     let page_map_auto_suggest = routing_config.page_map_auto_suggest;
     let everyday_route_llm = resolve_everyday(everyday_pin, api_llm, external_llm, llm).llm;
+    // The first reason to stop is kept, so nothing starts again after it.
+    let stopped: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let go_on = || {
+        if stopped.get().is_none() {
+            if let Some(reason) = stop_reason() {
+                let _ = stopped.set(reason);
+            }
+        }
+        stopped.get().is_none()
+    };
     let runs_phase = |phase: Phase| {
-        trigger.runs_phase(phase) && only_phase.is_none_or(|selected| selected == phase)
+        trigger.runs_phase(phase) && only_phase.is_none_or(|selected| selected == phase) && go_on()
     };
     let mut phases: Vec<PhaseResult> = Vec::new();
     #[allow(unused_assignments)]
@@ -1130,6 +1181,7 @@ async fn run_periodic_steep_with_api_scope(
                 kp_ref,
                 None,
                 run_coherence_gate,
+                &go_on,
             )
             .await?;
             if let Err(e) = persist_compile_queue_depth(db_ref, result.pending.len()).await {
@@ -1200,8 +1252,14 @@ async fn run_periodic_steep_with_api_scope(
                 log::info!("[re-distill] queued {enqueued} pages with changed explicit sources");
             }
             // Re-distill every explicitly stale page through the single CAS writer.
-            let stale =
-                Box::pin(re_distill_stale_pages(db_ref, compile_llm, prompts, kp_ref)).await?;
+            let stale = Box::pin(re_distill_stale_pages(
+                db_ref,
+                compile_llm,
+                prompts,
+                kp_ref,
+                &go_on,
+            ))
+            .await?;
             let count = stale;
             let (nudge, headline) = classify_redistill(count);
             Ok(PhaseOutput {
@@ -1398,6 +1456,16 @@ async fn run_periodic_steep_with_api_scope(
     }
 
     let elapsed = steep_start.elapsed();
+    if let Some(reason) = stopped.get() {
+        phases.push(PhaseResult {
+            name: "steep".to_string(),
+            duration_ms: elapsed.as_millis() as u64,
+            items_processed: 0,
+            error: Some(reason.clone()),
+            nudge: Nudge::Silent,
+            headline: None,
+        });
+    }
     log::info!(
         "[refinery] steep complete in {}ms — {} phases, {} errors",
         elapsed.as_millis(),
@@ -1504,11 +1572,14 @@ pub(crate) async fn enqueue_changed_pages(db: &MemoryDB) -> Result<usize, Wenlan
 ///   sweep stages a revision card instead (spec §5.1/§5.2) and clears
 ///   staleness so the card isn't re-proposed every cycle. No-op refreshes
 ///   stay stale so a later sweep can retry.
+///
+/// `go_on` is asked before every page; once it says no, the rest stay stale.
 pub(crate) async fn re_distill_stale_pages(
     db: &MemoryDB,
     llm: Option<&Arc<dyn LlmProvider>>,
     prompts: &PromptRegistry,
     knowledge_path: Option<&std::path::Path>,
+    go_on: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<usize, WenlanError> {
     let Some(llm_ref) = llm.filter(|l| l.is_available()) else {
         log::debug!("[re-distill-stale] no LLM available, skipping stale concepts");
@@ -1518,7 +1589,7 @@ pub(crate) async fn re_distill_stale_pages(
     let mut recompiled = 0usize;
     // A changed decision does not wait behind whole rewrites, which can take
     // a long time (UX-HAND-7).
-    loop {
+    while go_on() {
         let next = crate::contradiction_fix::fix_pages_for_next_decision(
             db,
             llm_ref.as_ref(),
@@ -1535,18 +1606,24 @@ pub(crate) async fn re_distill_stale_pages(
             Err(error) => return Err(error),
         }
     }
-    while let Some(report) = Box::pin(crate::contradiction_fix::settle_next_replaced_page(
-        db,
-        llm_ref.as_ref(),
-        knowledge_path,
-    ))
-    .await?
-    {
+    while go_on() {
+        let Some(report) = Box::pin(crate::contradiction_fix::settle_next_replaced_page(
+            db,
+            llm_ref.as_ref(),
+            knowledge_path,
+        ))
+        .await?
+        else {
+            break;
+        };
         recompiled += usize::from(report.did_something());
     }
 
     let stale = db.list_stale_pages("source_updated").await?;
     for page in &stale {
+        if !go_on() {
+            break;
+        }
         // A page whose last automatic refresh the citation gate discarded
         // keeps `refresh_blocked_reason` until a real source change (any
         // mark-stale site) or an explicit re-distill clears it. Identical
@@ -1607,13 +1684,16 @@ pub(crate) async fn re_distill_stale_pages(
         }
     }
 
-    while let Some(report) = Box::pin(crate::contradiction_fix::settle_next_unfinished_page(
-        db,
-        llm_ref.as_ref(),
-        knowledge_path,
-    ))
-    .await?
-    {
+    while go_on() {
+        let Some(report) = Box::pin(crate::contradiction_fix::settle_next_unfinished_page(
+            db,
+            llm_ref.as_ref(),
+            knowledge_path,
+        ))
+        .await?
+        else {
+            break;
+        };
         recompiled += usize::from(report.did_something());
     }
 
@@ -4116,6 +4196,108 @@ pub(crate) mod tests {
         );
     }
 
+    /// UX-QUIET-1: a pass the person asked for does not start on a computer
+    /// that is warm or short of memory, stops when it becomes so, and says why.
+    #[tokio::test]
+    async fn ux_quiet_1_a_requested_pass_stops_before_and_during_and_says_why() {
+        let _serial = COMPILE_ROUTING_ENV_LOCK.lock().await;
+        let (db, _dir) = test_db().await;
+
+        for (i, content) in [
+            "The wenlan daemon persists document chunks in a libSQL table using an F32_BLOB column for the 768-dimension embedding vector, with DiskANN indexing enabling fast approximate nearest-neighbor search across the whole memory store.",
+            "libSQL's FTS5 virtual table stays synchronized with the chunks table through SQL triggers, so every insert or update to a chunk automatically refreshes its full-text search index without extra application code.",
+            "Hybrid retrieval combines the vector similarity score and the FTS5 rank using reciprocal rank fusion, blending semantic and lexical signals into one ranked result list for each search query.",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let doc = crate::sources::RawDocument {
+                source: "memory".to_string(),
+                source_id: format!("requested_pass_{}", i),
+                title: content.to_string(),
+                content: content.to_string(),
+                space: Some("architecture".to_string()),
+                ..Default::default()
+            };
+            db.upsert_documents(vec![doc]).await.unwrap();
+        }
+
+        let provider = Arc::new(EmergenceRoutingProvider::new(LlmBackend::OnDevice));
+        let llm: Arc<dyn LlmProvider> = provider.clone();
+        let prompts = PromptRegistry::default();
+        let refinery = crate::tuning::RefineryConfig::default();
+        let confidence = crate::tuning::ConfidenceConfig::default();
+        let distillation = crate::tuning::DistillationConfig::default();
+        let data_dir = tempfile::tempdir().unwrap();
+        let data_dir_var = data_dir.path().to_string_lossy().to_string();
+        // Warm at the first reading only: nothing may start again once it clears.
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        let hot_from_the_start = || {
+            (asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0)
+                .then(|| "hot".to_string())
+        };
+        // The computer warms up while the first page is written.
+        let hot_after_a_page = || {
+            provider
+                .saw_label("distill_body")
+                .then(|| "hot".to_string())
+        };
+
+        let (before, during) =
+            temp_env::async_with_vars([("WENLAN_DATA_DIR", Some(data_dir_var.as_str()))], async {
+                crate::config::save_config(&crate::config::Config {
+                    synthesis_source: Some("on_device".to_string()),
+                    ..crate::config::Config::default()
+                })
+                .unwrap();
+                let before = run_requested_steep_with_api(
+                    &db,
+                    Some(&llm),
+                    None,
+                    None,
+                    None,
+                    &prompts,
+                    &refinery,
+                    &confidence,
+                    &distillation,
+                    None,
+                    &hot_from_the_start,
+                )
+                .await
+                .unwrap();
+                assert!(!provider.saw_label("distill_body"));
+                let during = run_requested_steep_with_api(
+                    &db,
+                    Some(&llm),
+                    None,
+                    None,
+                    None,
+                    &prompts,
+                    &refinery,
+                    &confidence,
+                    &distillation,
+                    None,
+                    &hot_after_a_page,
+                )
+                .await
+                .unwrap();
+                (before, during)
+            })
+            .await;
+
+        let names = |result: &SteepResult| -> Vec<String> {
+            result.phases.iter().map(|p| p.name.clone()).collect()
+        };
+        assert_eq!(names(&before), ["steep"], "nothing may start");
+        assert_eq!(before.phases[0].error.as_deref(), Some("hot"));
+
+        assert_eq!(during.distilled, 1, "the page under way is finished");
+        let during_names = names(&during);
+        assert!(!during_names.contains(&"re-distill".to_string()));
+        assert_eq!(during_names.last().map(String::as_str), Some("steep"));
+        assert_eq!(during.phases.last().unwrap().error.as_deref(), Some("hot"));
+    }
+
     /// Companion to the OnDevice case above: drives the SAME Emergence call
     /// site with no available lane (configured on-device engine that is
     /// unhealthy) and asserts the queue-depth persist call at the end of the
@@ -4741,10 +4923,15 @@ pub(crate) mod tests {
             Arc::new(MockProvider::new("refreshed body reference material [1]"));
         let prompts = PromptRegistry::default();
 
-        let recompiled =
-            re_distill_stale_pages(&db, Some(&llm), &prompts, Some(knowledge_dir.path()))
-                .await
-                .unwrap();
+        let recompiled = re_distill_stale_pages(
+            &db,
+            Some(&llm),
+            &prompts,
+            Some(knowledge_dir.path()),
+            &|| true,
+        )
+        .await
+        .unwrap();
         assert_eq!(recompiled, 1, "stale page should be re-distilled");
 
         // md projection should land in knowledge_dir.
@@ -4762,6 +4949,83 @@ pub(crate) mod tests {
             "md body should reflect LLM output, got: {}",
             content
         );
+    }
+
+    /// UX-QUIET-1: with two pages waiting for a refresh, the one under way is
+    /// finished and the second is not started once the computer turns warm.
+    #[tokio::test]
+    async fn ux_quiet_1_a_second_stale_page_is_not_started_after_a_stop() {
+        use crate::llm_provider::MockProvider;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct TurnsWarm(MockProvider, Arc<AtomicBool>);
+        #[async_trait::async_trait]
+        impl LlmProvider for TurnsWarm {
+            async fn generate(
+                &self,
+                request: crate::llm_provider::LlmRequest,
+            ) -> Result<String, crate::llm_provider::LlmError> {
+                self.1.store(true, Ordering::SeqCst);
+                self.0.generate(request).await
+            }
+            fn is_available(&self) -> bool {
+                true
+            }
+            fn name(&self) -> &str {
+                "mock"
+            }
+            fn backend(&self) -> LlmBackend {
+                LlmBackend::OnDevice
+            }
+            fn kind(&self) -> &'static str {
+                "mock"
+            }
+        }
+
+        let (db, _db_dir) = test_db().await;
+        let now = chrono::Utc::now().to_rfc3339();
+        let now_ts = chrono::Utc::now().timestamp();
+        {
+            let conn = db.test_primary_session().await;
+            conn.execute(
+                "INSERT INTO memories (id, source_id, title, content, chunk_index, chunk_type, memory_type, space, source_agent, created_at, last_modified, confirmed, stability, source) \
+                 VALUES (?1, ?1, ?1, 'refreshed body reference material', 0, 'text', 'fact', ?3, 'folder', ?2, ?2, 1, 'confirmed', 'memory')",
+                libsql::params!["docs::mem_seed".to_string(), now_ts, crate::db::UNFILED_SPACE_ID],
+            )
+            .await
+            .unwrap();
+        }
+        for id in ["page_one", "page_two"] {
+            db.insert_page(
+                id,
+                id,
+                None,
+                "original body",
+                None,
+                None,
+                &["docs::mem_seed"],
+                &now,
+            )
+            .await
+            .unwrap();
+            db.set_page_stale(id, "source_updated").await.unwrap();
+        }
+
+        let warm = Arc::new(AtomicBool::new(false));
+        let llm: Arc<dyn LlmProvider> = Arc::new(TurnsWarm(
+            MockProvider::new("refreshed body reference material [1]"),
+            warm.clone(),
+        ));
+        let prompts = PromptRegistry::default();
+        let recompiled = re_distill_stale_pages(&db, Some(&llm), &prompts, None, &|| {
+            !warm.load(Ordering::SeqCst)
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(recompiled, 1, "the page under way is finished");
+        let still_stale = db.list_stale_pages("source_updated").await.unwrap();
+        assert_eq!(still_stale.len(), 1, "the second page waits");
     }
 
     /// A page the person edited is never overwritten by the staleness sweep:
@@ -4826,7 +5090,7 @@ pub(crate) mod tests {
             Arc::new(MockProvider::new("refreshed body reference material [1]"));
         let prompts = PromptRegistry::default();
 
-        let recompiled = re_distill_stale_pages(&db, Some(&llm), &prompts, None)
+        let recompiled = re_distill_stale_pages(&db, Some(&llm), &prompts, None, &|| true)
             .await
             .unwrap();
         assert_eq!(recompiled, 0, "a gated write must not count as a recompile");
@@ -4887,7 +5151,7 @@ pub(crate) mod tests {
         let llm: Arc<dyn LlmProvider> = Arc::new(MockProvider::new(""));
         let prompts = PromptRegistry::default();
 
-        let recompiled = re_distill_stale_pages(&db, Some(&llm), &prompts, None)
+        let recompiled = re_distill_stale_pages(&db, Some(&llm), &prompts, None, &|| true)
             .await
             .unwrap();
         assert_eq!(
@@ -4964,7 +5228,7 @@ pub(crate) mod tests {
         let llm: Arc<dyn LlmProvider> = provider.clone();
         let prompts = PromptRegistry::default();
 
-        let recompiled = re_distill_stale_pages(&db, Some(&llm), &prompts, None)
+        let recompiled = re_distill_stale_pages(&db, Some(&llm), &prompts, None, &|| true)
             .await
             .unwrap();
         assert_eq!(recompiled, 1, "stale page should be re-distilled");
@@ -5049,7 +5313,7 @@ pub(crate) mod tests {
             Arc::new(MockProvider::new("Tokio is an async runtime for Rust [1]"));
         let prompts = PromptRegistry::default();
 
-        let recompiled = re_distill_stale_pages(&db, Some(&llm), &prompts, None)
+        let recompiled = re_distill_stale_pages(&db, Some(&llm), &prompts, None, &|| true)
             .await
             .unwrap();
         assert_eq!(recompiled, 1, "stale page should be re-distilled");

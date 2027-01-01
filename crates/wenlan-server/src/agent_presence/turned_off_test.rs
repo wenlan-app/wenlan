@@ -776,7 +776,8 @@ async fn a_tool_turned_off_cannot_ingest_over_the_websocket() {
         .to_string()
     };
     let mut answers = Vec::new();
-    for (name, source_id) in [(Some(TOOL), "ws-off"), (None, "ws-person")] {
+    let turns = [(Some(TOOL), "ws-off"), (None, "ws-new"), (None, "ws-new")];
+    for (name, source_id) in turns {
         let mut request = format!("ws://{address}/ws/updates")
             .into_client_request()
             .unwrap();
@@ -822,6 +823,9 @@ async fn a_tool_turned_off_cannot_ingest_over_the_websocket() {
     );
     assert!(!f.db.memory_stands("ws-off").await.unwrap());
     assert_eq!(answers[1]["type"], "ingest_complete", "{}", answers[1]);
+    // Saving under that id again would replace its words (UX-WHO-17).
+    assert_eq!(answers[2]["type"], "error", "{}", answers[2]);
+    assert!(answers[2].to_string().contains("needs_the_person"));
 }
 
 /// The chat checks name their session in the body, and that counts too.

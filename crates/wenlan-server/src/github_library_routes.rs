@@ -62,6 +62,11 @@ static FIRST_TIME: Mutex<Option<FirstTime>> = Mutex::new(None);
 /// one back by itself until they sign in again.
 static NOT_BY_ITSELF: AtomicBool = AtomicBool::new(false);
 
+fn not_by_itself() -> bool {
+    NOT_BY_ITSELF.load(Ordering::SeqCst)
+        || library_before_at(&settings_path()).is_ok_and(|before| before.is_some_and(|b| b.away))
+}
+
 struct FirstTime {
     repository: String,
     /// Tells it apart from one that began later.
@@ -191,7 +196,7 @@ impl Starting {
     /// is the one that was kept here before. If the read fails, the person
     /// connects by hand then.
     fn try_again(&self, login: &str) {
-        if NOT_BY_ITSELF.load(Ordering::SeqCst) {
+        if not_by_itself() {
             return;
         }
         let before = library_before_at(&settings_path());
@@ -293,7 +298,11 @@ impl SigningOut {
     pub(crate) fn of(login: Option<String>) -> Self {
         let stops = STOPS.load(Ordering::SeqCst);
         let before = match (login, connected()) {
-            (Some(login), Some((_, repository))) => Some(LibraryBefore { login, repository }),
+            (Some(login), Some((_, repository))) => Some(LibraryBefore {
+                login,
+                repository,
+                away: false,
+            }),
             _ => library_before_at(&settings_path()).ok().flatten(),
         };
         Self { before, stops }
@@ -338,12 +347,18 @@ fn repository_before(login: &str) -> Option<String> {
 /// they signed out here. The answer does not wait for it, but says it starts.
 pub(crate) async fn signed_in(state: &SharedState) {
     NOT_BY_ITSELF.store(false, Ordering::SeqCst);
+    if let Ok(Some(mut before)) = library_before_at(&settings_path()) {
+        if before.away {
+            before.away = false;
+            remember(Some(before));
+        }
+    }
     bring_back(state).await;
 }
 
 async fn bring_back(state: &SharedState) {
     let since = STOPS.load(Ordering::SeqCst);
-    if NOT_BY_ITSELF.load(Ordering::SeqCst) {
+    if not_by_itself() {
         return;
     }
     let sign_in = state.read().await.github_sign_in.clone();
@@ -368,7 +383,7 @@ pub(crate) async fn come_back(state: &SharedState) {
         Some(sign_in) => sign_in.status().state == GithubSignInState::SignedIn,
         None => false,
     };
-    if !waits && signed_in_here && !NOT_BY_ITSELF.load(Ordering::SeqCst) {
+    if !waits && signed_in_here && !not_by_itself() {
         bring_back(state).await;
     }
 }
@@ -468,7 +483,14 @@ pub async fn connect(
     let another = match library_before_at(&settings_path()) {
         Err(_) => true,
         Ok(None) => false,
-        Ok(Some(before)) => !before.repository.eq_ignore_ascii_case(&repository),
+        Ok(Some(mut before)) => {
+            let another = !before.repository.eq_ignore_ascii_case(&repository);
+            if before.away != another {
+                before.away = another;
+                remember(Some(before));
+            }
+            another
+        }
     };
     NOT_BY_ITSELF.store(another, Ordering::SeqCst);
     let since = STOPS.load(Ordering::SeqCst);

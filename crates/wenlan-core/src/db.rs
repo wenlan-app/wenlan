@@ -56592,8 +56592,18 @@ impl MemoryDB {
                     "SELECT 1 FROM document_enrichment_queue
                      WHERE source_id=?1 AND file_path=?2
                        AND status='in_progress' AND content_hash IS ?3
+                       AND NOT EXISTS (SELECT 1 FROM json_each(?4) AS input
+                           JOIN memories AS forgotten ON forgotten.id=input.value
+                           WHERE forgotten.supersede_mode='evicted'
+                               AND json_valid(forgotten.changelog)
+                               AND json_extract(forgotten.changelog, '$[#-1].retirement')='forget')
                      LIMIT 1",
-                    libsql::params![queue_source_id, file_path, expected_hash],
+                    libsql::params![
+                        queue_source_id,
+                        file_path,
+                        expected_hash,
+                        source_ids_json.clone()
+                    ],
                 )
                 .await
                 .map_err(|e| {
@@ -56886,8 +56896,13 @@ impl MemoryDB {
                         "SELECT 1 FROM document_enrichment_queue
                          WHERE source_id=?1 AND file_path=?2
                            AND status='in_progress' AND content_hash IS ?3
+                           AND NOT EXISTS (SELECT 1 FROM json_each(?4) AS input
+                               JOIN memories AS forgotten ON forgotten.id=input.value
+                               WHERE forgotten.supersede_mode='evicted'
+                                   AND json_valid(forgotten.changelog)
+                                   AND json_extract(forgotten.changelog, '$[#-1].retirement')='forget')
                          LIMIT 1",
-                        libsql::params![queue_source_id, file_path, expected_hash],
+                        libsql::params![queue_source_id, file_path, expected_hash, source_ids_json.clone()],
                     )
                     .await
                     .map_err(|e| {
@@ -66280,6 +66295,22 @@ impl MemoryDB {
             i64,
         )],
     ) -> Result<usize, WenlanError> {
+        self.store_raw_import_memories_batch_checked(entries)
+            .await
+            .map(|(count, _)| count)
+    }
+
+    #[allow(clippy::type_complexity)]
+    pub(crate) async fn store_raw_import_memories_batch_checked(
+        &self,
+        entries: &[(
+            String,
+            String,
+            Option<String>,
+            Option<chrono::DateTime<chrono::Utc>>,
+            i64,
+        )],
+    ) -> Result<(usize, std::collections::HashSet<String>), WenlanError> {
         let texts: Vec<String> = entries.iter().map(|entry| entry.1.clone()).collect();
         let embeddings = raw_import_embedding_fault(
             entries.iter().map(|entry| entry.1.as_str()),
@@ -66299,12 +66330,24 @@ impl MemoryDB {
             .map_err(|e| WenlanError::VectorDb(format!("batch import begin: {e}")))?;
 
         let mut count = 0usize;
+        let mut forgotten = std::collections::HashSet::new();
         // Each conversation is a session: its write span runs from its first
         // to its last message, and its rows carry the session id.
         let mut conversations: HashMap<String, (Option<String>, i64, i64)> = HashMap::new();
         for ((source_id, content, title, created_at, chunk_index), embedding) in
             entries.iter().zip(&embeddings)
         {
+            match Self::import_source_is_forgotten_on(&conn, source_id).await {
+                Ok(true) => {
+                    forgotten.insert(source_id.clone());
+                    continue;
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    let _ = conn.execute("ROLLBACK", ()).await;
+                    return Err(error);
+                }
+            }
             let memory_id = format!("mem_{}", uuid::Uuid::new_v4());
             let now_ts = chrono::Utc::now().timestamp();
             let created_ts = created_at.map(|ts| ts.timestamp()).unwrap_or(now_ts);
@@ -66400,7 +66443,7 @@ impl MemoryDB {
         commit_or_rollback(&conn)
             .await
             .map_err(|e| WenlanError::VectorDb(format!("batch import commit: {e}")))?;
-        Ok(count)
+        Ok((count, forgotten))
     }
 
     /// Replace one imported chat turn with the longer text a newer export
@@ -66409,28 +66452,34 @@ impl MemoryDB {
         &self,
         row_id: &str,
         content: &str,
-    ) -> Result<(), WenlanError> {
+    ) -> Result<bool, WenlanError> {
         let embedding = self
             .generate_embeddings_blocking(vec![content.to_string()])
             .await?
             .pop()
             .ok_or_else(|| WenlanError::Embedding("extend import: no embedding".into()))?;
         let conn = self.conn.lock().await;
-        conn.execute(
-            "UPDATE memories
+        let changed = conn
+            .execute(
+                "UPDATE memories
              SET content = ?2, embedding = vector32(?3), word_count = ?4, last_modified = ?5
-             WHERE id = ?1",
-            libsql::params![
-                row_id,
-                content,
-                Self::vec_to_sql(&embedding),
-                content.split_whitespace().count() as i64,
-                chrono::Utc::now().timestamp(),
-            ],
-        )
-        .await
-        .map_err(|e| WenlanError::VectorDb(format!("extend import memory: {e}")))?;
-        Ok(())
+             WHERE id = ?1 AND NOT EXISTS (
+                 SELECT 1 FROM memories AS forgotten
+                 WHERE forgotten.source = 'memory' AND forgotten.source_id = memories.source_id
+                   AND forgotten.supersede_mode = 'evicted' AND json_valid(forgotten.changelog)
+                   AND json_extract(forgotten.changelog, '$[#-1].retirement') = 'forget'
+             )",
+                libsql::params![
+                    row_id,
+                    content,
+                    Self::vec_to_sql(&embedding),
+                    content.split_whitespace().count() as i64,
+                    chrono::Utc::now().timestamp(),
+                ],
+            )
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("extend import memory: {e}")))?;
+        Ok(changed > 0)
     }
 
     // ===== ImportState CRUD =====
