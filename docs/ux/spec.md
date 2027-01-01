@@ -432,7 +432,8 @@ and wait for evidence that people need them.
   Zotero papers and source-library documents; the test lists those keys, each
   kept only for that one word, with a reason. "Docs"/文件/文档 stays only as
   the kind of page next to Skills and Rules (sidebar section, README banner),
-  never as another word for page (decided 2026-11-27). Test:
+  never as another word for page (decided 2026-11-27). Where English says "your
+  library", Chinese says 資料庫/资料库, never your files (檔案/文件). Test:
   `app/ui/i18n/pageNaming.test.ts`, which covers the app's copy only; the CLI,
   MCP tool text, plugins and docs follow the same rule and are reviewed by
   hand.
@@ -547,6 +548,11 @@ says otherwise, build to these.
   "Settled" means the person said it, or the source the sentence was written from says
   it. A source settles facts only, never a rule, a skill, a permission or the person's
   decision. A sentence an AI wrote on a page never becomes a rule (UX-SKILL-51).
+  Proposed by the agents, not yet confirmed by Qi-Xuan. Wenlan learns from Codex itself
+  which conversation a decision was typed in. When the line is not found, their own
+  sentence stays and a suggestion waits on the page, also on a page in no Space. Tests
+  `ux_ask_7_codex_names_its_conversation_in_each_call` and
+  `ux_ask_7_their_sentence_stays_when_they_did_not_type_the_decision`.
 - **UX-ASK-8** `planned` An update changes only the sentences the news is about; every
   other sentence stays letter for letter, and Wenlan never deletes a sentence by itself
   (UX-HAND-7). A page update by Wenlan's own background work goes on under UX-ASK-6 only
@@ -612,7 +618,9 @@ UX-SKILL-36, UX-SKILL-43 (a new version's text now counts too), UX-SKILL-45 and
 UX-SKILL-50. The PR that builds a part changes that requirement.
 
 Built so far for UX-ASK-5: the person's own sentences on a page, in a Claude Code or Codex
-conversation (UX-WHO-2).
+conversation (UX-WHO-2). The old and the new sentence come first in what the AI tool
+is told, and the call that takes them back is one it has listed, named with all it
+needs (`ux_hand_9_a_check_names_each_page_it_changed_and_the_way_back`).
 
 Built so far for UX-ASK-8: when a memory or a decision changed, Wenlan's
 background corrects one sentence at a time or adds a passage (UX-HAND-7,
@@ -1146,13 +1154,17 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   is opened there again; if the same paragraph changed meanwhile it asks. A
   change from elsewhere never takes the caret out of the text (both proposed
   by an agent, 2026-12-30, not yet settled by the maintainer). Lines added
-  directly above and below one paragraph count as the same paragraph and ask. A memory
+  directly above and below one paragraph count as the same paragraph and ask. It also
+  asks when a line that appears twice leaves open where a change belongs, and when both
+  changes would meet in one code block, fenced or indented. A memory
   edited in its own editor is sent when its tab closes, and is still refused if the
   memory changed elsewhere (both proposed by an agent, 2026-12-31, not yet settled by
   the maintainer). Tests:
   `pageAutosave.test.ts`, `PageDetail.test.tsx`,
   `UX-SAVE-1 a tab closed right after an AI tool changed the page`,
   `UX-SAVE-1 asks about lines added on both sides of one paragraph`,
+  `UX-SAVE-1 asks when a line that appears twice leaves open where a change belongs`,
+  `UX-SAVE-1 asks when two changes would meet in one code block`,
   `sends the memory save before unload even with no read answer`.
 - **UX-SAVE-2** `shipped` When Wenlan stops and is back, an open screen reads
   again by itself what it could not load; nobody has to reload it. Proposed by
@@ -1237,7 +1249,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 ## Who said each sentence
 
 - **UX-WHO-1** `shipped` Each sentence retains whether it is yours (including
-  ones you approved) or the AI's, inspectable in Info. Ordinary prose has no
+  ones you approved) or the AI's, inspectable in Info. When nobody kept who
+  wrote it, Info says so and never calls it yours. Ordinary prose has no
   permanent authorship underline. Citation links and weak-source notices keep
   their own visible cues; authorship does not decorate the whole page.
   原文：每一句都分得出是你的（含你點頭的）還是 AI 的，看得出來但不吵。
@@ -1300,6 +1313,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   A page you set to follow another page is the same standing ask: when that
   page changes, the AI tool brings yours in line, your sentences included,
   and restoring an earlier version undoes it; a locked page waits as a card.
+  An undo leaves every sentence with the one who wrote it, also when an AI
+  tool did it because you asked: what the AI wrote does not become yours. Tests
+  `ux_who_2_an_undo_leaves_every_sentence_with_its_writer` and
+  `ux_who_2_what_an_undo_brings_back_has_the_writer_it_had_there`.
   No rewrite of a page is refused because the page also cites sources its
   Space can no longer read, whether you asked for the change or the AI tool
   read the page and updates it: sentences the change leaves as they were keep their
@@ -1489,7 +1506,13 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   archived with its history and a memory is forgotten; both can be restored,
   and only the person can delete for good. Wenlan's own background work never
   brings a forgotten one back. Every removal is listed in Activity
-  with who did it. A diagram or file an AI tool kept by itself in a session is
+  with who did it. Proposed by the agents, not yet confirmed by Qi-Xuan: a
+  forgotten memory is left out of everything Wenlan reads back to you or an
+  AI tool (search, the briefing, a page's sources and history, the graph),
+  except where it is offered for restoring. Tests:
+  `forgotten_memory_leaves_content_readers`,
+  `forgotten_memory_leaves_entity_readers` and
+  `m5_reader_inventory_matches_current_tree`. A diagram or file an AI tool kept by itself in a session is
   the AI's own work, so an AI may archive it unless you edited it; what you
   imported stays yours.
   When you delete a memory for good, its words go everywhere Wenlan kept them,
@@ -2788,7 +2811,8 @@ Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問
   parts: "New since you were last here" and "Earlier". What waits for you
   stands above both.
 - **UX-ACT-2** `shipped` On your own side, a "Who" filter offers you, each AI
-  tool and Wenlan. Each row shows the same name the filter offers.
+  tool and Wenlan. Each row shows the same name the filter offers. A page Wenlan
+  added to by itself shows under Wenlan and under the tool its words came from.
 - **UX-ACT-3** `shipped` A run of your own saves of one page shows as one row,
   with See what changed.
 - **UX-ACT-4** `shipped` Steeping and suggestions stay folded at the bottom,
@@ -2978,9 +3002,11 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
 - **UX-SPACE-2** `shipped` Each night, a Space whose Brief changed gets
   those lines written for people, in their language, with no pull request
   numbers, version numbers, hashes or paths; until then an item shows the
-  first sentence the AI wrote. The night closes an item only when a newer
-  note in the Space says, word for word, that it is done, and records the
-  close in the Brief's history. The Brief text the AI tool wrote is kept as
+  first sentence the AI wrote. The night closes an item only when a note
+  written in the Space after that item was added says, word for word, that it
+  is done (tests `ux_space_2_a_note_older_than_the_item_never_closes_it`,
+  `ux_space_2_a_renamed_space_does_not_make_an_old_note_new`), and
+  records the close in the Brief's history. The Brief text the AI tool wrote is kept as
   it is.
   原文：同 UX-SPACE-1：選擇卡「照做，連 Brief 清理一起」，問：「照這張草圖做 Space 頁面，並讓每晚整理順便清理 Brief？」（2026-11-10 23:15Z）
 - **UX-SPACE-3** `shipped` Under the Brief are the Space's pages, with no
@@ -3211,7 +3237,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   published and skipped page counts.
 - **UX-SHARE-6** `shipped` Team-sharing failures are short, localized messages
   about reachability, permission or a changed page. They never show daemon
-  routes, filesystem paths or internal IDs.
+  routes, filesystem paths or internal IDs. The same holds for starting a team,
+  joining one, and syncing the library. A reason Wenlan has only in English
+  shows only in English; another language gets its own short line.
 - **UX-SHARE-7** `shipped` Sending a page again to the same team destination
   updates the copy the team already has; it never adds a second copy. The
   review says so, and members see the new send time. When the text is the
@@ -3347,7 +3375,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   target list. Wenlan keeps the rule pages and their provenance available.
   Wenlan moves these rules once, by itself, by the evidence bar of
   UX-SKILL-51, and tells the person after, with Undo (UX-SKILL-52). After the move, tool files get
-  these lines, preferences included, from shared rules alone.
+  these lines, preferences included, from shared rules alone. "Undo last night" then takes
+  the night's lines out of the shared rules too, so no AI tool keeps following one
+  (`ux_skill_6_undo_of_a_night_takes_its_line_out_of_the_shared_rules`).
   原文：「現在只想要把這層整合好再 .wenlan」（2026-11-15 22:20Z）；「AGENTS 檔案可以分層 不論是個人還是空間/專案/repo」（2026-11-15 22:39Z）。
 - **UX-SKILL-7** `shipped` For a Space connected to a repository, the wiki
   pull request also puts that Space's own rules (rules only, not decisions or
@@ -6282,7 +6312,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   is one of the person's own that its tools hold the same way: one they
   brought in from their tools with the same files in each, or one Wenlan
   has saved for all tools. A connected tool that does not have the skill
-  does not get it from the edit and is not asked about it; a skill that sits
+  does not get it from the edit and is not asked about it; one whose folder is
+  gone is left out, named, and asked when it comes back (UX-SKILL-50); a skill that sits
   in one tool only is shared to every tool by itself, with Undo, unless a
   stated reason keeps it there (UX-SKILL-42, UX-SKILL-46). An edit stays a question
   (UX-SKILL-42) when it is not plain: the skill came from an author, a tool
@@ -6293,6 +6324,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   blank lines after the front matter: an edit of only those is taken without a
   line, and any other edit that would change no other tool's copy stays a
   question. A sync names the files a send wrote.
+  A returning tool whose copy already reads the same as the saved skill counts
+  as having it, without a question.
   Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),
   2026-12-02.
   Sharing a one-tool skill to every tool follows Qi-Xuan's 2026-12-09 product
@@ -7349,6 +7382,17 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   there says that `Pages` is for reading.
   Test to write:
   `ux_anywhere_21_an_edit_made_on_github_is_kept_aside_and_said`.
+- **UX-ANYWHERE-22** `planned` A person who keeps the library in Google Drive needs only
+  a Google account, not Google's Drive app on the computer. Today a library in Google
+  Drive is a folder that Google's app keeps in step. All of what follows is proposed by
+  the agents, not yet confirmed by Qi-Xuan: Wenlan asks Google only for the files it made
+  or the person picked, so it cannot open anything else of theirs. A library that
+  Google's app put there is copied over once, after the person's yes, compared before the
+  old folder is left, and the old folder stays until the person removes it.
+  Tests to write:
+  `ux_anywhere_22_a_library_syncs_through_google_drive_without_googles_app`,
+  `ux_anywhere_22_a_folder_from_googles_app_is_copied_once_after_a_yes`.
+  原文：「it's not an ideal experiences where people experiences to use the Drive app. What if the users, they don't have the Google Drive app, but they still have the Google Drive services, right? And would OpenDAL help us to have a better experience to just not having it」（2027-01-01 03:27Z, voice-typed）
 
 ### How a build is checked against this section
 
@@ -7369,6 +7413,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
 |6, 16 private, and what the service may open|First|the limits and the switch|the access list at GitHub before and after switching off; the privacy page read against the code|
 |8 upkeep by the person's AI|First|the pages named after a save|one real chat|
 |20 a lost computer or account|First|the tests named there|one of two computers removed from the other|
+|22 Google Drive without its app|Later, with Google Drive|the tests named there|a Mac and a Windows computer without the Drive app, one real Google account|
 |2, 3, 17 another place, moving, leaving|Later, with Google Drive|the same tests on each place we offer|a move between two places with a computer asleep|
 |6 end-to-end encryption|Later|the test named there|set when it is designed, with what happens when the key is lost|
 |10 room for a phone app|Later|none|read by a reviewer when the service is designed|
@@ -8257,6 +8302,10 @@ written by AI.
      free, plus 2 GB more for a model on this
      computer (no published benchmark; the 2 GB is the memory one local
      inference was measured to add on the reference Mac).
+
+  Between two items the processor is read over one second without Wenlan's own
+  use (tests `ux_quiet_1_each_item_of_a_lap_rechecks_all_of_them` and
+  `ux_quiet_1_own_use_is_measured_over_the_second_between_items`).
 
   There is no rest between items: while the computer stays free, Wenlan keeps
   going, and it stops as soon as one of these no longer holds. BOINC, KDE's

@@ -273,7 +273,19 @@ async fn source_presentation(
     let matches = current
         .as_ref()
         .is_some_and(|s| expected.is_none_or(|d| d == s.snapshot.text_digest));
-    if !matches {
+    let forgotten = if kind == "memory" && previous.is_some() {
+        let mut rows = conn
+            .query(
+                "SELECT 1 FROM memories WHERE source_id = ?1 AND source = 'memory' AND supersede_mode = 'evicted' LIMIT 1",
+                [locator],
+            )
+            .await
+            .map_err(sql)?;
+        rows.next().await.map_err(sql)?.is_some()
+    } else {
+        false
+    };
+    if !matches && !forgotten {
         if let Some((bundle, source)) = previous {
             let mut source = source.clone();
             source.historical |= historical;
@@ -574,7 +586,23 @@ async fn pending_on(
 ) -> Result<Option<Pending>, WenlanError> {
     // Match adoption: an edited single row uses content; multi-chunk cards
     // recover source_text only through the canonical privacy/time transforms.
-    let mut rows=conn.query("SELECT content,source_text,structured_fields,COALESCE(created_at,last_modified),EXISTS(SELECT 1 FROM memories sibling WHERE sibling.source='memory' AND sibling.source_id=memories.source_id AND sibling.chunk_index>0) FROM memories WHERE source='memory' AND source_id=?1 AND supersedes=?2 AND pending_revision=1 AND chunk_index=0 AND NULLIF(space,?3) IS ?4",libsql::params![id,page.page.id.as_str(),UNFILED_SPACE_ID,page.page.workspace.as_deref()]).await.map_err(sql)?;
+    let mut rows = conn
+        .query(
+            "SELECT content, source_text, structured_fields, COALESCE(created_at, last_modified),
+                EXISTS(SELECT 1 FROM memories sibling WHERE sibling.source = 'memory'
+                    AND sibling.source_id = memories.source_id AND sibling.chunk_index > 0)
+         FROM memories WHERE source = 'memory' AND source_id = ?1 AND supersedes = ?2
+           AND pending_revision = 1 AND chunk_index = 0
+           AND COALESCE(supersede_mode, '') <> 'evicted' AND NULLIF(space, ?3) IS ?4",
+            libsql::params![
+                id,
+                page.page.id.as_str(),
+                UNFILED_SPACE_ID,
+                page.page.workspace.as_deref()
+            ],
+        )
+        .await
+        .map_err(sql)?;
     let Some(row) = rows.next().await.map_err(sql)? else {
         return Ok(None);
     };

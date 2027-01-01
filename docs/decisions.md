@@ -75,6 +75,19 @@ carry a synced folder, and the line merge is our own.
   version before it sends. The online service, which never joins, does work that way: it
   saves on top of the newest or the AI tool reads again. No computer is special. Three
   separate reviews read this (Fable, Astra and Muse) before anything was built.
+- **Asked for 2027-01-01** (03:27Z): nobody should need Google's Drive app, and one clean
+  layer for every place. OpenDAL gives the first: it was run without the app against
+  Google's own address (which refused the made-up sign-in) and against a stand-in for
+  Drive, not yet with a real account.
+- **Proposed 2027-01-01, not yet confirmed:** one part per place, the same on a computer
+  and in the online service: OpenDAL for Google Drive, GitHub's own web interface for
+  GitHub. This would replace "Git for GitHub", agreed the same day, and for GitHub also
+  the service's way through OpenDAL above, so that Git only joins texts. Why: GitHub's web interface takes many files in one save, refuses a
+  save that is not on top of the newest, and needs no Git program or Git folder.
+  Reading through it was tried, saving was not. It is still to be tested
+  against today's Git way before the choice. Turned down for the online service: libgit2
+  (not shown to run on Cloudflare, which keeps no lasting disk, and not needed, since the
+  service only reads and adds).
 - **Later:** session handoffs and the Brief also sync (the maintainer, 2027-01-01).
 - **Not yet shown:** OpenDAL's Google Drive on all three systems and in the web version.
   A try comes before anything is built on it.

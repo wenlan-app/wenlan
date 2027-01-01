@@ -65,6 +65,13 @@ pub struct Done {
     pub quote: String,
 }
 
+/// A line written in the Space, and when, in Unix seconds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Evidence {
+    pub written_at: i64,
+    pub text: String,
+}
+
 /// What a checked answer says.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlainAnswer {
@@ -84,14 +91,14 @@ fn clip(text: &str, max: usize) -> String {
 
 /// The prompt for one Space. `evidence` is what was written in the Space
 /// since its oldest active item, newest first.
-pub fn plain_prompt(brief: &Brief, evidence: &[String], language: &str) -> String {
+pub fn plain_prompt(brief: &Brief, evidence: &[Evidence], language: &str) -> String {
     let mut items = String::new();
     for (i, item) in brief.active.iter().enumerate() {
         items.push_str(&format!("I{i}: {}\n", clip(&item.text, MAX_ITEM_CHARS)));
     }
     let mut notes = String::new();
     for line in evidence.iter().take(MAX_EVIDENCE) {
-        notes.push_str(&format!("- {}\n", clip(line, MAX_EVIDENCE_CHARS)));
+        notes.push_str(&format!("- {}\n", clip(&line.text, MAX_EVIDENCE_CHARS)));
     }
     if notes.is_empty() {
         notes.push_str("(none)\n");
@@ -133,9 +140,10 @@ fn plain_line(text: &str, max: usize) -> Option<String> {
 
 /// The answer's lines and closings that pass the checks: a line must be
 /// short and in plain words, and an item is closed only when its quote is
-/// found, word for word, in one of the evidence lines. `None` when the
-/// answer is not JSON.
-pub fn parse_plain(text: &str, brief: &Brief, evidence: &[String]) -> Option<PlainAnswer> {
+/// found, word for word, in an evidence line written after the item was
+/// added: work that comes up again is not done because it once was. `None`
+/// when the answer is not JSON.
+pub fn parse_plain(text: &str, brief: &Brief, evidence: &[Evidence]) -> Option<PlainAnswer> {
     #[derive(Deserialize)]
     struct Line {
         #[serde(default)]
@@ -170,10 +178,15 @@ pub fn parse_plain(text: &str, brief: &Brief, evidence: &[String]) -> Option<Pla
     };
     let answer: Answer = serde_json::from_str(json).ok()?;
     let len = brief.active.len();
-    let offered: Vec<String> = evidence
+    let offered: Vec<(i64, String)> = evidence
         .iter()
         .take(MAX_EVIDENCE)
-        .map(|line| squash(&clip(line, MAX_EVIDENCE_CHARS)))
+        .map(|line| {
+            (
+                line.written_at,
+                squash(&clip(&line.text, MAX_EVIDENCE_CHARS)),
+            )
+        })
         .collect();
     let mut done = Vec::new();
     let mut closed = HashSet::new();
@@ -183,7 +196,9 @@ pub fn parse_plain(text: &str, brief: &Brief, evidence: &[String]) -> Option<Pla
         };
         let quote = squash(item.quote.trim_end_matches('…'));
         if quote.chars().count() < MIN_QUOTE_CHARS
-            || !offered.iter().any(|line| line.contains(&quote))
+            || !offered
+                .iter()
+                .any(|(at, line)| *at > brief.active[i].added_at && line.contains(&quote))
             || !closed.insert(i)
         {
             continue;

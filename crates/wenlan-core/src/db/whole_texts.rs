@@ -15,10 +15,14 @@ pub(super) async fn fill(
     for (id, text) in found {
         let mut rows = conn
             .query(
-                "SELECT content, authored_content FROM memories
+                &format!(
+                    "SELECT content, authored_content FROM memories
                   WHERE source_id = ?1 AND source = 'memory'
                     AND COALESCE(source_agent, '') <> 'folder'
+                    AND {}
                   ORDER BY chunk_index",
+                    super::not_forgotten("memories")
+                ),
                 libsql::params![id.as_str()],
             )
             .await

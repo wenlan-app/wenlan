@@ -4956,6 +4956,30 @@ async fn dismiss_pending_revision_deletes_a_page_card_rather_than_unstaging_it()
         page_after.content, human_content,
         "dismissing must leave the human's prose untouched"
     );
+
+    // The same for a card forgotten by its id: kept, it would come back later
+    // as a live copy of the page.
+    let card = stage_page_revision_card(
+        &db,
+        &page_after,
+        proposed_content,
+        &[mem_id.to_string()],
+        0,
+        "page_growth",
+        None,
+    )
+    .await
+    .unwrap();
+    let card_id = card.revision_card_id.unwrap();
+    assert_eq!(
+        db.forget_memory(&card_id, "you", "").await.unwrap(),
+        crate::db::ForgetOutcome::Forgotten
+    );
+    let dismissed = dismiss_pending_revision(&db, &card_id, "test-agent")
+        .await
+        .unwrap();
+    assert_eq!(dismissed.target_source_id, page_id);
+    assert!(db.get_memory_detail(&card_id).await.unwrap().is_none());
 }
 
 #[tokio::test]

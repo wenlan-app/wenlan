@@ -154,6 +154,10 @@ async fn resolve_enrichment_failures(
            FROM memories m
            JOIN enrichment_steps s ON s.source_id=m.source_id
           WHERE m.source='memory' AND m.chunk_index=0
+            AND COALESCE(m.supersede_mode,'') <> 'evicted'
+            AND NOT EXISTS (SELECT 1 FROM memories part
+                             WHERE part.source='memory' AND part.source_id=m.source_id
+                               AND part.supersede_mode='evicted')
             AND s.status IN ('failed','abandoned'){scope_clause}
           ORDER BY m.source_id,s.step_name"
     );
@@ -817,7 +821,11 @@ async fn resolve_memories(
                     SELECT 1 FROM spaces s WHERE s.name=m.space
                 ) THEN 1 ELSE 0 END AS space_exists
            FROM memories m
-          WHERE m.source='memory' AND m.chunk_index=0{scope_clause}
+          WHERE m.source='memory' AND m.chunk_index=0
+            AND COALESCE(m.supersede_mode,'') <> 'evicted'{scope_clause}
+            AND NOT EXISTS (SELECT 1 FROM memories part
+                             WHERE part.source='memory' AND part.source_id=m.source_id
+                               AND part.supersede_mode='evicted')
           ORDER BY m.source_id,m.id"
     );
     let mut rows = snapshot

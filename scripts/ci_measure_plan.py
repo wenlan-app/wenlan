@@ -73,6 +73,7 @@ KNOWN_NONOWNER_FILES = frozenset(
         ".gitattributes",
         ".gitignore",
         "clippy.toml",
+        "deny.toml",
         "install.sh",
         "LICENSE",
         "plugin-contract.json",

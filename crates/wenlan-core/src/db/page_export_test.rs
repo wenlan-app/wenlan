@@ -804,3 +804,43 @@ async fn a_memory_deleted_for_good_takes_the_unreadable_exports_that_may_name_it
     assert_eq!(left, "export_v1:bundle:other");
     assert!(rows.next().await.unwrap().is_none());
 }
+
+#[tokio::test]
+async fn forgotten_memory_does_not_reuse_export_presentation() {
+    let (db, _tmp) = test_db().await;
+    seed(&db).await;
+    publish(&db, "Old bibliography", "import1").await.unwrap();
+    let prior = db.capture_page_export("page", &scope()).await.unwrap();
+    assert_eq!(prior.sources[0].title, "Old bibliography");
+    assert!(!prior.bibliography.is_empty());
+    let conn = db.conn.lock().await;
+    conn.execute(
+        "UPDATE memories SET source='memory', supersede_mode='evicted' WHERE source_id='paper'",
+        (),
+    )
+    .await
+    .unwrap();
+    let page = state_on(&conn, "page").await.unwrap().unwrap();
+    let (source, bib) = source_presentation(
+        &conn,
+        &page,
+        "paper",
+        "memory",
+        None,
+        true,
+        std::slice::from_ref(&prior),
+    )
+    .await
+    .unwrap();
+    assert_eq!(source.title, "Saved source (metadata unavailable)");
+    assert!(source.source_agent.is_none());
+    assert!(bib.is_none());
+    conn.execute("DELETE FROM memories WHERE source_id='paper'", ())
+        .await
+        .unwrap();
+    let (source, bib) = source_presentation(&conn, &page, "paper", "memory", None, true, &[prior])
+        .await
+        .unwrap();
+    assert_eq!(source.title, "Old bibliography");
+    assert!(bib.is_some());
+}

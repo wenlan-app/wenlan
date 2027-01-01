@@ -717,7 +717,8 @@ impl MemoryDB {
                     WHERE entity_id IS NOT NULL AND source = 'memory' AND chunk_index = 0) me
                ON me.memory_id = c.source_id
              WHERE me.entity_id IN ({placeholders})
-               AND c.source = 'memory' AND c.chunk_index = 0 AND c.held_reason IS NULL {scope_sql}"
+               AND c.source = 'memory' AND c.chunk_index = 0 AND c.held_reason IS NULL AND {} {scope_sql}",
+            super::not_forgotten("c")
         );
         let mut params: Vec<libsql::Value> = ranked_anchor_ids
             .iter()
@@ -908,6 +909,10 @@ impl MemoryDB {
                      FROM edges \
                      WHERE edge_type = 'relates' AND valid_until IS NULL \
                        AND semantic_type IS NOT NULL {from_space} \
+                       AND NOT EXISTS (SELECT 1 FROM memories forgotten \
+                           WHERE forgotten.source_id = json_extract(edges.payload, '$.source_memory_id') \
+                             AND forgotten.source = 'memory' \
+                             AND forgotten.supersede_mode = 'evicted') \
                      ORDER BY asserted_ts DESC, edge_id ASC"
                 ),
                 libsql::params_from_iter(relation_params),
@@ -972,6 +977,7 @@ impl MemoryDB {
             "m",
             "superseder.pending_revision = 0 AND superseder.source = 'memory'",
         );
+        let self_visible = super::not_forgotten("m");
         let memory_scope_sql = match scope {
             ReadScope::Global => "",
             ReadScope::Space(_) => "AND m.space = ?1",
@@ -996,7 +1002,7 @@ impl MemoryDB {
                     WHERE entity_id IS NOT NULL AND source = 'memory' AND chunk_index = 0) me \
              JOIN memories m ON m.source_id = me.memory_id \
              WHERE m.source = 'memory' AND m.pending_revision = 0 \
-               AND {hidden_by_superseder} {memory_scope_sql} \
+               AND {hidden_by_superseder} AND {self_visible} {memory_scope_sql} \
              GROUP BY me.entity_id, m.source_id \
              ORDER BY m.source_id ASC, me.entity_id ASC"
         );
@@ -1071,7 +1077,7 @@ impl MemoryDB {
              JOIN memories m ON m.source_id = e.dst_id \
              WHERE e.edge_type = 'cites' AND e.valid_until IS NULL \
                AND m.source = 'memory' AND m.pending_revision = 0 \
-               AND {hidden_by_superseder} {memory_scope_sql} \
+               AND {hidden_by_superseder} AND {self_visible} {memory_scope_sql} \
              GROUP BY e.src_id, m.source_id \
              ORDER BY e.src_id ASC, m.source_id ASC"
         );

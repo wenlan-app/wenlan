@@ -1055,8 +1055,9 @@ Add `--write` only when the reviewer must also save.
 ### Always-on made-up library
 
 `relay/reviewer/host.mjs` runs that dedicated library in a Linux x86_64 container
-of its own (Debian 13 or Ubuntu 24.04, Node 24). It downloads the pinned public
-release and checks its SHA-256, keeps everything under `REVIEWER_ROOT`, enrolls
+of its own (Debian 13 or Ubuntu 24.04, Node 24). On every start it takes the
+newest public release, checked against the SHA-256 GitHub lists for it, and keeps the
+one it has when that fails. It keeps everything under `REVIEWER_ROOT`, enrolls
 once as a new device for the whole made-up library, and opens no network port. It
 fills the library with the Atlas items, one rule and one old memory, and every hour
 puts back what a reviewer removed. It needs `REVIEWER_SYNTHETIC_LIBRARY=1` and
