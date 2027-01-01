@@ -7308,7 +7308,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 
 A requirement marked `planned` here becomes `shipped` only when its row has passed on the
 build that ships. Who checks did not build it ([how we check](../how-we-check.md)). A row
-that could not be run is `unchecked`, never a pass.  7 is built already. "First" is what 0.25 needs, "Later" has its own OK.
+that could not be run is `unchecked`, never a pass. 7 is built already. "First" is what 0.25 needs, "Later" has its own OK.
 
 |Requirement|When|Runs by itself on every change|Tried by hand before it counts|
 |---|---|---|---|
