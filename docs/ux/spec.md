@@ -7124,6 +7124,22 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   ever needed, is written once, for the online service and the phone app alike.
   Checked when either of them is designed. No test yet.
   原文：「Have we also consider wenlan app maybe later? at least leave the room for them to join later」（2027-01-01 00:35Z）；「I'm just afraid we maintain 2 different codes, harder to maintain」（2027-01-01 00:34Z）
+- **UX-ANYWHERE-11** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan:
+  which copy is the truth. The library lives on the person's computers. GitHub or
+  Google Drive passes every saved change between them, and the newest one counts
+  everywhere. So: with no storage connected, the computer alone has the whole library.
+  Files removed from the storage by someone outside Wenlan remove nothing on a
+  computer: a computer puts them back, and when many went at once, or the history was
+  cut back, it stops and says so. A computer that was away takes the newer versions
+  first, and its older copy never replaces them; what was written on it meanwhile is
+  joined in. A save from the web while every computer is off waits in the storage, as
+  the newest version, until a computer takes it. The code does this today except for
+  the joining and the web save (library-anywhere design, 2027-01-01).
+  Tests: `a_page_never_goes_back_when_its_newest_version_is_gone_from_the_folder`,
+  `what_was_taken_back_on_github_is_not_sent_again`. Tests to write:
+  `ux_anywhere_11_an_emptied_storage_empties_no_computer`,
+  `ux_anywhere_11_a_computer_away_for_weeks_takes_the_newer_first`.
+  原文：「I mean, what do we view them as the truth? Which copy, right?」（2027-01-01 01:22Z，提問）
 
 ## From the terminal
 
