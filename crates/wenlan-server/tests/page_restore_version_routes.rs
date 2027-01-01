@@ -309,20 +309,14 @@ async fn space_scoped_restore_card_keeps_the_original_writer() {
         .unwrap()
         .connect()
         .unwrap();
+    // Only the page moves: a caller held to "work" can read none of its sources,
+    // so the card brings no links back.
     conn.execute(
         "UPDATE pages SET space = ?2, workspace = ?2 WHERE id = ?1",
         libsql::params![id.as_str(), "work"],
     )
     .await
     .unwrap();
-    for source in SOURCES {
-        conn.execute(
-            "UPDATE memories SET space = ?2 WHERE source_id = ?1",
-            libsql::params![source, "work"],
-        )
-        .await
-        .unwrap();
-    }
     db.set_page_review_required(&id, true).await.unwrap();
     let now = db.get_page(&id).await.unwrap().unwrap();
     let request = json!({"version": before.version, "expected_version": now.version, "person_asked": "Undo that"});
