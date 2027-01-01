@@ -743,6 +743,98 @@ async fn sending_again_takes_back_the_old_line_and_the_unticked_memory() {
     assert!(own.contains("ZOLDLINE"), "{own}");
 }
 
+/// The host goes back to an earlier day, and undoes it. What a teammate wrote
+/// on a page of theirs is only in the team's library.
+#[tokio::test]
+async fn ux_cli_22_a_teammates_edit_stays_when_the_host_goes_back_to_an_earlier_day() {
+    async fn open(dir: &std::path::Path) -> Arc<wenlan_core::db::MemoryDB> {
+        let emitter = Arc::new(wenlan_core::events::NoopEmitter);
+        Arc::new(wenlan_core::db::MemoryDB::new(dir, emitter).await.unwrap())
+    }
+    // The library as it is now, for a later day to go back to.
+    fn keep(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for file in std::fs::read_dir(from).unwrap().flatten() {
+            if file.file_type().unwrap().is_file() {
+                std::fs::copy(file.path(), to.join(file.file_name())).unwrap();
+            }
+        }
+    }
+    // What the daemon does at its start, and on a restore before it.
+    async fn start(f: &mut Fixture, db: &Arc<wenlan_core::db::MemoryDB>, restored: bool) {
+        let mark = f
+            .state
+            .team_path
+            .with_file_name(wenlan_core::store::backup::TEAM_FOLLOWS);
+        if restored {
+            std::fs::write(&mark, "").unwrap();
+        }
+        f.state.db = Some(db.clone());
+        let host = library::Host::new(&f.state.team_path, false);
+        host.library.follow_restore(db).await.unwrap();
+        assert!(!mark.exists());
+        f.state.library = Some(host);
+    }
+    async fn edit(db: &wenlan_core::db::MemoryDB, id: &str, body: &str) {
+        db.update_page_content(id, body, &[], "manual_edit")
+            .await
+            .unwrap();
+    }
+    let (mut f, now) = profiles().await;
+    f.state.library = Some(library::Host::new(&f.state.team_path, false));
+    let root = f.state.team_path.parent().unwrap().to_path_buf();
+    let id = create_folder_test_page(&now, "Guests", "authored").await.id;
+    let moved = create_folder_test_page(&now, "Menu", "authored").await.id;
+    let untouched = create_folder_test_page(&now, "Songs", "authored").await.id;
+    sync_hosted_test_folder(&f, &now).await;
+    keep(&root.join("daemon"), &root.join("earlier"));
+    for page in [&id, &moved, &untouched] {
+        edit(&now, page, "A later day.").await;
+    }
+    // This one left the Space and came back: another stay there.
+    now.create_space("Home", None, false).await.unwrap();
+    for space in ["Home", "Design"] {
+        now.set_page_workspace(&moved, Some(space)).await.unwrap();
+    }
+    sync_hosted_test_folder(&f, &now).await;
+
+    let cookie = f.state.sessions.create_fresh(&f.writer.0.id).unwrap();
+    let at = |id: &str| format!("{LIBRARY}/pages/{id}");
+    let key = f.writer.1.clone();
+    for page in [&id, &moved] {
+        let item: Value = serde_json::from_str(&read(&f, &key, &at(page)).await.1).unwrap();
+        let mut draft = json!({"kind":"page","title":"Ours","body":"Ben comes too."});
+        draft["space_id"] = item["space_id"].clone();
+        draft["item_id"] = json!(page);
+        draft["expected_revision"] = item["revision"].clone();
+        publish(&f, &cookie, draft).await;
+    }
+    let team_text = |(status, body): (StatusCode, String)| {
+        status == StatusCode::OK && body.contains("Ben comes too.")
+    };
+    assert!(team_text(read(&f, &key, &at(&id)).await));
+
+    let earlier = open(&root.join("earlier")).await;
+    start(&mut f, &earlier, true).await;
+    for _ in 0..2 {
+        assert!(team_text(read(&f, &key, &at(&id)).await));
+    }
+    // As before: what came at another time, or nobody changed, leaves.
+    for page in [&moved, &untouched] {
+        assert_eq!(read(&f, &key, &at(page)).await.0, StatusCode::NOT_FOUND);
+    }
+    // The undo.
+    start(&mut f, &now, true).await;
+    assert!(team_text(read(&f, &key, &at(&id)).await));
+
+    // The host's own edit after a restore replaces it, also one made while
+    // nobody from the team was asking.
+    start(&mut f, &earlier, true).await;
+    edit(&earlier, &id, "The host's newer list.").await;
+    start(&mut f, &earlier, false).await;
+    assert!(!team_text(read(&f, &key, &at(&id)).await));
+}
+
 #[tokio::test]
 async fn step4_legacy_migration_keeps_only_member_heads_and_refuses_uploads() {
     let (mut f, db) = profiles().await;

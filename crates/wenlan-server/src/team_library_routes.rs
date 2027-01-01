@@ -91,6 +91,8 @@ impl Host {
             .db
             .as_ref()
             .ok_or(LibraryError::Invalid("The host database is unavailable."))?;
+        // The start did this already, unless it failed there.
+        self.library.follow_restore(db).await?;
         let file = team::read_team(&state.team_path)?;
         let info = file.info().ok_or(LibraryError::Absent)?;
         let mut migrated = Vec::new();

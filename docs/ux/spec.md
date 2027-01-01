@@ -7930,8 +7930,9 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   and so does a tool that was turned off, or whose notes Wenlan was told not to
   read; memories from those notes that the backup holds come back with it.
   A skill copy gone from a tool since the backup goes back there too.
-  What a teammate wrote on a page shared from this library stays with the team, as
-  long as the page is shared
+  What a teammate wrote on a page shared from this library stays with the team,
+  after the restore and after its undo, while that day's library shares the page in
+  the same Space. Only an edit made here later replaces it
   (`ux_cli_22_a_teammates_edit_stays_when_the_host_goes_back_to_an_earlier_day`).
   Those settings go back only in an undo, or
   when the library that was there can't be read; the receipt says so. A backup that can't be used changes nothing

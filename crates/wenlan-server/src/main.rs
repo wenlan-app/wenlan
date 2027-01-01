@@ -847,6 +847,15 @@ async fn run_daemon(startup_repair_claim: Option<StartupRepairClaim>) -> anyhow:
     )
     .await?;
 
+    // Before anything can edit a page.
+    let team_path = wenlan_core::team::team_path();
+    if let Err(error) = wenlan_core::team_library::Library::new(team_path, false)
+        .follow_restore(&db_arc)
+        .await
+    {
+        tracing::warn!("the team's library could not follow the restore yet: {error}");
+    }
+
     let daemon_origin_url =
         wenlan_server::remote_link_routes::loopback_origin_for_listener(listener.local_addr()?);
     server_state

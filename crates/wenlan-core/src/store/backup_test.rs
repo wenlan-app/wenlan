@@ -262,6 +262,9 @@ async fn going_back_keeps_which_tools_are_on_and_can_be_undone() {
     let done = restore(&places, &backup, NOON + DAY).await.unwrap();
     assert_eq!(read(&places.pages.join("a-page.md")), "as it was");
     assert!(done.settings_kept);
+    // The daemon tells the team's library, here and after the undo.
+    let team_follows = places.data.join(TEAM_FOLLOWS);
+    std::fs::remove_file(&team_follows).unwrap();
     library.open().await;
     let db = library.db.as_ref().unwrap();
     assert_eq!(db.get_app_metadata(team).await.unwrap().unwrap(), "");
@@ -278,6 +281,7 @@ async fn going_back_keeps_which_tools_are_on_and_can_be_undone() {
         .find(|backup| backup.before_restore)
         .unwrap();
     restore(&places, &kept, NOON + DAY + 1).await.unwrap();
+    assert!(team_follows.exists());
     assert_eq!(read(&places.pages.join("a-page.md")), "a later edit");
 }
 
