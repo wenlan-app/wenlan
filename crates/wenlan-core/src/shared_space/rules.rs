@@ -743,8 +743,9 @@ fn apart(mine: &str, leaves: &[&RuleVersion], held: Option<&RHeld>) -> Step {
 ///
 /// `mine` is `None` when Wenlan keeps no rules here yet, or its record of
 /// them is lost: then the library's are taken, and nothing counts as removed.
-/// When the last rule here is gone, nothing moves either way until there is
-/// a rule here again: one taken out looks the same as one lost. The parts in `kept` are left
+/// When the last rule here is gone, no removal goes out until there is a rule
+/// here again: one taken out looks the same as one lost. The library's rules
+/// come back once another computer changes them. The parts in `kept` are left
 /// as they are on both sides.
 pub async fn exchange(
     db: &MemoryDB,
@@ -808,14 +809,34 @@ fn pass(
         held.clear();
     }
     let mine = mine.unwrap_or(&none);
-    if emptied(mine, held) {
+    let parts: BTreeSet<&Part> = mine
+        .keys()
+        .chain(read.parts.keys())
+        .filter(|part| !read.unread.contains(part) && !kept.contains(part))
+        .collect();
+    let tip = |part: &Part| {
+        let versions = read.parts.get(part)?;
+        tip_of(part, versions).1
+    };
+    let mut gone = emptied(mine, held);
+    if gone {
         log::warn!("[shared_space] every rule here is gone at once; none is removed elsewhere");
-        return Ok(Texts::new());
+        let changed_elsewhere = parts.iter().any(|part| {
+            let known = held.get(&part.id()).map_or("", |held| &held.text);
+            **part != Part::Undone && tip(part).is_some_and(|tip| !tip.is_empty() && tip != known)
+        });
+        if changed_elsewhere {
+            // All of them come back, or the next pass would see the ones
+            // still missing as taken out one by one.
+            held.retain(|id, _| *id == Part::Undone.id());
+            gone = false;
+        }
     }
-    let parts: BTreeSet<&Part> = mine.keys().chain(read.parts.keys()).collect();
     let mut take = Texts::new();
     for part in parts {
-        if read.unread.contains(part) || kept.contains(part) {
+        // Gone elsewhere too: only then are the two sides in step.
+        let held_back = gone && *part != Part::Undone;
+        if held_back && tip(part).is_none_or(|tip| !tip.is_empty()) {
             continue;
         }
         let versions = read.parts.get(part).map(Vec::as_slice).unwrap_or_default();

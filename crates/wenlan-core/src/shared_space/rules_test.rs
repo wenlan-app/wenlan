@@ -495,6 +495,40 @@ fn all_gone_here_stays_elsewhere(many: &str) {
 }
 
 #[test]
+fn ux_sign_12_an_emptied_computer_still_gets_what_changes_elsewhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let release = "When: Before a release\n\nAsk first.\n";
+    let mut mac = Computer::new(dir.path(), "mac").with("- A\n");
+    mac.set(when("release"), release);
+    let mut pc = Computer::new(dir.path(), "pc");
+    settle(&mut mac, &mut pc);
+    mac.set(SHARED, "");
+    mac.set(when("release"), "");
+    mac.sync();
+    pc.set(SHARED, "- A\n- B\n");
+    settle(&mut mac, &mut pc);
+    assert_eq!(pc.shared(), "- A\n- B\n");
+    assert_eq!(pc.rules[&when("release")], release);
+}
+
+#[test]
+fn ux_sign_12_the_last_rules_taken_out_on_two_computers_leave_neither_stuck() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mac = Computer::new(dir.path(), "mac").with("- A\n");
+    mac.set(when("release"), "When: Before a release\n\nAsk first.\n");
+    let mut pc = Computer::new(dir.path(), "pc");
+    settle(&mut mac, &mut pc);
+    mac.set(when("release"), "");
+    pc.set(SHARED, "");
+    settle(&mut mac, &mut pc);
+    assert_eq!((mac.shared(), pc.shared()), ("", ""));
+    pc.set(SHARED, "- New\n");
+    settle(&mut mac, &mut pc);
+    assert_eq!(mac.shared(), "- New\n");
+    assert_eq!(pc.rules[&when("release")], "");
+}
+
+#[test]
 fn a_rule_taken_out_while_others_stay_goes_everywhere() {
     let dir = tempfile::tempdir().unwrap();
     let mut mac = Computer::new(dir.path(), "mac").with("- A\n- B\n");
