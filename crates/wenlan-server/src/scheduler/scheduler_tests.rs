@@ -5361,3 +5361,23 @@ fn the_idle_round_still_waits_for_its_quiet_period_after_a_rearm() {
         None
     );
 }
+
+/// The one second between two items measures Wenlan's own use in that second,
+/// on every system, so its own work never looks like another program's.
+#[tokio::test]
+async fn ux_quiet_1_own_use_is_measured_over_the_second_between_items() {
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let spinning = std::sync::Arc::clone(&stop);
+    let worker = std::thread::spawn(move || {
+        while !spinning.load(std::sync::atomic::Ordering::Relaxed) {
+            std::hint::spin_loop();
+        }
+    });
+    let (system, own) = read_second().await;
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    worker.join().unwrap();
+    // One thread working all second is near 100; a busy test machine may give
+    // it less. Since the computer started, this process used next to nothing.
+    assert!(own > 20.0, "own use was read as {own}");
+    assert!(!system.cpus().is_empty());
+}

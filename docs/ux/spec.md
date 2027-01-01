@@ -8217,7 +8217,8 @@ written by AI.
      inference was measured to add on the reference Mac).
 
   Between two items the processor is read over one second without Wenlan's own
-  use (test `ux_quiet_1_each_item_of_a_lap_rechecks_all_of_them`).
+  use (tests `ux_quiet_1_each_item_of_a_lap_rechecks_all_of_them` and
+  `ux_quiet_1_own_use_is_measured_over_the_second_between_items`).
 
   There is no rest between items: while the computer stays free, Wenlan keeps
   going, and it stops as soon as one of these no longer holds. BOINC, KDE's

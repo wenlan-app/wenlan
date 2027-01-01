@@ -502,6 +502,17 @@ fn sample_memory() -> ResourceSnapshot {
 /// How busy the other programs are right now, and the free memory: read over
 /// one second between two items, while Wenlan starts nothing new.
 async fn sample_others() -> ResourceSnapshot {
+    let (system, own) = read_second().await;
+    ResourceSnapshot {
+        cpu_usage_percent: others_cpu_percent(system.global_cpu_usage(), own, system.cpus().len()),
+        available_memory_bytes: system.available_memory(),
+        total_memory_bytes: system.total_memory(),
+    }
+}
+
+/// The computer after one second of measuring, and Wenlan's own processor use
+/// in that second.
+async fn read_second() -> (sysinfo::System, f32) {
     use sysinfo::{CpuRefreshKind, MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate};
     let own = [sysinfo::Pid::from_u32(std::process::id())];
     let mut system = sysinfo::System::new_with_specifics(
@@ -509,27 +520,24 @@ async fn sample_others() -> ResourceSnapshot {
             .with_cpu(CpuRefreshKind::nothing().with_cpu_usage())
             .with_memory(MemoryRefreshKind::nothing().with_ram()),
     );
-    let read_own = |system: &mut sysinfo::System| {
+    let read = |system: &mut sysinfo::System| {
+        system.refresh_cpu_usage();
         system.refresh_processes_specifics(
             ProcessesToUpdate::Some(&own),
             false,
             ProcessRefreshKind::nothing().with_cpu(),
         );
     };
-    read_own(&mut system);
+    read(&mut system);
+    // On Windows a process's first reading keeps no starting point, so the
+    // second is set once a reading counts.
+    tokio::time::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL + Duration::from_millis(50)).await;
+    read(&mut system);
     tokio::time::sleep(Duration::from_secs(1)).await;
-    system.refresh_cpu_usage();
+    read(&mut system);
     system.refresh_memory();
-    read_own(&mut system);
-    ResourceSnapshot {
-        cpu_usage_percent: others_cpu_percent(
-            system.global_cpu_usage(),
-            system.process(own[0]).map_or(0.0, |own| own.cpu_usage()),
-            system.cpus().len(),
-        ),
-        available_memory_bytes: system.available_memory(),
-        total_memory_bytes: system.total_memory(),
-    }
+    let used = system.process(own[0]).map_or(0.0, |own| own.cpu_usage());
+    (system, used)
 }
 
 /// The whole computer's processor use without Wenlan's own. A process is
@@ -3019,18 +3027,20 @@ pub fn spawn_scheduler(
                         for job in ambient_schedule.drain_due(ambient_now, availability) {
                             // The gate was read on entry; read it again before
                             // every later item (UX-QUIET-1).
-                            if !std::mem::take(&mut first_item)
-                                && !ambient_item_may_start(
+                            if !std::mem::take(&mut first_item) {
+                                // Takes a second, so who is here is read after it.
+                                let others = sample_others().await;
+                                if !ambient_item_may_start(
                                     sample_host_activity(),
                                     sample_low_battery(),
                                     everyday_pin,
-                                    sample_others().await,
-                                )
-                            {
-                                tracing::info!(
-                                    "[scheduler] ambient lap stopped before job={job:?}: the computer is in use, warm, busy, short of memory, or low on battery"
-                                );
-                                break;
+                                    others,
+                                ) {
+                                    tracing::info!(
+                                        "[scheduler] ambient lap stopped before job={job:?}: the computer is in use, warm, busy, short of memory, or low on battery"
+                                    );
+                                    break;
+                                }
                             }
                             // A toggle can land during this lap. Do not start
                             // another inference job after an explicit Off.
