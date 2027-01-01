@@ -25,6 +25,7 @@ import { teamJoinedLibrary } from "../../../lib/tauri";
 import { ScopeProvider, type ScopeState } from "../team/scope";
 import { TeamAccessProvider, teamAccessFor } from "../../../web/teamAccess";
 import { setStartIntent, takeStartIntent } from "../../onboarding/startIntent";
+import { setExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { setDaemonStartupPhase } from "../../../lib/daemonStartup";
 import { DISTILL_REVIEW_SESSION_QUERY_KEY } from "./pageReviewSignals";
 import type { WikiInventoryScope } from "./pageInventory";
@@ -77,6 +78,7 @@ function renderOverview({
   onBrowseArchived = undefined as (() => void) | undefined,
   inventoryScope = "all" as WikiInventoryScope,
   checklist = false,
+  onSeeExample = undefined as (() => void) | undefined,
   onConnectTool = undefined as (() => void) | undefined,
   onReplayNight = vi.fn(),
   onOpenNoteSuggestion = undefined as (() => void) | undefined,
@@ -96,7 +98,7 @@ function renderOverview({
         onReplayNight={onReplayNight}
         onOpenNoteSuggestion={onOpenNoteSuggestion}
         onConnectTool={onConnectTool ?? (checklist ? vi.fn() : undefined)}
-        onSeeExample={checklist ? vi.fn() : undefined}
+        onSeeExample={onSeeExample ?? (checklist ? vi.fn() : undefined)}
       />
   );
   const overview = (
@@ -621,5 +623,86 @@ describe("PagesOverview arriving from the welcome", () => {
     fireEvent.keyDown(dialog, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(takeStartIntent()).toBeNull();
+  });
+});
+
+
+describe("UX-HOME-10 browser first open", () => {
+  beforeEach(() => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    vi.mocked(listPagesExplicitBrowse).mockReset().mockResolvedValue([]);
+    vi.mocked(listRegisteredSources).mockReset().mockResolvedValue([]);
+  });
+  afterEach(() => { setExampleWikiActive(false); vi.unstubAllGlobals(); });
+
+  it("shows the welcome and offers all four ways in", async () => {
+    const onCreatePage = vi.fn();
+    const onSeeExample = vi.fn();
+    renderOverview({ onCreatePage, onSeeExample });
+    expect(await screen.findByTestId("browser-welcome")).toBeInTheDocument();
+    expect(screen.queryByText("Open a page")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("notes-welcome-writer-line")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("notes-welcome-folder"));
+    expect(screen.getByText("wenlan sources add")).toBeInTheDocument();
+    const folder = screen.getByTestId("notes-welcome-folder");
+    const status = screen.getByRole("status");
+    const chats = screen.getByTestId("notes-welcome-chats");
+    expect(status).toContainElement(screen.getByText("wenlan sources add"));
+    expect(folder.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(status.compareDocumentPosition(chats) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(screen.getByTestId("notes-welcome-empty"));
+    expect(onCreatePage).toHaveBeenCalledWith(null);
+    fireEvent.click(screen.getByTestId("notes-welcome-example"));
+    expect(onSeeExample).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByTestId("notes-welcome-chats"));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByText("Ask for an export")).toBeInTheDocument();
+    const pick = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
+    fireEvent.click(screen.getByRole("button", { name: "Choose file" }));
+    expect(pick).toHaveBeenCalledOnce();
+    pick.mockRestore();
+  });
+
+  it("goes away as soon as a source is registered", async () => {
+    const { queryClient } = renderOverview({ onSeeExample: vi.fn() });
+    expect(await screen.findByTestId("browser-welcome")).toBeInTheDocument();
+    act(() => queryClient.setQueryData(["registeredSources"], [{ id: "source" }]));
+    await waitFor(() => expect(screen.queryByTestId("browser-welcome")).not.toBeInTheDocument());
+  });
+
+  it("UX-HOME-10 keeps the welcome while pages, drafts and sources refetch", async () => {
+    const { queryClient } = renderOverview({ onSeeExample: vi.fn() });
+    expect(await screen.findByTestId("browser-welcome")).toBeInTheDocument();
+    vi.mocked(listPagesExplicitBrowse).mockReturnValue(new Promise(() => {}));
+    vi.mocked(listRegisteredSources).mockReturnValue(new Promise(() => {}));
+    await act(async () => {
+      void queryClient.refetchQueries({ queryKey: ["pages"] });
+      void queryClient.refetchQueries({ queryKey: ["registeredSources"] });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(queryClient.getQueryState(["pages", "active"])?.fetchStatus).toBe("fetching");
+    expect(queryClient.getQueryState(["pages", "draft"])?.fetchStatus).toBe("fetching");
+    expect(queryClient.getQueryState(["registeredSources"])?.fetchStatus).toBe("fetching");
+    expect(screen.getByTestId("browser-welcome")).toBeInTheDocument();
+  });
+
+  it.each(["page", "source", "example", "team", "member", "pages loading", "sources loading", "pages failed", "sources failed"])("does not show for %s", async (condition) => {
+    if (condition === "example") setExampleWikiActive(true);
+    if (condition === "page") vi.mocked(listPagesExplicitBrowse).mockResolvedValue([page()]);
+    if (condition === "source") vi.mocked(listRegisteredSources).mockResolvedValue([{ id: "source" }] as never);
+    if (condition === "pages loading") vi.mocked(listPagesExplicitBrowse).mockReturnValue(new Promise(() => {}));
+    if (condition === "sources loading") vi.mocked(listRegisteredSources).mockReturnValue(new Promise(() => {}));
+    if (condition === "pages failed") vi.mocked(listPagesExplicitBrowse).mockRejectedValue(new Error("failed"));
+    if (condition === "sources failed") vi.mocked(listRegisteredSources).mockRejectedValue(new Error("failed"));
+    const group = { key: "team:t1", team: { id: "t1", name: "Acme" }, hosted: false, owner: false, host: "https://team.example.com", shares: [] };
+    const scope: ScopeState | undefined = condition === "team" ? {
+      teams: [group], team: group, setScope: () => undefined, teamSpaces: new Set(),
+      teamWritable: [], inScope: () => true,
+    } : undefined;
+    const memberAccess = condition === "member" ? teamAccessFor({ member_id: "m", name: "A", spaces: [] }) : undefined;
+    const { queryClient } = renderOverview({ onSeeExample: vi.fn(), scope, memberAccess });
+    if (condition !== "pages loading") await waitFor(() => expect(queryClient.getQueryState(["pages", "active"])?.fetchStatus).toBe("idle"));
+    if (condition === "source" || condition === "sources failed") await waitFor(() => expect(queryClient.getQueryState(["registeredSources"])?.fetchStatus).toBe("idle"));
+    expect(screen.queryByTestId("browser-welcome")).not.toBeInTheDocument();
   });
 });

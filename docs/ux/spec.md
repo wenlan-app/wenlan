@@ -1062,7 +1062,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   {tool} to finish", in the same words as Settings, and never calls it
   connected. The next step stays open meanwhile.
   原文：選擇卡「Yes, say restart to finish」（2026-12-22 22:26Z，問：Home 說已接上，但 Settings 還在等重啟）。
-- **UX-HOME-10** `planned` The first open in the browser asks where you want
+- **UX-HOME-10** `shipped` The first open in the browser asks where you want
   to start, with the same words and the same ways in as the desktop app's
   welcome: a folder or Obsidian vault, past AI chats, an empty page, and the
   example pages as the small link. It stands where "Open a page" stood, beside
@@ -1074,8 +1074,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `wenlan sources add`, ready to copy. The line about which AI tool writes the
   pages is left out, because a browser cannot see the tools on the computer. A
   team's side and a team member's browser never show it. Until the library has
-  been read, and when reading it fails, the welcome does not show. Tests name
-  `ux_home_10`.
+  been read, and when reading it fails, the welcome does not show. After a
+  successful read, it stays visible during background refetches while the
+  library and sources are still empty. Tests:
+  `UX-HOME-10 browser first open` in `PagesOverview.test.tsx`.
   Source: card "Only fix the empty browser" (2027-01-01 22:54Z, asked with a
   picture of the empty browser beside the app's welcome). On the same card
   first pages written from recent Claude Code and Codex work were not chosen.

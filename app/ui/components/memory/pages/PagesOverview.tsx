@@ -34,7 +34,9 @@ import { SpaceRecentChanges } from "../space-detail/SpaceRecentChanges";
 import { isTeamMemberMode } from "../../../web/team";
 import { HomeLookView, useHomeLook } from "./HomeLook";
 import { useHomeRetired } from "./homeRetired";
-import type { Page } from "../../../lib/tauri";
+import { listRegisteredSources, type Page } from "../../../lib/tauri";
+import { WelcomeStarts } from "../../onboarding/NotesWelcome";
+import { CommandText } from "../../../web/CommandText";
 import { isWebBuild } from "../../../web/runtime";
 import { SkillHomeLine } from "../skills/SkillHomeLine";
 import { isHowIWorkPage } from "../skills/howIWorkModel";
@@ -89,7 +91,7 @@ export function PagesOverview({
 }: PagesOverviewProps) {
   const web = isWebBuild();
   const { t } = useTranslation();
-  const { pages, empty } = useLibraryInventory();
+  const { pages, empty, ready, failed } = useLibraryInventory();
   // On a team's side home is this same home, laid out the same: that team's
   // Spaces and pages, plus what waits for you and who changed what. Getting
   // started, the night and vault questions are the person's own and stay on
@@ -102,6 +104,8 @@ export function PagesOverview({
   const memberSpaces = isTeamMemberMode()
     ? [...new Set(pages.map((page) => page.space).filter((space): space is string => !!space))].sort()
     : [];
+  const sources = useQuery({ queryKey: ["registeredSources"], queryFn: listRegisteredSources, enabled: web && !team && !teamAccess.member, retry: false });
+  const [showFolderCommand, setShowFolderCommand] = useState(false);
   const checklist = useGettingStartedState();
   const [adding, setAdding] = useState<false | "menu" | "folder" | "chats">(false);
   // What the user picked on the welcome screen happens here, once: the
@@ -165,6 +169,7 @@ export function PagesOverview({
     ...EXPLICIT_BROWSE_QUERY_POLICY,
     enabled: !!onBrowseArchived && !example && !team && daemonReady,
   });
+  const browserWelcome = web && !team && !teamAccess.member && !isTeamMemberMode() && !example && ready && !failed && empty && sources.isSuccess && sources.data.length === 0 && !!onSeeExample;
   const hasArchived = !example && !team && (archived.data ?? []).some(isKnowledgePage);
   const everyday = !example && gettingStarted !== null && checklist.loaded && checklist.newLibrary && !checklist.visible && writePages.tool
     ? <EverydayUse tool={writePages.tool} />
@@ -227,7 +232,20 @@ export function PagesOverview({
         />
       )}
       {example || team ? null : <FirstPageMilestone pages={pages} onSelectPage={onSelectPage} />}
-      {daemonReady && (
+      {daemonReady && browserWelcome ? (
+        <div className="wiki-browser-welcome" data-testid="browser-welcome">
+          <div className="notes-welcome__content">
+            <h1 className="notes-welcome__title">{t("setup.welcomeTitle")}</h1>
+            <h2 className="notes-welcome__question">{t("setup.notesFirst.welcome.lead")}</h2>
+            <WelcomeStarts onStart={(way) => {
+              if (way === "empty") onCreatePage(null);
+              else if (way === "example") onSeeExample?.();
+              else if (way === "chats") setAdding("chats");
+              else setShowFolderCommand(true);
+            }} afterFolder={<div role="status">{showFolderCommand && <CommandText i18nKey="sourceAccess.webAddPointer" command="wenlan sources add" />}</div>} />
+          </div>
+        </div>
+      ) : daemonReady && (
         <div className="wiki-reading-start-panel">
           <PageIcon className="wiki-reading-start-icon" size={32} />
           <h1>{t("pages.overview.readingStartTitle")}</h1>
@@ -285,7 +303,7 @@ export function PagesOverview({
           {t("pages.archive.title")}
         </button>
       )}
-      {!web && adding ? <AddSourceMenu start={adding} onQuickChats={onImportChatsQuick} onClose={closeAdding} /> : null}
+      {adding && (!web || adding === "chats") ? <AddSourceMenu start={adding} onQuickChats={onImportChatsQuick} onClose={closeAdding} /> : null}
     </section>
   );
 }

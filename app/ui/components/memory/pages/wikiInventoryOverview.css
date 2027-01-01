@@ -253,3 +253,7 @@
 /* Same column as a Space page: 840px wide, its first line 20px lower than
    the shared home default, so the two pages line up when switching. */
 .home-columns--spaces { max-width:min(100%,840px);margin-top:28px; }
+
+.wiki-browser-welcome { display:flex;flex:1 0 clamp(280px,48vh,520px);padding:32px 20px; }
+.wiki-browser-welcome .web-command { margin:0 12px 0 44px;font-size:13px;line-height:1.6;color:var(--mem-text-secondary); }
+.wiki-browser-welcome .web-command code { white-space:nowrap;color:inherit;font-size:inherit; }

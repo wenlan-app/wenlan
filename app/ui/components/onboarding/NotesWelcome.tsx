@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useId, useRef, useState } from "react";
+import { Fragment, useId, useRef, useState, type ReactNode } from "react";
 import { ChatsCircle, PencilSimpleLine } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -26,6 +26,44 @@ const STARTS = [
 ] as const;
 
 type Start = (typeof STARTS)[number]["id"] | "example";
+
+export function WelcomeStarts({ pending = false, onStart, afterFolder }: { pending?: boolean; onStart: (way: Start) => void; afterFolder?: ReactNode }) {
+  const { t } = useTranslation();
+  return <>
+    <div className="notes-welcome__starts">
+      {STARTS.map(({ id, icon }) => (
+        <Fragment key={id}>
+          <button
+            type="button"
+            className="source-add-option"
+            data-testid={`notes-welcome-${id}`}
+            disabled={pending}
+            aria-busy={pending}
+            onClick={() => onStart(id)}
+          >
+            {icon}
+            <span className="source-add-option-copy">
+              <strong>{t(`setup.notesFirst.welcome.${id}.title`)}</strong>
+              <span>{t(`setup.notesFirst.welcome.${id}.hint`)}</span>
+            </span>
+          </button>
+          {id === "folder" && afterFolder}
+        </Fragment>
+      ))}
+    </div>
+    <p className="source-add-more notes-welcome__example">
+      <button
+        type="button"
+        className="source-add-more-link"
+        data-testid="notes-welcome-example"
+        disabled={pending}
+        onClick={() => onStart("example")}
+      >
+        {t("setup.notesFirst.welcome.exampleLink")}
+      </button>
+    </p>
+  </>;
+}
 
 interface NotesWelcomeProps {
   onComplete: () => void | Promise<void>;
@@ -133,36 +171,7 @@ export function NotesWelcome({ onComplete, onContinueWithoutDaemon }: NotesWelco
               {t("setup.done.openWenlan")}
             </button>
           )}
-          <div className="notes-welcome__starts">
-            {STARTS.map(({ id, icon }) => (
-              <button
-                key={id}
-                type="button"
-                className="source-add-option"
-                data-testid={`notes-welcome-${id}`}
-                disabled={pending}
-                aria-busy={pending}
-                onClick={() => void start(id)}
-              >
-                {icon}
-                <span className="source-add-option-copy">
-                  <strong>{t(`setup.notesFirst.welcome.${id}.title`)}</strong>
-                  <span>{t(`setup.notesFirst.welcome.${id}.hint`)}</span>
-                </span>
-              </button>
-            ))}
-          </div>
-          <p className="source-add-more notes-welcome__example">
-            <button
-              type="button"
-              className="source-add-more-link"
-              data-testid="notes-welcome-example"
-              disabled={pending}
-              onClick={() => void start("example")}
-            >
-              {t("setup.notesFirst.welcome.exampleLink")}
-            </button>
-          </p>
+          <WelcomeStarts pending={pending} onStart={start} />
           {/* Who writes the pages: a quiet default under the ways in, not a
               second heading above them. "Change" opens the choices here. */}
           {!changing ? (
