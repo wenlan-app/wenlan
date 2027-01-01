@@ -207,6 +207,31 @@ fn an_interrupted_copy_is_finished_not_duplicated() {
     assert!(!to.join(format!("{MOVING_PREFIX}alpha.md")).exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn an_interrupted_move_to_the_same_folder_through_a_link_changes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tmp.path().join("pages");
+    let to = tmp.path().join("link");
+    fill(&from);
+    std::os::unix::fs::symlink(&from, &to).unwrap();
+    let staging = from.join(format!("{MOVING_PREFIX}alpha.md"));
+    std::fs::write(&staging, b"partial").unwrap();
+
+    assert_eq!(move_pages_folder(&from, &to).unwrap(), 0);
+    assert_eq!(std::fs::read(from.join("alpha.md")).unwrap(), b"alpha");
+    assert_eq!(
+        std::fs::read(from.join(".wenlan/state.json")).unwrap(),
+        b"{}"
+    );
+    assert_eq!(
+        std::fs::read(from.join("_sources/mem_1.md")).unwrap(),
+        b"stub"
+    );
+    assert_eq!(std::fs::read(staging).unwrap(), b"partial");
+    assert_eq!(std::fs::read_dir(&from).unwrap().count(), 4);
+}
+
 #[test]
 fn a_different_file_already_at_the_new_name_stops_the_move() {
     let tmp = tempfile::tempdir().unwrap();

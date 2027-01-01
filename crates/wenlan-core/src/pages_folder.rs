@@ -296,6 +296,12 @@ fn same_tree(a: &Path, b: &Path) -> std::io::Result<bool> {
 /// Move everything in `from` into `to`. Returns how many top-level entries
 /// moved. Safe to call again after an interruption.
 pub fn move_pages_folder(from: &Path, to: &Path) -> Result<usize, WenlanError> {
+    if matches!(
+        (std::fs::canonicalize(from), std::fs::canonicalize(to)),
+        (Ok(from), Ok(to)) if from == to
+    ) {
+        return Ok(0);
+    }
     std::fs::create_dir_all(to)?;
     // A copy cut short last time is incomplete by definition.
     for entry in std::fs::read_dir(to)? {
