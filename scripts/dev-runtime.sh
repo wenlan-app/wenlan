@@ -831,7 +831,15 @@ PRODUCTION_ROOTS=(
   "$HOME/.origin"
   # Not all of ~/Wenlan: on a Mac that is ~/wenlan too, maybe this checkout.
   "$HOME/Wenlan/pages"
+  "$HOME/Wenlan/memories"
+  "$HOME/Wenlan/rules"
+  "$HOME/Wenlan/skills"
   "$HOME/Wenlan/spaces"
+  "$HOME/Wenlan/agents"
+  "$HOME/Wenlan/connectors"
+  "$HOME/Wenlan/sources"
+  "$HOME/Wenlan/knowledge"
+  "$HOME/Wenlan/USER.md"
   "$HOME/Wenlan/.wenlan"
 )
 # The Windows half of the same list the app enforces in
@@ -949,6 +957,15 @@ PROD_SOCKET_CANONICAL="$(canonicalize_path "/tmp/tauri-mcp.sock")" || refuse_uns
 if [[ "$DEV_SOCKET_CANONICAL" == "$PROD_SOCKET_CANONICAL" ]]; then
   refuse_unsafe "error: refusing production Tauri MCP socket: $DEV_TAURI_MCP_SOCKET"
 fi
+LIBRARY_CANONICAL="$(canonicalize_path "$HOME/Wenlan")" || refuse_unsafe \
+  "error: could not resolve the library folder"
+for library_choice in "$STATE_DIR" "$DEV_DATA_DIR"; do
+  library_choice_canonical="$(canonicalize_path "$library_choice")" || refuse_unsafe \
+    "error: could not resolve $library_choice"
+  if [[ "$library_choice_canonical" == "$LIBRARY_CANONICAL" ]]; then
+    refuse_unsafe "error: refusing the library folder: $library_choice"
+  fi
+done
 refuse_production_path "WENLAN_DEV_STATE_DIR" "$STATE_DIR"
 refuse_production_path "WENLAN_DEV_DATA_DIR" "$DEV_DATA_DIR"
 refuse_production_path "WENLAN_DEV_TAURI_MCP_SOCKET" "$DEV_TAURI_MCP_SOCKET"
