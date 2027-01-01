@@ -7593,8 +7593,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     07:53Z), suggested by the agents, no answer yet: files the person added to Wenlan as a source are
     copied to `~/.wenlan/sources`. Their text is in the library, and the files are in no shared copy. The
     daily backup holds them (UX-CLI-22). They get a folder `sources` and stay on their computer. A theme the person made, and their picture, stay on their computer.
-  - **Later:** the Brief and handoffs (settled 2027-01-01 02:19Z, 「Handoffs and briefs put them
-    in the todo later」). Suggested by the agents: people and topics the person named or joined, and
+  - **Will be added** (decided by Qi-Xuan, 2027-01-01 18:44Z): the Brief and handoffs, to the
+    person's own computers, as one step with a Space being the same everywhere (UX-ANYWHERE-31). It takes the place of
+    「Handoffs and briefs put them in the todo later」 (02:19Z).
+  - **Later,** suggested by the agents: people and topics the person named or joined, and
     the other suggestions that wait for the person, so they can be answered on any computer.
   - **Stays out** (suggested by the agents): sign-ins and keys, always. Settings of one computer.
     Conversations kept whole, which are large and the most private. Files and folders that are only connected stay where the
@@ -7610,14 +7612,14 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 
 - **UX-ANYWHERE-25** `planned` One folder a person can see, `Wenlan`, holds their whole
   library, and each Space is one folder in it. Decided by Qi-Xuan, 2027-01-01 07:33Z, `agents` and
-  `connectors` at 07:52Z.
+  `connectors` at 07:52Z, `BRIEF.md` and `handoffs` at 18:44Z.
   Nothing has moved yet.
 
   ```text
   ~/Wenlan/
     spaces/
-      Trips/     pages/  memories/  rules/  skills/
-      Work/      pages/  memories/  rules/  skills/
+      Trips/     BRIEF.md  handoffs/  pages/  memories/  rules/  skills/
+      Work/      BRIEF.md  handoffs/  pages/  memories/  rules/  skills/
     pages/       pages in no Space
     memories/    memories in no Space
     rules/       rules that count everywhere
@@ -7638,8 +7640,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     this place, until the move.
   - **What counts there:** pages, rules, skills, agents, connectors and About you in this folder are
     the real files, and an edit made in any editor stands. A person who has no agents or no connectors never sees
-    that folder. Memories are for reading. About you, rules,
-    skills, agents, connectors and memories are never taken for pages, so what shares or exports pages
+    that folder. Memories, the Brief and handoffs are for reading. About you, rules,
+    skills, agents, connectors, memories, the Brief and handoffs are never taken for pages, so what shares or exports pages
     never meets them (UX-YOU-5). Pages are read and written only in `pages` folders. A connected
     Obsidian vault keeps its copy inside `pages/`, whatever its name is, and a folder that lies in the library
     cannot be connected.
@@ -7700,9 +7702,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     versions, `Sync data` (「can it be more better named?」, 06:22Z), and keeping `.wenlan` beside
     `Wenlan` (「I mean why .wenlan not sit under wenlan」, 07:27Z).
   - **What has no place yet,** suggested by the agents, no answer yet:
-    - The Brief of a Space becomes `BRIEF.md` in the folder of the Space, written by Wenlan and only for reading,
-      as `sessions/_status/<Space>.md` is today. A handoff is not a file. It updates the Brief and
-      leaves memories. Where the Brief's earlier states go is open.
+    - Where the Brief's earlier states go is open. The Brief and handoffs themselves have a place
+      (UX-ANYWHERE-31).
     - Session logs of older versions, in `~/.wenlan/sessions`, stay where they are. Wenlan writes them no
       more, and people let their AI tools keep their own handoffs there.
     - Files added as a source go to `sources` at the top, and the pages' links to them follow.
@@ -7811,6 +7812,28 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Tests to write:
   `ux_anywhere_30_the_line_says_when_the_library_was_last_complete`,
   `ux_anywhere_30_an_exported_space_has_its_pictures`.
+
+- **UX-ANYWHERE-31** `planned` A person can read where each job stands as files in the folder of its
+  Space (UX-ANYWHERE-25): `BRIEF.md`, a short overview with one line per job, and `handoffs/`, one
+  page per open job with the details. Decided by Qi-Xuan, 2027-01-01 18:44Z.
+  - AI tools write both through Wenlan, as today (UX-HAND-1), and the person only reads the files. They show the
+    line and the longer text the Brief already keeps for a job, so there is no second copy to keep current.
+  - A finished job leaves `BRIEF.md`, its page leaves `handoffs/`, and both stay findable in Wenlan.
+  - **Two steps.** First the files on each computer, each showing its own Brief. Then the same on the person's other
+    computers and in their own GitHub or Drive, once a Space is the same Space everywhere (UX-ANYWHERE-29), because two
+    chats on two computers can change the same Brief at once. Then jobs are joined one by one, and no job is lost.
+  - A team Space gets neither for now, so private work never lands where a team looks.
+  - Proposed by the agents, not yet confirmed by Qi-Xuan, the rest: each file says at the top that Wenlan writes it and that a change made
+    there is not taken in, as for memories (UX-ANYWHERE-27). A job with no longer text has its line and no page.
+    The longer text of a job gets into the file copy Wenlan rebuilds from before there is a page for it, since today only
+    the line is there. Handoffs that people's AI tools keep in `~/.wenlan/sessions` stay where they are.
+  Tests to write: `ux_anywhere_31_the_brief_and_open_jobs_are_readable_files`,
+  `ux_anywhere_31_a_finished_job_leaves_the_folder_and_is_still_found`,
+  `ux_anywhere_31_an_edit_in_a_file_changes_no_job`,
+  `ux_anywhere_31_a_team_space_gets_no_brief_file`,
+  `ux_anywhere_31_a_rebuilt_library_has_the_longer_text_of_a_job`,
+  `ux_anywhere_31_two_computers_change_one_brief_and_no_job_is_lost`.
+  原文：「Let's address the saved location with the file structures together」（2027-01-01 18:36Z）；「Yes!」（18:44Z, to the folder picture with `BRIEF.md` and `handoffs/`, after the two steps were told）
 
 ### How a build is checked against this section
 
