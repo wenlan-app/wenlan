@@ -94,9 +94,11 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # Dev-only: gives Claude Code / MCP clients control over the running app
 # (screenshots, DOM, click/type). Only the `dev-control` feature builds it, so a
-# released app never carries it: its repository states no licence. Not on Linux: its screen capture pulls in PipeWire and
-# X11 capture libraries the shipped app never uses, and a Linux build host
-# would need their development headers just to compile code it strips.
+# released app never carries it: the app doesn't use it, and the crate declares no
+# licence and ships no licence text (its README says MIT). Not on Linux: its screen
+# capture pulls in PipeWire and X11 capture libraries the shipped app never uses,
+# and a Linux build host would need their development headers just to compile code
+# it strips.
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 tauri-plugin-mcp = { git = "https://github.com/P3GLEG/tauri-plugin-mcp", optional = true }
 
