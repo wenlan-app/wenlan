@@ -7004,7 +7004,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   For now the service reads and saves in the person's own GitHub or Google Drive,
   and Wenlan keeps no copy. An encrypted copy kept by Wenlan may come later, for
   speed and for finding by meaning (to "OK with the copy?": 「OK later, now still on
-  github, gdrive I gues?」, 2026-12-31 23:18Z). GitHub comes first: a Google Drive
+  github, gdrive I gues?」, 2026-12-31 23:18Z). Storage Wenlan offers may come later as
+  one more choice, and the design now leaves room for it (「3. For now, we can have our
+  storage later on, be flexible with our current design」, 2027-01-01 02:33Z, to "Your
+  library stays in your own GitHub or Google Drive. Wenlan keeps no copy"). GitHub comes first: a Google Drive
   library is today a synced folder on the computer, whose files an online service
   cannot see. Nothing here is built.
 - **Settled 2027-01-01:** the design is finished and accepted by Qi-Xuan before any of
