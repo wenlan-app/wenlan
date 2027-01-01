@@ -841,13 +841,34 @@ impl Setup {
                         .collect(),
                 )
             }
-            AutoOp::Remove => (
-                PageRuleSnapshot {
-                    rules: change.lines.iter().map(page_rule_of).collect(),
-                    ..Default::default()
-                },
-                BTreeSet::new(),
-            ),
+            AutoOp::Remove => {
+                let shared: BTreeSet<String> = manifest
+                    .master
+                    .shared
+                    .lines()
+                    .map(rule_auto::text_of)
+                    .collect();
+                let missing: Vec<_> = change
+                    .lines
+                    .iter()
+                    .filter(|line| {
+                        !shared.contains(&wenlan_core::skill_grow::normalized(&line.text))
+                    })
+                    .collect();
+                done.count = missing.len();
+                if missing.is_empty() {
+                    let _lock = self.lock()?;
+                    self.record_auto(undo)?;
+                    return Ok(done);
+                }
+                (
+                    PageRuleSnapshot {
+                        rules: missing.into_iter().map(page_rule_of).collect(),
+                        ..Default::default()
+                    },
+                    BTreeSet::new(),
+                )
+            }
         };
         self.change_page_rules_as(
             generated,
