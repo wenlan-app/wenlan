@@ -692,13 +692,6 @@ pub(super) async fn remove_rule_in(
             .into_iter()
             .find(|line| line.id == id && line.saved_from.is_some());
         if let Some(line) = line {
-            if !crate::memory_routes::caller_is_person(headers)
-                && !wenlan_core::truth_contract::TruthGrant::Automatic
-                    .for_tool()
-                    .allows_page(&page.content)
-            {
-                return Err(ServerError::PageStopped);
-            }
             found = Some((entry, page, line));
             break;
         }
