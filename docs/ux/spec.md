@@ -7331,7 +7331,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   原文：「it's not an ideal experiences where people experiences to use the Drive app. What if the users, they don't have the Google Drive app, but they still have the Google Drive services, right? And would OpenDAL help us to have a better experience to just not having it」（2027-01-01 03:27Z, voice-typed）
 - **UX-ANYWHERE-23** `planned` Memories, rules and skills get a folder to read too, beside
   `Pages` (UX-ANYWHERE-7), wherever the library is kept. The layout is proposed by the
-  agents, not yet confirmed by Qi-Xuan. `Memories` has a folder per Space and in it one
+  agents, not yet confirmed by Qi-Xuan (folder names: UX-ANYWHERE-25). `Memories` has a folder per Space and in it one
   file per month, newest first, each memory with its day and who saved it, so a save
   writes one small file again. `Rules` has one file for the rules every AI tool gets, one
   per tool with rules of its own, and a folder `Read when needed` with one file per rule.
@@ -7344,6 +7344,69 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_anywhere_23_memories_rules_and_skills_have_a_folder_to_read`,
   `ux_anywhere_23_a_forgotten_memory_leaves_the_folder`.
   原文：to "Should memories, rules and skills get a readable folder too?"：「Yes...」（2027-01-01 05:43Z）
+
+- **UX-ANYWHERE-24** `planned` What of a library travels, and what stays. Nothing stays
+  behind without a reason written here. What is not in the first line does not travel today.
+  - **Travels today:** pages, the pictures in them (each up to 20 MB, 200 MB in all), memories,
+    rules for AI tools, the person's own skills, and the order of the sidebar. Rules, skills and
+    the order travel once the person is signed in or keeps the library on GitHub.
+  - **Should be added** (suggested by the agents, no answer yet): About you, a page's looks, maps, the
+    settings of a Space, and its "How I work" pages.
+  - **Later:** the Brief and handoffs (settled 2027-01-01 02:19Z, 「Handoffs and briefs put them
+    in the todo later」). Suggested by the agents: people and topics the person named or joined, and
+    suggestions that wait for the person, so they can be answered on any computer.
+  - **Stays out** (suggested by the agents): sign-ins and keys, always. Settings of one computer.
+    Conversations kept whole, which are large and the most private. Source files, which stay where the
+    person keeps them while the page keeps the link. The search index, which each computer makes again.
+    Programs, logs and the daily backups.
+  A kind of thing added to Wenlan later gets a line here in the same change.
+  Tests to write:
+  `ux_anywhere_24_every_kind_wenlan_keeps_travels_or_has_a_reason_to_stay`,
+  `ux_anywhere_24_about_you_arrives_on_the_second_computer`.
+  原文：「Are u sure that capture everything we have currently?」（2027-01-01 06:22Z）；「I don't want to let the discussion fade away.」（2027-01-01 06:46Z）
+- **UX-ANYWHERE-25** `planned` The folders a person can open have the same names on a computer
+  and in the shared copy. Suggested by the agents, no answer yet, all in small letters:
+
+  ```text
+  Your computer                     GitHub or Drive
+  .wenlan/                          wenlan/
+    pages/Trips/dinner.md             pages/Trips/dinner.md
+    (memories are in a database)      memories/Trips/2027-01.md
+    rules/                            rules/
+    skills/dinner-plan/               skills/dinner-plan/
+    USER.md        About you          (About you, to be added)
+    bin/           the program        (name open)/   for the computers
+  ```
+
+  On a computer the database, settings and sign-ins are in Wenlan's data folder, not in
+  `.wenlan`. In the shared copy the last folder holds every saved version of everything. The
+  computers need it to sync, a person leaves it alone. **Its name is open.** The design called it
+  `Sync data` (「can it be more better named?」, 06:22Z). Turned down by Qi-Xuan: `System (do not
+  edit)` (「I don't like the system name.」, 06:45Z) and `versions` (「I don't like to code a
+  version as well.」, 06:46Z, read as a no to that name). Where a name starts with a dot, a Mac hides the
+  folder and Windows shows it, so a dot alone does not tell a person to leave it. What Google
+  Drive shows is not checked.
+  Today the shared copy has a folder to read only for pages (UX-ANYWHERE-7, 23), and in a Google Drive or
+  iCloud folder both main folders have Chinese names for everyone. An existing folder is never
+  renamed in place: an older Wenlan would start a second, empty library there.
+  Test to write: `ux_anywhere_25_the_readable_folders_have_the_same_names_in_both_places`.
+  原文：「What about the sync data folder? can it be more better named? What about .wenlan directory?」（2027-01-01 06:22Z）
+- **UX-ANYWHERE-26** `planned` A person can have their own library and be in a team at the same
+  time, and the two never mix.
+  - **Today:** one computer that stays on keeps the team's pages, and teammates read them from
+    there. A page reaches the team only when the person sends it (UX-SHARE-2), as a second copy,
+    and the person's own stays where it was. The person's shared copy never holds the team's pages.
+    Tried on a made-up library on 2027-01-01 with one person: a page that was not sent was nowhere
+    in the team's folder. Not tried: a second person who joins.
+  - **Missing:** the daily backup (UX-CLI-22) leaves out the team's pages on the computer that
+    keeps them. To be repaired, and going back to an older backup must not show teammates a page
+    that was taken back since.
+  - **Later, an idea of the agents, not decided:** the team gets a private place of its own, such
+    as `acme/wenlan` in the company's GitHub, never inside a person's.
+  Tests to write: `ux_anywhere_26_a_page_not_sent_is_nowhere_in_the_teams_place`,
+  `ux_anywhere_26_the_persons_shared_copy_holds_nothing_of_a_team`,
+  `ux_anywhere_26_the_daily_backup_holds_the_teams_pages`.
+  原文：「and the team dir structure, what about a person and a team at the same time」（2027-01-01 06:23Z）
 
 ### How a build is checked against this section
 
@@ -7360,6 +7423,8 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
 |4 quickly|First|a copy that is behind says so|twenty timed edits between two computers on home internet, 18 within 60 seconds|
 |7 readable on GitHub|First|the file names and texts|the repository opened in a browser|
 |23 memories, rules and skills readable too|First|the tests named there|the repository opened in a browser, on a made-up library|
+|24, 25 what travels, the same folder names|First, once the names are settled|the tests named there|two computers and the shared copy opened side by side, on a made-up library with every kind|
+|26 a person and a team|First for the backup|the tests named there|two people on two computers, one page sent and one not|
 |21 an edit made on GitHub|Later|the test named there|a file changed in the browser|
 |1, 5, 9 reach with computers off|First|the tests named there, on a made-up library of 5,000 pages|two real AI tools on the web, all computers off: save in one, read in the other, one of them in Chinese|
 |6, 16 private, and what the service may open|First|the limits and the switch|the access list at GitHub before and after switching off; the privacy page read against the code|
