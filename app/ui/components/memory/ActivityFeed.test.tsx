@@ -1142,6 +1142,20 @@ describe("private Activity", () => {
     expect(screen.getByText("by ChatGPT / Codex")).toBeInTheDocument();
   });
 
+  it("UX-ACT-2 offers Wenlan for a page it added to when no tool is named", async () => {
+    agentsMock.mockResolvedValue([]);
+    activityMock.mockResolvedValue([
+      { ...changed(1, 1, "Grown", "system"), action: "page_grow" },
+      changed(2, 2, "Written", "codex"),
+    ]);
+    renderActivityFeed(undefined, { privateActivity: true });
+    const who = await screen.findByRole("combobox", { name: "Who" });
+    await waitFor(() => expect(options(who)).toEqual(["Who", "ChatGPT / Codex", "Wenlan"]));
+    await userEvent.selectOptions(who, "Wenlan");
+    expect(screen.getByText(/^by Wenlan/)).toBeInTheDocument();
+    expect(screen.queryByText("by ChatGPT / Codex")).not.toBeInTheDocument();
+  });
+
   it("records a visit that showed nothing, so what comes later is new", async () => {
     activityMock.mockResolvedValue([]);
     const { unmount } = renderActivityFeed(undefined, { privateActivity: true });
