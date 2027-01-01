@@ -79,10 +79,11 @@ impl MemoryDB {
     /// Give a distilled, machine-owned page the first prose sentence of its
     /// body as its summary, where the page has none. Once per database, do
     /// the same where the stored summary is one Wenlan took from the page's
-    /// text, as it is now or was in an earlier version, by a rule or before a
-    /// correction that left it behind. A summary somebody wrote stays, and so
-    /// do pages a human edited (`user_edited = 1`) and pages of other kinds
-    /// (authored, entity, source documents). The changes and the marker land
+    /// text as it is now, by an older rule, and on every page, also one a
+    /// human edited or wrote, where it is one Wenlan took from an earlier
+    /// version and a correction left behind: no later rewrite would touch
+    /// it, because it no longer follows the body. A summary somebody wrote
+    /// stays. The changes and the marker land
     /// together, so a pass that stops halfway runs again whole. Returns the
     /// number of pages changed. `last_modified` is untouched so the pass does
     /// not surface as recent activity.
@@ -99,10 +100,12 @@ impl MemoryDB {
         drop(marker);
         let mut rows = conn
             .query(
-                "SELECT id, summary, content FROM pages
-                  WHERE COALESCE(creation_kind, 'distilled') = 'distilled'
-                    AND COALESCE(user_edited, 0) = 0
-                    AND (?1 = 0 OR COALESCE(summary, '') = '')",
+                "SELECT id, summary, content, own FROM (
+                     SELECT id, summary, content,
+                            COALESCE(creation_kind, 'distilled') = 'distilled'
+                              AND COALESCE(user_edited, 0) = 0 AS own
+                       FROM pages)
+                  WHERE CASE WHEN COALESCE(summary, '') = '' THEN own ELSE ?1 = 0 END",
                 libsql::params![i64::from(repaired)],
             )
             .await
@@ -114,6 +117,7 @@ impl MemoryDB {
             let id: String = row.get(0).map_err(db_err("id"))?;
             let stored: Option<String> = row.get(1).map_err(db_err("summary"))?;
             let content: String = row.get(2).map_err(db_err("content"))?;
+            let own = row.get::<i64>(3).map_err(db_err("own"))? != 0;
             let derived = extract_page_summary(&content);
             if derived == stored {
                 continue;
@@ -122,7 +126,8 @@ impl MemoryDB {
                 Some(stored) if !stored.is_empty() && !taken_from_body(&stored, &content) => {
                     unsure.push((id, stored, derived));
                 }
-                _ => updates.push((id, derived)),
+                _ if own => updates.push((id, derived)),
+                _ => {}
             }
         }
         drop(rows);
@@ -302,8 +307,43 @@ The app process is the only writer [3].\n\n## Open Questions\n\
             .await
             .unwrap();
 
+        for (id, line, mark) in [
+            (
+                "page_edited",
+                "The launch is on March 3.",
+                "user_edited = 1",
+            ),
+            (
+                "page_written",
+                "The launch is on March 3.",
+                "creation_kind = 'authored'",
+            ),
+            ("page_edited_own", own, "user_edited = 1"),
+        ] {
+            let before = "The launch is on March 3. Plans start at $12.";
+            db.insert_page(id, id, Some(line), before, None, None, &[], &now)
+                .await
+                .unwrap();
+            db.update_page_content(
+                id,
+                "The launch is on April 7. Plans start at $12.",
+                &[],
+                "agent_edit",
+            )
+            .await
+            .unwrap();
+            db.update_page_summary(id, Some(line)).await.unwrap();
+            let conn = db.test_primary_session().await;
+            conn.execute(
+                &format!("UPDATE pages SET {mark} WHERE id = ?1"),
+                libsql::params![id],
+            )
+            .await
+            .unwrap();
+        }
+
         // The first start after the upgrade.
-        assert_eq!(db.backfill_page_summaries().await.unwrap(), 2);
+        assert_eq!(db.backfill_page_summaries().await.unwrap(), 4);
         assert_eq!(
             summary_of("page_marks").await.as_deref(),
             Some("Tally stores all data in one SQLite file next to the app.")
@@ -312,6 +352,20 @@ The app process is the only writer [3].\n\n## Open Questions\n\
         assert_eq!(
             summary_of("page_left_behind").await.as_deref(),
             Some("The launch is on April 7.")
+        );
+
+        // So is the line of a page the person edited or wrote.
+        for id in ["page_edited", "page_written"] {
+            assert_eq!(
+                summary_of(id).await.as_deref(),
+                Some("The launch is on April 7."),
+                "{id}"
+            );
+        }
+        assert_eq!(
+            summary_of("page_edited_own").await.as_deref(),
+            Some(own),
+            "their own line on a page they edited"
         );
 
         // Every later start: the repair is over, so even a summary in the
