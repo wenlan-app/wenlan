@@ -7311,8 +7311,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   rename here and an edit there end as one page.
   A page deleted in one place and edited in another by someone who had not seen the
   delete: a person's edit brings the page back, an AI's is kept in an
-  archived page and said. A page deleted for good stays deleted, as today: what
-  the person wrote without knowing of it is kept in an archived page, and Wenlan says so. Clocks decide which version is on top, never whether something is kept.
+  archived page and said. A page deleted for good stays deleted: what
+  the person wrote without knowing of it is kept in an archived page, and Wenlan says so (agreed by Qi-Xuan,
+  2027-01-01 08:53Z, 「Sure」). Clocks decide which version is on top, never whether something is kept.
   This holds whichever computer wakes first, with three computers, and when the
   connection, the power or the disk gives out in the middle. All computers end with the
   same library, and syncing once more changes nothing.
