@@ -51,10 +51,14 @@ pub(super) async fn seen(
         == digest(&row.get::<String>(1).map_err(|_| error())?))
 }
 
+/// Empty for a source that is missing or forgotten.
 async fn title(conn: &libsql::Connection, id: &str) -> Result<String, WenlanError> {
     let mut rows = conn
         .query(
-            "SELECT title FROM memories WHERE source = 'memory' AND source_id = ?1 AND chunk_index = 0 LIMIT 1",
+            "SELECT title FROM memories WHERE source_id = ?1 AND chunk_index = 0 AND pending_revision = 0
+             AND NOT EXISTS (SELECT 1 FROM memories gone WHERE gone.source_id = ?1
+               AND gone.supersede_mode = 'evicted' AND json_valid(gone.changelog)
+               AND json_extract(gone.changelog, '$[#-1].retirement') = 'forget') LIMIT 1",
             libsql::params![id],
         )
         .await
@@ -162,6 +166,11 @@ impl MemoryDB {
     ) -> Result<bool, WenlanError> {
         let conn = self.conn.lock().await;
         seen(&conn, page_id, source_id).await
+    }
+
+    pub(crate) async fn correction_source_title(&self, id: &str) -> Result<String, WenlanError> {
+        let conn = self.conn.lock().await;
+        title(&conn, id).await
     }
 
     pub(crate) async fn correction_source_kind(
