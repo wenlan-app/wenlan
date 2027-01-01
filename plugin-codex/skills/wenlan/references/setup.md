@@ -96,7 +96,7 @@ command -v wenlan >/dev/null 2>&1 && echo present || echo absent
 If absent, install and configure local memory:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/wenlan-app/wenlan/v0.24.8/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/wenlan-app/wenlan/v0.24.10/install.sh | bash
 export PATH="$HOME/.wenlan/bin:$PATH"
 wenlan setup --basic
 wenlan background on

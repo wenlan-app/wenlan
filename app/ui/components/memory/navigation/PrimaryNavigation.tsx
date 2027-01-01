@@ -17,7 +17,7 @@ export type RecentNavigationPage = {
   readonly title: string;
   readonly section: PageSection | "spaces";
   /** A page when left out. */
-  readonly kind?: "page" | "space" | "skill" | "rule";
+  readonly kind?: "page" | "space" | "skill" | "rule" | "team-page";
 };
 /** How many recently opened things the left side lists. Eight fills the room
  *  under the rows on an ordinary window and still reads at a glance; on a
@@ -66,7 +66,7 @@ type PrimaryNavigationProps = {
   readonly pinnedPages?: readonly PinnedPage[];
   readonly activePinnedPageId?: string | null;
   /** The skill or rule whose tab is the open view, so its Recent row reads as open. */
-  readonly activeRecentTile?: { readonly kind: "skill" | "rule"; readonly id: string } | null;
+  readonly activeRecentTile?: { readonly kind: "skill" | "rule" | "team-page"; readonly id: string } | null;
   readonly onOpenPinnedPage?: (id: string) => void;
   readonly onUnpinPage?: (id: string) => void;
   readonly onMovePinnedPage?: (id: string, beforeId: string | null) => void;
@@ -146,9 +146,10 @@ export function PrimaryNavigation({
   // Recent as it stood when one of its pages was clicked. That page is now
   // open in a tab, yet its row stays, lit, until the person moves to another.
   const [clicked, setClicked] = useState<{ readonly id: string; readonly rows: readonly string[] } | null>(null);
+  const openPageId = activePinnedPageId ?? (activeRecentTile?.kind === "team-page" ? activeRecentTile.id : null);
   useEffect(() => {
-    if (activePinnedPageId) setClicked(current => current?.id === activePinnedPageId ? current : null);
-  }, [activePinnedPageId]);
+    if (openPageId) setClicked(current => current?.id === openPageId ? current : null);
+  }, [openPageId]);
   const options = {
     activity: {
       icon: <span className="notes-new-sidebar-activity-icon">
@@ -172,8 +173,11 @@ export function PrimaryNavigation({
       .map((key) => ({ key, label: key === "skills" ? labels.plugins : labels[key], ...options[key] }));
   const newRecent = () => {
     const listed = recentPages.filter(page => !pinnedPages.some(pin => pin.id === page.id));
-    return clicked ? clicked.rows.flatMap(id => listed.find(page => page.id === id) ?? [])
-      : listed.filter(page => !isPageOpen?.(page.id)).slice(0, SIDEBAR_RECENT_SHOWN);
+    // None of them left means the window shows the other side now.
+    const kept = clicked?.rows.flatMap(id => listed.find(page => page.id === id) ?? []) ?? [];
+    if (kept.length > 0 && kept.length === clicked?.rows.length) return kept;
+    const available = listed.filter(page => !clicked?.rows.includes(page.id) && !isPageOpen?.(page.id));
+    return [...kept, ...available].slice(0, SIDEBAR_RECENT_SHOWN);
   };
   const recent = compact ? [] : newSidebar ? newRecent() : recentPages.slice(0, SIDEBAR_RECENT_LISTED);
   // An open page is lit in the list of pages, where it has a row or a folder.
@@ -214,7 +218,13 @@ export function PrimaryNavigation({
               onDragStart={(event) => { setDraggedPin(page.id); event.dataTransfer.effectAllowed = "move"; }}
               onDrop={(event) => {
                 event.preventDefault();
-                if (draggedPin) onMovePinnedPage?.(draggedPin, page.id);
+                if (draggedPin) {
+                  // Dragged down, the page lands below the row it is dropped on,
+                  // so one row down moves it and the last place can be reached.
+                  const from = pinnedPages.findIndex((pin) => pin.id === draggedPin);
+                  const to = pinnedPages.findIndex((pin) => pin.id === page.id);
+                  onMovePinnedPage?.(draggedPin, from !== -1 && from < to ? pinnedPages[to + 1]?.id ?? null : page.id);
+                }
                 setDraggedPin(null);
               }}
             >
@@ -272,7 +282,7 @@ export function PrimaryNavigation({
               type="button"
             >
               {newSidebar ? <PageIcon size={16} /> : <span aria-hidden="true" className="notes-navigation-glyph">{sectionIcon[page.section]}</span>}
-              {newSidebar ? <span className="notes-recent-lines"><span className="notes-pinned-page-title">{page.title}</span>{pageChange?.(page.id)}</span>
+              {newSidebar ? <span className="notes-recent-lines"><span className="notes-pinned-page-title">{page.title}</span>{isPage && pageChange?.(page.id)}</span>
                 : <span className="notes-pinned-page-title">{page.title}</span>}
             </button>;
           })}

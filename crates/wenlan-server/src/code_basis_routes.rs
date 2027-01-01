@@ -129,7 +129,9 @@ pub async fn handle_code_basis_recheck(
         header_space.as_deref(),
     )
     .await?;
-    let entries = wenlan_core::code_basis::recheck_code_basis_in_scope(&db, &scope).await?;
+    let entries = wenlan_core::code_basis::recheck_code_basis_for_reader(&db, &scope, &view.grant)
+        .await?
+        .unwrap_or_default();
     // The report names notes and carries their titles: a note the caller may
     // not read in full is left out.
     let ids: Vec<String> = entries.iter().map(|e| e.page_id.clone()).collect();

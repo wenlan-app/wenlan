@@ -19,6 +19,7 @@ use wenlan_core::db::page_map::{
 };
 use wenlan_core::db::page_map_independent::canonical_idea_id;
 use wenlan_core::db::MemoryDB;
+use wenlan_core::page_outline::PAGE_LINK_PREFIX;
 use wenlan_core::read_scope::ReadScope;
 use wenlan_core::truth_contract::TruthGrant;
 use wenlan_types::page_map::{
@@ -55,17 +56,6 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
         )
         .route("/api/pages/{id}/map/improve", post(handle_improve_page_map))
 }
-
-/// The grant every *mutation* route in this module resolves to.
-///
-/// Their manifest marker shape is `None`, so the wire guard refuses a
-/// reader-intent marker before the handler ever runs: a mutation response here
-/// can only be automatic. Naming that beats threading a `TruthView` through
-/// eight write handlers to carry a value the router already fixed -- and if one
-/// of them is ever given a marker shape, this under-exposes (fail closed)
-/// rather than over. The one read route, `GET /api/pages/{id}/map`, carries
-/// `NamedPage` and takes the resolved view instead.
-const MUTATION_GRANT: TruthGrant = TruthGrant::Automatic;
 
 /// The page this call may see, or `None`.
 ///
@@ -213,11 +203,32 @@ async fn build_map_response(
         .viewport
         .as_deref()
         .and_then(|v| serde_json::from_str::<PageMapViewport>(v).ok());
+    let ids = data
+        .nodes
+        .iter()
+        .filter(|node| matches!(node.ref_kind.as_str(), "page" | "section"))
+        .map(|node| node.ref_id.split('#').next().unwrap_or_default().to_owned())
+        .collect::<Vec<_>>();
+    let stopped = db.stopped_pages(grant, &ids).await?;
     let mut nodes = Vec::with_capacity(data.nodes.len());
     for node in data.nodes {
+        if matches!(node.ref_kind.as_str(), "page" | "section")
+            && stopped.contains(node.ref_id.split('#').next().unwrap_or_default())
+        {
+            continue;
+        }
         nodes.push(wire_node(db, grant, scope, node).await?);
     }
-    let edges = data.edges.into_iter().map(wire_edge).collect();
+    let edges = data
+        .edges
+        .into_iter()
+        .filter(|edge| {
+            stopped.is_empty()
+                || nodes.iter().any(|node| node.id == edge.from_node)
+                    && nodes.iter().any(|node| node.id == edge.to_node)
+        })
+        .map(wire_edge)
+        .collect();
     Ok(PageMapResponse {
         page_id: page_id.to_string(),
         revision: data.map.revision,
@@ -240,7 +251,7 @@ async fn resolve_outline_links(
     grant: &TruthGrant,
     scope: &ReadScope,
     page: &wenlan_core::pages::Page,
-    outline: &mut [wenlan_core::page_outline::OutlineNode],
+    outline: &mut Vec<wenlan_core::page_outline::OutlineNode>,
 ) -> Result<(), ServerError> {
     if outline.iter().all(|node| node.links.is_empty()) {
         return Ok(());
@@ -283,6 +294,12 @@ async fn resolve_outline_links(
             }
         }
     }
+    // A link that hangs right under the page and reaches no page stays plain
+    // text, as one in a heading's paragraph does.
+    outline.retain(|node| {
+        !node.id.starts_with(PAGE_LINK_PREFIX)
+            || node.links.iter().any(|link| link.page_id.is_some())
+    });
     Ok(())
 }
 
@@ -341,6 +358,7 @@ pub async fn handle_get_page_map(
 
 /// PUT /api/pages/{id}/map/layout
 pub async fn handle_put_page_map_layout(
+    view: crate::truth_guard::TruthView,
     State(state): State<Arc<RwLock<ServerState>>>,
     SpaceHeader(header_space): SpaceHeader,
     Path(page_id): Path<String>,
@@ -380,7 +398,7 @@ pub async fn handle_put_page_map_layout(
         )
         .await?;
     Ok(Json(
-        build_map_response(&db, &MUTATION_GRANT, &scope, &page_id, data).await?,
+        build_map_response(&db, &view.grant, &scope, &page_id, data).await?,
     ))
 }
 
@@ -399,6 +417,7 @@ pub async fn handle_put_page_map_layout(
 /// under the map's root, resolved here so the very first node can be created
 /// without the client already knowing the root's freshly-minted id.
 pub async fn handle_create_map_node(
+    view: crate::truth_guard::TruthView,
     State(state): State<Arc<RwLock<ServerState>>>,
     SpaceHeader(header_space): SpaceHeader,
     Path(page_id): Path<String>,
@@ -434,6 +453,13 @@ pub async fn handle_create_map_node(
         None
     };
     let ref_id = canonical_idea_id.as_deref().unwrap_or(ref_id);
+    if matches!(ref_kind, "page" | "section") {
+        view.require_pages(
+            &db,
+            &[ref_id.split('#').next().unwrap_or_default().to_string()],
+        )
+        .await?;
+    }
 
     let (map, created) = db.init_page_map(&page_id).await?;
     let parent_id = match req.parent_id.clone() {
@@ -462,11 +488,11 @@ pub async fn handle_create_map_node(
     match outcome {
         CreateNodeOutcome::Created(node) => Ok(Json(NodeMutationResponse {
             revision: base_revision + 1,
-            node: wire_node(&db, &MUTATION_GRANT, &scope, node).await?,
+            node: wire_node(&db, &view.grant, &scope, node).await?,
         })),
         CreateNodeOutcome::Duplicate(node) => Ok(Json(NodeMutationResponse {
             revision: base_revision,
-            node: wire_node(&db, &MUTATION_GRANT, &scope, node).await?,
+            node: wire_node(&db, &view.grant, &scope, node).await?,
         })),
         CreateNodeOutcome::Tombstoned => Err(ServerError::Conflict(format!(
             "node for {ref_kind}:{ref_id} was previously dismissed under this parent"
@@ -476,6 +502,7 @@ pub async fn handle_create_map_node(
 
 /// PATCH /api/pages/{id}/map/nodes/{node_id}
 pub async fn handle_patch_map_node(
+    view: crate::truth_guard::TruthView,
     State(state): State<Arc<RwLock<ServerState>>>,
     SpaceHeader(header_space): SpaceHeader,
     Path((page_id, node_id)): Path<(String, String)>,
@@ -500,12 +527,13 @@ pub async fn handle_patch_map_node(
         .await?;
     Ok(Json(NodeMutationResponse {
         revision: base_revision + 1,
-        node: wire_node(&db, &MUTATION_GRANT, &scope, node).await?,
+        node: wire_node(&db, &view.grant, &scope, node).await?,
     }))
 }
 
 /// DELETE /api/pages/{id}/map/nodes/{node_id}
 pub async fn handle_delete_map_node(
+    view: crate::truth_guard::TruthView,
     State(state): State<Arc<RwLock<ServerState>>>,
     SpaceHeader(header_space): SpaceHeader,
     Path((page_id, node_id)): Path<(String, String)>,
@@ -522,7 +550,7 @@ pub async fn handle_delete_map_node(
         .await?;
     Ok(Json(NodeMutationResponse {
         revision: req.base_revision + 1,
-        node: wire_node(&db, &MUTATION_GRANT, &scope, node).await?,
+        node: wire_node(&db, &view.grant, &scope, node).await?,
     }))
 }
 
@@ -649,6 +677,7 @@ pub async fn handle_reset_page_map(
 /// same render path as GET; the freshly-suggested nodes surface with
 /// `status = "suggested"`.
 pub async fn handle_improve_page_map(
+    view: crate::truth_guard::TruthView,
     State(state): State<Arc<RwLock<ServerState>>>,
     SpaceHeader(header_space): SpaceHeader,
     Path(page_id): Path<String>,
@@ -665,7 +694,7 @@ pub async fn handle_improve_page_map(
     // None arm is defensive and mirrors GET's empty-map shape.
     let data = db.get_page_map(&page_id, false).await?;
     let response = match data {
-        Some(data) => build_map_response(&db, &MUTATION_GRANT, &scope, &page_id, data).await?,
+        Some(data) => build_map_response(&db, &view.grant, &scope, &page_id, data).await?,
         None => PageMapResponse {
             page_id,
             revision: 0,
@@ -852,6 +881,7 @@ mod tests {
         let state = state_with_db(db);
 
         let result = handle_create_map_node(
+            crate::truth_guard::TruthView::automatic(),
             State(state),
             SpaceHeader(None),
             Path(page_id),
@@ -878,6 +908,7 @@ mod tests {
         let state = state_with_db(db);
 
         let result = handle_create_map_node(
+            crate::truth_guard::TruthView::automatic(),
             State(state),
             SpaceHeader(None),
             Path("nonexistent-page".to_string()),
@@ -905,6 +936,7 @@ mod tests {
 
         for page_id in [draft.id, archived_id] {
             let result = handle_create_map_node(
+                crate::truth_guard::TruthView::automatic(),
                 State(state.clone()),
                 SpaceHeader(None),
                 Path(page_id.clone()),
@@ -934,6 +966,7 @@ mod tests {
         // never-initialized map (the "absent map" contract) and naturally
         // sends that back as base_revision.
         let Json(response) = handle_create_map_node(
+            crate::truth_guard::TruthView::automatic(),
             State(state),
             SpaceHeader(None),
             Path(page_id),
@@ -956,6 +989,7 @@ mod tests {
         let idea_id = uuid::Uuid::new_v4().to_string();
 
         let Json(created) = handle_create_map_node(
+            crate::truth_guard::TruthView::automatic(),
             State(state.clone()),
             SpaceHeader(None),
             Path(page_id.clone()),
@@ -1010,6 +1044,7 @@ mod tests {
             ("idea", valid_uuid.as_str(), Some("  ")),
         ] {
             let result = handle_create_map_node(
+                crate::truth_guard::TruthView::automatic(),
                 State(state.clone()),
                 SpaceHeader(None),
                 Path(page_id.clone()),
@@ -1036,6 +1071,7 @@ mod tests {
         let state = state_with_db(db);
 
         let Json(first) = handle_create_map_node(
+            crate::truth_guard::TruthView::automatic(),
             State(state.clone()),
             SpaceHeader(None),
             Path(page_id.clone()),
@@ -1045,6 +1081,7 @@ mod tests {
         .unwrap();
 
         let Json(second) = handle_create_map_node(
+            crate::truth_guard::TruthView::automatic(),
             State(state),
             SpaceHeader(None),
             Path(page_id),
@@ -1068,6 +1105,7 @@ mod tests {
         let state = state_with_db(db);
 
         let Json(created) = handle_create_map_node(
+            crate::truth_guard::TruthView::automatic(),
             State(state.clone()),
             SpaceHeader(None),
             Path(page_id.clone()),
@@ -1077,6 +1115,7 @@ mod tests {
         .unwrap();
 
         let Json(deleted) = handle_delete_map_node(
+            crate::truth_guard::TruthView::automatic(),
             State(state.clone()),
             SpaceHeader(None),
             Path((page_id.clone(), created.node.id.clone())),
@@ -1088,6 +1127,7 @@ mod tests {
         .unwrap();
 
         let result = handle_create_map_node(
+            crate::truth_guard::TruthView::automatic(),
             State(state),
             SpaceHeader(None),
             Path(page_id),
@@ -1109,6 +1149,7 @@ mod tests {
         let state = state_with_db(db);
 
         let Json(created) = handle_create_map_node(
+            crate::truth_guard::TruthView::automatic(),
             State(state.clone()),
             SpaceHeader(None),
             Path(page_id.clone()),
@@ -1119,6 +1160,7 @@ mod tests {
         let stale_revision = created.revision;
 
         let Json(patched) = handle_patch_map_node(
+            crate::truth_guard::TruthView::automatic(),
             State(state.clone()),
             SpaceHeader(None),
             Path((page_id.clone(), created.node.id.clone())),
@@ -1140,6 +1182,7 @@ mod tests {
         );
 
         let result = handle_patch_map_node(
+            crate::truth_guard::TruthView::automatic(),
             State(state),
             SpaceHeader(None),
             Path((page_id, created.node.id)),
@@ -1170,6 +1213,7 @@ mod tests {
         let state = state_with_db(db);
 
         let result = handle_delete_map_node(
+            crate::truth_guard::TruthView::automatic(),
             State(state),
             SpaceHeader(None),
             Path((page_id, root_id)),
@@ -1256,6 +1300,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ux_view_4_a_link_above_the_first_heading_is_drawn_when_it_reaches_a_page() {
+        let (db, _tmp) = new_test_db().await;
+        let target_id = seed_page_with_content(&db, "Pomodoro", "## Why\n\n- it works\n").await;
+        let page_id = seed_page_with_content(
+            &db,
+            "Intro Links Page",
+            "Try [[pomodoro]] before [[No Such Page]].\n\n## Method\n",
+        )
+        .await;
+        let state = state_with_db(db);
+
+        let Json(map) = handle_get_page_map(
+            State(state),
+            SpaceHeader(None),
+            Path(page_id),
+            crate::truth_guard::TruthView::automatic(),
+            Query(MapIncludeQuery { include: None }),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(map.outline.len(), 2, "a miss gets no box");
+        let door = &map.outline[0];
+        assert_eq!(door.parent_id, None);
+        assert_eq!(door.links[0].page_id.as_deref(), Some(target_id.as_str()));
+        assert_eq!(door.links[0].title, "Pomodoro");
+        assert_eq!(map.outline[1].label, "Method");
+    }
+
+    #[tokio::test]
     async fn get_page_map_include_dismissed_toggles_visibility() {
         let (db, _tmp) = new_test_db().await;
         let page_id = seed_test_page(&db, "Include Dismissed Page").await;
@@ -1263,6 +1337,7 @@ mod tests {
         let state = state_with_db(db);
 
         let Json(created) = handle_create_map_node(
+            crate::truth_guard::TruthView::automatic(),
             State(state.clone()),
             SpaceHeader(None),
             Path(page_id.clone()),
@@ -1271,6 +1346,7 @@ mod tests {
         .await
         .unwrap();
         let _ = handle_delete_map_node(
+            crate::truth_guard::TruthView::automatic(),
             State(state.clone()),
             SpaceHeader(None),
             Path((page_id.clone(), created.node.id.clone())),
@@ -1320,10 +1396,14 @@ mod tests {
         let page_id = seed_test_page(&db, "Improve Route Page").await;
         let state = state_with_db(db);
 
-        let Json(response) =
-            handle_improve_page_map(State(state), SpaceHeader(None), Path(page_id.clone()))
-                .await
-                .expect("improve should return 200 for an existing page");
+        let Json(response) = handle_improve_page_map(
+            crate::truth_guard::TruthView::automatic(),
+            State(state),
+            SpaceHeader(None),
+            Path(page_id.clone()),
+        )
+        .await
+        .expect("improve should return 200 for an existing page");
 
         assert_eq!(response.page_id, page_id);
         // init_page_map lifts the absent-map sentinel (0) to revision 1, then
@@ -1345,6 +1425,7 @@ mod tests {
         let state = state_with_db(db);
 
         let result = handle_improve_page_map(
+            crate::truth_guard::TruthView::automatic(),
             State(state),
             SpaceHeader(None),
             Path("nonexistent-page".to_string()),
@@ -1406,10 +1487,14 @@ mod tests {
         let page_id = seed_test_page(&db, "Disabled Flag Page").await;
         let state = state_with_db(db);
 
-        let Json(response) =
-            handle_improve_page_map(State(state), SpaceHeader(None), Path(page_id))
-                .await
-                .expect("explicit improve must run even with auto_suggest disabled");
+        let Json(response) = handle_improve_page_map(
+            crate::truth_guard::TruthView::automatic(),
+            State(state),
+            SpaceHeader(None),
+            Path(page_id),
+        )
+        .await
+        .expect("explicit improve must run even with auto_suggest disabled");
         assert!(
             response.nodes.iter().any(|n| n.status == "suggested"),
             "explicit improve route must suggest regardless of the config flag"
@@ -1429,6 +1514,7 @@ mod tests {
 
         let state = state_with_db(db);
         let result = handle_create_map_node(
+            crate::truth_guard::TruthView::automatic(),
             State(state),
             SpaceHeader(None),
             Path(page_id),

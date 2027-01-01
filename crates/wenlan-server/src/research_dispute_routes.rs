@@ -208,9 +208,13 @@ mod tests {
             db: Some(db.clone()),
             ..Default::default()
         }));
+        let view = || crate::truth_guard::TruthView {
+            grant: wenlan_core::truth_contract::TruthGrant::Automatic,
+        };
         let result = handle_list_refinements(
             State(state.clone()),
             SpaceHeader(Some("Research".into())),
+            view(),
             Query(ListRefinementsQuery {
                 space: None,
                 action: None,
@@ -229,6 +233,7 @@ mod tests {
             handle_list_refinements(
                 State(state.clone()),
                 SpaceHeader(Some("Research".into())),
+                view(),
                 Query(ListRefinementsQuery {
                     space: Some("Other".into()),
                     action: None,
@@ -243,6 +248,7 @@ mod tests {
         let result = handle_list_refinements(
             State(state),
             SpaceHeader(Some("Renamed".into())),
+            view(),
             Query(ListRefinementsQuery {
                 space: None,
                 action: None,

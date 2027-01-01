@@ -27,11 +27,13 @@ pub use self::entity_graph::{
 };
 pub use self::page_create::resolve_page_creation_kind;
 pub use self::page_dispatch::{
-    create_page, create_page_with_floor, create_page_with_tuning, page_write,
+    create_page, create_page_with_floor, create_page_with_tuning, page_write, page_write_for,
     page_write_with_citation_snapshot, steep_update_page, steep_update_page_with_bases,
     update_page, update_page_at_source_revision, update_page_preserving_sources, PageWrite,
 };
-pub(crate) use self::page_dispatch::{page_write_new_only, update_page_growth_at_versions};
+pub(crate) use self::page_dispatch::{
+    page_write_new_only, update_page_for_decision, update_page_growth_at_versions,
+};
 pub(crate) use self::page_link_rename::LINK_RENAME_WRITER;
 pub use self::page_removal::{
     archive_page_as, delete_page_permanently, page_holds_persons_work,

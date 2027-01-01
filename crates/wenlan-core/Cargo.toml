@@ -20,6 +20,7 @@ scratch-config = []
 test-query-observer = []
 
 [dependencies]
+wenlan-format = { workspace = true }
 wenlan-types = { workspace = true }
 
 serde = { workspace = true }

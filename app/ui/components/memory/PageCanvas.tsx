@@ -1023,10 +1023,11 @@ function PageCanvasInner({
   );
   // A moved line keeps the selection: after the page is reread, the line with
   // the same words is picked again, so Option-arrow can be pressed repeatedly.
-  const [moveFollow, setMoveFollow] = useState<{ label: string; version: number } | null>(null);
+  const [moveFollow, setMoveFollow] = useState<{ label: string; kind: string; version: number } | null>(null);
   useEffect(() => {
     if (!moveFollow || map?.page_version == null || map.page_version === moveFollow.version) return;
-    const found = (map.outline ?? []).find((line) => line.label === moveFollow.label);
+    // A box that is only a link has no line of its own and is never the moved one.
+    const found = (map.outline ?? []).find((line) => line.label === moveFollow.label && line.kind === moveFollow.kind && line.line != null);
     setMoveFollow(null);
     if (found) setRevealId(`${PAGE_LINE_PREFIX}${found.id}`);
   }, [moveFollow, map]);
@@ -1035,7 +1036,7 @@ function PageCanvasInner({
       const source = lineEditable(sourceId);
       const target = lineEditable(targetId);
       if (!source || !target || source.line == null || target.line == null) return;
-      if (map?.page_version != null) setMoveFollow({ label: source.label, version: map.page_version });
+      if (map?.page_version != null) setMoveFollow({ label: source.label, kind: source.kind, version: map.page_version });
       editLine({ op: "move", line: source.line, target: target.line, place });
     },
     [lineEditable, editLine, map],

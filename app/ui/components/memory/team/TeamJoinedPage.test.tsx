@@ -28,7 +28,8 @@ describe("TeamJoinedPage", () => {
       state: "ready",
       page: { id: "p1", title: "Launch plan", body: "The plan is ready.", space: "Roadmap", published_by: { id: "person-1", name: "Qi-Xuan", owner: false }, published_at: "2026-11-26T12:00:00Z", read_only: true },
       sources: { page_id: "p1", sources: [
-        { kind: "private_source", label: "private source" },
+        // More than the type allows: a server that sends private text by mistake must not show it.
+        { kind: "private_source", label: "private source", title: "secret words", body: "secret words" } as never,
         { kind: "memory", memory: { team_id: "t1", item_id: "m1", kind: "memory", revision: 1, space_id: "s1", title: "Shared memory", body: "shared words", contributor: null, authorship: "human", publisher: null, last_editor: null, published_at: null } },
       ] },
     });
@@ -37,8 +38,21 @@ describe("TeamJoinedPage", () => {
     expect(screen.getByText(/Qi-Xuan published/)).toBeInTheDocument();
     expect(screen.getByText(/read only/)).toBeInTheDocument();
     expect(screen.getByText("private source")).toBeInTheDocument();
-    expect(screen.queryByText("private source" )?.textContent).toBe("private source");
-    expect(screen.queryByText("secret words")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Citations" })).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("secret words");
+  });
+
+  it("UX-VIEW-3: keeps a teammate's details for AI in one closed section", async () => {
+    vi.mocked(teamJoinedPage).mockResolvedValue({
+      state: "ready",
+      page: { id: "p1", title: "How we release", body: "Tag, then release.\n\n## Details for AI\n\nRun scripts/tag.sh first.", space: null, published_by: { id: "person-1", name: "Alex", owner: true }, published_at: "2026-11-26T12:00:00Z", read_only: true },
+      sources: { page_id: "p1", sources: [] },
+    });
+    renderPage();
+    expect(await screen.findByText("Tag, then release.")).toBeVisible();
+    expect(screen.getByText("Run scripts/tag.sh first.")).not.toBeVisible();
+    await userEvent.click(screen.getByText("Details for AI"));
+    expect(screen.getByText("Run scripts/tag.sh first.")).toBeVisible();
   });
 
   it("UX-TEAM-MEMBER-5: hides the Citations heading when the page cites nothing", async () => {

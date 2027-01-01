@@ -254,17 +254,78 @@ async fn drain_replays_both_kinds_and_handles_duplicates_and_malformed_files() {
         }),
         ..brief.clone()
     };
-    envelope_file(&stale, 5);
-    let conflict: OutboxDrainReport = client
-        .post(format!("http://127.0.0.1:{port}/api/outbox/drain"))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(conflict.applied, 0, "{conflict:?}");
-    assert_eq!(conflict.failed, 1, "{conflict:?}");
+    // Sent twice, as when the first answer got lost: refused both times.
+    for _ in 0..2 {
+        envelope_file(&stale, 5);
+        let conflict: OutboxDrainReport = client
+            .post(format!("http://127.0.0.1:{port}/api/outbox/drain"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(conflict.applied, 0, "{conflict:?}");
+        assert_eq!(conflict.duplicate, 0, "{conflict:?}");
+        assert_eq!(conflict.failed, 1, "{conflict:?}");
+        let kept = wenlan_core::config::outbox_dir()
+            .join("failed")
+            .join(stale.file_name(5));
+        assert!(kept.is_file(), "{}", kept.display());
+        std::fs::remove_file(kept).unwrap();
+    }
+    let add = |details| wenlan_types::BriefMutation::Add {
+        text: "Existing line".into(),
+        details,
+        state: wenlan_types::BriefItemState::Active,
+        added_at: None,
+        gate: None,
+    };
+    db.apply_brief_update(&BriefUpdateRequest {
+        space: "demo".into(),
+        caller_id: "test".into(),
+        operation_id: "existing-line".into(),
+        summary: None,
+        mutations: vec![add(None)],
+    })
+    .await
+    .unwrap();
+    let missed = OutboxEnvelope {
+        operation_id: "missed-details".into(),
+        payload: OutboxPayload::BriefUpdate(BriefUpdateRequest {
+            space: "demo".into(),
+            caller_id: "test".into(),
+            operation_id: "missed-details".into(),
+            summary: None,
+            mutations: vec![add(Some("new details".into()))],
+        }),
+        ..brief.clone()
+    };
+    for _ in 0..2 {
+        envelope_file(&missed, 6);
+        let report: OutboxDrainReport = client
+            .post(format!("http://127.0.0.1:{port}/api/outbox/drain"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(report.failed, 1, "{report:?}");
+        assert_eq!(report.duplicate, 0, "{report:?}");
+        assert!(
+            report.details.iter().any(|detail| detail
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("The details were not saved because the line was already on the Brief: \"Existing line\". Read the item's details, put your change into them, and send an edit.") && !error.contains("0 conflict"))),
+            "{report:?}"
+        );
+        let kept = wenlan_core::config::outbox_dir()
+            .join("failed")
+            .join(missed.file_name(6));
+        assert!(kept.is_file());
+        std::fs::remove_file(kept).unwrap();
+    }
     assert_eq!(
         db.get_brief_by_space_name("demo")
             .await

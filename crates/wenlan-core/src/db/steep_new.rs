@@ -465,18 +465,42 @@ impl MemoryDB {
 
     /// How many notes organize material, leaving out copies of brought-in
     /// files (`imported`) as the app's getting-started checklist does.
-    pub(crate) async fn count_notes(&self) -> Result<i64, WenlanError> {
+    pub(crate) async fn count_notes(
+        &self,
+        grant: &crate::truth_contract::TruthGrant,
+    ) -> Result<i64, WenlanError> {
         let conn = self.conn.lock().await;
+        let column = if grant.is_tool() {
+            "p.content"
+        } else {
+            "COUNT(*)"
+        };
         let mut rows = conn
             .query(
                 &format!(
-                    "SELECT COUNT(*) FROM pages p WHERE {ORGANIZING} \
+                    "SELECT {column} FROM pages p WHERE {ORGANIZING} \
                      AND COALESCE(p.creation_kind, 'distilled') <> 'imported'"
                 ),
                 (),
             )
             .await
             .map_err(|e| WenlanError::VectorDb(format!("count_notes: {e}")))?;
+        if grant.is_tool() {
+            let mut count = 0;
+            while let Some(row) = rows
+                .next()
+                .await
+                .map_err(|e| WenlanError::VectorDb(format!("count_notes next: {e}")))?
+            {
+                let content = row
+                    .get::<String>(0)
+                    .map_err(|e| WenlanError::VectorDb(format!("count_notes get: {e}")))?;
+                if grant.allows_page(&content) {
+                    count += 1;
+                }
+            }
+            return Ok(count);
+        }
         let row = rows
             .next()
             .await
@@ -544,7 +568,10 @@ impl MemoryDB {
         self.notes_citing_where(
             probes,
             "m.content",
-            "CROSS JOIN memories m ON m.source = 'memory' AND m.source_id = c.source_id",
+            &format!(
+                "CROSS JOIN memories m ON m.source = 'memory' AND m.source_id = c.source_id AND {}",
+                super::not_forgotten("m")
+            ),
         )
         .await
     }

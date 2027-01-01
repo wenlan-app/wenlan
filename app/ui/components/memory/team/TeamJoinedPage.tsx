@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { teamJoinedPage, type JoinedTeamPage, type TeamPageMemoryCitation, type TeamPrivateCitation } from "../../../lib/tauri";
+import { forgetRecentPage, recentTeamPageId, recordRecentPageVisit } from "../../../lib/recentPages";
 import { withoutLeadingTitleH1 } from "../editor/pageEditorPresentation";
 import ContentRenderer from "../ContentRenderer";
+import { PageReadingLayers, usePageLength } from "../page/PageReadingLayers";
 import { DetailReadingFrame } from "../DetailLayout";
 import { WorkspaceBackButton } from "../navigation/WorkspaceNavigation";
 import "../readingSurface.css";
@@ -28,6 +31,7 @@ export function TeamJoinedPage({
   readonly onBack: () => void;
 }) {
   const { t } = useTranslation();
+  const [length, chooseLength] = usePageLength();
   const query = useQuery({
     queryKey: ["team-joined-page", teamId, pageId],
     queryFn: () => teamJoinedPage(teamId, pageId),
@@ -38,6 +42,12 @@ export function TeamJoinedPage({
   const unreachable = query.isError || joinedPage?.state === "unreachable";
   const result: Extract<JoinedTeamPage, { state: "ready" }> | null =
     joinedPage?.state === "ready" ? joinedPage : null;
+  const opened = result?.page.title;
+  useEffect(() => {
+    const id = recentTeamPageId(teamId, pageId);
+    if (joinedPage?.state === "not_shared") forgetRecentPage(id);
+    if (opened) recordRecentPageVisit({ id, title: opened, status: "active" });
+  }, [teamId, pageId, opened, joinedPage?.state]);
 
   return (
     <DetailReadingFrame className="page-detail-document team-joined-page">
@@ -62,7 +72,12 @@ export function TeamJoinedPage({
             {" · "}{t("team.joinedReadOnly")}
           </p>
           <div className="page-detail-prose team-joined-page-prose" data-testid="team-joined-page-body">
-            <ContentRenderer content={withoutLeadingTitleH1(result.page.body, result.page.title)} variant="detail" preserveMarkdown />
+            <PageReadingLayers
+              content={withoutLeadingTitleH1(result.page.body, result.page.title)}
+              length={length}
+              onChoose={chooseLength}
+              renderBody={(markdown) => <ContentRenderer content={markdown} variant="detail" preserveMarkdown />}
+            />
           </div>
           {result.sources.sources.length > 0 ? (
             <section className="team-joined-citations" aria-labelledby="team-joined-citations-title">

@@ -1,5 +1,6 @@
 use super::*;
 use crate::db::tests::test_db;
+use crate::db::{BasisWrite, UNFILED_SPACE_ID};
 use crate::read_scope::ReadScope;
 use crate::sources::RawDocument;
 use std::collections::HashMap;
@@ -190,6 +191,539 @@ async fn forgotten_part_is_scoped_to_its_note_and_cleared_while_absent() {
 
 const SOURCE_ID: &str = "mem-kestrel-forget";
 
+#[tokio::test]
+async fn forgotten_memory_leaves_cited_source_state() {
+    let (db, _tmp) = test_db().await;
+    let mut live = memory_doc();
+    live.source_id = "mem-live-cited-state".into();
+    live.content = "A live cited marker".into();
+    db.upsert_documents(vec![memory_doc(), live]).await.unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET supersede_mode = 'evicted' WHERE source_id = ?1",
+            libsql::params![SOURCE_ID],
+        )
+        .await
+        .unwrap();
+    }
+    assert!(db.cited_source_state(SOURCE_ID).await.unwrap().is_none());
+    let (_, text) = db
+        .cited_source_state("mem-live-cited-state")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(text, "A live cited marker");
+}
+
+#[tokio::test]
+async fn forgotten_memory_leaves_deterministic_repair_readers() {
+    use crate::lint::{
+        context::{CancellationToken, LintClock},
+        runner::LintRunner,
+    };
+    use crate::repair::RepairArtifactStore;
+    use wenlan_types::{
+        lint::{LintProfile, LintQuery},
+        repair::{RepairLintScope, RepairScope, RepairTarget, RepairWriter},
+        repair_plan::RepairPlanRequest,
+    };
+
+    let (db, _tmp) = test_db().await;
+    let mut forgotten = memory_doc();
+    forgotten.source_id = "mem-forgotten-repair".into();
+    forgotten.content = "quartzite forgotten repair marker".into();
+    let mut live = memory_doc();
+    live.source_id = "mem-live-repair".into();
+    live.content = "live repair marker".into();
+    db.upsert_documents(vec![forgotten, live]).await.unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET source_agent = ' ', supersede_mode = 'evicted' WHERE source_id = ?1",
+            libsql::params!["mem-forgotten-repair"],
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "UPDATE memories SET source_agent = ' ' WHERE source_id = ?1",
+            libsql::params!["mem-live-repair"],
+        )
+        .await
+        .unwrap();
+        for (id, error) in [
+            ("mem-forgotten-repair", "quartzite forgotten repair marker"),
+            ("mem-live-repair", "live repair marker"),
+        ] {
+            conn.execute(
+                "INSERT OR REPLACE INTO enrichment_steps (source_id, step_name, status, error, updated_at) VALUES (?1, 'entity_extract', 'failed', ?2, 1)",
+                libsql::params![id, error],
+            )
+            .await
+            .unwrap();
+        }
+    }
+    let snapshot = db.open_isolated_lint_snapshot_for_test().await.unwrap();
+    for (id, expected) in [("mem-forgotten-repair", false), ("mem-live-repair", true)] {
+        let target = RepairTarget::memory(id.into(), RepairScope::uncategorized()).unwrap();
+        assert_eq!(
+            crate::repair_plan::deterministic_target_still_actionable(
+                &snapshot,
+                &RepairLintScope::global(),
+                None,
+                &target,
+                RepairWriter::NormalizeMemorySourceAgent,
+            )
+            .await
+            .unwrap(),
+            expected
+        );
+    }
+    snapshot.finish().await.unwrap();
+    let general = LintRunner::new(LintClock::fixed(), CancellationToken::new())
+        .run(
+            &db,
+            &LintQuery::new(Some(LintProfile::General), None),
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+    let repair_root = tempfile::TempDir::new().unwrap();
+    let store = RepairArtifactStore::new(repair_root.path().to_path_buf());
+    let plan = crate::repair_plan::prepare_repair_plan(
+        &db,
+        &store,
+        RepairPlanRequest::try_new(RepairLintScope::global(), general, None).unwrap(),
+        None,
+        1_721_000_000,
+    )
+    .await
+    .unwrap();
+    let entries = format!("{:?}", plan.entries());
+    assert!(!entries.contains("quartzite"));
+    assert!(entries.contains("live repair marker"));
+}
+
+#[tokio::test]
+async fn forgotten_memory_leaves_notes_citing_text() {
+    let (db, _tmp) = test_db().await;
+    let mut forgotten = memory_doc();
+    forgotten.content = "kestrel link marker".into();
+    let mut live = memory_doc();
+    live.source_id = "mem-live-citing".into();
+    live.content = "live link marker".into();
+    db.upsert_documents(vec![forgotten, live]).await.unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET supersede_mode = 'evicted' WHERE source_id = ?1",
+            libsql::params![SOURCE_ID],
+        )
+        .await
+        .unwrap();
+        for (page, source) in [
+            ("citing-forgotten", SOURCE_ID),
+            ("citing-live", "mem-live-citing"),
+        ] {
+            conn.execute(
+                "INSERT INTO pages (id, title, summary, content, version, status, created_at, last_compiled, last_modified)
+                 VALUES (?1, ?1, '', '', 1, 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                libsql::params![page],
+            ).await.unwrap();
+            conn.execute(
+                "INSERT INTO page_evidence (page_id, source_kind, locator, linked_at, link_reason) VALUES (?1, 'memory', ?2, 1, 'test')",
+                libsql::params![page, source],
+            ).await.unwrap();
+        }
+    }
+    let rows = db
+        .notes_citing_text_with(&["link marker".into()])
+        .await
+        .unwrap();
+    assert!(rows.iter().all(|row| !row.3.contains("kestrel")));
+    assert!(rows.iter().any(|row| row.3.contains("live link marker")));
+}
+
+#[tokio::test]
+async fn forgotten_memory_leaves_type_readers() {
+    let (db, _tmp) = test_db().await;
+    let mut live = memory_doc();
+    live.source_id = "mem-live-detail".into();
+    live.title = "Live marker".into();
+    live.content = "A live marker".into();
+    db.upsert_documents(vec![memory_doc(), live]).await.unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET memory_type = 'preference' WHERE source_id IN (?1, ?2)",
+            libsql::params![SOURCE_ID, "mem-live-detail"],
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "UPDATE memories SET supersede_mode = 'evicted' WHERE source_id = ?1",
+            libsql::params![SOURCE_ID],
+        )
+        .await
+        .unwrap();
+    }
+    let items = db
+        .load_memories_by_type_scoped("preference", 50, &ReadScope::Global)
+        .await
+        .unwrap();
+    assert!(items.iter().all(|item| item.source_id != SOURCE_ID));
+    assert!(items.iter().any(|item| item.source_id == "mem-live-detail"));
+}
+
+/// Tidying retires rows the way forgetting does, but is no forgetting: the
+/// next import of the same chat finds its messages and stores none again.
+#[tokio::test]
+async fn a_chat_tidied_away_is_not_imported_again() {
+    use crate::chat_import::{bulk_ingest::bulk_import_conversations, types::*};
+    let (db, _tmp) = test_db().await;
+    let db = std::sync::Arc::new(db);
+    let id = Vendor::Claude.build_source_id("c1");
+    let chat = [ParsedConversation {
+        external_id: "c1".into(),
+        vendor: Vendor::Claude,
+        title: Some("Test".into()),
+        created_at: None,
+        summary: None,
+        messages: vec![ParsedMessage {
+            role: MessageRole::Assistant,
+            content: "first message".into(),
+            created_at: None,
+        }],
+        artifacts: vec![],
+    }];
+    for stored in [1, 0] {
+        let events = std::sync::Arc::new(crate::events::NoopEmitter);
+        let result = bulk_import_conversations(db.clone(), &chat, events, "imp_test")
+            .await
+            .unwrap();
+        assert_eq!(result.memories_stored, stored);
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET supersede_mode = 'evicted' WHERE source_id = ?1",
+            libsql::params![id.as_str()],
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(db.stored_rows(&id).await.unwrap().len(), 1);
+}
+
+/// Only 'evicted' means forgotten. A memory folded into another, or one that
+/// carries 'archive' for another reason, still answers when asked for by id.
+#[tokio::test]
+async fn a_memory_marked_archive_is_not_taken_for_forgotten() {
+    let (db, _tmp) = test_db().await;
+    db.upsert_documents(vec![memory_doc()]).await.unwrap();
+    let ids = [SOURCE_ID.to_string()];
+    for (mode, shown) in [("archive", 1), ("evicted", 0)] {
+        {
+            let conn = db.conn.lock().await;
+            conn.execute(
+                "UPDATE memories SET supersede_mode = ?2, memory_type = 'fact' WHERE source_id = ?1",
+                libsql::params![SOURCE_ID, mode],
+            )
+            .await
+            .unwrap();
+        }
+        let scoped = db
+            .get_memories_by_source_ids_scoped(&ids, &ReadScope::Global)
+            .await
+            .unwrap();
+        assert_eq!(scoped.len(), shown, "scoped, {mode}");
+        let unscoped = db.get_memories_by_source_ids(&ids).await.unwrap();
+        assert_eq!(unscoped.len(), shown, "unscoped, {mode}");
+    }
+}
+
+#[tokio::test]
+async fn forgotten_memory_leaves_recent_activity_readers() {
+    let (db, _tmp) = test_db().await;
+    let mut live = memory_doc();
+    live.source_id = "mem-live-activity".into();
+    live.title = "Live activity".into();
+    live.content = "A live activity marker".into();
+    db.upsert_documents(vec![memory_doc(), live]).await.unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET supersede_mode = 'evicted' WHERE source_id = ?1",
+            libsql::params![SOURCE_ID],
+        )
+        .await
+        .unwrap();
+        for (id, title, sources) in [
+            (
+                "page-forgotten",
+                "kestrel page",
+                format!("[\"{SOURCE_ID}\",\"mem-live-activity\"]"),
+            ),
+            (
+                "page-live",
+                "Live page",
+                "[\"mem-live-activity\"]".to_string(),
+            ),
+        ] {
+            conn.execute(
+                "INSERT INTO pages (id, title, summary, content, source_memory_ids, version, status, created_at, last_compiled, last_modified)
+                 VALUES (?1, ?2, ?2, 'content', ?3, 1, 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                libsql::params![id, title, sources],
+            ).await.unwrap();
+        }
+        for (query, ids) in [
+            ("kestrel query", format!("{SOURCE_ID},mem-live-activity")),
+            ("live query", "mem-live-activity".to_string()),
+        ] {
+            conn.execute(
+                "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
+                 VALUES (1, 'test', 'read', ?1, ?2, '')",
+                libsql::params![ids, query],
+            ).await.unwrap();
+        }
+    }
+    let pages = db.list_recent_pages_with_badges(50, None).await.unwrap();
+    assert!(pages.iter().any(|item| item.id == "page-forgotten"));
+    assert!(pages.iter().any(|item| item.id == "page-live"));
+    for events in [
+        db.list_recent_retrievals(50).await.unwrap(),
+        db.list_recent_retrievals_scoped(50, &ReadScope::Uncategorized)
+            .await
+            .unwrap(),
+    ] {
+        let event = events
+            .iter()
+            .find(|event| event.query.as_deref() == Some("kestrel query"))
+            .unwrap();
+        assert!(event.page_ids.iter().any(|id| id == "page-forgotten"));
+        assert!(event
+            .memory_snippets
+            .iter()
+            .all(|text| !text.to_lowercase().contains("kestrel")));
+        assert!(events
+            .iter()
+            .any(|event| event.query.as_deref() == Some("live query")));
+    }
+}
+
+#[tokio::test]
+async fn forgotten_memory_leaves_reconcile_candidates() {
+    let (db, _tmp) = test_db().await;
+    let mut live = memory_doc();
+    live.source_id = "mem-live-focus".into();
+    live.content = "A live focus about a project".into();
+    let mut candidate = memory_doc();
+    candidate.source_id = "mem-live-candidate".into();
+    candidate.content = "A live candidate about a project".into();
+    db.upsert_documents(vec![memory_doc(), live, candidate])
+        .await
+        .unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET supersede_mode = 'evicted' WHERE source_id = ?1",
+            libsql::params![SOURCE_ID],
+        )
+        .await
+        .unwrap();
+    }
+    assert!(db
+        .reconcile_candidates(SOURCE_ID, 0, None, false, 10, -1.0)
+        .await
+        .unwrap()
+        .is_empty());
+    let candidates = db
+        .reconcile_candidates("mem-live-focus", 0, None, false, 10, -1.0)
+        .await
+        .unwrap();
+    assert!(candidates
+        .iter()
+        .all(|item| !item.content.contains("kestrel")));
+    assert!(candidates
+        .iter()
+        .any(|item| item.source_id == "mem-live-candidate"));
+}
+
+#[tokio::test]
+async fn forgotten_memory_cannot_land_a_page_growth_write() {
+    let (db, _tmp) = test_db().await;
+    let mut live = memory_doc();
+    live.source_id = "mem-live-growth".into();
+    live.content = "A live page growth marker".into();
+    db.upsert_documents(vec![memory_doc(), live]).await.unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET supersede_mode = 'evicted' WHERE source_id = ?1",
+            libsql::params![SOURCE_ID],
+        )
+        .await
+        .unwrap();
+        for id in ["growth-forgotten", "growth-live"] {
+            conn.execute(
+                "INSERT INTO pages (id, title, content, source_memory_ids, version, status, created_at, last_compiled, last_modified)
+                 VALUES (?1, 'Page', 'Before', '[]', 1, 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                libsql::params![id],
+            )
+            .await
+            .unwrap();
+        }
+    }
+    for (id, source, content, expected) in [
+        ("growth-forgotten", SOURCE_ID, "kestrel marker", false),
+        ("growth-live", "mem-live-growth", "live marker", true),
+    ] {
+        let result = db
+            .try_update_page_content(
+                id,
+                content,
+                &[],
+                "page_growth",
+                false,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some((source, 1)),
+                false,
+                false,
+                &BasisWrite::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.is_some(), expected);
+    }
+}
+
+#[tokio::test]
+async fn forgotten_memory_leaves_enrichment_status() {
+    let (db, _tmp) = test_db().await;
+    let mut live = memory_doc();
+    live.source_id = "mem-live-enrichment".into();
+    db.upsert_documents(vec![memory_doc(), live]).await.unwrap();
+    db.record_enrichment_step(SOURCE_ID, "test", "failed", Some("kestrel marker"))
+        .await
+        .unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET supersede_mode = 'evicted' WHERE source_id = ?1",
+            libsql::params![SOURCE_ID],
+        )
+        .await
+        .unwrap();
+    }
+    assert!(db
+        .get_enrichment_status_scoped(SOURCE_ID, &ReadScope::Global)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(db
+        .get_enrichment_status_scoped("mem-live-enrichment", &ReadScope::Global)
+        .await
+        .unwrap()
+        .is_some());
+}
+
+#[tokio::test]
+async fn forgotten_memory_leaves_edge_grounding_candidates() {
+    let (db, _tmp) = test_db().await;
+    let mut forgotten = memory_doc();
+    forgotten.space = Some("space_a".into());
+    let mut live = forgotten.clone();
+    live.source_id = "mem-live-edge".into();
+    live.content = "A live project marker".into();
+    db.upsert_documents(vec![forgotten, live]).await.unwrap();
+    for (name, source, content) in [
+        (
+            "Kestrel",
+            SOURCE_ID,
+            "The Cedar project uses the amber kestrel marker for client reviews.",
+        ),
+        ("Live", "mem-live-edge", "A live project marker"),
+    ] {
+        let from = db
+            .create_entity(name, "concept", Some("space_a"))
+            .await
+            .unwrap();
+        let to = db
+            .create_entity(&format!("{name} target"), "concept", Some("space_a"))
+            .await
+            .unwrap();
+        db.create_relation_with_span(
+            &from,
+            &to,
+            "related_to",
+            Some("post_ingest"),
+            None,
+            None,
+            Some(source),
+            Some(content),
+            Some(content),
+            Some("test-model"),
+            Some("test-prompt"),
+        )
+        .await
+        .unwrap();
+    }
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET supersede_mode = 'evicted' WHERE source_id = ?1",
+            libsql::params![SOURCE_ID],
+        )
+        .await
+        .unwrap();
+    }
+    let candidates = db.edge_grounding_candidates(0, 100).await.unwrap();
+    assert!(candidates
+        .iter()
+        .all(|candidate| candidate.source_memory_id.as_deref() != Some(SOURCE_ID)));
+    assert!(candidates.iter().all(|candidate| !candidate
+        .mem_content
+        .as_deref()
+        .unwrap_or("")
+        .contains("kestrel")));
+    assert!(candidates
+        .iter()
+        .any(|candidate| candidate.mem_content.as_deref() == Some("A live project marker")));
+}
+
+#[tokio::test]
+async fn forgotten_memory_leaves_novelty_readers() {
+    let (db, _tmp) = test_db().await;
+    let forgotten = memory_doc();
+    let mut live = memory_doc();
+    live.source_id = "mem-live-novelty".into();
+    live.content = "A live memory about a different project".into();
+    db.upsert_documents(vec![forgotten, live]).await.unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET supersede_mode = 'evicted' WHERE source_id = ?1",
+            libsql::params![SOURCE_ID],
+        )
+        .await
+        .unwrap();
+    }
+    let content = "The Cedar project uses the amber kestrel marker for client reviews.";
+    let one = db.check_novelty(content, None).await.unwrap().unwrap();
+    assert_eq!(one.0, "mem-live-novelty");
+    let batch = db
+        .check_novelty_batch(&[content.to_string()], &[None])
+        .await
+        .unwrap();
+    assert_eq!(batch[0].as_ref().unwrap().0, "mem-live-novelty");
+}
+
 fn memory_doc() -> RawDocument {
     RawDocument {
         source: "memory".into(),
@@ -235,6 +769,435 @@ async fn found_by_search(db: &MemoryDB) -> bool {
     .unwrap()
     .iter()
     .any(|row| row.source_id == SOURCE_ID)
+}
+
+#[tokio::test]
+async fn forgotten_memory_leaves_evaluation_readers() {
+    let (db, _tmp) = test_db().await;
+    db.upsert_documents(vec![memory_doc()]).await.unwrap();
+    for visible in [true, false] {
+        let checks = [
+            db.get_all_source_memories_ordered()
+                .await
+                .unwrap()
+                .iter()
+                .any(|(_, text)| text.contains("kestrel marker")),
+            db.fts_only_search("kestrel", 20, None)
+                .await
+                .unwrap()
+                .iter()
+                .any(|row| row.content.contains("kestrel marker")),
+            db.naive_vector_search("kestrel marker", 20, None)
+                .await
+                .unwrap()
+                .iter()
+                .any(|row| row.content.contains("kestrel marker")),
+        ];
+        for found in checks {
+            assert_eq!(found, visible);
+        }
+        if visible {
+            let conn = db.conn.lock().await;
+            conn.execute(
+                "UPDATE memories SET supersede_mode = 'evicted' WHERE source_id = ?1",
+                libsql::params![SOURCE_ID],
+            )
+            .await
+            .unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn forgotten_memory_leaves_global_summary_buckets() {
+    let (db, _tmp) = test_db().await;
+    db.upsert_documents(vec![memory_doc()]).await.unwrap();
+    let text = "amber kestrel marker";
+    let embedding = db.embed_for_summary(text).unwrap();
+    db.insert_summary_node("root", 1, None, "root", "root", &embedding, 0, 1, &[])
+        .await
+        .unwrap();
+    db.insert_summary_node(
+        "bucket",
+        0,
+        Some("bucket"),
+        "Kestrel marker",
+        text,
+        &embedding,
+        1,
+        1,
+        &[SOURCE_ID.to_string()],
+    )
+    .await
+    .unwrap();
+    for visible in [true, false] {
+        let nodes = db.search_summary_nodes(text, 10).await.unwrap();
+        assert_eq!(nodes.iter().any(|node| node.body.contains(text)), visible);
+        if visible {
+            let conn = db.conn.lock().await;
+            conn.execute(
+                "UPDATE memories SET supersede_mode = 'evicted' WHERE source_id = ?1",
+                libsql::params![SOURCE_ID],
+            )
+            .await
+            .unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn forgotten_memory_leaves_content_readers() {
+    let (db, _tmp) = test_db().await;
+    db.upsert_documents(vec![memory_doc()]).await.unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET memory_type = 'preference', stability = 'new', access_count = 1,
+             session_id = 'kestrel-session' WHERE source_id = ?1",
+            libsql::params![SOURCE_ID],
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "INSERT INTO memories (id, content, source, source_id, title, chunk_index, last_modified, chunk_type, episode_of)
+             VALUES ('kestrel-episode', 'quartz kestrel episode', 'episode', ?1, 'Kestrel', 0, 1, 'text', ?1)",
+            libsql::params![SOURCE_ID],
+        ).await.unwrap();
+        conn.execute(
+            "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
+             VALUES (1, 'test', 'read', ?1, '', '')",
+            libsql::params![SOURCE_ID],
+        )
+        .await
+        .unwrap();
+    }
+    let ids = vec![SOURCE_ID.to_string()];
+    for visible in [true, false] {
+        let checks = [
+            (
+                "briefing",
+                db.get_recent_memories_for_briefing(0, 50)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.title == "Kestrel marker"),
+            ),
+            (
+                "scoped briefing",
+                db.get_recent_memories_for_briefing_scoped(0, 50, &ReadScope::Uncategorized)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.title == "Kestrel marker"),
+            ),
+            (
+                "narrative",
+                db.get_memories_for_narrative(50)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.source_id == SOURCE_ID),
+            ),
+            (
+                "narrative count",
+                db.get_narrative_memory_count().await.unwrap() > 0,
+            ),
+            (
+                "unlinked",
+                db.get_unlinked_memories(50)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.0 == SOURCE_ID),
+            ),
+            (
+                "recent batch",
+                db.find_recent_batch("claude-code", 3_000_000_000, None)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.0 == SOURCE_ID),
+            ),
+            (
+                "indexed files",
+                db.list_indexed_files_scoped(&ReadScope::Global)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.source_id == SOURCE_ID),
+            ),
+            (
+                "chunks",
+                db.get_chunks_scoped(SOURCE_ID, &ReadScope::Global)
+                    .await
+                    .unwrap()
+                    .is_some(),
+            ),
+            (
+                "bulk",
+                db.get_memories_by_source_ids(&ids)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.source_id == SOURCE_ID),
+            ),
+            (
+                "source chunks",
+                !db.get_memories_by_source_id("memory", SOURCE_ID)
+                    .await
+                    .unwrap()
+                    .is_empty(),
+            ),
+            (
+                "single chunk detail",
+                db.get_memory_details("memory", SOURCE_ID, 0)
+                    .await
+                    .unwrap()
+                    .is_some(),
+            ),
+            (
+                "said anchor",
+                db.memory_said_anchor(SOURCE_ID, &ReadScope::Global)
+                    .await
+                    .unwrap()
+                    .is_some(),
+            ),
+            (
+                "episode",
+                db.search_episodes_scoped("quartz", 20, &ReadScope::Global)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.id == "kestrel-episode"),
+            ),
+            (
+                "recent retrievals",
+                db.list_recent_retrievals(50)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.memory_snippets.iter().any(|s| s == "Kestrel marker")),
+            ),
+            (
+                "gate unlinked",
+                db.unlinked_memories(50)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.0 == SOURCE_ID),
+            ),
+            (
+                "confirmed type",
+                db.get_memories_by_type_confirmed("preference", 0)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.title == "Kestrel marker"),
+            ),
+            (
+                "same type",
+                db.find_same_type_memories("other", "preference", None, 50)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.0 == SOURCE_ID),
+            ),
+            (
+                "refresh source contents",
+                db.get_refresh_source_contents_by_ids(&ids)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.0 == SOURCE_ID),
+            ),
+            (
+                "scoped bulk",
+                db.get_memories_by_source_ids_scoped(&ids, &ReadScope::Global)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.source_id == SOURCE_ID),
+            ),
+            (
+                "tag inputs",
+                db.get_tag_suggestion_inputs_scoped("memory", SOURCE_ID, &ReadScope::Global)
+                    .await
+                    .unwrap()
+                    .is_some(),
+            ),
+            (
+                "memory contents",
+                !db.get_memory_contents(&ids).await.unwrap().is_empty(),
+            ),
+            (
+                "resolution incoming",
+                db.get_incoming_for_resolution(SOURCE_ID)
+                    .await
+                    .unwrap()
+                    .is_some(),
+            ),
+            (
+                "nurture cards",
+                db.get_nurture_cards_scoped(50, &ReadScope::Global)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.source_id == SOURCE_ID),
+            ),
+            (
+                "export labels",
+                db.export_memory_texts(&ids)
+                    .await
+                    .unwrap()
+                    .contains_key(SOURCE_ID),
+            ),
+            (
+                "home top",
+                db.get_home_stats()
+                    .await
+                    .unwrap()
+                    .top_memories
+                    .iter()
+                    .any(|r| r.source_id == SOURCE_ID),
+            ),
+            (
+                "scoped home top",
+                db.get_home_stats_scoped(&ReadScope::Uncategorized)
+                    .await
+                    .unwrap()
+                    .top_memories
+                    .iter()
+                    .any(|r| r.source_id == SOURCE_ID),
+            ),
+        ];
+        for (reader, found) in checks {
+            assert_eq!(found, visible, "{reader}");
+        }
+        // The detail page must still be able to offer Undo.
+        assert!(db
+            .get_memory_detail_scoped(SOURCE_ID, &ReadScope::Global)
+            .await
+            .unwrap()
+            .is_some());
+        if visible {
+            db.forget_memory(SOURCE_ID, "person", "test").await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn forgotten_memory_leaves_entity_readers() {
+    let (db, _tmp) = test_db().await;
+    let entity = db
+        .create_entity("Kestrel topic", "topic", None)
+        .await
+        .unwrap();
+    db.upsert_documents(vec![memory_doc()]).await.unwrap();
+    db.link_memory_entities(SOURCE_ID, &[entity.as_str()])
+        .await
+        .unwrap();
+    for visible in [true, false] {
+        for scope in [ReadScope::Global, ReadScope::Uncategorized] {
+            assert_eq!(
+                db.get_memories_for_entities_scoped(std::slice::from_ref(&entity), 50, &scope)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|m| m.source_id == SOURCE_ID),
+                visible
+            );
+            assert_eq!(
+                db.get_knowledge_graph_scoped(&scope)
+                    .await
+                    .unwrap()
+                    .memories
+                    .iter()
+                    .any(|m| m.source_id == SOURCE_ID),
+                visible
+            );
+        }
+        if visible {
+            db.forget_memory(SOURCE_ID, "person", "test").await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn archived_memory_keeps_its_episode() {
+    let (db, _tmp) = test_db().await;
+    db.upsert_documents(vec![memory_doc()]).await.unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET supersede_mode = 'archive', memory_type = 'preference' WHERE source_id = ?1",
+            libsql::params![SOURCE_ID],
+        ).await.unwrap();
+        conn.execute(
+            "INSERT INTO memories (id, content, source, source_id, title, chunk_index, last_modified, chunk_type, episode_of)
+             VALUES ('archived-episode', 'quartz archive episode', 'episode', ?1, 'Kestrel', 0, 1, 'text', ?1)",
+            libsql::params![SOURCE_ID],
+        ).await.unwrap();
+    }
+    assert!(db
+        .search_episodes_scoped("quartz", 20, &ReadScope::Global)
+        .await
+        .unwrap()
+        .iter()
+        .any(|r| r.id == "archived-episode"));
+}
+
+#[tokio::test]
+async fn pending_revisions_hide_a_forgotten_target() {
+    let (db, _tmp) = test_db().await;
+    let mut revision = memory_doc();
+    revision.source_id = "mem-kestrel-revision".into();
+    db.upsert_documents(vec![memory_doc(), revision])
+        .await
+        .unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET pending_revision = 1, supersedes = ?1 WHERE source_id = ?2",
+            libsql::params![SOURCE_ID, "mem-kestrel-revision"],
+        )
+        .await
+        .unwrap();
+    }
+    for visible in [true, false] {
+        assert_eq!(
+            db.get_pending_revision_for(SOURCE_ID)
+                .await
+                .unwrap()
+                .is_some(),
+            visible
+        );
+        assert_eq!(
+            db.get_pending_revision_for_scoped(SOURCE_ID, &ReadScope::Global)
+                .await
+                .unwrap()
+                .is_some(),
+            visible
+        );
+        assert_eq!(
+            db.list_pending_revisions(50)
+                .await
+                .unwrap()
+                .iter()
+                .any(|r| r.revision_source_id == "mem-kestrel-revision"),
+            visible
+        );
+        assert_eq!(
+            db.list_pending_revisions_scoped(50, &ReadScope::Global)
+                .await
+                .unwrap()
+                .iter()
+                .any(|r| r.revision_source_id == "mem-kestrel-revision"),
+            visible
+        );
+        if visible {
+            db.forget_memory(SOURCE_ID, "person", "test").await.unwrap();
+        }
+    }
 }
 
 #[tokio::test]
@@ -757,4 +1720,129 @@ async fn ux_who_7_a_forgotten_file_is_not_compared_with_what_is_saved() {
     assert_eq!(seen().await.unwrap().len(), 1);
     db.forget_memory(SOURCE_ID, "person", "test").await.unwrap();
     assert!(seen().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn scoped_version_chains_walk_past_forgotten_memory() {
+    let (db, _tmp) = test_db().await;
+    let mut old = memory_doc();
+    old.source_id = "chain-old".into();
+    old.content = "older live version".into();
+    let mut middle = memory_doc();
+    middle.supersedes = Some("chain-old".into());
+    let mut new = memory_doc();
+    new.source_id = "chain-new".into();
+    new.content = "newer live version".into();
+    new.supersedes = Some(SOURCE_ID.into());
+    db.upsert_documents(vec![old, middle, new]).await.unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET supersede_mode = 'evicted' WHERE source_id = ?1",
+            [SOURCE_ID],
+        )
+        .await
+        .unwrap();
+    }
+    for scope in [ReadScope::Global, ReadScope::Uncategorized] {
+        let versions = db
+            .get_version_chain_scoped("chain-new", &scope)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            versions
+                .iter()
+                .map(|v| v.source_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["chain-old", "chain-new"]
+        );
+        let revisions = db
+            .walk_supersede_chain_scoped("chain-new", &scope)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            revisions
+                .iter()
+                .map(|v| v.source_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["chain-new", "chain-old"]
+        );
+        assert!(revisions
+            .iter()
+            .all(|v| !v.content_preview.contains("kestrel")));
+    }
+}
+
+#[tokio::test]
+async fn knowledge_graph_omits_relations_from_forgotten_memories() {
+    let (db, _tmp) = test_db().await;
+    db.upsert_documents(vec![memory_doc()]).await.unwrap();
+    let a = db.create_entity("Graph A", "concept", None).await.unwrap();
+    let b = db.create_entity("Graph B", "concept", None).await.unwrap();
+    let c = db.create_entity("Graph C", "concept", None).await.unwrap();
+    let d = db.create_entity("Graph D", "concept", None).await.unwrap();
+    db.create_relation(&a, &b, "related_to", None, None, None, Some(SOURCE_ID))
+        .await
+        .unwrap();
+    db.create_relation(&a, &c, "related_to", None, None, None, None)
+        .await
+        .unwrap();
+    db.create_relation(
+        &a,
+        &d,
+        "related_to",
+        None,
+        None,
+        None,
+        Some("missing-source"),
+    )
+    .await
+    .unwrap();
+    db.forget_memory(SOURCE_ID, "person", "test").await.unwrap();
+    let graph = db
+        .get_knowledge_graph_scoped(&ReadScope::Global)
+        .await
+        .unwrap();
+    assert!(!graph.relations.iter().any(|r| r.to_entity == b));
+    assert!(graph.relations.iter().any(|r| r.to_entity == c));
+    assert!(graph.relations.iter().any(|r| r.to_entity == d));
+}
+
+#[tokio::test]
+async fn page_sessions_omit_forgotten_cited_memories() {
+    use wenlan_types::UpsertSessionRequest;
+    let (db, _tmp) = test_db().await;
+    db.upsert_documents(vec![memory_doc()]).await.unwrap();
+    db.upsert_session_metadata(&UpsertSessionRequest {
+        session: "codex:forgotten-session".into(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let session = wenlan_types::SessionRef::parse("codex:forgotten-session").unwrap();
+    db.stamp_memory_session(SOURCE_ID, &session, None)
+        .await
+        .unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute("INSERT INTO pages (id,title,summary,content,source_memory_ids,version,status,created_at,last_compiled,last_modified) VALUES ('session-page','Page','','','[]',1,'active','2026-01-01','2026-01-01','2026-01-01')", ()).await.unwrap();
+        conn.execute("INSERT INTO edges (edge_id,src_id,src_kind,dst_id,dst_kind,edge_type,lineage,grounded,space,created_at) VALUES ('session-cite','session-page','page',?1,'memory','cites','legacy',0,?2,1)", libsql::params![SOURCE_ID, UNFILED_SPACE_ID]).await.unwrap();
+    }
+    assert_eq!(
+        db.list_page_sessions("session-page", &ReadScope::Global)
+            .await
+            .unwrap()
+            .sessions
+            .len(),
+        1
+    );
+    db.forget_memory(SOURCE_ID, "person", "test").await.unwrap();
+    assert!(db
+        .list_page_sessions("session-page", &ReadScope::Global)
+        .await
+        .unwrap()
+        .sessions
+        .is_empty());
 }

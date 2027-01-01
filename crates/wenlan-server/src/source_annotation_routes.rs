@@ -289,6 +289,7 @@ pub async fn handle_update_source_annotation(
         }
     }
     if let Some(page_ids) = request.page_ids.as_ref() {
+        view.require_pages(&db, page_ids).await?;
         if page_ids.len() > wenlan_core::db::source_annotations::MAX_SOURCE_ANNOTATION_PAGES {
             return Err(ServerError::ValidationError(
                 "page_ids exceed 100 entries".into(),

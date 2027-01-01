@@ -169,6 +169,29 @@ describe("MemoryDetail Info and history", () => {
     expect(within(info).queryByRole("button", { name: /confirm content/i })).toBeNull();
   });
 
+  it("UX-ADD-4 labels a chat turn among similar memories as a conversation, not by its stored type", async () => {
+    const similar = { source: "memory", url: null, chunk_index: 0, last_modified: 1, score: 0.9 };
+    vi.mocked(tauri.search).mockResolvedValue([
+      { ...similar, id: "turn", source_id: "import_claude_c1", title: "Turn", content: "User: hi", memory_type: "preference", semantic_unit: "chat_turn" },
+      { ...similar, id: "own", source_id: "mem-2", title: "Own", content: "Ship on Friday", memory_type: "decision" },
+    ]);
+    render(
+      <MemoryDetail
+        sourceId="mem-1"
+        onBack={vi.fn()}
+        onNavigateEntity={vi.fn()}
+        onNavigateMemory={vi.fn()}
+      />,
+      { wrapper },
+    );
+    const info = await openMemoryInfo();
+    await userEvent.click(await within(info).findByText("Similar memories", { selector: "summary" }));
+    const turn = within(info).getByRole("button", { name: /User: hi/ });
+    expect(turn).toHaveTextContent("Conversation");
+    expect(turn).not.toHaveTextContent("Preference");
+    expect(within(info).getByRole("button", { name: /Ship on Friday/ })).toHaveTextContent("Decision");
+  });
+
   it("keeps a navigable shell while memory detail is loading", () => {
     vi.mocked(tauri.getMemoryDetail).mockReturnValue(
       new Promise<tauri.MemoryItem | null>(() => {}),

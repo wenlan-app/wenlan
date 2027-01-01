@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
-import { CURRENT_VIEW_STORAGE_KEY, forgetCurrentView, readCurrentView, readOpenTabs, readParkedSides, rememberCurrentView, pruneStalePages, rememberOpenTabs, rememberParkedSides } from "./currentView";
+import { CURRENT_VIEW_STORAGE_KEY, forgetCurrentView, readBack, readCurrentView, rememberBack, readOpenTabs, readParkedSides, readRightGroup, rememberCurrentView, pruneStalePages, pruneStaleRightGroup, rememberOpenTabs, rememberParkedSides, rememberRightGroup, RIGHT_GROUP_STORAGE_KEY } from "./currentView";
+import { setExampleWikiActive } from "./exampleWiki/mode";
 
 function memoryStore() {
   const data = new Map<string, string>();
@@ -98,6 +99,17 @@ describe("UX-HOME-8: a refresh opens the screen and tabs the browser tab showed"
     }
   });
 
+  it("UX-HOME-8: where Back goes is kept, the newest thirty, without a new page nobody saved", () => {
+    const store = memoryStore();
+    rememberBack([...Array.from({ length: 40 }, (_, at) => ({ kind: "page", pageId: `p${at}` }) as const), { kind: "page-draft", space: null }, { kind: "settings", section: "memories", byProject: { project: { named: "shop" }, topic: "not_filed_yet" } }], store);
+    const back = readBack(store);
+    expect(back[back.length - 1]).toEqual({ kind: "settings", section: "memories", byProject: { project: { named: "shop" }, topic: "not_filed_yet" } });
+    expect(back).toHaveLength(30);
+    expect(back.some((view) => view.kind === "page-draft")).toBe(false);
+    forgetCurrentView(store);
+    expect(readBack(store)).toEqual([]);
+  });
+
   it("UX-HOME-8: signing out forgets the screen, so the next person does not open on it", () => {
     const store = memoryStore();
     rememberCurrentView({ kind: "rule-tile", key: "tool-codex", title: "Codex" }, store);
@@ -132,5 +144,62 @@ describe("UX-HOME-8: a refresh opens the screen and tabs the browser tab showed"
     rememberParkedSides("team:t1", new Map([["private", { view: { kind: "page", pageId: "p1" }, tabs: [], tab: "home" }]]), full);
     expect(readOpenTabs(store)).toEqual([]);
     expect(readParkedSides(store)).toEqual({ shown: null, sides: new Map() });
+  });
+
+  it("UX-HOME-8: the right-hand group's tabs come back in order, with the same one showing, on the side shown and on a side set aside", () => {
+    const store = memoryStore();
+    rememberRightGroup({
+      tabs: [
+        { view: { kind: "page", pageId: "p1", mode: "edit" }, title: "One" },
+        { view: { kind: "page-draft", space: null, sessionKey: 2 }, title: "" },
+        { view: { kind: "page", pageId: "p2" }, title: "Two", preview: true },
+      ],
+      view: { kind: "page", pageId: "p2" },
+    }, store);
+    expect(readRightGroup(store)).toEqual({
+      tabs: [{ view: { kind: "page", pageId: "p1" }, title: "One" }, { view: { kind: "page", pageId: "p2" }, title: "Two", preview: true }],
+      view: { kind: "page", pageId: "p2" },
+    });
+    rememberParkedSides("private", new Map([["team:t1", {
+      view: { kind: "page", pageId: "p1" }, tabs: [{ view: { kind: "page", pageId: "p1" }, title: "One" }],
+      right: { tabs: [{ view: { kind: "page", pageId: "p3" }, title: "Three" }, { view: { kind: "page", pageId: "p4" }, title: "Four" }], view: { kind: "page", pageId: "p3" } },
+      tab: "home",
+    }]]), store);
+    expect(readParkedSides(store).sides.get("team:t1")?.right).toEqual({
+      tabs: [{ view: { kind: "page", pageId: "p3" }, title: "Three" }, { view: { kind: "page", pageId: "p4" }, title: "Four" }],
+      view: { kind: "page", pageId: "p3" },
+    });
+    forgetCurrentView(store);
+    expect(readRightGroup(store)).toEqual({ tabs: [], view: null });
+  });
+
+  it("UX-HOME-8: a right-hand page the page list no longer holds is dropped; the tab that took its place shows", () => {
+    const tabs = [
+      { view: { kind: "page", pageId: "a" }, title: "A" },
+      { view: { kind: "page", pageId: "gone" }, title: "Gone" },
+      { view: { kind: "page", pageId: "b" }, title: "B" },
+      { view: { kind: "page", pageId: "new" }, title: "New" },
+    ] as const;
+    const out = pruneStaleRightGroup(tabs, { kind: "page", pageId: "gone" }, new Set(["a", "gone", "b"]), new Set(["a", "b"]));
+    expect(out.tabs.map((t) => t.view)).toEqual([{ kind: "page", pageId: "a" }, { kind: "page", pageId: "b" }, { kind: "page", pageId: "new" }]);
+    expect(out.view).toEqual({ kind: "page", pageId: "b" });
+    expect(pruneStaleRightGroup(tabs, { kind: "page", pageId: "a" }, new Set(["a", "gone", "b"]), new Set(["a", "b"])).view).toEqual({ kind: "page", pageId: "a" });
+    expect(pruneStaleRightGroup([tabs[1]], { kind: "page", pageId: "gone" }, new Set(["gone"]), new Set())).toEqual({ tabs: [], view: null });
+  });
+
+  it("UX-HOME-8: with the example wiki open nothing of the right-hand group is kept, and the person's own stays", () => {
+    const store = memoryStore();
+    const own = { tabs: [{ view: { kind: "page" as const, pageId: "p1" }, title: "One" }], view: { kind: "page" as const, pageId: "p1" } };
+    rememberRightGroup(own, store);
+    const fresh = memoryStore();
+    setExampleWikiActive(true);
+    try {
+      rememberRightGroup({ tabs: [{ view: { kind: "page", pageId: "example" }, title: "Example" }], view: { kind: "page", pageId: "example" } }, store);
+      rememberRightGroup({ tabs: [{ view: { kind: "page", pageId: "example" }, title: "Example" }], view: { kind: "page", pageId: "example" } }, fresh);
+    } finally {
+      setExampleWikiActive(false);
+    }
+    expect(readRightGroup(store)).toEqual(own);
+    expect(fresh.getItem(RIGHT_GROUP_STORAGE_KEY)).toBeNull();
   });
 });

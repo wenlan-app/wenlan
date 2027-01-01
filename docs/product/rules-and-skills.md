@@ -22,7 +22,7 @@ others have it. **Promises:** `set-once`, `by-itself`, `go-back`.
    exceptions proposed in `UX-CHAT-26`. The question shows its yes and no
    together, and the result is told once.
 
-Rules in full: [UX-SKILL](../ux/spec.md#ai-tools-follow-how-you-work),
+Requirements in full: [UX-SKILL](../ux/spec.md#ai-tools-follow-how-you-work),
 [UX-CHAT-26 to 28](../ux/spec.md#while-you-chat-in-your-own-ai-tool).
 
 ## Examples

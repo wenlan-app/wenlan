@@ -105,7 +105,7 @@ import { pageReviewNotice, type PageReviewNotice } from "./page/pageReviewNotice
 import { RailPanelTitle } from "./MemoryDetailPrimitives";
 import { PageLockedNotice, PageLockSwitch } from "./page/PageLockSwitch";
 import { AiUpdateLine } from "./page/AiUpdateLine";
-import { ThisSentence, sentenceWriterLabel } from "./page/ThisSentence";
+import { isYours, ThisSentence, sentenceWriterLabel } from "./page/ThisSentence";
 import { processCitations, stripCitationLinks } from "../../lib/pageCitations";
 import { stripLedeLabel } from "../../lib/pageLede";
 import CitationChip from "./page/CitationChip";
@@ -723,6 +723,32 @@ export default function PageDetail({
       });
     } catch {
       toast.error(t("pageLook.removeFailed"));
+    }
+  };
+  const putBackPageLookWithUndo = async (version: number) => {
+    if (!page) return;
+    const id = page.id;
+    const shownId = pageLook.look?.id ?? null;
+    try {
+      await restorePageLook(id, version);
+      await pageLook.refresh();
+      if (activePageIdRef.current === id) {
+        // As with the pencil: what was just typed is saved, so the look shows it.
+        void flushEditor();
+        pageLook.choose("look");
+      }
+      toast(t("pageLook.restored"), {
+        action: {
+          label: t("pageLook.undo"),
+          onClick: () => {
+            void (shownId === null ? removePageLook(id) : restorePageLook(id, shownId))
+              .then(() => pageLook.refresh())
+              .catch(() => toast.error(t("pageLook.restoreFailed")));
+          },
+        },
+      });
+    } catch {
+      toast.error(t("pageLook.restoreFailed"));
     }
   };
   // A heading clicked inside a linked page on the mind map: this page opens at it.
@@ -1385,7 +1411,7 @@ export default function PageDetail({
       sentences: currentSentences.map((sentence) => ({
         hash: sentence.hash,
         text: sentence.text,
-        said: sentence.author === "original" ? null : sentence.protected ? "you" : sentence.author === "ai" ? "ai" : null,
+        said: sentence.author === "original" ? null : isYours(sentence) ? "you" : sentence.author === "ai" ? "ai" : null,
         weak: sentence.weak ?? [],
       })),
       onCursorSentence: setCursorSentenceHash,
@@ -3319,6 +3345,9 @@ export default function PageDetail({
                     {pageLooksEnabled() && lookSupported ? (
                       <button type="button" role="menuitem" disabled={storedActionBlocked} onClick={() => { closeActionMenu(); void askAiToDesignPage(); }}>{t("pageLook.askAi")}</button>
                     ) : null}
+                    {pageLook.putBack !== null ? (
+                      <button type="button" role="menuitem" disabled={storedActionBlocked} onClick={() => { closeActionMenu(); if (pageLook.putBack !== null) void putBackPageLookWithUndo(pageLook.putBack); }}>{t("pageLook.putBack")}</button>
+                    ) : null}
                     {pageLook.hasLook ? (
                       <button type="button" role="menuitem" disabled={storedActionBlocked} onClick={() => { closeActionMenu(); void removePageLookWithUndo(); }}>{t("pageLook.remove")}</button>
                     ) : null}
@@ -4165,7 +4194,6 @@ export default function PageDetail({
               key={`${page.id}:${cursorSentence?.hash ?? ""}`}
               pageId={page.id}
               sentence={cursorSentence}
-              onFixMyself={(text) => { editorRef.current?.selectText(text); }}
               disabled={storedActionBlocked}
             />
           <div className="flex flex-wrap gap-2">

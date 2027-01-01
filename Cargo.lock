@@ -1105,9 +1105,9 @@ checksum = "613afe47fcd5fac7ccf1db93babcb082c5994d996f20b8b159f2ad1658eb5724"
 
 [[package]]
 name = "chacha20"
-version = "0.10.0"
+version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f8d983286843e49675a4b7a2d174efe136dc93a18d69130dd18198a6c167601"
+checksum = "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.0",
@@ -1669,9 +1669,9 @@ dependencies = [
 
 [[package]]
 name = "curve25519-dalek"
-version = "5.0.0"
+version = "5.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23"
+checksum = "6c9d0676e79dd3ef3a892be92b0f85c903a7a26b8ddd51f6af3eee884bfcdb57"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.0",
@@ -2201,9 +2201,9 @@ dependencies = [
 
 [[package]]
 name = "ecdsa"
-version = "0.17.0"
+version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0681a4fc24c767085329728d8dfba959af91228aa4610cca4f8ce317ba46ae0"
+checksum = "b31635845eb6b8be1cc614f7362b617641f5cac177e88da15cc759461c832d53"
 dependencies = [
  "der 0.8.3",
  "digest 0.11.3",
@@ -2784,9 +2784,9 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "form_urlencoded"
-version = "1.2.2"
+version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf"
+checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
 ]
@@ -9775,9 +9775,9 @@ dependencies = [
 
 [[package]]
 name = "url"
-version = "2.5.8"
+version = "2.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed"
+checksum = "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
 dependencies = [
  "form_urlencoded",
  "idna",
@@ -10311,7 +10311,7 @@ checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
 name = "wenlan"
-version = "0.24.8"
+version = "0.24.10"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -10342,7 +10342,7 @@ dependencies = [
 
 [[package]]
 name = "wenlan-app"
-version = "0.24.8"
+version = "0.24.10"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10403,7 +10403,7 @@ dependencies = [
 
 [[package]]
 name = "wenlan-core"
-version = "0.24.8"
+version = "0.24.10"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10458,14 +10458,30 @@ dependencies = [
  "toml_edit 0.22.27",
  "unicode-normalization",
  "uuid",
+ "wenlan-format",
  "wenlan-types",
  "windows-sys 0.61.2",
  "zip",
 ]
 
 [[package]]
+name = "wenlan-format"
+version = "0.24.10"
+dependencies = [
+ "chrono",
+ "log",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.18",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "wenlan-mcp"
-version = "0.24.8"
+version = "0.24.10"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10501,7 +10517,7 @@ dependencies = [
 
 [[package]]
 name = "wenlan-remote-link"
-version = "0.24.8"
+version = "0.24.10"
 dependencies = [
  "base64 0.22.1",
  "dirs 6.0.0",
@@ -10526,7 +10542,7 @@ dependencies = [
 
 [[package]]
 name = "wenlan-server"
-version = "0.24.8"
+version = "0.24.10"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10584,7 +10600,7 @@ dependencies = [
 
 [[package]]
 name = "wenlan-tray"
-version = "0.24.8"
+version = "0.24.10"
 dependencies = [
  "dirs 6.0.0",
  "fs2",
@@ -10604,7 +10620,7 @@ dependencies = [
 
 [[package]]
 name = "wenlan-types"
-version = "0.24.8"
+version = "0.24.10"
 dependencies = [
  "anyhow",
  "serde",

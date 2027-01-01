@@ -62,7 +62,14 @@ async fn request_typed<T>(
 where
     T: DeserializeOwned,
 {
-    let mut builder = Request::builder().method(&method).uri(uri);
+    // Deleting for good is the person's own.
+    let mut builder = if method == Method::DELETE {
+        common::person_request()
+    } else {
+        Request::builder()
+    }
+    .method(&method)
+    .uri(uri);
     let body = match body {
         Some(bytes) => {
             builder = builder.header("content-type", "application/json");

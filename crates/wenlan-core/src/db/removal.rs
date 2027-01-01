@@ -94,14 +94,14 @@ pub const HELD_NEEDS_PERSON: &str =
     "Only you can decide a held memory. Ask to decide here, or run `wenlan memories decide` in your own terminal.";
 
 impl MemoryDB {
-    pub(super) async fn migrate_179_forgotten_parts(
+    pub(super) async fn migrate_180_forgotten_parts(
         &self,
         prior_version: i64,
     ) -> Result<(), WenlanError> {
-        self.backup_before_migration(179, prior_version).await?;
+        self.backup_before_migration(180, prior_version).await?;
         let conn = self.conn.lock().await;
-        conn.execute_batch("BEGIN; ALTER TABLE agent_activity ADD COLUMN forgotten_part_fingerprint TEXT; PRAGMA user_version = 179; COMMIT;")
-            .await.map_err(db_err("migration 179"))?;
+        conn.execute_batch("BEGIN; ALTER TABLE agent_activity ADD COLUMN forgotten_part_fingerprint TEXT; PRAGMA user_version = 180; COMMIT;")
+            .await.map_err(db_err("migration 180"))?;
         Ok(())
     }
 
@@ -126,6 +126,44 @@ impl MemoryDB {
         source_id: &str,
     ) -> Result<bool, WenlanError> {
         let conn = self.conn.lock().await;
+        Self::import_source_is_forgotten_on(&conn, source_id).await
+    }
+
+    /// Every stored message of an imported chat as (row id, place, text), also
+    /// of one Wenlan tidied away or the person forgot, so that an import never
+    /// takes a stored message for a new one. Only for that comparison.
+    pub(crate) async fn stored_rows(
+        &self,
+        source_id: &str,
+    ) -> Result<Vec<(String, i64, String)>, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT id, chunk_index, content FROM memories
+                 WHERE source = 'memory' AND source_id = ?1 ORDER BY chunk_index",
+                libsql::params![source_id],
+            )
+            .await
+            .map_err(db_err("read stored import"))?;
+        let mut stored = Vec::new();
+        while let Some(row) = rows
+            .next()
+            .await
+            .map_err(db_err("read stored import row"))?
+        {
+            stored.push((
+                row.get(0).map_err(db_err("stored import id"))?,
+                row.get(1).map_err(db_err("stored import place"))?,
+                row.get(2).map_err(db_err("stored import text"))?,
+            ));
+        }
+        Ok(stored)
+    }
+
+    pub(super) async fn import_source_is_forgotten_on(
+        conn: &libsql::Connection,
+        source_id: &str,
+    ) -> Result<bool, WenlanError> {
         let mut rows = conn
             .query(
                 "SELECT 1 FROM memories WHERE source = 'memory' AND source_id = ?1
@@ -635,6 +673,17 @@ impl MemoryDB {
         detail: &str,
         person: bool,
     ) -> Result<ForgetOutcome, WenlanError> {
+        Self::forget_in_transaction_except(conn, source_id, agent, detail, person, &[]).await
+    }
+
+    pub(super) async fn forget_in_transaction_except(
+        conn: &libsql::Connection,
+        source_id: &str,
+        agent: &str,
+        detail: &str,
+        person: bool,
+        excluded_pages: &[String],
+    ) -> Result<ForgetOutcome, WenlanError> {
         let rows = Self::forget_rows(conn, source_id).await?;
         if !person && rows.iter().any(|row| row.held) {
             return Err(WenlanError::Conflict(HELD_NEEDS_PERSON.into()));
@@ -676,7 +725,13 @@ impl MemoryDB {
             .await
             .map_err(db_err("forget_memory row"))?;
         }
-        Self::mark_pages_depending_on_memory_source(conn, "memory", source_id).await?;
+        Self::mark_pages_depending_on_memory_sources_except(
+            conn,
+            &[("memory".to_string(), source_id.to_string())],
+            excluded_pages,
+        )
+        .await?;
+
         Self::log_agent_activity_on_connection(
             conn,
             agent,

@@ -25,7 +25,7 @@ pub enum Folder {
 }
 
 /// The person's own repository this folder is in. Runs `git`, and may ask `gh`.
-async fn own_project() -> Option<Project> {
+pub(super) async fn own_project() -> Option<Project> {
     tokio::task::spawn_blocking(|| {
         let cwd = std::env::current_dir().ok()?;
         project(&cwd, dirs::home_dir().as_deref()).filter(Project::is_yours)

@@ -944,7 +944,10 @@ export default function MemoryDetail({
                   </div>
                   <div className="memory-detail-related-grid">
                     {visibleRelatedMemories.map((related) => {
-                      const relatedFacet = related.memory_type ?? null;
+                      // A chat turn's stored type is not the person's here either (UX-ADD-4).
+                      const relatedConversation = ("semantic_unit" in related && related.semantic_unit === "chat_turn")
+                        || ("conversation_text" in related && related.conversation_text === true);
+                      const relatedFacet = relatedConversation ? "fact" : related.memory_type ?? null;
                       const relatedColor = relatedFacet ? FACET_COLORS[relatedFacet] : null;
                       return (
                         <button
@@ -959,7 +962,7 @@ export default function MemoryDetail({
                             <div className="memory-detail-related-meta">
                               {relatedFacet && relatedColor && (
                                 <span className={`memory-detail-related-facet ${relatedColor}`}>
-                                  {t(`importView.typeLabels.${relatedFacet as MemoryType}`)}
+                                  {relatedConversation ? t("memoryList.conversationText") : t(`importView.typeLabels.${relatedFacet as MemoryType}`)}
                                 </span>
                               )}
                               <span>{formatTimeAgo(related.last_modified)}</span>

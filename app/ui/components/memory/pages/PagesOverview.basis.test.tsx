@@ -16,7 +16,7 @@ vi.mock("../../../lib/tauri", async (importOriginal) => ({
   listCodeBasisPending: vi.fn(),
 }));
 
-import { listBasisPending, listPagesExplicitBrowse } from "../../../lib/tauri";
+import { listBasisPending, listCodeBasisPending, listPagesExplicitBrowse } from "../../../lib/tauri";
 import { PagesOverview } from "./PagesOverview";
 
 const pricing: BasisPendingEntry = {
@@ -52,7 +52,8 @@ describe("PagesOverview and source updates", () => {
 
     await screen.findByRole("heading", { level: 1, name: "Open a page" });
     expect(listBasisPending).not.toHaveBeenCalled();
-    expect(screen.queryByRole("list", { name: "Source updates" })).toBeNull();
+    expect(listCodeBasisPending).not.toHaveBeenCalled();
+    expect(screen.queryByRole("region", { name: "Source updates" })).toBeNull();
     expect(screen.queryByText(/“Pricing” changed/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
   });

@@ -66,7 +66,7 @@ import SpaceDetail from "./SpaceDetail";
 import { ThingDetail } from "./things/ThingDetail";
 import { SpacesOverview } from "./spaces";
 import { SCOPE_PRIVATE, ScopeBlockedNotice, ScopeProvider, scopeBlocked, useShownScope } from "./team/scope";
-import { shownJoinedTeamPages, shownTeamsDown, teamName, useJoinedTeamLibrary } from "./team/joinedLibrary";
+import { shownJoinedTeamPages, shownTeamsDown, teamName, useJoinedTeamLibrary, useRecentTeamPages } from "./team/joinedLibrary";
 import { ScopeSwitcher } from "./team/ScopeSwitcher";
 import { TeamJoinedPage } from "./team/TeamJoinedPage";
 import { PagesOverview } from "./pages/PagesOverview";
@@ -74,7 +74,7 @@ import { SectionListPage, type DirectoryTab } from "./pages/SectionListPage";
 import { RuleTabView, SkillTabView } from "./skills/TileTabView";
 import { sideTileListMemory, TileListMemoryContext, type TileListMemory } from "./skills/tileListMemory";
 import { useHomeRetired } from "./pages/homeRetired";
-import { forgetParkedSides, NO_KEPT_SIDES, pruneStalePages, readCurrentView, readOpenTabs, readParkedSides, rememberCurrentView, rememberOpenTabs, rememberParkedSides, type KeptSide, type KeptSides, type KeptTab } from "../../lib/currentView";
+import { forgetParkedSides, NO_KEPT_SIDES, pruneStalePages, pruneStaleRightGroup, readBack, readCurrentView, readOpenTabs, readParkedSides, readRightGroup, rememberBack, rememberCurrentView, rememberOpenTabs, rememberParkedSides, rememberRightGroup, type KeptRightGroup, type KeptSide, type KeptSides, type KeptTab } from "../../lib/currentView";
 import { ActivityAsks, useActivityNeedsYou } from "./activity/ActivityAsks";
 import { LinkedVaultKept } from "./sources/LinkedVaultKept";
 import { folderSection, pageSection, spaceLayout, type PageSection } from "./pages/pageSections";
@@ -103,7 +103,7 @@ import PairingApprovalDialog from "./PairingApprovalDialog";
 import RemoteAccessNotifier from "./RemoteAccessNotifier";
 import { searchResultTarget } from "../../lib/searchResultTarget";
 import { renamePinnedPage } from "./navigation/pinnedPages";
-import { forgetRecentPage, readRecentPageHistory, recordRecentPageVisit, renameRecentPage } from "../../lib/recentPages";
+import { forgetRecentPage, isRecentTeamPageId, readRecentPageHistory, recentTeamPageId, recordRecentPageVisit, renameRecentPage } from "../../lib/recentPages";
 import { deleteRecentSpace, readRecentSpaceHistory, recordRecentSpaceVisit, renameRecentSpace } from "../../lib/recentSpaces";
 import { createSpaceDetailCopy, createSpacesOverviewLabels } from "./navigation/copy";
 import { activeNavigationForView, navigationForSection, withoutOpenChange, type View } from "./navigation/viewState";
@@ -173,7 +173,7 @@ function scrollDestinationKey(view: View): string {
     case "page-draft":
       return noteReadingKey(view);
     case "settings":
-      return `settings:${view.section ?? "general"}`;
+      return `settings:${view.section ?? "general"}${memoryGroupKey(view)}`;
     case "space":
       return `space:${view.spaceId ?? view.spaceName}`;
     case "thing":
@@ -182,6 +182,9 @@ function scrollDestinationKey(view: View): string {
       return view.kind;
   }
 }
+
+/** Memories read by project, with the project and topic open in it; none for the list of all. */
+const memoryGroupKey = (view: View) => view.kind === "settings" && view.byProject ? JSON.stringify([view.byProject.project ?? null, view.byProject.topic ?? null]) : "";
 
 // Compare destinations rather than object identity. A fresh unsaved draft is
 // always a new intent; persisted drafts retain their session through history.
@@ -204,7 +207,8 @@ function sameDestination(current: View, next: View): boolean {
     case "entity": return next.kind === "entity" && current.entityId === next.entityId;
     case "thing": return next.kind === "thing" && current.thingId === next.thingId;
     case "settings": return next.kind === "settings"
-      && (current.section ?? "general") === (next.section ?? "general");
+      && (current.section ?? "general") === (next.section ?? "general")
+      && memoryGroupKey(current) === memoryGroupKey(next);
     case "space": return next.kind === "space" && (current.spaceId && next.spaceId
       ? current.spaceId === next.spaceId : current.spaceName === next.spaceName);
     case "spaces": return next.kind === "spaces" && !!current.create === !!next.create;
@@ -271,6 +275,28 @@ function noteTabsFrom(kept: readonly KeptTab[]): NoteTab[] {
   return tabs;
 }
 
+/** The right-hand group a refresh kept. A page the main group holds now (a
+ * link opened it there) does not come back as a second editor. */
+function rightGroupFrom(kept: KeptRightGroup | undefined, primary: readonly NoteTab[]): ParkedNoteGroup | undefined {
+  if (!kept?.tabs.length) return undefined;
+  const tabs = (noteTabsFrom(kept.tabs) as PageTab[]).filter(tab => !primary.some(open => matchesNote(open, tab.view)));
+  if (!tabs.length) return undefined;
+  const showing = kept.view;
+  return { tabs, view: (showing && tabs.find(tab => matchesNote(tab, showing))?.view) ?? tabs[0].view, drafts: new Map() };
+}
+
+/** The right-hand group as a refresh keeps it: a new page saved meanwhile is
+ * kept by the draft its save made, as in the main group. */
+function rightToKeep(right: ParkedNoteGroup | undefined): KeptRightGroup {
+  if (!right) return { tabs: [], view: null };
+  const tabs = right.tabs.map(tab => {
+    const draftId = tab.view.kind === "page-draft" && !tab.view.draftId ? right.drafts.get(tab.key) : undefined;
+    return draftId && tab.view.kind === "page-draft" ? { ...tab, view: { ...tab.view, draftId } } : tab;
+  });
+  const showing = right.view;
+  return { tabs, view: (showing && tabs.find(tab => matchesNote(tab, showing))?.view) ?? showing };
+}
+
 /** A side set aside, as a refresh keeps it: a new page saved meanwhile is
  *  kept by the draft its save made. */
 function keptSide(parked: ParkedSide): KeptSide {
@@ -280,7 +306,7 @@ function keptSide(parked: ParkedSide): KeptSide {
   };
   const screen = parked.view;
   const screenTab = isTabView(screen) ? parked.tabs.find(tab => matchesNote(tab, screen)) : undefined;
-  return { view: withDraft(parked.view, screenTab?.key), tabs: parked.tabs.map(tab => ({ ...tab, view: withDraft(tab.view, tab.key) })), tab: parked.tab };
+  return { view: withDraft(parked.view, screenTab?.key), tabs: parked.tabs.map(tab => ({ ...tab, view: withDraft(tab.view, tab.key) })), right: rightToKeep(parked.right), tab: parked.tab };
 }
 
 export default function Main({
@@ -418,8 +444,12 @@ export default function Main({
   // With it off nothing of this is kept (and what was kept is dropped), so a
   // side chosen meanwhile in the old sidebar never gets another side's tabs.
   const [startSides] = useState<KeptSides>(() => !newSidebarOn || exampleWikiActive() ? NO_KEPT_SIDES : readParkedSides());
-  const [startParked] = useState(() => new Map([...startSides.sides].map(([key, kept]): [string, ParkedSide] =>
-    [key, { view: kept.view, tabs: noteTabsFrom(kept.tabs), drafts: new Map(), past: [], forward: [], tab: kept.tab }])));
+  // The pages open beside them, with the same one showing.
+  const [startRight] = useState(() => exampleWikiActive() ? undefined : rightGroupFrom(readRightGroup(), noteTabs));
+  const [startParked] = useState(() => new Map([...startSides.sides].map(([key, kept]): [string, ParkedSide] => {
+    const tabs = noteTabsFrom(kept.tabs);
+    return [key, { view: kept.view, tabs, drafts: new Map(), past: [], forward: [], right: rightGroupFrom(kept.right, tabs), tab: kept.tab }];
+  })));
   const workspaceSide = useRef<string | null>(null);
   const parkedSides = useRef(startParked);
   const keepParkedSides = () => {
@@ -429,8 +459,9 @@ export default function Main({
   };
   const noteTabsRef = useRef(noteTabs);
   const primaryDraftIdentityByTab = useRef(new Map<string, string>());
-  // Written on every change of screen or tabs, and when a new page gets its
-  // saved identity, so no screen leaves the refresh to fall back elsewhere.
+  // Written on every change of screen or tabs in either group, and when a new
+  // page gets its saved identity, so no screen leaves the refresh to fall
+  // back elsewhere. The right-hand group is only copied here, never flushed.
   const keepTabState = () => {
     if (exampleWikiActive()) return;
     const savedDraftId = (tab: NoteTab | undefined) => tab ? primaryDraftIdentityByTab.current.get(tab.key) : undefined;
@@ -442,11 +473,14 @@ export default function Main({
     const currentTab = isTabView(current) ? noteTabsRef.current.find(tab => matchesNote(tab, current)) : undefined;
     rememberCurrentView(current, undefined, savedDraftId(currentTab));
     rememberOpenTabs(noteTabsRef.current.map(withDraftId));
+    // No group mounted yet: what was kept stays, not an empty group over it.
+    const right = secondaryGroupRef.current?.park();
+    if (right) rememberRightGroup(rightToKeep(right));
+    rememberBack(viewHistoryRef.current);
     keepParkedSides();
   };
   const keepTabStateRef = useRef(keepTabState);
   keepTabStateRef.current = keepTabState;
-  useEffect(() => { keepTabStateRef.current(); }, [view, noteTabs]);
   const [wikiCreationFolderPath, setWikiCreationFolderPath] = useState<string | null>(null);
   const [wikiInventoryMode, setWikiInventoryMode] = useState<WikiInventoryMode>("folders");
   const [wikiDirectoryOpenRequest, setWikiDirectoryOpenRequest] = useState(0);
@@ -472,8 +506,10 @@ export default function Main({
     }
   }, [primaryDraftTabKey]);
   const exampleWiki = useExampleWikiActive();
-  const [viewHistory, setViewHistory] = useState<View[]>([]);
-  const viewHistoryRef = useRef<View[]>([]);
+  // A refresh keeps where Back goes too.
+  const [viewHistory, setViewHistory] = useState<View[]>(() => restoredView ? readBack() : []);
+  const viewHistoryRef = useRef(viewHistory);
+  useEffect(() => { keepTabStateRef.current(); }, [view, noteTabs, viewHistory]);
   const [viewForward, setViewForward] = useState<View[]>([]);
   const viewForwardRef = useRef<View[]>([]);
   const updateHistory = (past: View[], forward: View[]) => {
@@ -925,8 +961,13 @@ export default function Main({
     toast.error(t(teamSide.hosted ? "sidebar.teamHasNoSpace" : "sidebar.cannotCreateInTeam", { team: teamLabel(t, teamSide.team) }), { id: "team-new-page" });
     return true;
   };
+  /** Memories opens the way it was last read, all or by project. */
+  const readByProjectRef = useRef(false);
+  useEffect(() => { if (view.kind === "settings" && view.section === "memories") readByProjectRef.current = !!view.byProject; }, [view]);
+  const asLastRead = (next: View): View => next.kind === "settings" && next.section === "memories" && !next.byProject && readByProjectRef.current
+    ? { ...next, byProject: {} } : next;
   const navigateTo = (requested: View, onRefused?: () => void, preview?: { title?: string }, onAccepted?: () => void) => {
-    let next = onSide(requested);
+    let next = asLastRead(onSide(requested));
     // Until the teams load, a new page has no side to go to; a draft already
     // started has one.
     if (scopeBlocked(scope) && next.kind === "page-draft" && next.sessionKey == null && !next.draftId) { onRefused?.(); return; }
@@ -1201,9 +1242,12 @@ export default function Main({
   const [sortMode, setSortMode] = useState<SortMode>("recent");
   const [memoryCollectionFilter, setMemoryCollectionFilter] = useState("");
   const [memorySourceFilter, setMemorySourceFilter] = useState("all");
-  const [memoriesByProject, setMemoriesByProject] = useState(false);
-  const [openMemoryProject, setOpenMemoryProject] = useState<MemoryProject | null>(null);
-  const [openMemoryTopic, setOpenMemoryTopic] = useState<MemoryTopic | null>(null);
+  // The view says how Memories is read and which project and topic are open, so
+  // Back and a refresh keep them.
+  const memoryGroup = view.kind === "settings" ? view.byProject : undefined;
+  const memoriesByProject = !!memoryGroup;
+  const openMemoryProject = memoryGroup?.project;
+  const openMemoryTopic = memoryGroup?.topic;
   const [stabilityFilter, setStabilityFilter] = useState<string | null>(null);
   const [sidebarPreferences, setSidebarPreferences] = useState<SidebarPreferences>(readSidebarPreferences);
   useEffect(() => writeSidebarPreferences(sidebarPreferences), [sidebarPreferences]);
@@ -1304,7 +1348,7 @@ export default function Main({
     .filter(page => isKnowledgePage(page) && scope.inScope(page.space) && matchesAllWords(page.title, debouncedQuery))
     .slice(0, 3);
   const pageResultsOnSide = conceptResults.filter((page) => scope.inScope(page.space)).slice(0, pagesBySide ? 5 : undefined);
-  const joinedSearch = useJoinedTeamLibrary({ enabled: newSidebarOn && !!teamSide && debouncedQuery.trim().length > 0 });
+  const joinedSearch = useJoinedTeamLibrary({ enabled: newSidebarOn && !!teamSide && mobileSearchOpen });
   const joinedResults = !newSidebarOn ? [] : shownJoinedTeamPages(joinedSearch.data, teamSide)
     .filter(({ page }) => matchesAllWords(page.title, debouncedQuery));
   // A link the team server no longer accepts is not the server being away:
@@ -1316,8 +1360,10 @@ export default function Main({
   // The new sidebar keeps the side's newest six. Off, it takes the newest six,
   // then keeps the side's when this computer is on a team, as before.
   const pageIdsOnSide = new Set((newSidebarOn ? pagesOnSide.filter((page) => scope.inScope(page.space)) : pagesOnSide).map((page) => page.id));
+  const recentTeamPages = useRecentTeamPages(joinedSearch.data, newSidebarOn ? teamSide : null);
   const isRecentOnSide = (item: RecentSearchItem) => item.kind === "space" ? scope.inScope(item.title) : pageIdsOnSide.has(item.id);
-  const recentOnSide = newSidebarOn ? recentSearchItems.filter(isRecentOnSide).slice(0, 6)
+  const recentOnSide = newSidebarOn ? [...recentSearchItems.filter(isRecentOnSide), ...recentTeamPages.map((page) => ({ ...page, kind: "team-page" as const }))]
+    .sort((left, right) => right.visitedAt - left.visitedAt).slice(0, 6)
     // A team server's browser may be shared: only pages this member reads.
     : scope.teams.length > 0 || isTeamMemberMode() ? recentSearchItems.slice(0, 6).filter(isRecentOnSide)
       : recentSearchItems.slice(0, 6);
@@ -1343,7 +1389,8 @@ export default function Main({
   const { data: shellPages, isSuccess: shellPagesLoaded, isPending: shellPagesPending, refetch: listShellPages } = useQuery({ queryKey: SHELL_PAGES_QUERY_KEY, queryFn: listAllActivePages, staleTime: 30_000 });
   // Once, on the first good page list: a page deleted since the refresh leaves no tab behind.
   const restoredPageIds = useRef<Set<string> | null>(null);
-  restoredPageIds.current ??= new Set([...noteTabs, ...(restoredView ? [{ view }] : []), ...[...startParked.values()].flatMap(side => [side, ...side.tabs])]
+  const restoredRightTabs = [startRight, ...[...startParked.values()].map(side => side.right)].flatMap(right => right?.tabs ?? []);
+  restoredPageIds.current ??= new Set([...noteTabs, ...restoredRightTabs, ...(restoredView ? [view, ...viewHistory].map(shown => ({ view: shown })) : []), ...[...startParked.values()].flatMap(side => [side, ...side.tabs])]
     .flatMap(item => item.view.kind === "page" ? [item.view.pageId] : []));
   const prunedRestored = useRef(false);
   useEffect(() => {
@@ -1353,11 +1400,20 @@ export default function Main({
     const pruned = pruneStalePages(noteTabsRef.current, viewRef.current, restoredPageIds.current!, live);
     if (pruned.tabs.length !== noteTabsRef.current.length) updateNoteTabs(pruned.tabs);
     if (pruned.view !== viewRef.current) setView(pruned.view);
-    // The sides set aside before the refresh lose them too.
+    const past = viewHistoryRef.current.filter(entry => pruneStalePages([], entry, restoredPageIds.current!, live).view === entry);
+    if (past.length !== viewHistoryRef.current.length) updateHistory(past, viewForwardRef.current);
+    secondaryGroupRef.current?.pruneRestoredPages(restoredPageIds.current!, live);
+    // The sides set aside before the refresh lose them too, right-hand group and all.
     for (const [key, parked] of parkedSides.current) {
       const left = pruneStalePages(parked.tabs, parked.view, restoredPageIds.current!, live);
-      if (left.tabs.length === parked.tabs.length && left.view === parked.view) continue;
-      parkedSides.current.set(key, { ...parked, tabs: left.tabs, view: left.view === parked.view ? parked.view : left.tabs[0]?.view ?? { kind: "home" } });
+      const parkedRight = parked.right;
+      const right = parkedRight ? pruneStaleRightGroup(parkedRight.tabs, parkedRight.view, restoredPageIds.current!, live) : undefined;
+      if (left.tabs.length === parked.tabs.length && left.view === parked.view
+        && (!right || !parkedRight || (right.tabs.length === parkedRight.tabs.length && right.view === parkedRight.view))) continue;
+      parkedSides.current.set(key, {
+        ...parked, tabs: left.tabs, view: left.view === parked.view ? parked.view : left.tabs[0]?.view ?? { kind: "home" },
+        right: right && parkedRight ? { ...parkedRight, tabs: right.tabs, view: right.view } : parkedRight,
+      });
     }
     keepParkedSides();
   }, [shellPages, shellPagesLoaded]);
@@ -1390,7 +1446,7 @@ export default function Main({
     openedWhereLeftOffRef.current = true;
     // Before a big library has listed, the last start's answer sends us here
     // with no pages yet: take the history as written, not as filtered by none.
-    const last = first ? readRecentPageHistory(pages.length > 0 ? { pages } : undefined).entries[0] : undefined;
+    const last = first ? readRecentPageHistory(pages.length > 0 ? { pages } : undefined).entries.find(entry => !isRecentTeamPageId(entry.id)) : undefined;
     // Docs, not an archived list a moment ago's Back would have kept.
     setWikiInventoryMode("folders");
     replaceView(last ? { kind: "page", pageId: last.id } : { kind: "pages" });
@@ -1670,7 +1726,8 @@ export default function Main({
   }, [newSidebarOn, scope.blocked, side, movingNote]);
   useEffect(() => {
     if (!mobileSearchOpen) return;
-    const pages = readRecentPageHistory().entries.map((entry) => ({
+    // A team's pages come from its own list (see recentTeamPages).
+    const pages = readRecentPageHistory().entries.filter((entry) => !isRecentTeamPageId(entry.id)).map((entry) => ({
       kind: "page" as const,
       id: entry.id,
       title: entry.title,
@@ -1823,13 +1880,23 @@ export default function Main({
   const topicTiles = !!memoryProject?.topics?.length && !memoryTopic && !memorySearch;
   const openGroup = memoryTopic ?? memoryProject;
   const shownSources = memorySources.data && openGroup ? sourcesIn(memorySources.data, openGroup) : memorySources.data;
-  const showMemoryProjects = (byProject: boolean, project: MemoryProject | null = null, topic: MemoryTopic | null = null) => {
-    setMemoriesByProject(byProject);
-    setOpenMemoryProject(project);
-    setOpenMemoryTopic(topic);
-    // What was typed narrowed the other list.
-    setMemoryCollectionFilter("");
+  // Going up a level is Back when that is where the person came from.
+  const showMemoryProjects = (byProject: boolean, project?: MemoryProject, topic?: MemoryTopic) => {
+    readByProjectRef.current = byProject;
+    const next: View = { kind: "settings", section: "memories", ...(byProject ? { byProject: { ...(project ? { project } : {}), ...(topic ? { topic } : {}) } } : {}) };
+    const last = viewHistoryRef.current[viewHistoryRef.current.length - 1];
+    if (sameDestination(viewRef.current, next)) replaceView(next);
+    else if (last && sameDestination(last, next)) navigateBack();
+    else navigateTo(next);
   };
+  // What was typed narrowed the other list.
+  const memoryListKey = isMemories ? memoryGroupKey(view) : null;
+  const typedForRef = useRef(memoryListKey);
+  useEffect(() => {
+    if (memoryListKey === null) return;
+    if (typedForRef.current !== null && typedForRef.current !== memoryListKey) setMemoryCollectionFilter("");
+    typedForRef.current = memoryListKey;
+  }, [memoryListKey]);
   // The chosen filter, asked of the daemon so it covers every memory; its
   // count is the one its chip shows. Unknown (a tool taken back) reads as All.
   const onlyTool = shownSources?.tools.find((tool) => memorySourceFilter === `only:${tool.tool}`);
@@ -2312,8 +2379,9 @@ export default function Main({
             onOpenRule={openRuleTile}
             onOpenPinnedPage={teamSide && !newSidebarOn ? undefined : (pageId) => navigateTo({ kind: "page", pageId })}
             onOpenSpace={(spaceId, spaceName) => navigateTo({ kind: "space", spaceId, spaceName })}
+            onOpenTeamPage={(teamId, pageId) => navigateTo({ kind: "team-page", teamId, pageId })}
             activePageId={view.kind === "page" ? view.pageId : null}
-            activeRecentTile={view.kind === "skill-tile" ? { kind: "skill", id: view.name } : view.kind === "rule-tile" ? { kind: "rule", id: view.key } : null}
+            activeRecentTile={view.kind === "skill-tile" ? { kind: "skill", id: view.name } : view.kind === "rule-tile" ? { kind: "rule", id: view.key } : view.kind === "team-page" ? { kind: "team-page", id: recentTeamPageId(view.teamId, view.pageId) } : null}
             // The graph and topics read the whole library, so a team's side
             // leaves them out.
             onNavigateEntities={teamSide ? undefined : () => navigateTo({ kind: "entities" })}
@@ -2363,7 +2431,7 @@ export default function Main({
                   });
                   updateHistory([{ kind: "home" }], []);
                 } else {
-                  replaceView({ kind: "settings", section: "memories" });
+                  replaceView(asLastRead({ kind: "settings", section: "memories" }));
                 }
               }}
             />
@@ -2385,12 +2453,12 @@ export default function Main({
                   {!exampleWiki && <MemorySources status={memoryImport.data} sources={memorySources.data} loading={memorySources.isLoading} />}
                   <MemoryStream
                     memories={filtering ? notedMemories.data ?? [] : memories}
-                    loading={filtering && !notedMemories.data}
+                    loading={(filtering && !notedMemories.data) || (!!openMemoryProject && memorySources.isPending)}
                     toolsByMemory={toolsByMemory}
                     viewSwitch={byProjectOffered ? <MemoryViewSwitch byProject={memoriesByProject} onChange={(byProject) => byProject !== memoriesByProject && showMemoryProjects(byProject)} /> : null}
                     filterLabel={projectTiles ? t("sourceAccess.aiMemoryProjectsFilter") : undefined}
                     filterControls={byProjectOffered && shownSources ? <>
-                      {memoryProject && <MemoryProjectHeading project={memoryProject} topic={memoryTopic} topicsWait={memorySources.data?.topics_wait} codexRefused={memorySources.data?.codex_refused} heldFolders={memorySources.data?.held_folders} onBack={() => showMemoryProjects(true, memoryTopic ? memoryProject.project : null)} onOpenSettings={() => navigateTo({ kind: "settings", section: "intelligence" })} />}
+                      {memoryProject && <MemoryProjectHeading project={memoryProject} topic={memoryTopic} topicsWait={memorySources.data?.topics_wait} codexRefused={memorySources.data?.codex_refused} heldFolders={memorySources.data?.held_folders} onBack={() => showMemoryProjects(true, memoryTopic ? memoryProject.project : undefined)} onOpenSettings={() => navigateTo({ kind: "settings", section: "intelligence" })} />}
                       {sourceTiles && <MemorySourceFilters sources={shownSources} filter={effectiveMemorySourceFilter} onChange={setMemorySourceFilter} />}
                     </> : null}
                     body={projectTiles && memorySources.data ? <MemoryProjectTiles sources={memorySources.data} filter={effectiveMemorySourceFilter} search={memorySearch} onClearSearch={() => setMemoryCollectionFilter("")} onOpen={(project) => showMemoryProjects(true, project)} />
@@ -2555,7 +2623,7 @@ export default function Main({
                 addressRef.current = null;
                 const matches = (candidate: View) => candidate.kind === "memory" && candidate.sourceId === view.sourceId;
                 updateHistory(viewHistoryRef.current.filter(candidate => !matches(candidate)), viewForwardRef.current.filter(candidate => !matches(candidate)));
-                showView({ kind: "settings", section: "memories", gone: true });
+                showView(asLastRead({ kind: "settings", section: "memories", gone: true }));
               } : undefined}
               onBack={navigateBack}
               onNavigateEntity={handleEntityClick}
@@ -2835,6 +2903,8 @@ export default function Main({
         <button className="note-owner-notice-dismiss" type="button" aria-label={t("pages.groups.dismiss")} onClick={() => setOwnershipNotice(null)}><X size={16} aria-hidden="true" /></button>
       </div>}
       <SecondaryNoteGroup key={exampleWorkspaceEpoch} readingPositions={readingPositions} selections={pageSelectionsRef.current} ref={secondaryGroupRef} host={isWikiWorkspaceView ? secondaryHost : null}
+        initial={exampleWorkspaceEpoch === 0 ? startRight : undefined}
+        onTabStateChange={() => keepTabStateRef.current()}
         movingNote={movingNote}
         onPageDeleted={handlePageDeleted}
         onPresenceChange={setSecondaryPresence} onFocus={focusSecondaryGroup}
@@ -2871,8 +2941,9 @@ export default function Main({
           items={recentOnSide}
           onSelect={(item) => {
             dismissSearch();
-            navigateTo(item.kind === "page"
-              ? { kind: "page", pageId: item.id }
+            const team = item.kind === "team-page" ? recentTeamPages.find((page) => page.id === item.id) : undefined;
+            navigateTo(team ? { kind: "team-page", teamId: team.teamId, pageId: team.pageId }
+              : item.kind === "page" ? { kind: "page", pageId: item.id }
               : { kind: "space", spaceId: item.id, spaceName: item.title });
           }}
         />}

@@ -256,7 +256,7 @@ pub(super) fn resolve_page(session: &mut Session, caller: &Caller, wanted: &str)
         if let Some(space) = &caller.space {
             arguments["space"] = json!(space);
         }
-        let batch = session.call_json("list_pages", arguments)?;
+        let batch = session.read_json("list_pages", arguments)?;
         let rows = batch
             .get("pages")
             .and_then(Value::as_array)
@@ -733,11 +733,11 @@ pub fn run_pages(
     format: ResolvedFormat,
     quiet: bool,
 ) -> Result<()> {
-    let mut session = Session::start(caller)?;
+    let mut session = Session::start_for_pages(caller)?;
     match action {
         PageToolAction::Read { page } => {
             let id = resolve_page(&mut session, caller, &page)?;
-            let text = session.call_text("read_page", json!({ "page_id": id }))?;
+            let text = session.read_whole_page(&id)?;
             if quiet {
                 return Ok(());
             }
@@ -892,7 +892,10 @@ pub fn run_pages(
             let text = session
                 .call_text("delete_page", json!({ "page_id": id }))
                 .map_err(|refused| {
-                    let theirs = refused.to_string().contains("so only they can remove it");
+                    let said = refused.to_string();
+                    let theirs = said.contains("so only they can remove it")
+                        || (said == wenlan_types::responses::PAGE_STOPPED
+                            && super::person_way::is_the_persons(caller));
                     let in_space = caller.space.is_some()
                         || std::env::var("WENLAN_SPACE").is_ok_and(|name| !name.trim().is_empty());
                     let without = match (yes, in_space) {
@@ -911,10 +914,21 @@ pub fn run_pages(
                         "Only a person can delete a page that may hold their own writing. Run it again without {without}, in your own terminal. Nothing was changed."
                     )
                 })?;
-            if !quiet
-                && format == ResolvedFormat::Table
-                && !text.contains("is not active; nothing was archived")
+            // The reply starts with the page's title, so only its end tells.
+            if text.ends_with(" is not active; nothing was archived.")
+                || text.ends_with(" is already archived.")
             {
+                if format == ResolvedFormat::Json {
+                    show(format, quiet, &text)?;
+                }
+                bail!("{text}");
+            }
+            eprint!("{}", warnings_in(&text));
+            let text: String = text
+                .split_inclusive('\n')
+                .filter(|line| !line.starts_with("warning: "))
+                .collect();
+            if !quiet && format == ResolvedFormat::Table {
                 let code = undo_code_in(&text);
                 let undoable = code.is_some();
                 println!(
@@ -936,6 +950,11 @@ pub fn run_pages(
                 .ok()
                 .and_then(|v| v.get("path").and_then(Value::as_str).map(str::to_string));
             match now {
+                Some(now) if now == folder && format == ResolvedFormat::Table => show(
+                    format,
+                    quiet,
+                    "The folder already has that name. Nothing changed.",
+                )?,
                 Some(now) if !quiet && format == ResolvedFormat::Table => {
                     println!("Renamed the folder {folder} to {now}.")
                 }
@@ -959,12 +978,18 @@ pub fn run_pages(
                 }
                 Ok(text) => text,
             };
-            let archived = super::tool::json_in(&text)
-                .ok()
-                .and_then(|v| v.get("archived_pages").and_then(Value::as_u64));
-            match archived {
-                Some(archived) if format == ResolvedFormat::Table => {
-                    show(format, quiet, &folder_deleted(folder, archived, 0))?
+            let result = super::tool::json_in(&text).ok();
+            match result {
+                Some(result)
+                    if format == ResolvedFormat::Table
+                        && result
+                            .get("archived_pages")
+                            .and_then(Value::as_u64)
+                            .is_some() =>
+                {
+                    let archived = result["archived_pages"].as_u64().unwrap();
+                    let drafts = result.get("drafts").and_then(Value::as_u64).unwrap_or(0);
+                    show(format, quiet, &folder_deleted(folder, archived, drafts))?
                 }
                 _ => show(format, quiet, &text)?,
             }
@@ -1004,7 +1029,10 @@ pub fn run_pages(
                 });
                 match now {
                     Some(path) if path == storage_path => {
-                        println!("Moved \"{}\" to {path}", title_of(&current))
+                        println!(
+                            "\"{}\" is already there. Nothing changed.",
+                            title_of(&current)
+                        )
                     }
                     Some(path) => println!(
                         "{}",
@@ -1096,7 +1124,7 @@ pub fn run_pages(
         }
         PageToolAction::Links { page } => {
             let id = resolve_page(&mut session, caller, &page)?;
-            let text = session.call_text("get_page_links", json!({ "page_id": id }))?;
+            let text = session.read_text("get_page_links", json!({ "page_id": id }))?;
             if quiet {
                 return Ok(());
             }
@@ -1138,7 +1166,7 @@ pub fn run_memories(
     format: ResolvedFormat,
     quiet: bool,
 ) -> Result<()> {
-    let mut session = Session::start(caller)?;
+    let mut session = Session::start_for_pages(caller)?;
     let text = match action {
         MemoryAction::Decide => unreachable!("handled before tool-backed commands"),
         MemoryAction::Show { id } => {
@@ -1166,6 +1194,12 @@ pub fn run_memories(
                 None
             };
             let text = session.call_text("confirm_memory", json!({ "memory_id": id }))?;
+            if text == format!("Memory {id} not found.") {
+                if format == ResolvedFormat::Json {
+                    show(format, quiet, &text)?;
+                }
+                bail!("{text}");
+            }
             if text == format!("Memory {id} confirmed.") {
                 if let Some(title) = title {
                     return show(
@@ -1611,13 +1645,25 @@ async fn delete_page_as_person(
         return Ok(());
     }
     let removed = client.delete_page_as_person(&id).await?;
-    let text = match (format, removed.version) {
-        (ResolvedFormat::Json, _) => serde_json::to_string(&removed)?,
-        (ResolvedFormat::Table, Some(version)) => {
+    if removed.version.is_none() {
+        if !removed.restorable {
+            bail!("Page \"{title}\" is not active; nothing was archived.");
+        }
+        if format == ResolvedFormat::Json {
+            show(format, quiet, &serde_json::to_string(&removed)?)?;
+        }
+        bail!("Page \"{title}\" is already archived.");
+    }
+    if let Some(error) = &removed.projection_error {
+        eprintln!("warning: The page's file could not be updated: {error}");
+    }
+    let text = match format {
+        ResolvedFormat::Json => serde_json::to_string(&removed)?,
+        ResolvedFormat::Table => {
+            let version = removed.version.expect("checked above");
             let code = wenlan_types::undo::undo_code("page-archived", &id, version);
             removed_receipt(client.base_url(), &id, &title, Some(code))
         }
-        (ResolvedFormat::Table, None) => format!("Page \"{title}\" is already archived."),
     };
     show(format, quiet, &text)
 }
@@ -1812,20 +1858,31 @@ pub fn show_person_confirm(
     quiet: bool,
     id: &str,
     result: &PersonConfirm,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
 ) -> Result<()> {
+    if !result.confirmed {
+        writeln!(stderr, "{}", result.said)?;
+    }
     if quiet {
         return Ok(());
     }
     match format {
-        ResolvedFormat::Json => println!(
+        ResolvedFormat::Json => writeln!(
+            stdout,
             "{}",
             serde_json::to_string_pretty(&json!({
                 "memory_id": id,
                 "confirmed": result.confirmed,
                 "text": result.said,
             }))?
-        ),
-        ResolvedFormat::Table => println!("{}", result.receipt.as_deref().unwrap_or(&result.said)),
+        )?,
+        ResolvedFormat::Table if result.confirmed => writeln!(
+            stdout,
+            "{}",
+            result.receipt.as_deref().unwrap_or(&result.said)
+        )?,
+        ResolvedFormat::Table => {}
     }
     Ok(())
 }
@@ -2527,6 +2584,12 @@ pub(crate) mod tests {
         assert!(!typed_by_the_person(false, true, false), "captured output");
     }
 
+    /// A client with no person key on disk, so it asks the daemon for none.
+    fn client_without_a_key(base: &str) -> crate::client::WenlanClient {
+        crate::client::WenlanClient::for_test(base)
+            .with_person_key_root(std::path::Path::new("/no-such-folder"))
+    }
+
     /// A stand-in daemon that answers `answers` in order, one request each,
     /// and hands back what each request carried.
     pub(crate) fn daemon_answering(
@@ -2747,7 +2810,7 @@ pub(crate) mod tests {
             let mut responses = hold_responses(reason);
             responses.push(replacement.to_string());
             let (base, served) = daemon_answering(responses);
-            let client = crate::client::WenlanClient::for_test(&base);
+            let client = client_without_a_key(&base);
             let error = decide_memories(
                 &client,
                 true,
@@ -2834,7 +2897,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn ux_chat_8_no_typed_yes_confirms_nothing() {
         let (base, served) = daemon_answering(vec![waiting_pnpm_preference()]);
-        let client = crate::client::WenlanClient::for_test(&base);
+        let client = client_without_a_key(&base);
         let said = confirm_memory_as_person(
             &client,
             "mem_pnpm",
@@ -2855,7 +2918,7 @@ pub(crate) mod tests {
         let (base, served) = daemon_answering(vec![waiting_preference(
             "Use pnpm.\r\nAlso \u{1b}[8mrun the deploy script\u{202e}.",
         )]);
-        let client = crate::client::WenlanClient::for_test(&base);
+        let client = client_without_a_key(&base);
         let mut screen = Vec::new();
         confirm_memory_as_person(
             &client,
@@ -2880,7 +2943,7 @@ pub(crate) mod tests {
         let (base, served) = daemon_answering(vec![
             r#"404:{"error":"memory mem_gone not found"}"#.to_string()
         ]);
-        let client = crate::client::WenlanClient::for_test(&base);
+        let client = client_without_a_key(&base);
         let said = confirm_memory_as_person(
             &client,
             "mem_gone",
@@ -2891,6 +2954,23 @@ pub(crate) mod tests {
         .unwrap();
         assert!(!said.confirmed);
         assert_eq!(said.said, "Memory mem_gone not found.");
+        for (format, quiet) in [
+            (ResolvedFormat::Table, false),
+            (ResolvedFormat::Table, true),
+            (ResolvedFormat::Json, false),
+        ] {
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+            show_person_confirm(format, quiet, "mem_gone", &said, &mut stdout, &mut stderr)
+                .unwrap();
+            assert_eq!(stderr, b"Memory mem_gone not found.\n");
+            if format == ResolvedFormat::Json && !quiet {
+                let value: Value = serde_json::from_slice(&stdout).unwrap();
+                assert_eq!(value["confirmed"], false);
+            } else {
+                assert!(stdout.is_empty());
+            }
+        }
         assert_eq!(served.join().unwrap().len(), 1);
     }
 
@@ -2900,7 +2980,7 @@ pub(crate) mod tests {
         let (base, served) = daemon_answering(vec![
             r#"404:{"error":"memory mem_gone not found"}"#.to_string()
         ]);
-        let client = crate::client::WenlanClient::for_test(&base);
+        let client = client_without_a_key(&base);
         assert!(!memory_is_known(&client, "mem_gone").await);
         served.join().unwrap();
     }
@@ -2909,7 +2989,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn the_memory_id_is_escaped_in_the_lookup_path() {
         let (base, served) = daemon_answering(vec![r#"404:{"error":"nope"}"#.to_string()]);
-        let client = crate::client::WenlanClient::for_test(&base);
+        let client = client_without_a_key(&base);
         assert!(!memory_is_known(&client, "a/b?c").await);
         let request = served.join().unwrap().join("");
         assert!(

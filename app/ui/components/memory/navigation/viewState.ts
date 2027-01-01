@@ -1,5 +1,5 @@
 import type { WikiInventoryScope, PageProjectionIssue } from "../pages/pageInventory";
-import type { IndexedFileInfo } from "../../../lib/tauri";
+import type { IndexedFileInfo, MemoryProject, MemoryTopic } from "../../../lib/tauri";
 import type { SettingsSection } from "../settings/SettingsSidebar";
 import type { PageSection } from "../pages/pageSections";
 
@@ -36,7 +36,8 @@ export type View =
   /** The list page of one section (Docs when none is named); with a folder
    *  scope, that folder inside Docs. */
   | { readonly kind: "pages"; readonly section?: PageSection; readonly directoryTab?: "plugins" | "connectors"; readonly inventoryScope?: WikiInventoryScope; readonly gone?: true; /** Rules: the waiting change a link opens, until it has. */ readonly openChange?: string }
-  | { readonly kind: "settings"; readonly section?: SettingsSection; readonly gone?: true }
+  /** `byProject`: Memories read by project, and the project and topic open in it. */
+  | { readonly kind: "settings"; readonly section?: SettingsSection; readonly gone?: true; readonly byProject?: { readonly project?: MemoryProject; readonly topic?: MemoryTopic } }
   /** Skills › Find skills: find and install other people's skills (skills.sh). */
   | { readonly kind: "skills" }
   | { readonly kind: "sources" }

@@ -4,6 +4,9 @@
 //! Only the modules needed by `tests/` are re-exported here. The binary
 //! entry-point (`main.rs`) continues to own the daemon lifecycle.
 
+// A test may hold a state guard on purpose, for example to prove that a request waits for it.
+#![cfg_attr(test, allow(clippy::await_holding_invalid_type))]
+
 pub mod about_you_routes;
 pub mod account_routes;
 pub mod activity_routes;
@@ -93,6 +96,7 @@ mod rulesync_registry;
 mod rulesync_routes;
 mod rulesync_shared_answers;
 pub mod sentence_check;
+pub mod who_may;
 pub use rulesync_routes::recover_rulesync_on_startup;
 pub use rulesync_routes::watch::RulesWatch;
 mod rulesync_settings_routes;

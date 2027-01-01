@@ -1003,7 +1003,8 @@ async fn rewrite_sources(
         return Ok(Err(needs_you(page, source_limit_note())));
     }
     if *scope != ReadScope::Global {
-        let visible = db.get_memories_by_source_ids_scoped(&ids, scope).await?;
+        // A forgotten source is dropped below; here it only counts by its Space.
+        let visible = db.memories_in_scope_even_forgotten(&ids, scope).await?;
         let visible: std::collections::HashSet<&str> =
             visible.iter().map(|m| m.source_id.as_str()).collect();
         if ids.iter().any(|id| !visible.contains(id.as_str())) {
@@ -2385,6 +2386,16 @@ pub async fn commit(
         agent,
     )
     .await
+}
+
+pub async fn commit_page_id(db: &MemoryDB, token: &str) -> Result<Option<String>, WenlanError> {
+    if let Some(stored) = db
+        .get_operation_receipt(STEEP_RECEIPT_CALLER, token)
+        .await?
+    {
+        return Ok(Some(replayed(&stored.response)?.page_id));
+    }
+    Ok(db.steep_leases().find(token).map(|lease| lease.page_id))
 }
 
 /// Settle a claimed note: write the rewrite, stage it as a revision card,

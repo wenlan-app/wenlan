@@ -99,5 +99,22 @@ export function mergeEdits(base: string, theirs: string, mine: string): TextEdit
       other.to < hunk.from ? sum + other.lines.length - (other.to - other.from) : sum, 0);
     edits.push({ from: offsets[hunk.from + shift], to: offsets[hunk.to + shift], insert: hunk.lines.join("") });
   }
+  const changes = [...own.map(hunk => ({ ...hunk, mine: true })), ...their.map(hunk => ({ ...hunk, mine: false }))]
+    .sort((a, b) => a.from - b.from || a.to - b.to);
+  const joined: string[] = [];
+  const gaps: [number, number][] = [];
+  let at = 0;
+  for (const [index, hunk] of changes.entries()) {
+    if (index > 0 && changes[index - 1].mine !== hunk.mine &&
+        changes[index - 1].lines.some(line => line.trim()) && hunk.lines.some(line => line.trim())) {
+      gaps.push([joined.length, joined.length + hunk.from - at]);
+    }
+    while (at < hunk.from) joined.push(baseLines[at++]);
+    joined.push(...hunk.lines);
+    at = hunk.to;
+  }
+  while (at < baseLines.length) joined.push(baseLines[at++]);
+  const after = boundaries(joined);
+  if (gaps.some(([from, to]) => !after.slice(from, to + 1).includes(true))) return null;
   return edits;
 }

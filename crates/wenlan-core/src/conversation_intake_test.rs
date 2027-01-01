@@ -126,6 +126,14 @@ fn ux_thing_1_a_codex_conversation_reads_its_meta_and_messages() {
                 "payload": {"id": "abc", "cwd": "/w/site", "originator": "codex_cli_rs", "git": {"branch": "seo"}}}),
             serde_json::json!({"type": "event_msg", "timestamp": "2026-11-01T09:00:01Z",
                 "payload": {"type": "user_message", "message": "Fix the sitemap"}}),
+            serde_json::json!({"type": "response_item", "timestamp": "2026-11-01T09:01:00Z",
+                "payload": {"type": "message", "role": "user", "content": [
+                    {"type": "input_text", "text": "<image name=[Image #1]>"},
+                    {"type": "input_text", "text": "Use this logo"}]}}),
+            serde_json::json!({"type": "event_msg", "timestamp": "2026-11-01T09:01:00Z",
+                "payload": {"type": "item_completed", "item": {"type": "UserMessage", "content": [
+                    {"type": "local_image", "path": "/w/logo.png"},
+                    {"type": "text", "text": "Use this logo"}]}}}),
             serde_json::json!({"type": "response_item", "timestamp": "2026-11-01T09:02:00Z",
                 "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Fixed."}]}}),
             serde_json::json!({"type": "event_msg", "timestamp": "2026-11-01T09:03:00Z",
@@ -139,7 +147,7 @@ fn ux_thing_1_a_codex_conversation_reads_its_meta_and_messages() {
     );
     assert_eq!(found.cwd.as_deref(), Some("/w/site"));
     assert_eq!(found.branch.as_deref(), Some("seo"));
-    assert_eq!(found.said, vec!["Fix the sitemap"]);
+    assert_eq!(found.said, vec!["Fix the sitemap", "Use this logo"]);
     assert_eq!(found.last_reply, "Fixed.");
     assert_eq!(found.last_content, "Fixed.");
     assert_eq!(
@@ -357,6 +365,36 @@ fn ux_home_5_scan_finds_only_conversations_whose_last_line_is_in_the_window() {
     let found = scan(&roots, now, INTAKE_WINDOW_SECS);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].said[0], "new work");
+}
+
+#[test]
+fn ux_thing_1_one_request_that_changed_a_file_is_kept() {
+    let mut asked_and_built = conv(&["Add a dark theme to the settings screen"]);
+    asked_and_built.touched = vec!["app/settings.tsx".into()];
+    let mut only_named_a_rule = conv(&["what does UX-HOME-4 say"]);
+    only_named_a_rule.touched = vec!["UX-HOME-4".into()];
+    // A file named after a rule is still a file.
+    let mut edited_a_rule_file = conv(&["Rewrite the page for that rule"]);
+    edited_a_rule_file.touched = vec!["docs/UX-HOME-4.md".into()];
+    let mut a_file_and_a_rule = conv(&["Make the cards smaller as the rule says"]);
+    a_file_and_a_rule.touched = vec!["UX-HOME-4".into(), "app/home.tsx".into()];
+    let (kept, dropped) = keep_work(vec![
+        asked_and_built,
+        only_named_a_rule,
+        conv(&["what time is it in Tokyo"]),
+        edited_a_rule_file,
+        a_file_and_a_rule,
+    ]);
+    let kept: Vec<_> = kept.iter().map(|c| c.said[0].as_str()).collect();
+    assert_eq!(
+        kept,
+        [
+            "Add a dark theme to the settings screen",
+            "Rewrite the page for that rule",
+            "Make the cards smaller as the rule says"
+        ]
+    );
+    assert_eq!(dropped.one_message, 2);
 }
 
 #[test]
@@ -873,6 +911,26 @@ fn ux_home_6_a_title_is_cut_to_plain_words() {
     .unwrap();
     assert_eq!(label.title, "Ship");
     assert!(label.work && label.about.is_empty() && label.status.is_empty());
+}
+
+/// UX-HOME-6: a title of the length the prompts ask for is kept whole, both a
+/// conversation's own and a new piece's.
+#[test]
+fn ux_home_6_a_title_is_kept_whole() {
+    let title = "International conference registration, accommodation and reimbursement planning";
+    let label = parse_label(&format!(r#"{{"work": true, "title": "{title}"}}"#), &[]).unwrap();
+    assert_eq!(label.title, title);
+    let pending = [Pending {
+        session_id: "s0".into(),
+        title: "Travel".into(),
+        about: String::new(),
+        space: String::new(),
+        status: String::new(),
+        touched: Vec::new(),
+    }];
+    let answer = format!(r#"{{"new": [{{"title": "{title}", "conversations": ["C0"]}}]}}"#);
+    let grouping = parse_grouping(&answer, &pending, 0).unwrap();
+    assert_eq!(grouping.new, vec![(title.to_string(), vec![0])]);
 }
 
 /// UX-WHO-6: the night's prompt numbers what the person typed, and each
