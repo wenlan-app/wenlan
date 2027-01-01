@@ -675,7 +675,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 - **UX-TEAM-MEMBER-5** `shipped` A joined team page with no citations shows no Citations heading.
 - **UX-TEAM-MEMBER-6** `shipped` On a joined team's side, Home and Docs list that team's published pages (newest send first, with their Space or "Whole team", publisher and time), read-only, opening the team's copy; Docs never says "No pages yet" while the team has pages. The team this computer hosts works the same on its own side: the pages published to it are in its Home, Docs, Spaces and search, each once. Private shows none of them. The window shows one side at a time, Private or one team, in the app and in the person's own browser, and shows no page until it knows which Spaces belong to a team. 原文：選擇卡「Yes, update them」（2026-12-23 19:46Z，問：把規則改成新左欄的樣子）；「Yes, change the rule」（2026-12-24 04:02Z，問：自己的團隊列表要顯示發布給它的頁面）
 - **UX-TEAM-MEMBER-7** `shipped` A view-only team member sees View only by the team name, readable Spaces without New, and no prompt to start writing; page info shows no broken time or sections the team cannot provide. Tests: `team.test.ts`, `TeamAccountMenu.test.tsx`, `SpacesOverview.creation.test.tsx`, `PagesOverview.test.tsx`, `PageDetail.team-member.test.tsx`.
-- **UX-TEAM-MEMBER-8** `shipped` When the team server no longer accepts a member's link (they were removed, or a new link was made), the team's pages, Settings › Team, `wenlan team status` and `wenlan team rules received` say the link stopped working and to ask the team's owner for a new one, with no Retry. Settings › Team names every joined team and offers to leave one that someone else owns. Tests: `joinedLibrary.test.tsx`, `TeamSection.test.tsx`, `team_cli.rs`.
+- **UX-TEAM-MEMBER-8** `shipped` When the team server no longer accepts a member's link (they were removed, or a new link was made), the team's pages, Settings › Team, `wenlan team status` and `wenlan team rules received` say the link stopped working and to ask the team's owner for a new one, with no Retry. Settings › Team names every joined team and offers to leave one that someone else owns. A team page opened then says the same. Tests: `joinedLibrary.test.tsx`, `TeamSection.test.tsx`, `team_cli.rs`, `TeamJoinedPage.test.tsx`.
 
 ## Handoff between AI sessions
 
@@ -1200,7 +1200,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   headings in place, read-only and on a tinted band; links inside it are grey
   and one hop only (a click makes that page the center, with a way back). A
   link back to the center never expands, and the same page written twice is a
-  door plus a grey copy that goes to it.
+  door plus a grey copy that goes to it. A link in any cell of a table is a door
+  under its row. Test `ux_view_9_a_link_in_any_table_cell_is_a_door`.
   原文：「ok 沒問題」（2026-11-11），核准了心智圖「門」的草圖
 - **UX-VIEW-6** `planned` A thing's short text is a recap in a fixed order:
   where it stands and the next step (at most two sentences), what is decided,
@@ -2742,14 +2743,15 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_find_11_a_title_says_it_is_only_a_question`.
 - **UX-FIND-12** `shipped` While the search model is missing (its first
   download is still running, or the network blocks it), Wenlan searches by
-  words and says so, for your own library, in your AI tools, `wenlan recall`, `wenlan status` and
+  words and says so, for your own library, in your AI tools (a Brief on a topic too), `wenlan recall`, `wenlan status` and
   `wenlan doctor`, so nobody takes "nothing found" for "never saved". A page
   that has some of the words still comes back, the best match first. A word in
   a script written without spaces (公寓) is found inside a sentence, with the
   model and without it. Proposed by the agents, not yet confirmed by Qi-Xuan. Tests
   `ux_find_12_without_the_model_a_page_with_some_of_the_words_is_found`,
   `ux_find_12_a_chinese_word_inside_a_sentence_is_found`,
-  `ux_find_12_a_search_by_words_only_says_so` and
+  `ux_find_12_a_search_by_words_only_says_so`,
+  `ux_find_12_a_brief_on_a_topic_by_words_only_says_so` and
   `ux_find_12_status_says_the_search_model_is_missing`.
 - **UX-FIND-13** `shipped` When a page is corrected, its line in the page list,
   the one an AI tool reads first, says the new answer right away, on every

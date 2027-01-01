@@ -9,6 +9,7 @@ import { withoutLeadingTitleH1 } from "../editor/pageEditorPresentation";
 import ContentRenderer from "../ContentRenderer";
 import { DetailReadingFrame } from "../DetailLayout";
 import { WorkspaceBackButton } from "../navigation/WorkspaceNavigation";
+import { teamName, useJoinedTeamLibrary } from "./joinedLibrary";
 import "../readingSurface.css";
 import "./joinedLibrary.css";
 
@@ -37,6 +38,8 @@ export function TeamJoinedPage({
     retry: false,
   });
   const joinedPage = query.data;
+  const ended = joinedPage?.state === "unreachable" && joinedPage.reason === "link_ended";
+  const teams = useJoinedTeamLibrary({ enabled: ended });
   const unreachable = query.isError || joinedPage?.state === "unreachable";
   const result: Extract<JoinedTeamPage, { state: "ready" }> | null =
     joinedPage?.state === "ready" ? joinedPage : null;
@@ -52,7 +55,9 @@ export function TeamJoinedPage({
       <WorkspaceBackButton aria-label={t("main.back")} onClick={onBack}>
         {t("main.back")}
       </WorkspaceBackButton>
-      {query.isPending ? <p role="status">{t("team.joinedLoading")}</p> : unreachable ? (
+      {query.isPending ? <p role="status">{t("team.joinedLoading")}</p> : ended ? (
+        <p role="status">{t("team.joinedLinkEnded", { team: teamName(teams.data?.teams.find(({ team }) => team?.id === teamId)?.team ?? null, t("team.unnamed")) })}</p>
+      ) : unreachable ? (
         <div className="team-library-unreachable" role="status">
           <span>{t("team.joinedUnreachable")}</span>
           <button type="button" className="spaces-quiet-action" onClick={() => void query.refetch()}>{t("team.joinedRetry")}</button>

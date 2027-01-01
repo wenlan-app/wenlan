@@ -178,7 +178,15 @@ pub fn page_outline(body: &str, title: &str) -> Vec<OutlineNode> {
             }
         }
         if let Some(text) = item {
-            let links = scan_links(&text, true);
+            let mut links = scan_links(&text, true);
+            if table_row > 0 {
+                // The box names the row by its first cells; a link in any
+                // cell is still a way to that page.
+                let row = scan_links(&trimmed.replace("\\|", "|"), false);
+                if row.len() > links.len() {
+                    links = row;
+                }
+            }
             let text = clean_inline(&text);
             if text.is_empty() {
                 continue;
@@ -290,7 +298,12 @@ fn bold_lead(line: &str) -> Option<String> {
 /// A row's first cell. A short first cell (a date, a name) is joined with the
 /// second so the box still says what the row is about.
 fn first_table_cell(row: &str) -> Option<String> {
-    let mut cells = row.trim_start_matches('|').split('|').map(str::trim);
+    // `\|` is a bar inside a cell, as in `[[page\|its words]]`.
+    let row = row.replace("\\|", "\u{1}");
+    let mut cells = row
+        .trim_start_matches('|')
+        .split('|')
+        .map(|cell| cell.trim().replace('\u{1}', "|"));
     let first = cells.next()?;
     if first.is_empty() || first.chars().all(|c| matches!(c, '-' | ':' | ' ')) {
         return None;
@@ -298,7 +311,7 @@ fn first_table_cell(row: &str) -> Option<String> {
     let width: usize = first.chars().map(display_width).sum();
     match cells.next().filter(|second| !second.is_empty()) {
         Some(second) if width <= 20 => Some(format!("{first} · {second}")),
-        _ => Some(first.to_string()),
+        _ => Some(first),
     }
 }
 
@@ -639,6 +652,31 @@ mod tests {
         let nodes = page_outline(body, "P");
         let texts: Vec<_> = nodes.iter().map(|n| n.label.as_str()).collect();
         assert_eq!(texts, vec!["T", "2026-03 · pivot", "2026-04 · more"]);
+    }
+
+    #[test]
+    fn ux_view_9_a_link_in_any_table_cell_is_a_door() {
+        let body = "| Step | Owner | Page |\n|---|---|---|\n| Build | Ada | [[Release process]] |\n| [[Testing\\|Try it]] | Bo | see [[Testing]] and [[Devices]] |\n| [[Alone]] |\n";
+        let nodes = page_outline(body, "P");
+        let rows: Vec<_> = nodes
+            .iter()
+            .map(|n| {
+                let links: Vec<_> = n.links.iter().map(|l| l.target.as_str()).collect();
+                (
+                    n.label.as_str(),
+                    links,
+                    n.links.iter().any(|l| l.whole_line),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                ("Build · Ada", vec!["Release process"], false),
+                ("Try it · Bo", vec!["Testing", "Testing", "Devices"], false),
+                ("Alone", vec!["Alone"], true),
+            ]
+        );
     }
 
     #[test]

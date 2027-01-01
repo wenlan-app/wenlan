@@ -5676,6 +5676,10 @@ impl WenlanMcpServer {
                         "\nRelated Context (query: {}):\n{}",
                         related.query, results_json
                     ));
+                    if related.words_only {
+                        output.push_str("\n\n");
+                        output.push_str(wenlan_types::responses::WORDS_ONLY_NOTE);
+                    }
                 }
                 output
             }
@@ -19146,6 +19150,56 @@ mod tests {
             let response = serde_json::from_value(body).unwrap();
             let note = crate::query_output::project_recall(&response, "wind limits", "test").note;
             assert_eq!(note.is_some(), words_only);
+        }
+    }
+
+    #[tokio::test]
+    async fn ux_find_12_a_brief_on_a_topic_by_words_only_says_so() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let _pin = pin_space(None).await;
+        for words_only in [true, false] {
+            let response = wenlan_types::BriefReadResponse {
+                state: wenlan_types::BriefReadState::Ready,
+                space: Some("work".into()),
+                brief: Some(wenlan_types::brief::Brief {
+                    space_id: "s".into(),
+                    space: "work".into(),
+                    last_session_summary: "Shipped storage.".into(),
+                    last_handoff_at: None,
+                    version: 1,
+                    active: vec![],
+                    backlog: vec![],
+                }),
+                related_context: Some(wenlan_types::BriefRelatedContext {
+                    query: "parking".into(),
+                    results: vec![],
+                    words_only,
+                }),
+                code_basis_pending: None,
+                code_basis_pending_explained: false,
+                getting_started: None,
+            };
+            let mock = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/api/brief"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(&response))
+                .mount(&mock)
+                .await;
+            let params = serde_json::from_value(serde_json::json!({"topic": "parking"})).unwrap();
+            let reply = stdio_server(mock.uri()).brief_impl(params).await.unwrap();
+            let text = text_of(&reply);
+            assert_eq!(
+                text.contains("only matched words, not meaning"),
+                words_only,
+                "{text}"
+            );
+            // The web connector says it too.
+            let projected = crate::query_output::project_brief(&response, 0, None, false).unwrap();
+            assert_eq!(
+                projected.related_context.unwrap().note.is_some(),
+                words_only
+            );
         }
     }
 

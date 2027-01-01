@@ -350,7 +350,13 @@ pub fn trim_page_read(read: &mut serde_json::Value) {
     for citation in page["citations"].as_array_mut().into_iter().flatten() {
         drop_keys(
             citation,
-            &["cited_version", "cited_digest", "score", "words"],
+            &[
+                "cited_version",
+                "cited_digest",
+                "score",
+                "words",
+                "checked_by",
+            ],
         );
         // Only the weaker case says so: backed by the paragraph, not the sentence.
         if citation["scope"] == "sentence" {
@@ -479,6 +485,9 @@ fn is_zero(value: &u32) -> bool {
 pub struct QueryRelatedContext {
     pub query: String,
     pub results: Vec<QueryHit>,
+    /// Set when the search could only match words. Left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -615,6 +624,9 @@ pub fn project_brief(
                 .iter()
                 .map(|hit| QueryHit::of(hit, &related.query))
                 .collect(),
+            note: related
+                .words_only
+                .then(|| wenlan_types::responses::WORDS_ONLY_NOTE.to_string()),
         });
 
     Ok(QueryBriefOutput {
@@ -1024,7 +1036,7 @@ mod page_read_tests {
                 "citations": [{
                     "occurrence": 1, "marker": 1, "locator": "mem_1", "status": "verified",
                     "score": 1.0, "scope": "sentence", "cited_version": 1, "cited_digest": "ab",
-                    "words": true
+                    "words": true, "checked_by": { "model": "on-device", "prompt": "v3" }
                 }]
             },
             "sources": [

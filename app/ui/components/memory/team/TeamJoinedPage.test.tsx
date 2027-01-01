@@ -5,11 +5,12 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../../i18n";
 import { TeamJoinedPage } from "./TeamJoinedPage";
-import { teamJoinedPage } from "../../../lib/tauri";
+import { teamJoinedLibrary, teamJoinedPage } from "../../../lib/tauri";
 
 vi.mock("../../../lib/tauri", async () => ({
   ...(await vi.importActual<typeof import("../../../lib/tauri")>("../../../lib/tauri")),
   teamJoinedPage: vi.fn(),
+  teamJoinedLibrary: vi.fn(),
 }));
 
 function renderPage() {
@@ -61,6 +62,15 @@ describe("TeamJoinedPage", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(teamJoinedPage).toHaveBeenCalledTimes(2);
+  });
+
+  it("UX-TEAM-MEMBER-8: an ended link says so and asks for a new one, without Retry", async () => {
+    vi.mocked(teamJoinedPage).mockResolvedValue({ state: "unreachable", reason: "link_ended" });
+    vi.mocked(teamJoinedLibrary).mockResolvedValue({ teams: [{ team: { id: "t1", name: "Acme" }, library: { state: "unreachable", reason: "link_ended" } }] });
+    renderPage();
+    expect(await screen.findByText("Your link to Acme stopped working. Ask the team's owner for a new one.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(screen.queryByText("This page is no longer shared with you.")).not.toBeInTheDocument();
   });
 
   it("UX-TEAM-MEMBER-3: a page that was withdrawn says so, without Retry", async () => {
