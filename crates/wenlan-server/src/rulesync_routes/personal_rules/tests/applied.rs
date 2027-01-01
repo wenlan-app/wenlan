@@ -1395,6 +1395,54 @@ fn ux_skill_51_more_held_back_rules_than_the_limit_can_still_be_saved() {
 }
 
 #[test]
+fn ux_skill_51_a_large_older_file_still_reads_and_the_next_save_trims_it() {
+    use wenlan_core::rule_auto::{AutoChange, KEEP_CHANGES, MOST_HELD_CHANGES};
+    let f = page_rules_moved_fixture();
+    let change = |i: usize, op, target| AutoChange {
+        id: format!("{i:032x}"),
+        at: 0,
+        caller: AutoCaller::Cleanup,
+        op,
+        target,
+        lines: Vec::new(),
+        state: AutoState::Applied,
+        said_yes: false,
+        skipped_tools: Vec::new(),
+    };
+    let held = MOST_HELD_CHANGES + 2;
+    let mut changes: Vec<_> = (0..held)
+        .map(|i| change(i, AutoOp::Remove, AutoTarget::SpaceLines))
+        .collect();
+    changes.extend((held..held + KEEP_CHANGES).map(|i| change(i, AutoOp::Add, AutoTarget::Shared)));
+    let path = f.setup.data.join(super::super::super::storage::MANIFEST);
+    let mut file: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    file["state"]["auto_changes"] = serde_json::to_value(&changes).unwrap();
+    std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+
+    let mut loaded = manifest(&f);
+    assert_eq!(loaded.auto_changes.len(), held + KEEP_CHANGES);
+    applied::AutoUpdate {
+        by_wenlan: true,
+        from_library: false,
+        record: Some(change(held + KEEP_CHANGES, AutoOp::Add, AutoTarget::Shared)),
+        undo: None,
+        undo_kept: BTreeSet::new(),
+    }
+    .commit(&mut loaded);
+    f.setup.save(&loaded).unwrap();
+    let saved = manifest(&f);
+    let ids: Vec<_> = saved.auto_changes.iter().map(|change| &change.id).collect();
+    assert_eq!(ids.len(), MOST_HELD_CHANGES + KEEP_CHANGES);
+    for i in 2..held {
+        assert!(ids.contains(&&format!("{i:032x}")));
+    }
+    for i in held + 1..=held + KEEP_CHANGES {
+        assert!(ids.contains(&&format!("{i:032x}")));
+    }
+}
+
+#[test]
 fn ux_skill_51_undo_puts_back_only_the_rules_still_missing() {
     let f = page_rules_moved_fixture();
     let rules: Vec<_> = (0..6)

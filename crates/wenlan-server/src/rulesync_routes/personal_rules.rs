@@ -3197,8 +3197,7 @@ pub(super) fn validate_personal_metadata(manifest: &Manifest) -> Result<()> {
         }
     }
     ensure!(
-        manifest.auto_changes.len()
-            <= wenlan_core::rule_auto::MOST_HELD_CHANGES + wenlan_core::rule_auto::KEEP_CHANGES
+        manifest.auto_changes.len() <= 2_000
             && manifest
                 .auto_changes
                 .iter()

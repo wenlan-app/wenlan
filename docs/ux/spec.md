@@ -6656,6 +6656,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_skill_51_a_held_back_rule_keeps_its_mark_after_many_newer_changes`,
   `ux_skill_51_a_new_change_stays_while_many_rules_are_held_back`,
   `ux_skill_51_more_held_back_rules_than_the_limit_can_still_be_saved`,
+  `ux_skill_51_a_large_older_file_still_reads_and_the_next_save_trims_it`,
   `ux_skill_51_undo_puts_back_only_the_rules_still_missing`,
   `ux_skill_51_rules_still_held_back_after_seven_days_keep_their_undo`,
   `person_written_or_confirmed_line_is_never_removed_or_reworded`,
