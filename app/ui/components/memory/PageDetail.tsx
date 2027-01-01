@@ -705,26 +705,6 @@ export default function PageDetail({
       },
     });
   };
-  const removePageLookWithUndo = async () => {
-    if (!page) return;
-    const id = page.id;
-    try {
-      const removedId = await removePageLook(id);
-      await pageLook.refresh();
-      toast(t("pageLook.removed"), {
-        action: {
-          label: t("pageLook.undo"),
-          onClick: () => {
-            void restorePageLook(id, removedId)
-              .then(() => pageLook.refresh())
-              .catch(() => toast.error(t("pageLook.restoreFailed")));
-          },
-        },
-      });
-    } catch {
-      toast.error(t("pageLook.removeFailed"));
-    }
-  };
   // Back to the design: what was just typed is saved first, so the design shows
   // it. A refused save stays on the text, where its message shows.
   const backToLook = () => {
@@ -737,13 +717,40 @@ export default function PageDetail({
       if (saved && activePageIdRef.current === savedPageId) pageLook.choose("look");
     });
   };
+  // A design that comes back never covers words that are not saved yet.
+  const restoreLook = async (id: string, version: number | null) => {
+    const showing = pageLook.mode === "look";
+    const unsaved = editDirtyRef.current && activePageIdRef.current === id;
+    if (unsaved) pageLook.choose("text");
+    await restorePageLook(id, version);
+    await pageLook.refresh();
+    if (unsaved && showing && activePageIdRef.current === id) backToLook();
+  };
+  const removePageLookWithUndo = async () => {
+    if (!page) return;
+    const id = page.id;
+    try {
+      const removedId = await removePageLook(id);
+      await pageLook.refresh();
+      toast(t("pageLook.removed"), {
+        action: {
+          label: t("pageLook.undo"),
+          onClick: () => {
+            void restoreLook(id, removedId)
+              .catch(() => toast.error(t("pageLook.restoreFailed")));
+          },
+        },
+      });
+    } catch {
+      toast.error(t("pageLook.removeFailed"));
+    }
+  };
   const putBackPageLookWithUndo = async (version: number) => {
     if (!page) return;
     const id = page.id;
     const shownId = pageLook.look?.id ?? null;
     try {
-      await restorePageLook(id, version);
-      await pageLook.refresh();
+      await restoreLook(id, version);
       if (activePageIdRef.current === id) {
         backToLook();
       }
@@ -751,8 +758,7 @@ export default function PageDetail({
         action: {
           label: t("pageLook.undo"),
           onClick: () => {
-            void (shownId === null ? removePageLook(id) : restorePageLook(id, shownId))
-              .then(() => pageLook.refresh())
+            void (shownId === null ? removePageLook(id).then(() => pageLook.refresh()) : restoreLook(id, shownId))
               .catch(() => toast.error(t("pageLook.restoreFailed")));
           },
         },
