@@ -264,7 +264,7 @@ fn restore_matches_each_copy_including_one_already_on_the_page() {
 fn a_restore_leaves_a_persons_sentence_on_the_page_theirs() {
     // The person took the AI's line out and wrote the same words themself.
     let versions = [
-        v(1, "create", "See the list.\nGo."),
+        v(1, "agent_create", "See the list.\nGo."),
         v(2, "manual_edit", "See the list."),
         v(3, "manual_edit", "See the list.\nGo."),
         v(4, "distill", "Go."),
