@@ -100,8 +100,30 @@ impl MemoryDB {
     ) -> Result<(), WenlanError> {
         self.backup_before_migration(180, prior_version).await?;
         let conn = self.conn.lock().await;
-        conn.execute_batch("BEGIN; ALTER TABLE agent_activity ADD COLUMN forgotten_part_fingerprint TEXT; PRAGMA user_version = 180; COMMIT;")
-            .await.map_err(db_err("migration 180"))?;
+        // A library can run this step again, and SQLite has no ADD COLUMN IF NOT EXISTS.
+        let exists = conn
+            .query(
+                "SELECT 1 FROM pragma_table_info('agent_activity')
+                 WHERE name = 'forgotten_part_fingerprint'",
+                (),
+            )
+            .await
+            .map_err(db_err("migration 180"))?
+            .next()
+            .await
+            .map_err(db_err("migration 180"))?
+            .is_some();
+        if !exists {
+            conn.execute(
+                "ALTER TABLE agent_activity ADD COLUMN forgotten_part_fingerprint TEXT",
+                (),
+            )
+            .await
+            .map_err(db_err("migration 180"))?;
+        }
+        conn.execute("PRAGMA user_version = 180", ())
+            .await
+            .map_err(db_err("migration 180"))?;
         Ok(())
     }
 
