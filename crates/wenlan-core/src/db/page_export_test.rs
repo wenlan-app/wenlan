@@ -788,7 +788,15 @@ async fn ux_who_7_an_earlier_version_never_guesses_the_sources_of_a_damaged_copy
         conn.execute("INSERT INTO pages(id,title,content,source_memory_ids,version,status,created_at,last_compiled,last_modified,space,workspace,incarnation,citations) VALUES('page','Pay','B is right. [1]',?1,1,'active','2026-01-01','2026-01-01','2026-01-01','Research','Research','incarnation1',?2)", [sources, cites]).await.unwrap();
         conn.execute("INSERT INTO page_history(page_id,version,title,content,source_memory_ids,edited_by,created_at) VALUES('page',1,'Pay','B is right. [1]',?1,'test',1)", [sources]).await.unwrap();
     }
-    let first = db.capture_page_export("page", &scope()).await.unwrap();
+    db.capture_page_export("page", &scope()).await.unwrap();
+    // The same version again, with its `[1]` moved from B to A and back to B.
+    for cites in [cites.replace("mem_b", "mem_a"), cites.replace("0.9", "0.8")] {
+        db.export_fixture_sql("UPDATE pages SET citations=?1 WHERE id='page'", &cites)
+            .await;
+        db.capture_page_export("page", &scope()).await.unwrap();
+    }
+    let newest = db.capture_page_export("page", &scope()).await.unwrap();
+    assert_eq!(newest.export_revision, 3);
     let current: Vec<String> = serde_json::from_str(sources).unwrap();
     let links = db
         .restored_page_links("page", 1, &current)
@@ -807,7 +815,7 @@ async fn ux_who_7_an_earlier_version_never_guesses_the_sources_of_a_damaged_copy
     }
     db.capture_page_export("page", &scope()).await.unwrap();
     // No copy is damaged: a version older than the copies reads its list.
-    db.export_fixture_sql("INSERT INTO page_history(page_id,version,title,content,source_memory_ids,edited_by,created_at) VALUES('page',0,'Pay','Older. [1]',?1,'test',0)", sources).await;
+    db.export_fixture_sql("INSERT INTO page_history(page_id,version,title,content,source_memory_ids,edited_by,created_at) VALUES('page',0,'Pay','Older. [ 1 ]',?1,'test',0)", sources).await;
     let links = db
         .restored_page_links("page", 0, &current)
         .await
@@ -820,7 +828,7 @@ async fn ux_who_7_an_earlier_version_never_guesses_the_sources_of_a_damaged_copy
               WHERE key='export_v1:bundle:{}:'||?1",
             hash("page\0incarnation1")
         ),
-        &first.id,
+        &newest.id,
     )
     .await;
     assert!(db.restored_page_links("page", 1, &current).await.is_err());
@@ -831,15 +839,18 @@ async fn ux_who_7_an_earlier_version_never_guesses_the_sources_of_a_damaged_copy
 
     db.delete_memory_permanently("mem_pay").await.unwrap();
     db.capture_page_export("page", &scope()).await.unwrap();
-    let error = db
-        .restored_page_links("page", 1, &current)
-        .await
-        .err()
-        .unwrap();
-    assert!(
-        error.to_string().contains("restore_sources_unknown"),
-        "{error}"
-    );
+    // Version 1 still has two older copies, version 0 never had one.
+    for version in [1, 0] {
+        let error = db
+            .restored_page_links("page", version, &current)
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            error.to_string().contains("restore_sources_unknown"),
+            "{error}"
+        );
+    }
 }
 
 /// An export that cannot be read is removed when it names a memory deleted for

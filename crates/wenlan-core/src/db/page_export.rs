@@ -562,7 +562,8 @@ pub(super) async fn capture_history_on(
 /// that version, wherever the page was then. Empty when the version was kept
 /// with no citations; `None` when nothing was kept for exactly this text.
 /// Refused when a copy of the page is gone, as a delete for good removes one
-/// that cannot be read: it may have been the one that knew these numbers.
+/// that cannot be read: it may have been the last one to know these numbers,
+/// even when an older copy of the same version is left.
 pub(super) async fn saved_citations_on(
     conn: &libsql::Connection,
     page_id: &str,
@@ -573,22 +574,22 @@ pub(super) async fn saved_citations_on(
         return Ok(None);
     };
     let bundles = bundles_in_any_space_on(conn, &page).await?;
-    let kept = bundles.len() as u64;
-    let found = bundles
-        .into_iter()
-        .filter(|b| b.kind == PageExportKind::Saved && b.version == version && b.content == body)
-        .map(|b| (b.export_revision, b.citations.unwrap_or_default()))
-        .max_by_key(|(revision, citations)| (!citations.is_empty(), *revision))
-        .map(|(_, citations)| citations);
-    if found.is_none() && !crate::citations::marker_spans(body).is_empty() {
+    // Any bracket: `[ 1 ]` is a number too, and refusing one page too many
+    // is better than a wrong source.
+    if body.contains('[') {
         let head: Head = load(conn, &head_key(&page)).await?.unwrap_or_default();
-        if kept < head.revision {
+        if (bundles.len() as u64) < head.revision {
             return Err(WenlanError::Validation(
                 "restore_sources_unknown: a damaged saved copy of this page is gone, so Wenlan can't tell which sources the numbers in this version pointed to. Nothing was changed.".into(),
             ));
         }
     }
-    Ok(found)
+    Ok(bundles
+        .into_iter()
+        .filter(|b| b.kind == PageExportKind::Saved && b.version == version && b.content == body)
+        .map(|b| (b.export_revision, b.citations.unwrap_or_default()))
+        .max_by_key(|(revision, citations)| (!citations.is_empty(), *revision))
+        .map(|(_, citations)| citations))
 }
 
 struct Pending {
