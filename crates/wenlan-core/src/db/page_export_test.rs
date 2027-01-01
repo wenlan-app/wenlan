@@ -667,7 +667,7 @@ async fn a_memory_deleted_for_good_leaves_no_words_in_exports_or_links() {
 }
 
 #[tokio::test]
-async fn a_memory_deleted_for_good_with_a_relying_page_and_cut_off_export() {
+async fn ux_who_7_a_memory_deletes_for_good_past_a_damaged_page_copy() {
     for broken_head in [false, true] {
         let (db, _dir) = test_db().await;
         db.create_space("Research", None, false).await.unwrap();

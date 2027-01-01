@@ -1492,6 +1492,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   with who did it. A diagram or file an AI tool kept by itself in a session is
   the AI's own work, so an AI may archive it unless you edited it; what you
   imported stays yours.
+  When you delete a memory for good, its words go everywhere Wenlan kept them,
+  also when a saved copy of a page that relies on it is damaged: a damaged copy
+  that may hold them goes too. Proposed by the agents, not yet confirmed by
+  Qi-Xuan. Test `ux_who_7_a_memory_deletes_for_good_past_a_damaged_page_copy`.
   原文：「都同意，請根據這去解決根本問題」（2026-11-08，回覆信任檢查清單第 12、13 條：「刪除改成封存，你寫的頁 AI 不能刪，留下紀錄」「沒名字的請求當成 AI；刪除先進可還原的垃圾桶」）；「修掉」（2026-11-10，回覆：AI 自己存的圖，AI 可以收起來（之後還能救回來）；你匯入的東西照舊只有你能動）
 - **UX-WHO-17** `shipped` One list says for every request that changes something who
   may make it: an AI tool, only the person, or it depends on what it touches. A new
