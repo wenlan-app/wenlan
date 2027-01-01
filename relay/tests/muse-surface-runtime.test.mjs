@@ -113,7 +113,7 @@ test('the directory host gets the fourteen on a whole library, and nothing of th
     }
     // The desktop API does not exist on the directory host, and Muse's
     // ownership challenge is answered there and nowhere else.
-    for (const path of ['/devices', '/devices/reverse/connect', '/grants', '/pairings/lookup', '/devices/extend-sample']) {
+    for (const path of ['/devices', '/devices/reverse/connect', '/grants', '/pairings/lookup']) {
       assert.equal((await f.at(muse).request(path)).status, 404, path);
     }
     const answered = await f.at(muse).request(`/.well-known/muse-challenge/${challenge}`);

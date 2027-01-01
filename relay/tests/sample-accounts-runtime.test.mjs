@@ -45,29 +45,3 @@ test('each reviewer login opens only its own account', { timeout: 30_000 }, asyn
     assert.equal(new URL((await completed.json()).redirectTo).origin, 'https://agent.meta.ai');
   } finally { await f.runtime.dispose(); }
 });
-
-test('only the made-up device can be extended, by its own credential', { timeout: 30_000 }, async () => {
-  const f = await createSampleRuntime(account =>
-    JSON.stringify({ ...account, expiresAt: Date.now() + 370 * 86_400_000 }));
-  try {
-    const extend = (id, token, body = {}) => f.post('/devices/extend-sample', body,
-      { authorization: `Bearer ${token}`, 'x-wenlan-device-id': id });
-    const extended = await extend(f.device.id, f.device.managementToken);
-    assert.equal(extended.status, 200, await extended.clone().text());
-    const { expiresAt } = await extended.json();
-    assert.ok(expiresAt >= f.device.expiresAt && expiresAt <= Date.now() + 90 * 86_400_000);
-    // The same credential still works afterwards: nothing was rotated.
-    assert.equal((await extend(f.device.id, f.device.managementToken)).status, 200);
-    assert.equal((await extend(f.device.id, 'f'.repeat(64))).status, 401);
-    assert.equal((await extend(f.device.id, f.issued.password)).status, 401, 'a login is not management');
-    assert.equal((await extend(f.device.id, f.device.managementToken, { days: 3650 })).status, 400,
-      'the caller does not choose the step');
-    // A real enrolled device, in no sample binding, gets the same 401.
-    const real = await (await f.post('/devices', f.candidate)).json();
-    assert.ok(real.id && real.id !== f.device.id);
-    assert.equal((await extend(real.id, real.managementToken)).status, 401);
-    // Browser-shaped requests never reach device management.
-    assert.equal((await f.post('/devices/extend-sample', {},
-      { authorization: `Bearer ${f.device.managementToken}`, 'x-wenlan-device-id': f.device.id, origin })).status, 403);
-  } finally { await f.runtime.dispose(); }
-});

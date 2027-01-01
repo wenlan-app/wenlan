@@ -998,10 +998,8 @@ returns a fresh 256-bit random password plus its bounded account configuration.
 It does not create or modify device/route records. Only a dedicated synthetic
 library may be provisioned; the code cannot establish whether arbitrary library
 content is genuinely synthetic. The account is pinned to its device credential
-hash, route generation, Space and exact HTTPS MCP resource. A login lives
-30 days by default; `--lifetime-days` (or an explicit `expiresAt`) may ask for
-up to 370, for a directory that keeps testing a listing for as long as it
-stays listed, and may outlive the enrollment credential. It grants search
+hash, route generation, Space and exact HTTPS MCP resource, with a maximum
+30-day lifetime no longer than the device management credential. It grants search
 only unless the operator prepares it with `--write`; `access: "write"` in the
 binding is the only thing that turns writing on, the sign-in page says so, and the
 form must send back the access it showed. With Space `*` a write account reaches the
@@ -1134,23 +1132,6 @@ normal OAuth expiry and device/grant revocation, not a new account-wide session
 mechanism. Removing or lowering the `SAMPLE_ACCOUNT` binding does not end them
 either. When a review is over, revoke the sample device: that ends all of them.
 A later sign-in with the same client ID replaces the earlier one.
-
-A device credential ends 90 days after enrollment, and rotation, the only
-ordinary way past that wall, bumps the generation and so ends every grant and
-the sample binding itself. `POST /devices/extend-sample` (empty JSON object,
-the device's own management credential) instead extends only a device pinned
-by a configured sample login, in 90-day steps never past that login, leaving
-the credential, generation, route and grants untouched, and answers the new
-`expiresAt`. A real device, a lapsed credential, a rotated or scope-changed
-binding and a sample password all refuse. Grants, consent and client
-registrations keep their own 90-day caps and refresh tokens their 30 idle
-days. A device's end also caps its grants, so an extension lets an issued
-grant run to its own end instead of the device's old one, never past it.
-Two things outside the relay still have to happen before a listing can rely
-on this: something must call the endpoint well before each wall, and the
-daemon, which checks its stored credential expiry locally, must learn the
-new end (or be restarted with it). Until then this is relay support, not a
-device that stays up by itself.
 
 The Muse directory has its own host on this Worker (`MUSE_ORIGIN`,
 `muse.wenlan.app` in production), and the host is the whole boundary. The

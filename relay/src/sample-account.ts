@@ -1,16 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import { authenticatedDeviceTransaction, CREDENTIAL_TTL_MS, deviceKey, type DeviceRecord } from './devices.ts';
+import { authenticatedDeviceTransaction, deviceKey, type DeviceRecord } from './devices.ts';
 import { approvePairing, browserPairingView, connectorKey, type DeviceIdentity, type PairingStore, type WebAccess } from './pairing.ts';
 import type { ConnectorRoute } from './proxy.ts';
 import { hashSecret, randomSecret, sameHash, validSecret } from './secrets.ts';
 
-/** A login prepared without a lifetime keeps the old short one. A directory
- * that tests a listing for as long as it stays listed needs longer, so the
- * operator may ask for up to about a year, explicitly, and renew the binding
- * before it ends. The account still only ever reaches its one made-up device.
- */
-const DEFAULT_ACCOUNT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-export const MAX_ACCOUNT_TTL_MS = 370 * 24 * 60 * 60 * 1000;
+const MAX_ACCOUNT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const usernamePattern = /^[a-z0-9][a-z0-9_-]{2,63}$/;
 const digestPattern = /^[a-f0-9]{64}$/;
 
@@ -99,7 +93,7 @@ function passwordDigest(username: string, password: string) {
  */
 export async function prepareNewDeviceSampleAccount(
   enrollment: unknown,
-  options: { username: string; resource: string; space: string; access?: WebAccess; expiresAt?: number }, clock = Date.now,
+  options: { username: string; resource: string; space: string; access?: WebAccess }, clock = Date.now,
 ): Promise<{ account: SampleAccount; password: string } | null> {
   if (!enrollment || typeof enrollment !== 'object' || Array.isArray(enrollment)) return null;
   const record = enrollment as Record<string, unknown>;
@@ -111,17 +105,12 @@ export async function prepareNewDeviceSampleAccount(
     || typeof record.expiresAt !== 'number' || !Number.isSafeInteger(record.expiresAt) || record.expiresAt <= now
     || typeof username !== 'string' || !usernamePattern.test(username) || !validResource(resource)
     || typeof space !== 'string' || !space.trim() || space.trim() !== space || space.length > 256
-    || !Number.isSafeInteger(now) || now <= 0
-    // An explicit lifetime may outlive the enrollment credential: the device
-    // is extended in bounded steps while the login lives (extendSampleDevice),
-    // and a login whose device has lapsed approves nothing.
-    || (options.expiresAt !== undefined && (!Number.isSafeInteger(options.expiresAt)
-      || options.expiresAt <= now || options.expiresAt > now + MAX_ACCOUNT_TTL_MS))) return null;
+    || !Number.isSafeInteger(now) || now <= 0) return null;
   const password = randomSecret();
   const account = parseSampleAccount({ username, resource, space, ...(access === undefined ? {} : { access }),
     deviceId: record.id, managementHash: await hashSecret(record.managementToken), generation: 0,
     passwordHash: await passwordDigest(username, password),
-    expiresAt: options.expiresAt ?? Math.min(record.expiresAt, now + DEFAULT_ACCOUNT_TTL_MS) });
+    expiresAt: Math.min(record.expiresAt, now + MAX_ACCOUNT_TTL_MS) });
   return account ? { account, password } : null;
 }
 
@@ -144,7 +133,8 @@ export async function issueSampleAccount(
   const managementHash = await hashSecret(managementToken);
   return authenticatedDeviceTransaction(store, deviceId, managementToken, async (tx, identity) => {
     const route = await tx.get<ConnectorRoute>(connectorKey(deviceId));
-    if (!route || !Number.isFinite(route.expiresAt) || route.expiresAt <= clock() || expiresAt <= clock()) return null;
+    if (!route || !Number.isFinite(route.expiresAt) || route.expiresAt <= clock() || expiresAt <= clock()
+      || expiresAt > identity.credentialExpiresAt) return null;
     const account = parseSampleAccount({ username, passwordHash, deviceId, managementHash,
       generation: identity.generation, space: route.space, resource, expiresAt,
       ...(access === undefined ? {} : { access }) });
@@ -195,44 +185,6 @@ export async function approveSamplePairing(
   return identity ? approvePairing(store, attempt.pairingId, identity, {
     clientId: attempt.clientId, resource: attempt.resource, space: attempt.space, access: sampleAccess(account),
   }, clock) : false;
-}
-
-/** Keeps a made-up reviewer device alive without rotating it. Rotation is
- * the only other way past the 90-day credential wall, and it bumps the
- * generation, which ends every grant and the sample binding itself — exactly
- * what a directory running automated tests for the life of a listing cannot
- * survive. This extends only the credential's end, in the same 90-day steps
- * an enrollment gets, never past the longest live login pinned to this
- * device, and leaves the credential, generation, route and grants untouched.
- *
- * There is no general switch: the caller must hold the device's own
- * management credential, and a configured sample login must still match the
- * live device, generation and Space. A person's real device is in no sample
- * binding, so it can never take this path, and an already-lapsed credential
- * cannot be revived. Grants keep their own 90-day cap; what this buys is
- * that signing in again still works.
- */
-export async function extendSampleDevice(
-  store: PairingStore, configuredLists: unknown[], deviceId: string, managementToken: string,
-  clock = Date.now,
-): Promise<{ expiresAt: number } | null> {
-  const accounts = configuredLists.flatMap(list => parseSampleAccounts(list) ?? []);
-  if (!accounts.length) return null;
-  return authenticatedDeviceTransaction(store, deviceId, managementToken, async tx => {
-    const device = await tx.get<DeviceRecord>(deviceKey(deviceId));
-    const route = await tx.get<ConnectorRoute>(connectorKey(deviceId));
-    const now = clock();
-    if (!device || !route || !Number.isSafeInteger(now) || now <= 0) return null;
-    const pinned = pinnedAccounts(accounts, device, route, now);
-    if (!pinned.length) return null;
-    const ceiling = Math.max(...pinned.map(account => account.expiresAt));
-    const expiresAt = Math.max(device.expiresAt, Math.min(ceiling, now + CREDENTIAL_TTL_MS));
-    if (expiresAt === device.expiresAt) return { expiresAt };
-    const revision = device.revision + 1;
-    if (!Number.isSafeInteger(revision)) return null;
-    await tx.put(deviceKey(deviceId), { ...device, revision, expiresAt });
-    return { expiresAt };
-  }, clock);
 }
 
 /** The live logins still pinned to this device as it stands now: same device,

@@ -96,7 +96,7 @@ const DIRECTORY_PATHS = new Set(['/mcp', '/authorize', '/oauth/token', '/oauth/r
   '/pairing', '/pairing/status', '/pairing/sample', '/pairing/complete', '/pairing/cancel',
   '/icon.png', '/pairing.css', '/pairing.js']);
 
-const DEVICE_PATH = /^\/(?:devices\/(?:refresh|renew|rotate|revoke|extend-sample|reverse\/(?:connect|status|enrollment))|grants(?:\/[A-Za-z0-9_-]{16,128}\/revoke)?|pairings\/lookup|pairings\/[A-Za-z0-9_-]{32,128}(?:\/approve|\/deny)?)$/;
+const DEVICE_PATH = /^\/(?:devices\/(?:refresh|renew|rotate|revoke|reverse\/(?:connect|status|enrollment))|grants(?:\/[A-Za-z0-9_-]{16,128}\/revoke)?|pairings\/lookup|pairings\/[A-Za-z0-9_-]{32,128}(?:\/approve|\/deny)?)$/;
 
 function claimOf(request: Request, path: string): Claim {
   const bearer = request.headers.get('authorization') ?? '';

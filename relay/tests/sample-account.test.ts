@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { approveSamplePairing, extendSampleDevice, issueSampleAccount, MAX_ACCOUNT_TTL_MS, MAX_SAMPLE_ACCOUNTS, parseSampleAccount, parseSampleAccounts, prepareNewDeviceSampleAccount, sampleWriteGrant } from '../src/sample-account.ts';
-import { authenticateDevice, deviceKey, enrollDevice, refreshDevice, revokeDevice, rotateDeviceCredential } from '../src/devices.ts';
+import { approveSamplePairing, issueSampleAccount, MAX_SAMPLE_ACCOUNTS, parseSampleAccount, parseSampleAccounts, prepareNewDeviceSampleAccount, sampleWriteGrant } from '../src/sample-account.ts';
+import { authenticateDevice, enrollDevice, refreshDevice, revokeDevice, rotateDeviceCredential } from '../src/devices.ts';
 import { beginPairing, cancelPairing, consumePairing, connectorKey, type PairingStore } from '../src/pairing.ts';
 import { MemoryStore } from './fixtures/memory-store.ts';
-import { authorizationGrantActive, authorizationGrantEnd, claimAuthorizationGrant, replaceClientAuthorization } from '../src/grants.ts';
 
 const resource = 'https://wenlan-relay.example/mcp';
 const candidate = { tunnelOrigin: 'https://synthetic.trycloudflare.com', backendToken: 'b'.repeat(64), space: 'atlas-review' };
@@ -127,7 +126,7 @@ test('provisioning requires live device ownership and bounded account lifetime',
   assert.equal(await issueSampleAccount(store, device.id, candidate.backendToken, options, clock), null);
   for (const delta of [
     { username: '' }, { username: 'reviewer@example.com' }, { expiresAt: now },
-    { expiresAt: NaN }, { expiresAt: now + MAX_ACCOUNT_TTL_MS + 1 },
+    { expiresAt: NaN }, { expiresAt: now + 31 * 86_400_000 },
     { resource: 'http://wenlan-relay.example/mcp' },
     { resource: 'https://user:secret@wenlan-relay.example/mcp' },
     { resource: `${resource}?token=secret` }, { resource: `${resource}#ignored` },
@@ -238,101 +237,11 @@ test('a list of reviewer logins shares one consent shape, or enables none', asyn
   assert.equal(parseSampleAccounts(many.slice(1))?.length, MAX_SAMPLE_ACCOUNTS);
 });
 
-test('a reviewer login lives 30 days by default, or about a year when asked', async () => {
-  const { store, device } = await setup();
-  const options = { username: 'reviewer', resource, space: candidate.space };
-  const long = await prepareNewDeviceSampleAccount(device,
-    { ...options, expiresAt: now + MAX_ACCOUNT_TTL_MS }, clock);
-  assert.equal(long?.account.expiresAt, now + MAX_ACCOUNT_TTL_MS,
-    'an explicit lifetime may outlive the enrollment credential');
-  for (const expiresAt of [now, now - 1, NaN, now + MAX_ACCOUNT_TTL_MS + 1, now + 0.5]) {
-    assert.equal(await prepareNewDeviceSampleAccount(device, { ...options, expiresAt }, clock), null, String(expiresAt));
-  }
-  const issued = await issueSampleAccount(store, device.id, device.managementToken,
-    { username: 'muse-review', resource, expiresAt: now + MAX_ACCOUNT_TTL_MS }, clock);
-  assert.equal(issued?.account.expiresAt, now + MAX_ACCOUNT_TTL_MS);
-});
-
-test('extending a made-up device keeps its credential, generation and grants', async () => {
-  const { store, device } = await setup();
-  const day = 86_400_000;
-  const prepared = (await prepareNewDeviceSampleAccount(device,
-    { username: 'muse-review', resource, space: candidate.space, expiresAt: now + MAX_ACCOUNT_TTL_MS }, clock))!.account;
-  // The grant below runs on the real clock, so the login does too.
-  const account = { ...prepared, expiresAt: Date.now() + MAX_ACCOUNT_TTL_MS };
-  // A grant claimed against this device, with the credential about to lapse:
-  // the device is what caps it, and extension is what un-caps it.
-  const grant = { subject: device.id, connectorId: device.id, space: candidate.space, generation: 0 };
-  const identity = { grantId: 'grant-sample', clientId: 'client-sample' };
-  await replaceClientAuthorization(store, device.id, identity.clientId, 'e'.repeat(64));
-  assert.equal(await claimAuthorizationGrant(store, identity, grant, 'e'.repeat(64)), true);
-  const soon = Date.now() + day;
-  await store.transaction(async tx => {
-    const record = (await tx.get<Record<string, unknown>>(deviceKey(device.id)))!;
-    await tx.put(deviceKey(device.id), { ...record, expiresAt: soon });
-  });
-  assert.equal(await authorizationGrantEnd(store, identity, grant), soon);
-  const extended = await extendSampleDevice(store, [[account]], device.id, device.managementToken);
-  assert.ok(extended && extended.expiresAt > soon + 80 * day, 'a bounded 90-day step from now');
-  assert.ok(extended.expiresAt <= Date.now() + 90 * day);
-  assert.equal(await authorizationGrantActive(store, identity, grant), true);
-  assert.ok((await authorizationGrantEnd(store, identity, grant))! > soon + 80 * day,
-    'the grant keeps its own cap instead of dying with the credential');
-  // Same credential, same generation: the login and every grant still match.
-  const live = await authenticateDevice(store, device.id, device.managementToken);
-  assert.equal(live?.generation, 0);
-  assert.equal(live?.credentialExpiresAt, extended.expiresAt);
-  // Idempotent at the same moment, and never past the login that pins it.
-  assert.deepEqual(await extendSampleDevice(store, [[account]], device.id, device.managementToken,
-    () => extended.expiresAt - 90 * day), extended);
-  const short = { ...account, expiresAt: extended.expiresAt + 10 * day };
-  assert.deepEqual(await extendSampleDevice(store, [[short]], device.id, device.managementToken,
-    () => extended.expiresAt - day), { expiresAt: short.expiresAt }, 'capped by the login');
-  assert.deepEqual(await extendSampleDevice(store, [[{ ...account, expiresAt: extended.expiresAt + day }]],
-    device.id, device.managementToken, () => extended.expiresAt), { expiresAt: short.expiresAt },
-    'a shorter login never shrinks the credential');
-  // One library, a login on each host: the longer one decides, in any order.
-  for (const lists of [[[short], [account]], [[account], [short]]]) {
-    assert.ok((await extendSampleDevice(store, lists, device.id, device.managementToken,
-      () => extended.expiresAt - day))!.expiresAt > short.expiresAt);
-  }
-});
-
-test('no other device can be extended, and a lapsed one cannot be revived', async () => {
-  const { store, device } = await setup();
-  const day = 86_400_000;
-  const account = (await prepareNewDeviceSampleAccount(device,
-    { username: 'muse-review', resource, space: candidate.space, expiresAt: now + MAX_ACCOUNT_TTL_MS }, clock))!.account;
-  const at = (time: number) => () => time;
-  // A person's real device is in no sample binding.
-  const real = await enrollDevice(store, { ...candidate, tunnelOrigin: 'https://real.trycloudflare.com' },
-    { fetch: backend(), clock });
-  assert.ok(real);
-  assert.equal(await extendSampleDevice(store, [[account]], real.id, real.managementToken, clock), null);
-  assert.equal(await extendSampleDevice(store, [], device.id, device.managementToken, clock), null);
-  assert.equal(await extendSampleDevice(store, ['nope', null], device.id, device.managementToken, clock), null);
-  assert.equal(await extendSampleDevice(store, [[account]], device.id, 'f'.repeat(64), clock), null);
-  assert.equal(await extendSampleDevice(store, [[account]], device.id, candidate.backendToken, clock), null);
-  // A binding that no longer matches the live device pins nothing.
-  for (const changed of [{ generation: 1 }, { space: 'other' }, { managementHash: 'a'.repeat(64) },
-    { expiresAt: now + day }]) {
-    assert.equal(await extendSampleDevice(store, [[{ ...account, ...changed }]], device.id,
-      device.managementToken, at(now + 2 * day)), null, JSON.stringify(changed));
-  }
-  // After the wall there is nothing to extend; rotation ends the binding too.
-  assert.equal(await extendSampleDevice(store, [[account]], device.id, device.managementToken,
-    at(device.expiresAt)), null);
-  const rotated = await rotateDeviceCredential(store, device.id, device.managementToken, clock);
-  assert.ok(rotated);
-  assert.equal(await extendSampleDevice(store, [[account]], device.id, rotated.managementToken, clock), null);
-});
-
 test('only a grant still pinned to a made-up write library is a sample write grant', async () => {
   const { store, device } = await setup();
   const day = 86_400_000;
   const prepared = (await prepareNewDeviceSampleAccount(device,
-    { username: 'muse-review', resource, space: candidate.space, access: 'write',
-      expiresAt: now + MAX_ACCOUNT_TTL_MS }, clock))!.account;
+    { username: 'muse-review', resource, space: candidate.space, access: 'write' }, clock))!.account;
   const grant = { connectorId: device.id, space: candidate.space, generation: 0 };
   assert.equal(await sampleWriteGrant(store, [prepared], grant, clock), true);
   // A person's real device is in no sample binding, however it is described.

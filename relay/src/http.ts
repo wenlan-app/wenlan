@@ -7,7 +7,7 @@ import { AuthorityCapacityError } from './bounded-store.ts';
 import { validSecret } from './secrets.ts';
 import { listDeviceGrants, revokeDeviceGrant, validGrantId } from './grants.ts';
 import { authorizationRead, WHOLE_LIBRARY_SPACE } from './proxy.ts';
-import { approveSamplePairing, extendSampleDevice, parseSampleAccounts, sampleAccess, type SampleAccount } from './sample-account.ts';
+import { approveSamplePairing, parseSampleAccounts, sampleAccess, type SampleAccount } from './sample-account.ts';
 import { prepareReverseDevice } from './reverse-devices.ts';
 export { pairingCSS } from './pairing-style.ts';
 export { pairingJS } from './pairing-script.ts';
@@ -324,21 +324,6 @@ export async function handlePublicRequest(
     const credential = await enrollDevice(store, candidate(await jsonObject(request)));
     return credential ? Response.json(credential, { status: 201, headers: { 'cache-control': 'no-store' } })
       : failure(422, 'Protected connector could not be verified');
-  }
-  if (url.pathname === '/devices/extend-sample' && request.method === 'POST') {
-    // Only a device pinned by a configured sample login can be extended, and
-    // only by whoever holds its management credential; everything else is
-    // the same authentication failure, configured or not.
-    const { id, token } = deviceCredential(request);
-    if (Object.keys(await jsonObject(request)).length) throw new HttpFailure(400, 'Invalid request fields');
-    // The device API lives on this host alone, but a made-up library may
-    // be pinned by a login from either host, and the one that lives longest
-    // decides how far the credential goes.
-    const lists = [configuredSampleAccounts(env, publicOrigin),
-      typeof env.MUSE_ORIGIN === 'string' ? configuredSampleAccounts(env, env.MUSE_ORIGIN, true) : null];
-    const extended = await extendSampleDevice(store, lists, id, token);
-    return extended ? Response.json(extended, { headers: { 'cache-control': 'no-store' } })
-      : failure(401, 'Device authentication failed');
   }
   if (['/devices/refresh', '/devices/renew', '/devices/rotate', '/devices/revoke'].includes(url.pathname) && request.method === 'POST') {
     const { id, token } = deviceCredential(request);

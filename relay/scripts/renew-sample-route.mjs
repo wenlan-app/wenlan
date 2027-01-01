@@ -23,9 +23,7 @@ export async function renewSampleRoute(input, { fetcher = fetch, clock = Date.no
       || !enrollment || Object.keys(enrollment).sort().join(',') !== 'expiresAt,id,managementToken'
       || !validSecret(enrollment.id) || !validSecret(enrollment.managementToken)
       || !Number.isSafeInteger(enrollment.expiresAt) || enrollment.expiresAt <= now
-      // A login may outlive the enrollment: /devices/extend-sample carries the
-      // credential along, and the relay checks the live one.
-      || account.deviceId !== enrollment.id
+      || account.expiresAt > enrollment.expiresAt || account.deviceId !== enrollment.id
       || !sameHash(account.managementHash, await hashSecret(enrollment.managementToken))
       || !connector || Object.keys(connector).sort().join(',') !== 'backendToken,space,tunnelOrigin'
       || typeof connector.tunnelOrigin !== 'string' || tunnelOrigin(connector.tunnelOrigin) !== connector.tunnelOrigin
