@@ -7688,8 +7688,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   that is empty or already holds a Wenlan library, never one beside another way
   the library syncs, and never syncs a notes folder with that repository. Edits
   on two computers come together. A line the person typed stays when an AI tool
-  edits that page before it is sent: where the edits cannot be put together, that
-  version is kept as a page of its own. Signing out leaves every page here and on
+  edits that page before it is sent: if the other computer's version wins, the one with
+  their line is kept as a page of its own. Signing out leaves every page here and on
   GitHub. When the same person signs in again here, the library comes back to
   the same repository by itself, unless they had stopped it, also when GitHub
   cannot be reached just then or Wenlan restarts. While it waits, Settings and

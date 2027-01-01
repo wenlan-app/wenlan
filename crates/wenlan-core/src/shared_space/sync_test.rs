@@ -216,6 +216,16 @@ impl Member {
         self.db.get_page(id).await.unwrap().unwrap().content
     }
 
+    /// Whether a page in use holds `text`.
+    async fn has_text(&self, text: &str) -> bool {
+        self.db
+            .list_pages_by_space("active", None, 1_000_000, 0)
+            .await
+            .unwrap()
+            .iter()
+            .any(|page| page.content.contains(text))
+    }
+
     async fn history(&self, id: &str) -> Vec<crate::db::PageHistoryEntry> {
         self.db.list_page_history(id, 100).await.unwrap()
     }
@@ -1783,9 +1793,51 @@ async fn person_line_under_a_later_ai_edit_is_not_lost() {
     a.lib_sync(folder.path(), None).await.unwrap();
     lib_settle(&a, &b, folder.path()).await;
 
-    let expected = "Menu\n\nFish.\nRice with herbs.\nCake.\nPerson line.\nAI line.";
-    assert_eq!(a.content(&id).await, expected);
-    assert_eq!(b.content(&id).await, expected);
+    for member in [&a, &b] {
+        assert_eq!(
+            member.content(&id).await,
+            "Menu\n\nFish.\nRice with herbs.\nCake."
+        );
+        assert!(member.has_text("Person line.").await);
+    }
+
+    // A second clash on the same page takes nothing away.
+    a.ai_edit(&id, "Menu\n\nFish.\nRice with herbs.\nCake.\nTea.")
+        .await;
+    b.edit(&id, "Menu\n\nFish.\nRice with herbs.\nCake.\nCoffee.")
+        .await;
+    b.lib_sync(folder.path(), Some(&me)).await.unwrap();
+    a.lib_sync(folder.path(), None).await.unwrap();
+    lib_settle(&a, &b, folder.path()).await;
+    for member in [&a, &b] {
+        assert!(member.has_text("Person line.").await);
+        assert!(member.has_text("Coffee.").await);
+    }
+}
+
+/// The other computer archived the page over an edit of its own.
+#[tokio::test]
+async fn person_line_under_an_ai_edit_stays_when_the_page_is_archived_elsewhere() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(folder.path()).await;
+    let id = a
+        .write("Menu", "Menu\n\nFish.\nRice.", SPACE.to_string().into())
+        .await;
+    lib_settle(&a, &b, folder.path()).await;
+
+    a.edit(&id, "Menu\n\nFish.\nRice.\nPerson line.").await;
+    a.ai_edit(&id, "Menu\n\nFish.\nRice.\nPerson line.\nAI line.")
+        .await;
+    b.edit(&id, "Menu\n\nFish with herbs.\nRice.").await;
+    b.db.archive_page(&id).await.unwrap();
+    let me = a.library_member_id();
+    b.lib_sync(folder.path(), Some(&me)).await.unwrap();
+    a.lib_sync(folder.path(), None).await.unwrap();
+    lib_settle(&a, &b, folder.path()).await;
+
+    for member in [&a, &b] {
+        assert!(member.has_text("Person line.").await);
+    }
 }
 
 #[tokio::test]
@@ -1824,17 +1876,7 @@ async fn person_line_under_a_clashing_ai_edit_is_not_lost() {
     lib_settle(&a, &b, folder.path()).await;
 
     for member in [&a, &b] {
-        let pages = member
-            .db
-            .list_pages_by_space("active", None, 1_000_000, 0)
-            .await
-            .unwrap();
-        assert!(
-            pages
-                .iter()
-                .any(|page| page.content.contains("Person line.")),
-            "{pages:?}"
-        );
+        assert!(member.has_text("Person line.").await);
     }
 }
 

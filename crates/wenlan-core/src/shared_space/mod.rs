@@ -5267,9 +5267,15 @@ async fn together(
     let same_text = |version: &PageVersion| {
         version.page.title == base.page.title && version.page.body == base.page.body
     };
-    let ai_conflict = !people && !same_text(mine) && !same_text(winner);
-    if ai_conflict && winner.meta.archived {
-        return Ok(Together::Notice);
+    // An AI made one of the two texts. They are not joined by themselves, since
+    // the result could not say which lines are whose. What a person typed here
+    // since the version both come from is kept as a page of its own.
+    if !people && !same_text(mine) && !same_text(winner) {
+        return Ok(if person_typed_since(db, page, base).await? {
+            Together::Both
+        } else {
+            Together::Notice
+        });
     }
     let merged = (|| {
         let title = match pick(&base.page.title, &mine.page.title, &winner.page.title) {
@@ -5296,69 +5302,33 @@ async fn together(
             citations,
         })
     })();
-    if let Some(merged) = merged {
-        return Ok(Together::Merged(merged));
-    }
-    if !ai_conflict || nearest_person_differs(versions, mine, base) {
-        return Ok(Together::Both);
-    }
-    let history = db.list_page_history(&page.id, i64::MAX).await?;
-    // Rows are newest first. Only rows before the matching base are newer;
-    // without a match there is no safe boundary for this local history.
-    let at_base = history.iter().position(|row| {
-        row.content == base.page.body && row.title.as_deref() == Some(base.page.title.as_str())
-    });
-    let person_since_base = at_base.is_some_and(|at| {
-        history[..at].iter().enumerate().any(|(index, row)| {
-            matches!(
-                crate::authorship::version_author(&row.edited_by, &page.creation_kind),
-                crate::authorship::VersionAuthor::Person
-                    | crate::authorship::VersionAuthor::PersonAsked
-            ) && (row.content != history[index + 1].content
-                || row.title != history[index + 1].title)
-        })
-    });
-    Ok(if person_since_base {
-        Together::Both
-    } else {
-        Together::Notice
-    })
+    Ok(merged.map_or(Together::Both, Together::Merged))
 }
 
-/// A person's version after the base on the losing version's ancestry.
-fn nearest_person_differs(
-    versions: &[PageVersion],
-    mine: &PageVersion,
+/// Whether a person changed this page's title or text here after `base`. When
+/// `base` was never here (two edits arrived as one), every change counts.
+async fn person_typed_since(
+    db: &MemoryDB,
+    page: &Page,
     base: &PageVersion,
-) -> bool {
-    use version::Versioned;
-    let mut queue = std::collections::VecDeque::from([mine.sha.as_str()]);
-    let mut seen = HashSet::new();
-    while let Some(sha) = queue.pop_front() {
-        if sha == base.sha || !seen.insert(sha) {
-            continue;
-        }
-        if let Some(ancestor) = versions.iter().find(|version| version.sha == sha) {
-            if !comes_after(versions, ancestor, &base.sha) {
-                continue;
-            }
-            let parent = ancestor.parents().into_iter().find_map(|sha| {
-                versions.iter().find(|version| {
-                    version.sha == sha && comes_after(versions, *version, &base.sha)
-                })
-            });
-            if ancestor.by_person()
-                && parent.is_some_and(|parent| {
-                    ancestor.page.title != parent.page.title
-                        || ancestor.page.body != parent.page.body
-                })
-            {
-                return true;
-            }
-            queue.extend(ancestor.parents());
-        }
-    }
-    false
+) -> Result<bool, WenlanError> {
+    // Newest first.
+    let history = db.list_page_history(&page.id, i64::MAX).await?;
+    let after_base = history
+        .iter()
+        .position(|row| {
+            row.content == base.page.body && row.title.as_deref() == Some(base.page.title.as_str())
+        })
+        .unwrap_or(history.len());
+    Ok(history[..after_base].iter().enumerate().any(|(at, row)| {
+        matches!(
+            crate::authorship::version_author(&row.edited_by, &page.creation_kind),
+            crate::authorship::VersionAuthor::Person
+                | crate::authorship::VersionAuthor::PersonAsked
+        ) && history
+            .get(at + 1)
+            .is_none_or(|before| row.content != before.content || row.title != before.title)
+    }))
 }
 
 /// Whether the page is locked after `mine` and `winner`, made at the same
