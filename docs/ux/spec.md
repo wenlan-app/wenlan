@@ -7890,7 +7890,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   原文：「Sounds good, let's go build, you as the lead」（2026-12-16，經協調者轉述）。
   Qi-Xuan, 2026-12-24 ("OK" to "Show changes first in Activity, with what your tools read behind a filter").
 - **UX-CLI-22** `shipped` Once a day, when something changed, Wenlan keeps a
-  dated backup of the pages, memories, rules and skills, apart from the library.
+  dated backup of the pages, memories, rules, skills and the files added in the app, apart from the library.
   `wenlan backup` lists them; `wenlan backup restore` goes back to the newest or
   to a named one, also when a damaged library keeps Wenlan from starting. Going
   back is the person's own: it says what will happen and asks in their terminal,
@@ -7915,6 +7915,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   `a_restore_that_stopped_part_way_is_finished_by_running_it_again`,
   `a_backup_that_cannot_be_restored_changes_nothing`,
   `a_week_is_kept_and_a_shrunken_library_pushes_nothing_out`,
+  `ux_cli_22_a_file_added_in_the_app_comes_back`,
   `the_list_says_what_there_is_and_how_to_go_back`.
   原文：card "Yes, in this order"（2026-12-24），item 3 "A daily backup you can
   restore: one copy a day, and one step to go back".

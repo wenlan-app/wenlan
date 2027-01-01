@@ -95,6 +95,8 @@ const PARTS: &[Part] = &[
     part(Root::Home, "skills"),
     part(Root::Home, "spaces"),
     part(Root::Home, "spaces.toml"),
+    // The files a person added in the app: Wenlan's copy may be the only one.
+    part(Root::Home, "sources"),
     // The person's own page and what changed on it, so Undo still works.
     part(Root::Home, "USER.md"),
     part(Root::Home, "about-you.json"),
