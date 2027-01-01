@@ -407,6 +407,9 @@ fn ux_who_2_a_line_written_twice_is_kept_twice() {
     // The second copy is the AI's own: it may take it away.
     let plan = plan_sentence_gate(current, "## Tea\n\n$10\n", &HashSet::from([0, 1]));
     assert_eq!(plan, None);
+    // The copy that stays is the AI's own, so it does not stand for the person's.
+    let plan = plan_sentence_gate(current, "## Tea\n\n$10\n", &HashSet::from([2, 3]));
+    assert_eq!(plan.expect("two lines gone").content, current);
 }
 
 fn cite(occurrence: u32, locator: &str) -> wenlan_types::pages::PageCitation {

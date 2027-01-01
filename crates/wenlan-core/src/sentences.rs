@@ -337,7 +337,16 @@ pub(crate) async fn sentence_gate(
                 proposal.reason = by_hash.get(proposal.sentence_hash.as_str()).copied();
                 proposal
             })
-            .partition(|proposal| proposal.reason.is_some());
+            // A proposal names its sentence by hash, so accepting one for a line
+            // the page has twice could change the other copy.
+            .partition(|proposal| {
+                proposal.reason.is_some()
+                    && units
+                        .iter()
+                        .filter(|unit| unit.hash == proposal.sentence_hash)
+                        .count()
+                        == 1
+            });
         plan.proposals = proposals;
         plan.dropped = dropped;
     }

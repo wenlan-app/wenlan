@@ -1059,9 +1059,7 @@ pub fn plan_sentence_gate(
     }
     for op in &aligned {
         if let AlignOp::Equal(o, _) = op {
-            if protected.contains(o) {
-                copies.entry(old_norms[*o]).and_modify(|left| *left -= 1);
-            }
+            copies.entry(old_norms[*o]).and_modify(|left| *left -= 1);
         }
     }
     let lost: HashSet<usize> = aligned
