@@ -55,6 +55,9 @@ pub fn imported_title(content: &str) -> String {
 /// name from its text, or from the model (`model_named`), is named after the
 /// new text; a name someone gave it stays.
 pub fn title_after_edit(title: &str, was: &str, now: &str, model_named: bool) -> String {
+    if was == now {
+        return title.to_string();
+    }
     let first_line = |text: &str| {
         truncate_for_title(&crate::privacy::redact_pii(text.trim_start()))
             .trim_end()

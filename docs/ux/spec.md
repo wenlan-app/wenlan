@@ -3186,9 +3186,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_mem_16_an_old_decision_that_answers_comes_before_a_new_one_that_does_not`.
 - **UX-MEM-17** `shipped` A memory saved without a name goes by its first line
   everywhere, also after that line is edited; a name Wenlan's model made from the
-  old text goes too, and a name someone gave it stays. Only a memory on hold is
-  always renamed when the person corrects it, since its old name may state what
-  was wrong. In
+  old text goes too, and a name someone gave it stays. A name the model made on
+  another computer, or for a recap, stays too, since nothing here says a model
+  made it. Only a memory on hold is always renamed when the person corrects it,
+  since its old name may state what was wrong. In
   search, a memory in no Space shows no Space, never an internal id. Proposed
   by the agents, not yet confirmed by Qi-Xuan. Tests
   `ux_mem_17_an_edited_memory_goes_by_its_new_first_line`,

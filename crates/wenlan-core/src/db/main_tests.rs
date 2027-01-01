@@ -11114,6 +11114,9 @@ fn ux_mem_17_only_a_name_taken_from_the_text_follows_an_edit() {
         edit("The van is new.", "- **The van** is new."),
         "Sold the van"
     );
+    // Saved again with the same words: nothing to rename.
+    let same = crate::sources::title_after_edit("Van", "The van is new.", "The van is new.", true);
+    assert_eq!(same, "Van");
 }
 
 #[tokio::test]
