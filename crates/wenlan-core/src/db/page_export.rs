@@ -70,6 +70,9 @@ struct State {
     source_revision: i64,
     space_id: Option<String>,
     raw_citations: Option<String>,
+    /// A source is being deleted: saved copies that cannot be read are left
+    /// out. Everything else that needs the copies fails on one.
+    skip_unreadable: bool,
 }
 async fn state_on(conn: &libsql::Connection, id: &str) -> Result<Option<State>, WenlanError> {
     let mut rows=conn.query("SELECT id,title,summary,content,entity_id,space,source_memory_ids,version,status,created_at,last_compiled,last_modified,COALESCE(sources_updated_count,0),stale_reason,COALESCE(user_edited,0),COALESCE(changelog,'[]'),COALESCE(creation_kind,'distilled'),COALESCE(review_status,'confirmed'),workspace,citations,COALESCE(kind,'concept'),refresh_blocked_reason,COALESCE(review_required,0),incarnation,COALESCE(source_revision,0) FROM pages WHERE id=?1 AND status IN ('active','archived') AND COALESCE(kind,'concept')!='entity'",[id]).await.map_err(sql)?;
@@ -103,6 +106,7 @@ async fn state_on(conn: &libsql::Connection, id: &str) -> Result<Option<State>, 
         source_revision,
         space_id,
         raw_citations,
+        skip_unreadable: false,
     }))
 }
 async fn authorize_on(
@@ -182,10 +186,11 @@ async fn bundles_in_any_space_on(
         let raw: String = row.get(1).map_err(sql)?;
         let value: PageExportBundle = match serde_json::from_str(&raw) {
             Ok(value) => value,
-            Err(_) => {
+            Err(_) if page.skip_unreadable => {
                 log::warn!("[page_export] {key} cannot be read");
                 continue;
             }
+            Err(error) => return Err(error.into()),
         };
         if value.page_incarnation == page.incarnation {
             out.push(value)
@@ -508,12 +513,13 @@ async fn build_on(
 pub(super) async fn capture_on(
     conn: &libsql::Connection,
     id: &str,
-    allow_unreadable_head: bool,
+    skip_unreadable: bool,
 ) -> Result<Option<PageExportBundle>, WenlanError> {
-    let Some(page) = state_on(conn, id).await? else {
+    let Some(mut page) = state_on(conn, id).await? else {
         return Ok(None);
     };
-    if allow_unreadable_head {
+    page.skip_unreadable = skip_unreadable;
+    if skip_unreadable {
         let key = head_key(&page);
         match load::<Head>(conn, &key).await {
             Err(WenlanError::Json(_)) => {
@@ -555,6 +561,8 @@ pub(super) async fn capture_history_on(
 /// What the `[n]` numbers of a saved version pointed to, as last recorded for
 /// that version, wherever the page was then. Empty when the version was kept
 /// with no citations; `None` when nothing was kept for exactly this text.
+/// Refused when a copy of the page is gone, as a delete for good removes one
+/// that cannot be read: it may have been the one that knew these numbers.
 pub(super) async fn saved_citations_on(
     conn: &libsql::Connection,
     page_id: &str,
@@ -564,13 +572,23 @@ pub(super) async fn saved_citations_on(
     let Some(page) = state_on(conn, page_id).await? else {
         return Ok(None);
     };
-    Ok(bundles_in_any_space_on(conn, &page)
-        .await?
+    let bundles = bundles_in_any_space_on(conn, &page).await?;
+    let kept = bundles.len() as u64;
+    let found = bundles
         .into_iter()
         .filter(|b| b.kind == PageExportKind::Saved && b.version == version && b.content == body)
         .map(|b| (b.export_revision, b.citations.unwrap_or_default()))
         .max_by_key(|(revision, citations)| (!citations.is_empty(), *revision))
-        .map(|(_, citations)| citations))
+        .map(|(_, citations)| citations);
+    if found.is_none() && !crate::citations::marker_spans(body).is_empty() {
+        let head: Head = load(conn, &head_key(&page)).await?.unwrap_or_default();
+        if kept < head.revision {
+            return Err(WenlanError::Validation(
+                "restore_sources_unknown: a damaged saved copy of this page is gone, so Wenlan can't tell which sources the numbers in this version pointed to. Nothing was changed.".into(),
+            ));
+        }
+    }
+    Ok(found)
 }
 
 struct Pending {

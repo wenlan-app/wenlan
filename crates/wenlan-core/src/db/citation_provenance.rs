@@ -144,7 +144,7 @@ pub(super) async fn capture_on(
     locators: &[String],
     reason: &str,
 ) -> Result<(), WenlanError> {
-    capture_kind_on(conn, page_id, locators, None, reason).await
+    capture_kind_on(conn, page_id, locators, None, reason, false).await
 }
 
 pub(super) async fn capture_detached_on(
@@ -153,7 +153,17 @@ pub(super) async fn capture_detached_on(
     locators: &[String],
     reason: &str,
 ) -> Result<(), WenlanError> {
-    capture_kind_on(conn, page_id, locators, Some(true), reason).await
+    capture_kind_on(conn, page_id, locators, Some(true), reason, false).await
+}
+
+/// The source itself is being deleted: a damaged saved copy of the page, or a
+/// damaged counter of its copies, must not stop that.
+pub(super) async fn capture_deleted_on(
+    conn: &libsql::Connection,
+    page_id: &str,
+    locators: &[String],
+) -> Result<(), WenlanError> {
+    capture_kind_on(conn, page_id, locators, Some(true), "source removed", true).await
 }
 
 async fn capture_kind_on(
@@ -162,9 +172,9 @@ async fn capture_kind_on(
     locators: &[String],
     historical: Option<bool>,
     reason: &str,
+    skip_unreadable: bool,
 ) -> Result<(), WenlanError> {
-    // A damaged export counter must not stop a source from changing or going.
-    super::page_export::capture_on(conn, page_id, true).await?;
+    super::page_export::capture_on(conn, page_id, skip_unreadable).await?;
     let Some(page) = page_on(conn, page_id).await? else {
         return Ok(());
     };
@@ -997,7 +1007,7 @@ impl MemoryDB {
             let mut chunks=conn.query("SELECT id FROM memories WHERE source=?1 AND source_id=?2",libsql::params![request.source.as_str(),request.source_id.as_str()]).await.map_err(sql)?;
             while let Some(row)=chunks.next().await.map_err(sql)? {locators.push(row.get(0).map_err(sql)?);} drop(chunks);
             for page in pages {
-                capture_kind_on(&conn,&page,&locators,Some(record.state!=SourceLifecycleState::Active),&record.reason).await?;
+                capture_kind_on(&conn,&page,&locators,Some(record.state!=SourceLifecycleState::Active),&record.reason,false).await?;
                 conn.execute("UPDATE pages SET stale_reason=CASE stale_reason WHEN 'source_removed' THEN stale_reason ELSE 'source_updated' END,refresh_blocked_reason=NULL,sources_updated_count=COALESCE(sources_updated_count,0)+1,source_revision=COALESCE(source_revision,0)+1,citations=NULL WHERE id=?1",[page]).await.map_err(sql)?;
             }
             history.records.push(record);

@@ -760,6 +760,76 @@ async fn ux_who_7_a_memory_deletes_for_good_past_a_damaged_page_copy() {
     }
 }
 
+/// UX-WHO-7: only a delete gets past a damaged copy. Putting an earlier
+/// version back never guesses which source its numbers pointed to, neither
+/// while the copy that knew is damaged nor after the delete removed it.
+#[tokio::test]
+async fn ux_who_7_an_earlier_version_never_guesses_the_sources_of_a_damaged_copy() {
+    let (db, _dir) = test_db().await;
+    db.create_space("Research", None, false).await.unwrap();
+    for id in ["mem_a", "mem_b", "mem_pay"] {
+        db.upsert_documents(vec![crate::sources::RawDocument {
+            source: "memory".into(),
+            source_id: id.into(),
+            title: id.into(),
+            content: format!("What {id} says"),
+            space: Some("Research".into()),
+            ..Default::default()
+        }])
+        .await
+        .unwrap();
+    }
+    let sources = r#"["mem_a","mem_b","mem_pay"]"#;
+    // The page lists A first, but its `[1]` is B.
+    let cites = r#"[{"occurrence":1,"marker":1,"source_kind":"memory","locator":"mem_b","score":0.9,"status":"verified","scope":"sentence"}]"#;
+    {
+        let conn = db.conn.lock().await;
+        conn.execute("INSERT INTO pages(id,title,content,source_memory_ids,version,status,created_at,last_compiled,last_modified,space,workspace,incarnation,citations) VALUES('page','Pay','B is right. [1]',?1,1,'active','2026-01-01','2026-01-01','2026-01-01','Research','Research','incarnation1',?2)", [sources, cites]).await.unwrap();
+        conn.execute("INSERT INTO page_history(page_id,version,title,content,source_memory_ids,edited_by,created_at) VALUES('page',1,'Pay','B is right. [1]',?1,'test',1)", [sources]).await.unwrap();
+    }
+    let first = db.capture_page_export("page", &scope()).await.unwrap();
+    let current: Vec<String> = serde_json::from_str(sources).unwrap();
+    let links = db
+        .restored_page_links("page", 1, &current)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(links.citations.unwrap()[0].locator, "mem_b");
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE pages SET content='Newer',citations=NULL,version=2 WHERE id='page'",
+            (),
+        )
+        .await
+        .unwrap();
+    }
+    db.capture_page_export("page", &scope()).await.unwrap();
+    db.export_fixture_sql(
+        &format!(
+            "UPDATE app_metadata SET value=substr(value,1,length(value)-1)
+              WHERE key='export_v1:bundle:{}:'||?1",
+            hash("page\0incarnation1")
+        ),
+        &first.id,
+    )
+    .await;
+    assert!(db.restored_page_links("page", 1, &current).await.is_err());
+    assert!(db.capture_page_export("page", &scope()).await.is_err());
+
+    db.delete_memory_permanently("mem_pay").await.unwrap();
+    db.capture_page_export("page", &scope()).await.unwrap();
+    let error = db
+        .restored_page_links("page", 1, &current)
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        error.to_string().contains("restore_sources_unknown"),
+        "{error}"
+    );
+}
+
 /// An export that cannot be read is removed when it names a memory deleted for
 /// good, or is cut off so that nobody can tell; one about other memories stays.
 #[tokio::test]

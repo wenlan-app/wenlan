@@ -34801,11 +34801,10 @@ impl MemoryDB {
         for (page_id, legacy_sources) in affected_pages {
             // A physical removal retains occurrence metadata but must never
             // restore active cites edges to these retired aliases.
-            citation_provenance::capture_detached_on(
+            citation_provenance::capture_deleted_on(
                 conn,
                 &page_id,
                 &deleted_locators.iter().cloned().collect::<Vec<_>>(),
-                "source removed",
             )
             .await?;
             let mut remaining = Vec::new();
