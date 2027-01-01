@@ -2229,6 +2229,18 @@ describe("UX-FIND-4: a team's own side lists that team's rules", () => {
     expect(titles(await rulesTileSection())).toEqual(["Delegation"]);
   });
 
+  it("UX-FIND-4: a team's rules held back because tool sync is off say that, and how to turn it on", async () => {
+    mountSide(HOSTED, (command) => {
+      if (command === "team_rules_shared") throw new Error('409: {"error":"Tool sync is off.","code":"sync_off"}');
+      if (command === "team_rules_proposals") throw new Error("read failed");
+      return hosting([])(command);
+    });
+    const alert = (await screen.findByText(/^Tool sync is off, so this team’s rules can’t be shown/)).closest<HTMLElement>("[role=alert]")!;
+    expect(within(alert).getByText("wenlan rules on")).toBeInTheDocument();
+    expect(screen.queryByText(/wenlan team rules proposals/)).toBeNull();
+    expect(screen.queryByText("Couldn’t read this team’s rules.")).toBeNull();
+  });
+
   it("UX-FIND-4: a team side whose offered changes can't be listed doesn't claim there are none", async () => {
     mountSide(HOSTED, (command) => {
       if (command === "team_rules_proposals") throw new Error("read failed");

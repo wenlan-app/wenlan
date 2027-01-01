@@ -2563,6 +2563,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   original words from conversations. The groups come in this order: what you're
   working on, pages, points on the map, the words said in conversations, then
   topics. Memories, the AI's own notes, have no group of their own.
+  Search also works while the open page can't be saved; the page keeps its edit.
+  Test `UX-FIND-1: searches, with the editor still open, when the page cannot be
+  saved`.
   原文：一個框，結果包含頁、圖上的點和對話裡的原話。選擇卡「一个搜寻框找全部」（2026-11-01 22:19）；分組順序「正在做的事 → 笔记 → 图上的点 → 原话」、主題留在最後，「其他都可以」（2026-11-01 23:47）
 - **UX-FIND-2** `shipped` Opening a source shows that sentence with a little
   of what came before and after, and where it is used. You can expand it to
@@ -2745,7 +2748,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   limit; they never take Recent's places. One click opens a page. Hovering one
   shows a small x to take it off, the page's menu does too, and dragging
   changes the order. Taking one off never touches the page. With nothing
-  starred there is no Starred heading.
+  starred there is no Starred heading. Test `UX-FIND-6: a starred page dragged
+  down lands below the row it is dropped on, dragged up above it`.
   Stars stay on this computer, like a page's look (UX-LOOK-6). A team's side
   shows only starred pages of that team's Spaces; the example shows none.
   原文：「甚至在想導覽頁也能讓他們自由產生」「現在說的客製化還延伸到新的導覽，比如說要搞 skills hub or agents 等等 自由發揮」（2026-11-15 08:24–08:27）「可以」「是指 `我的` 用詞不好」（2026-11-15 13:20，草圖）「不放也行」（2026-11-15 13:21，那一段不放標題）「釘選左側改成丁選。大家也可以右鍵在左側邊欄的頁面丁選」（2026-11-15 13:53）草圖 C 獲選（2026-11-17，`Fixed.dc.html`：釘選有「釘選」小標題，下面接「最近」；取代「那一段不放標題」，右鍵改在各區的列表頁）選擇卡「Yes, update them」（2026-12-23 19:46Z，問：把規則改成新左欄的樣子）
@@ -8297,7 +8301,13 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   to a named one, also when a damaged library keeps Wenlan from starting. Going
   back is the person's own: it says what will happen and asks in their terminal,
   and an AI tool is told the command to pass on. What was there is kept, and the
-  receipt names the command that undoes it. Saved keys, sign-ins and settings are
+  receipt names the command that undoes it. The pages, rules and skills of a team
+  kept on this computer are in it too. They never go back by themselves, so a page
+  taken back since is never shown to teammates again. The receipt says where the older
+  copy is, and a page from it is shared again by hand for now. Who is in the team is in
+  no backup, nor are the folders of Spaces an older Wenlan hosted for a team, which name
+  everyone in them (proposed by the agents, 2027-01-01). A pages folder that overlaps one
+  a team shares gets no backup, and Wenlan says why. Saved keys, sign-ins and settings are
   in no backup and stay as they are: rules sync that was turned off stays off,
   and so does a tool that was turned off, or whose notes Wenlan was told not to
   read; memories from those notes that the backup holds come back with it.
@@ -8307,7 +8317,9 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   and says why, and a restore that stopped part way keeps the library closed
   until the same command finishes it. Seven are kept, plus any that hold more
   than twice as much as the newest, so a library that came back empty never
-  pushes out the whole ones. `wenlan status` names the last one, and why the last
+  pushes out the whole ones. When all rules, all skills or all added files are gone, the
+  newest copy that has them stays too. One file deleted among others that stay is kept
+  for the seven backups, no longer. `wenlan status` names the last one, and why the last
   try failed when it did. Tests
   `ux_cli_22_a_damaged_library_comes_back_whole_and_the_restore_can_be_undone`,
   `going_back_keeps_which_tools_are_on_and_can_be_undone`,
@@ -8319,7 +8331,8 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   `a_week_is_kept_and_a_shrunken_library_pushes_nothing_out`,
   `ux_cli_22_a_file_added_in_the_app_comes_back`,
   `ux_cli_22_added_files_are_copied_after_the_database`,
-  `the_list_says_what_there_is_and_how_to_go_back`.
+  `the_list_says_what_there_is_and_how_to_go_back`,
+  `ux_cli_22_the_backup_holds_the_teams_pages`.
   原文：card "Yes, in this order"（2026-12-24），item 3 "A daily backup you can
   restore: one copy a day, and one step to go back".
 
