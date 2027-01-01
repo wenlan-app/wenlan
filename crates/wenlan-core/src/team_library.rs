@@ -1086,6 +1086,7 @@ impl Library {
             .collect();
         let mut removed = Vec::new();
         for (id, revisions) in &mut data.manifest.records {
+            let team_changed_it = revisions.len() > 1;
             let Some(record) = revisions.last_mut().filter(|record| record.migrated_page) else {
                 continue;
             };
@@ -1105,8 +1106,19 @@ impl Library {
             // A new incarnation, a move, an edit or stale source evidence
             // invalidates the host snapshot we inherited. A reviewed edit
             // lives in the library and keeps that original host witness.
+            let host = space.authorized.legacy_head(id);
+            let went_back = |proof: &team::LegacyHeadProof| {
+                host.is_some_and(|host| host.revision < proof.revision)
+            };
+            if team_changed_it && record.legacy_origin.as_ref().is_some_and(went_back) {
+                // A page's number only falls when the host's library went back
+                // to an earlier day. The page is still shared there, and what
+                // the team wrote is nowhere else.
+                record.legacy_origin = host.cloned();
+                changed = true;
+            }
             let proof = record.legacy_origin.as_ref();
-            if proof.is_none() || proof != space.authorized.legacy_head(id) {
+            if proof.is_none() || proof != host {
                 removed.push(id.clone());
                 continue;
             }
@@ -1733,6 +1745,95 @@ mod tests {
             library.create_group(&owner.id, "Empty", true).unwrap(),
             empty
         );
+    }
+
+    /// A host goes back to an earlier day's library. What a teammate wrote on
+    /// a page of theirs is only here, so it stays while the page is shared.
+    #[test]
+    fn ux_cli_22_a_teammates_edit_stays_when_the_host_goes_back_to_an_earlier_day() {
+        let dir = tempfile::tempdir().unwrap();
+        let team_path = dir.path().join(crate::team::TEAM_FILE);
+        let owner = crate::team::ensure_owner(&team_path, "Owner").unwrap();
+        let info = crate::team::read_team(&team_path).unwrap().info().unwrap();
+        let library = Library::new(team_path.clone(), false);
+        let group = TeamGroup {
+            id: "wedding".into(),
+            name: "Wedding".into(),
+            restricted: true,
+        };
+        let person = TeamPerson {
+            id: owner.id.clone(),
+            name: owner.name.clone(),
+            owner: true,
+        };
+        // The host's library holds `revision` of the page, shared in the Space.
+        let host = |revision: Option<i64>| {
+            let item = new_item(
+                &info,
+                &person,
+                "guests".into(),
+                Some(group.id.clone()),
+                TeamItemKind::Page,
+                TeamText {
+                    title: "Guests".into(),
+                    body: "Ana".into(),
+                },
+            );
+            let mut authorized = team::SharedFolderPages::default();
+            let mut heads = Vec::new();
+            if let Some(revision) = revision {
+                let proof = team::LegacyHeadProof {
+                    stay: "stay".into(),
+                    revision,
+                    source_revision: 0,
+                };
+                authorized
+                    .legacy_active_heads
+                    .insert("guests".into(), proof);
+                heads.push(LegacyHead {
+                    item: TeamItem { revision, ..item },
+                    private_source: false,
+                    file: None,
+                });
+            }
+            vec![LegacySpace {
+                group: group.clone(),
+                folder: dir.path().into(),
+                authorized,
+                heads,
+                possible_copies: BTreeSet::new(),
+            }]
+        };
+        let body = || library.current("guests").unwrap().map(|item| item.body);
+        library.reconcile_legacy_spaces(host(Some(5))).unwrap();
+        assert_eq!(body().as_deref(), Some("Ana"));
+        // A teammate adds a guest in the team's library.
+        let mut data = library.read().unwrap();
+        let pages = data.manifest.records.get_mut("guests").unwrap();
+        let first = pages.last().unwrap();
+        let next = Record {
+            item: TeamItem {
+                revision: first.item.revision + 1,
+                body: "Ana, Ben".into(),
+                ..first.item.clone()
+            },
+            brief: false,
+            private_source: false,
+            citations: Vec::new(),
+            migrated_page: true,
+            legacy_origin: first.legacy_origin.clone(),
+            legacy_file: None,
+        };
+        pages.push(next);
+        data.save().unwrap();
+
+        library.reconcile_legacy_spaces(host(Some(3))).unwrap();
+        assert_eq!(body().as_deref(), Some("Ana, Ben"));
+        library.reconcile_legacy_spaces(host(Some(3))).unwrap();
+        assert_eq!(body().as_deref(), Some("Ana, Ben"));
+        // Control: once the host doesn't share it any more, it leaves the team.
+        library.reconcile_legacy_spaces(host(None)).unwrap();
+        assert_eq!(body(), None);
     }
 
     #[test]
