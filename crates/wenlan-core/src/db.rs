@@ -58495,6 +58495,12 @@ impl MemoryDB {
             let _ = conn.execute("ROLLBACK", ()).await;
             return Err(error);
         }
+        if let Some(memory_id) = basis.decision.as_deref() {
+            if let Err(error) = settled_decisions::refuse_if_fallen(&conn, memory_id).await {
+                let _ = conn.execute("ROLLBACK", ()).await;
+                return Err(error);
+            }
+        }
 
         let reviewed_source_update = match (
             consume_revision_id,

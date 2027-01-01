@@ -562,6 +562,39 @@ pub async fn update_page(
     .await
 }
 
+/// [`update_page`] for a check that follows `memory_id`: see
+/// [`BasisWrite::decision`].
+pub(crate) async fn update_page_for_decision(
+    db: &MemoryDB,
+    page_id: &str,
+    req: UpdatePageRequest,
+    memory_id: &str,
+    knowledge_path: Option<&Path>,
+    citations: Option<(String, String)>,
+) -> Result<WriteResult, WenlanError> {
+    let basis = BasisWrite {
+        decision: Some(memory_id.to_string()),
+        ..BasisWrite::default()
+    };
+    update_page_impl(
+        db,
+        page_id,
+        req,
+        "re_distill",
+        false,
+        None,
+        knowledge_path,
+        citations,
+        None,
+        false,
+        false,
+        None,
+        None,
+        &basis,
+    )
+    .await
+}
+
 /// Update only the Page body while preserving the sources from the exact
 /// generation loaded inside PageWrite's CAS. This is the manual-editor seam:
 /// the HTTP request does not own `source_memory_ids`, so a source attached

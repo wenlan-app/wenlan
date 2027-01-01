@@ -2969,6 +2969,7 @@ pub async fn handle_update_page(
                 member_projected_body: !private,
                 person_asked: None,
                 restored_from,
+                decision: None,
                 follows: false,
                 person_fix: false,
                 summary: None,
@@ -3710,6 +3711,7 @@ async fn handle_refresh_page_inner(
                 space_guard: space_guard.clone(),
                 person_asked: person_asked.clone(),
                 restored_from,
+                decision: None,
                 follows: false,
                 person_fix: person_fix.is_some(),
                 // A member's summary lands with the body, under its check.
