@@ -21,6 +21,11 @@ for(const tool of ['Info','Mind map'])test(`keeps ${tool} state on its Wiki page
  if(tool==='Mind map')await expect(page.getByRole('region',{name:'Canvas for Fixture architecture',exact:true})).toBeVisible();
  await page.screenshot({path:info.outputPath('restored.png')});expect(errors.pageErrors).toEqual([]);
 });
+test('an open panel leaves no strip of the page between the tabs and the page tools',async({page})=>{
+ const {errors}=await boot(page);await page.getByRole('button',{name:'Info',exact:true}).click();await expect(page.locator('.page-info-drawer')).toBeVisible();
+ const tabs=(await page.locator('.note-group-header').first().boundingBox())!;const tools=(await page.locator('.wiki-shared-tools-rail').boundingBox())!;
+ expect(tools.x).toBeLessThanOrEqual(tabs.x+tabs.width+1);expect(errors.pageErrors).toEqual([]);
+});
 for(const width of [1440,375])test(`an Info connection opens an unseen Wiki page with its inspector closed ${width}`,async({page},info)=>{
  const {errors}=await boot(page,width);await page.getByRole('button',{name:'Info',exact:true}).click();const pane=page.locator('.page-info-drawer');await expect(pane.getByRole('button',{name:'Weekly fixture recap',exact:true})).toHaveCount(1);await pane.getByRole('button',{name:'Why fixtures stay deterministic',exact:true}).click();await expect(page.locator('.note-tabs [role=tab][aria-selected=true]')).toContainText('Why fixtures stay deterministic');await expect(page.getByRole('button',{name:'Info',exact:true})).toHaveAttribute('aria-expanded','false');await expect(page.locator('.page-info-drawer')).toHaveCount(0);await page.screenshot({path:info.outputPath('linked-page-default.png')});expect(errors.pageErrors).toEqual([]);
 });
