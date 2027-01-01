@@ -158,7 +158,7 @@ def bring_back():
     if unexpected:
         raise Refused("unexpected changed files: " + ", ".join(sorted(unexpected)))
     git("add", "--", *sorted(changed))
-    git("commit", "-m", f"chore: main has version {version} after its release branch", "--", *sorted(changed))
+    git("commit", "-m", f"chore: main has version {version} after its release branch", "-m", "Built-by: automation", "--", *sorted(changed))
     print(f"branch release-back-{version} is ready. Open its pull request, then delete the branch release")
 
 

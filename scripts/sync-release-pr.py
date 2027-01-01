@@ -213,7 +213,7 @@ def synchronize_release_branch(
     if staged.returncode == 1:
         version = Path("version.txt").read_text(encoding="utf-8").strip()
         run_command(
-            ["git", "commit", "-m", f"chore: sync versions to {version}"], check=True
+            ["git", "commit", "-m", f"chore: sync versions to {version}", "-m", "Built-by: automation"], check=True
         )
 
     remote = run_command(
