@@ -893,3 +893,57 @@ async fn ux_anywhere_14_two_that_start_at_once_in_an_empty_repository_are_asked(
     );
     assert_eq!(world.on_github(), there);
 }
+
+/// The first thing that goes to an empty repository is the list that names
+/// this computer. A computer that is second by a moment sends nothing and
+/// sees the other library.
+#[tokio::test]
+async fn ux_anywhere_14_github_takes_the_name_of_one_before_any_page_is_sent() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    let phone = world.computer("phone").await;
+    laptop.write("Japan", "Tokyo first.").await;
+    phone.write("Private", "Only here.").await;
+    for computer in [&laptop, &phone] {
+        let pass = computer.pass().await;
+        assert!(matches!(pass, Pass::Same { .. }), "{pass:?}");
+    }
+    let begin = async |computer: &Computer| {
+        let settings = computer.data.join(shared_space::SETTINGS_FILE);
+        let (sign_in, url) = (&world.sign_in, world.url());
+        ended(
+            begin_from(
+                &computer.data,
+                REPO,
+                &settings,
+                "Alex",
+                sign_in,
+                url,
+                &|| true,
+            )
+            .await,
+        )
+    };
+    let pass = begin(&laptop).await;
+    assert!(matches!(pass, Pass::Same { .. }), "{pass:?}");
+    let there = world.on_github();
+    assert!(there.iter().any(|name| name.ends_with(SPACE_FILE)));
+    assert!(!there.iter().any(|name| name.contains("/members/")));
+
+    let taken = Pass::Stopped(FolderSyncProblem::TakenBackOnGithub);
+    assert_eq!(begin(&phone).await, taken);
+    assert_eq!(world.on_github(), there);
+    let settings = phone.data.join(shared_space::SETTINGS_FILE);
+    let library = Scope::Library;
+    let share = || shared_space::share_settings_at(&settings, &library).unwrap();
+    assert!(share().is_none(), "it is not on");
+
+    laptop.sync().await;
+    phone.says_yes().await;
+    phone.sync().await;
+    laptop.sync().await;
+    for computer in [&laptop, &phone] {
+        let pages = computer.db.list_pages("active", 100, 0).await.unwrap();
+        assert_eq!(pages.len(), 2);
+    }
+}

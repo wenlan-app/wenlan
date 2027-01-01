@@ -15,7 +15,7 @@
 //! person uses Wenlan in.
 
 use super::*;
-use crate::shared_space::{pictures, version, SPACE_FILE};
+use crate::shared_space::{self, pictures, version, SPACE_FILE};
 
 /// The folder in the data folder that holds the copies.
 pub const DIR: &str = "github-library";
@@ -127,6 +127,73 @@ pub(super) async fn sync_from(
         ))),
         ended => ended,
     }
+}
+
+/// A repository that holds no library yet first takes only the list that names
+/// this computer. GitHub lets one of two computers that begin at the same
+/// moment through, so nothing of the other one's is ever sent: it ends with
+/// [`FolderSyncProblem::TakenBackOnGithub`] and its library is off again.
+pub async fn begin(
+    root: &Path,
+    repository: &str,
+    settings_path: &Path,
+    member_name: &str,
+    sign_in: &Arc<GithubSignIn>,
+    wanted: Wanted<'_>,
+) -> Pass {
+    let url = format!("https://github.com/{repository}.git");
+    ended(
+        begin_from(
+            root,
+            repository,
+            settings_path,
+            member_name,
+            sign_in,
+            url,
+            wanted,
+        )
+        .await,
+    )
+}
+
+pub(super) async fn begin_from(
+    root: &Path,
+    repository: &str,
+    settings_path: &Path,
+    member_name: &str,
+    sign_in: &Arc<GithubSignIn>,
+    url: String,
+    wanted: Wanted<'_>,
+) -> Result<Done, End> {
+    let folder = folder_for(root, repository).ok_or(FolderSyncProblem::NotAllowed)?;
+    let list = folder.join(SYNC_DATA).join(SPACE_FILE);
+    if list.exists() || !wanted() {
+        return Ok(Done::default());
+    }
+    shared_space::begin_library(settings_path, &folder, member_name).await?;
+    let send = || {
+        let none = MayDelete::default();
+        sync_from(
+            root,
+            repository,
+            none,
+            Which::Here,
+            sign_in,
+            url.clone(),
+            wanted,
+        )
+    };
+    let mut end = send().await;
+    if matches!(end, Err(End::Later(_))) {
+        // GitHub may have changed between the look and the sending.
+        end = send().await;
+    }
+    if end.is_err() {
+        shared_space::leave_at(settings_path, &shared_space::Scope::Library)?;
+        // Without its list the copy is made anew the next time.
+        let _ = std::fs::remove_file(&list);
+    }
+    end
 }
 
 /// Nobody but Wenlan uses its copy, so what the person would have to settle

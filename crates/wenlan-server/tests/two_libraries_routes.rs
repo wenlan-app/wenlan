@@ -64,6 +64,7 @@ async fn ux_anywhere_14_only_the_person_brings_two_libraries_together() {
     assert_eq!((both.here.pages, both.there.pages), (1, 1));
     let yes_to = |library: &str| serde_json::json!({ "folder": path, "member_name": "Ana", "bring_together": library });
     let yes = yes_to(&both.library);
+    let look_again = look.clone();
     let (_, body) = post(&router, Request::builder(), LOOK, look).await;
     let seen: SharedFolderResponse = serde_json::from_slice(&body).unwrap();
     assert!(seen.shared.unwrap().two_libraries.is_none());
@@ -76,6 +77,18 @@ async fn ux_anywhere_14_only_the_person_brings_two_libraries_together() {
     let (status, _) = post(&router, Request::builder(), SYNC, yes.clone()).await;
     assert!(status.is_client_error(), "an AI tool cannot say yes");
     assert_eq!(db.list_pages("active", 10, 0).await.unwrap().len(), 1);
+
+    // A yes with one page or Space says nothing about the library.
+    for other in [
+        "/api/spaces/Home/shared/sync",
+        "/api/pages/page_1/shared/sync",
+    ] {
+        let (status, _) = post(&router, common::person_request(), other, yes.clone()).await;
+        assert!(status.is_client_error(), "{other}: {status}");
+    }
+    let (_, body) = post(&router, common::person_request(), LOOK, look_again).await;
+    let seen: SharedFolderResponse = serde_json::from_slice(&body).unwrap();
+    assert!(seen.shared.unwrap().two_libraries.is_some());
 
     let (status, body) = post(&router, common::person_request(), SYNC, yes).await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));

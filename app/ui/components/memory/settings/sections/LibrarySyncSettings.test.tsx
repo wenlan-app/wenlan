@@ -175,6 +175,15 @@ describe("library sync row", () => {
     await waitFor(() => expect(shareLibrary).toHaveBeenCalledWith(FOLDER, "m-1", null));
   });
 
+  it("UX-ANYWHERE-14: says that a library is still arriving while only its files are there", async () => {
+    vi.mocked(open).mockResolvedValue(FOLDER);
+    vi.mocked(lookInSharedFolder).mockRejectedValue("The library in this folder is still arriving. Nothing was sent.");
+    renderRow();
+    await userEvent.click(await screen.findByRole("button", { name: "Sync to other computers and phone" }));
+    await userEvent.click(screen.getByRole("button", { name: "Choose…" }));
+    expect(await screen.findByText("The library in this folder is still arriving. Try again once it is all here.")).toBeInTheDocument();
+  });
+
   it("UX-ANYWHERE-14: shows what two libraries hold, and brings them together only after a yes", async () => {
     vi.mocked(open).mockResolvedValue(FOLDER);
     vi.mocked(lookInSharedFolder).mockResolvedValue({

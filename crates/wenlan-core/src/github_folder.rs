@@ -277,6 +277,7 @@ struct Plan {
 }
 
 /// What a pass did.
+#[derive(Default)]
 struct Done {
     sent: usize,
     received: usize,

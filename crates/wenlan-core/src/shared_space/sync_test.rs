@@ -4388,7 +4388,9 @@ async fn ux_anywhere_14_a_library_is_known_by_its_own_id_and_not_by_its_pages() 
     let list = engine.join(SPACE_FILE);
     let aside = folder.join("aside.json");
     std::fs::rename(&list, &aside).unwrap();
-    assert!(asked(&b, folder).await.is_some(), "the files name it too");
+    let files_first = super::two_libraries(&b.db, &b.settings(), folder, None).await;
+    let said = format!("{files_first:?} {:?}", peek_folder(folder));
+    assert_eq!(said.matches("still arriving").count(), 2, "{said}");
     std::fs::rename(&aside, &list).unwrap();
 
     // A yes is for the library it was about, and no other.
@@ -4462,6 +4464,55 @@ async fn ux_anywhere_14_files_beside_a_list_that_does_not_name_them_wait_for_a_y
     assert!(titled(&a, "Trip").await.is_some());
 }
 
+/// A computer can't know of a library its cloud drive has not brought any of.
+/// It begins one of its own, and once the other one is there neither takes
+/// anything of the other before the yes.
+#[tokio::test]
+async fn ux_anywhere_14_a_library_that_arrives_late_is_mixed_with_nothing_before_a_yes() {
+    let (first, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (first, folder) = (first.path(), folder.path());
+    let a = Member::new("Lucian").await;
+    let b = Member::new("h1646").await;
+    let space = || WriteSpaceTarget::Uncategorized;
+    a.write("Bread", "Rye on Mondays.", space()).await;
+    b.write("Trip", "Two days in Lisbon.", space()).await;
+    a.lib_sync(first, None).await.unwrap();
+    b.lib_sync(folder, None).await.unwrap();
+    // The drive brings a's files, and its list in the place of b's.
+    let (from, to) = (
+        library::engine_folder(first),
+        library::engine_folder(folder),
+    );
+    let members = Path::new(version::MEMBERS_DIR).join(a.library_member_id());
+    std::fs::rename(from.join(&members), to.join(&members)).unwrap();
+    std::fs::copy(from.join(SPACE_FILE), to.join(SPACE_FILE)).unwrap();
+
+    b.write("Packing", "Boots.", space()).await;
+    let before = folder_files(&to);
+    for one in [&a, &b] {
+        join_at(&one.settings(), &library(), folder, one.name).unwrap();
+        let passes = sync_shared_spaces(&one.db, &one.settings(), None, None, &[], None).await;
+        assert!(
+            format!("{passes:?}").contains("another library"),
+            "{passes:?}"
+        );
+    }
+    assert_eq!(folder_files(&to), before);
+    assert!(titled(&b, "Bread").await.is_none() && titled(&a, "Trip").await.is_none());
+
+    let two = asked(&b, folder).await.expect("both hold something");
+    b.lib_sync(folder, Some(&b.library_member_id()))
+        .await
+        .unwrap_err();
+    agree_to_library(&b.settings(), folder, &two.library)
+        .await
+        .unwrap();
+    b.lib_sync(folder, None).await.unwrap();
+    for title in ["Bread", "Packing", "Trip"] {
+        assert!(titled(&b, title).await.is_some(), "{title}");
+    }
+}
+
 /// Libraries that came together before Wenlan asked go on without a question.
 #[tokio::test]
 async fn ux_anywhere_14_an_update_asks_nothing_about_what_is_one_already() {
@@ -4479,10 +4530,11 @@ async fn ux_anywhere_14_an_update_asks_nothing_about_what_is_one_already() {
     let mut settings: serde_json::Value = serde_json::from_str(&text).unwrap();
     settings.as_object_mut().unwrap().remove("met").unwrap();
     std::fs::write(b.settings(), settings.to_string()).unwrap();
+    // Files the list does not name can be from another library.
+    let two = asked(&b, folder).await.expect("only the list counts");
+    assert_eq!(two.library, "from-before");
+    std::fs::remove_dir_all(members.join("from-before")).unwrap();
     assert_eq!(asked(&b, folder).await, None);
-    // From here on it asks.
-    std::fs::create_dir_all(members.join("a-new-one")).unwrap();
-    assert!(asked(&b, folder).await.is_some());
 }
 
 #[tokio::test]

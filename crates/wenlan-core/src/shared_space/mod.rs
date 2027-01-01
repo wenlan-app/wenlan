@@ -104,8 +104,8 @@ pub mod rules;
 pub mod skills;
 mod team_offer;
 mod team_skill_offer;
-pub(crate) use meeting::knows_library;
-pub use meeting::{agree_to_library, meet, two_libraries, ASKS_FIRST};
+pub use meeting::{agree_to_library, meet, two_libraries, ASKS_FIRST, STILL_ARRIVING};
+pub(crate) use meeting::{begin_library, knows_library};
 #[cfg(any(test, feature = "scratch-config"))]
 pub use received_rules::keep_received_for_test;
 pub(crate) use received_rules::project_layers as received_project_layers;
@@ -1979,6 +1979,7 @@ pub fn remember_team(
 }
 
 /// What a folder shares, for joining it: `None` when it shares nothing yet.
+/// Refused while a library's files are there and its list is not.
 pub fn peek_folder(
     folder: &Path,
 ) -> Result<Option<wenlan_types::shared_space::SharedFolder>, WenlanError> {
@@ -1988,6 +1989,9 @@ pub fn peek_folder(
         Some(file) => file,
         None => match read_space_file(&library::engine_folder(folder)) {
             Ok(Some(file)) if file.library => file,
+            Ok(None) if meeting::has_files(&library::engine_folder(folder)) => {
+                return Err(WenlanError::Conflict(STILL_ARRIVING.into()));
+            }
             _ => return Ok(None),
         },
     };

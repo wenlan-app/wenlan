@@ -25,6 +25,11 @@ pub const ASKS_FIRST: &str = "This place already holds another library, and this
     has things of its own too. Nothing was sent. Stop syncing here if it is on, then set it up \
     again: Wenlan asks you once before it brings the two together.";
 
+/// What a caller is told while a cloud drive brought a library's files and not
+/// its list yet.
+pub const STILL_ARRIVING: &str = "The library in this folder is still arriving. Nothing was \
+    sent. Try again once your cloud drive has brought all of it.";
+
 /// Between the ids in [`TwoLibraries::library`]. No id has one.
 const AND: char = '+';
 
@@ -55,6 +60,11 @@ impl There {
     }
 }
 
+/// Whether a library's files are in `folder`.
+pub(super) fn has_files(folder: &Path) -> bool {
+    !There::look(folder, None).with_files.is_empty()
+}
+
 impl SettingsStore {
     fn strangers(&self, there: &There) -> BTreeSet<String> {
         let mine = self.library.iter().map(|share| &share.member_id);
@@ -79,11 +89,30 @@ pub(super) fn strangers_in(
     let store = read_settings(settings_path)?;
     let own = store.library.as_ref().map(|share| &share.member_id);
     if store.met.is_none() && own.is_some_and(|id| there.named.contains(id)) {
-        // It synced here before Wenlan asked: what is here came together then.
-        accept(settings_path, there.all())?;
-        return Ok(BTreeSet::new());
+        // It synced here before Wenlan asked: what the list names came
+        // together then. Files it does not name can be from another library.
+        accept(settings_path, there.named.clone())?;
+        return Ok(read_settings(settings_path)?.strangers(&there));
     }
     Ok(store.strangers(&there))
+}
+
+/// This computer begins the library in an empty `folder`: its settings and a
+/// list that names it, and nothing else of the person's.
+pub(crate) async fn begin_library(
+    settings_path: &Path,
+    chosen: &Path,
+    member_name: &str,
+) -> Result<(), WenlanError> {
+    let settings = super::join_at(settings_path, &Scope::Library, chosen, member_name)?;
+    let folder = folder_for(&Scope::Library, &settings.folder);
+    let settings_path = settings_path.to_path_buf();
+    let me = SpaceMember {
+        id: settings.member_id,
+        name: settings.member_name,
+    };
+    blocking(move || ensure_library_file(&settings_path, &folder, &me)).await?;
+    Ok(())
 }
 
 fn accept(settings_path: &Path, ids: BTreeSet<String>) -> Result<(), WenlanError> {
@@ -235,6 +264,12 @@ async fn compare(
     if strangers.is_empty() {
         return Ok((strangers, None));
     }
+    let folder = folder_for(&Scope::Library, &chosen.to_string_lossy());
+    let whole = crate::github_folder::library::repository_of(chosen).is_some();
+    let listed = folder.clone();
+    if !whole && blocking(move || read_space_file(&listed)).await?.is_none() {
+        return Err(WenlanError::Conflict(STILL_ARRIVING.into()));
+    }
     let (own_spaces, own_pages) = own_shares(settings_path)?;
     let personal: HashSet<String> = db.personal_rule_page_ids().await?.into_iter().collect();
     let mut here = LibraryHolds::default();
@@ -257,13 +292,14 @@ async fn compare(
     if here == LibraryHolds::default() {
         return Ok((strangers, None));
     }
-    let folder = folder_for(&Scope::Library, &chosen.to_string_lossy());
-    let there = blocking(move || holds(&folder, rules_here.is_some())).await?;
-    // Git brings all of it or nothing. A cloud drive may still bring the
-    // pages, so there an empty look says nothing.
-    let whole = crate::github_folder::library::repository_of(chosen).is_some();
-    if whole && there == LibraryHolds::default() {
-        return Ok((strangers, None));
+    let mut there = blocking(move || holds(&folder, rules_here.is_some())).await?;
+    if there == LibraryHolds::default() {
+        // Git brings all of it or nothing. A cloud drive may still bring the
+        // pages.
+        if whole {
+            return Ok((strangers, None));
+        }
+        there.arriving = true;
     }
     let library = Vec::from_iter(strangers.iter().cloned()).join(&AND.to_string());
     let question = TwoLibraries {

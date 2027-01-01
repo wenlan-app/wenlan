@@ -296,7 +296,7 @@ pub(crate) fn register_extended(router: TrackedRouter<SharedState>) -> TrackedRo
 
 /// The name other members see for this person: the one asked for, else
 /// the profile's.
-async fn shared_member_name(
+pub(crate) async fn shared_member_name(
     db: &wenlan_core::db::MemoryDB,
     asked: Option<&str>,
 ) -> Result<String, ServerError> {
@@ -419,6 +419,12 @@ pub(crate) async fn shared_sync(
         )
     };
     let settings = wenlan_core::shared_space::settings_path();
+    let whole = matches!(scope, wenlan_core::shared_space::Scope::Library);
+    if req.bring_together.is_some() && !whole {
+        return Err(ServerError::ValidationError(
+            "only the whole library can be brought together with another one".into(),
+        ));
+    }
     if let Some(host) = req.host {
         return host_sync(&db, scope, host, &settings, page_root.as_deref()).await;
     }
@@ -426,9 +432,7 @@ pub(crate) async fn shared_sync(
     if let Some(library) = &req.bring_together {
         wenlan_core::shared_space::agree_to_library(&settings, &folder, library).await?;
     }
-    if matches!(scope, wenlan_core::shared_space::Scope::Library)
-        && meet(state, &folder).await?.is_some()
-    {
+    if whole && meet(state, &folder).await?.is_some() {
         let asks = wenlan_core::shared_space::ASKS_FIRST;
         return Err(wenlan_core::error::WenlanError::Conflict(asks.into()).into());
     }

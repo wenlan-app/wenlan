@@ -613,19 +613,48 @@ async fn first(
     if starts_anew(&pass, by) {
         pass = sync(Which::New).await;
     }
-    match pass {
-        Pass::Same { .. } => {}
-        Pass::Stopped(problem) => return Ok(Some(problem)),
-        Pass::Later(why) | Pass::Failed(why) | Pass::Busy(why) => {
-            return Err(ServerError::Upstream(why));
+    loop {
+        if let Some(ended) = not_the_same(pass) {
+            return ended;
         }
-    }
-    if let Some(two) = crate::spaces_routes::meet(state, &folder).await? {
-        return Ok(Some(FolderSyncProblem::TwoLibraries(two)));
+        if let Some(two) = crate::spaces_routes::meet(state, &folder).await? {
+            return Ok(Some(FolderSyncProblem::TwoLibraries(two)));
+        }
+        let db = state.read().await.db.clone();
+        let name = crate::spaces_routes::shared_member_name(
+            &db.ok_or(ServerError::DbNotInitialized)?,
+            None,
+        )
+        .await?;
+        let begun = library::begin(&root, repository, &settings, &name, &sign_in, &wanted).await;
+        if !wanted() {
+            leave()?;
+            return Ok(None);
+        }
+        // Another computer began its library there at the same moment. The
+        // person is asked about that one.
+        if begun != Pass::Stopped(FolderSyncProblem::TakenBackOnGithub) {
+            if let Some(ended) = not_the_same(begun) {
+                return ended;
+            }
+            break;
+        }
+        pass = sync(Which::New).await;
     }
     library_with(state, &folder, since).await?;
     look_in_turn(state, &folder, MayDelete::default(), Which::Here).await;
     Ok(None)
+}
+
+/// What a first time ends with, unless both sides are the same now.
+fn not_the_same(pass: Pass) -> Option<Result<Option<FolderSyncProblem>, ServerError>> {
+    match pass {
+        Pass::Same { .. } => None,
+        Pass::Stopped(problem) => Some(Ok(Some(problem))),
+        Pass::Later(why) | Pass::Failed(why) | Pass::Busy(why) => {
+            Some(Err(ServerError::Upstream(why)))
+        }
+    }
 }
 
 /// A copy left from before says nothing about what the person wants when they

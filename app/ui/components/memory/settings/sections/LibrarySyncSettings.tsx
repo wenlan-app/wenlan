@@ -33,7 +33,11 @@ import "./librarySync.css";
 /** Google Drive for desktop, for a computer that has no Google Drive yet. */
 const GOOGLE_DRIVE_DOWNLOAD = "https://www.google.com/drive/download/";
 
+/** Files of a library are there and its list is not. */
+const stillArriving = (error: unknown) => String(error).includes("still arriving");
+
 function failureText(t: TFunction, error: unknown): string {
+  if (stillArriving(error)) return t("twoLibraries.wait");
   return shareFailure(t, error, (message) => t("librarySync.failed", { message }));
 }
 
@@ -273,12 +277,15 @@ export function LibrarySyncDialog({ onClose }: { readonly onClose: () => void })
     setLookedAt(null);
     setError(null);
     let there: SharedFolder | null = null;
+    let wait = false;
     try {
       there = await lookInSharedFolder(chosen);
-    } catch {
+    } catch (caught) {
       // A folder that cannot be read is reported when syncing starts.
+      wait = stillArriving(caught);
     }
     if (look !== looks.current) return;
+    if (wait) setError(t("twoLibraries.wait"));
     setFound(there);
     setLookedAt(chosen);
   };
