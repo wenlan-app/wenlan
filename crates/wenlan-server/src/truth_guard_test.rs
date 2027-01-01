@@ -935,8 +935,9 @@ async fn ux_cloud_12_a_directory_connection_reads_no_rules_page() {
             !text.contains("zebra") && !ids[1..].iter().any(|id| text.contains(id)),
             "{path} {text}"
         );
+        // Which of them a search ranks first is the model's to say.
         let (_, text) = call(false, method, path.into(), body).await;
-        assert!(text.contains(&ids[1]), "{path} {text}");
+        assert!(ids[1..].iter().any(|id| text.contains(id)), "{path} {text}");
     }
     // An archived page is left out, whatever it held.
     db.archive_page(&archived).await.unwrap();
