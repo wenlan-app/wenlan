@@ -727,49 +727,69 @@ impl MemoryDB {
             && !Self::import_source_is_forgotten_on(&conn, memory_id).await?)
     }
 
-    /// Find the memory addressed by a topic change.
-    pub async fn topic_change_memory(&self, change_id: i64) -> Result<Option<String>, WenlanError> {
+    /// The memory a topic change moved, and the topic it was moved from.
+    pub async fn topic_change_memory(
+        &self,
+        change_id: i64,
+    ) -> Result<Option<(String, Option<String>)>, WenlanError> {
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
-                "SELECT memory_id FROM memory_topic_changes WHERE id = ?1",
+                "SELECT memory_id, old_entity_id FROM memory_topic_changes WHERE id = ?1",
                 libsql::params![change_id],
             )
             .await
             .map_err(db_err("topic change memory"))?;
-        match rows
+        let Some(row) = rows
             .next()
             .await
             .map_err(db_err("topic change memory row"))?
-        {
-            Some(row) => Ok(Some(
-                row.get::<String>(0)
-                    .map_err(db_err("topic change memory id"))?,
-            )),
-            None => Ok(None),
-        }
+        else {
+            return Ok(None);
+        };
+        let err = db_err("topic change memory column");
+        Ok(Some((
+            row.get::<String>(0).map_err(&err)?,
+            row.get::<Option<String>>(1).map_err(&err)?,
+        )))
     }
 
-    /// A topic's name, including archived topics.
-    pub async fn topic_name(&self, id: &str) -> Result<Option<String>, WenlanError> {
+    /// What a reader held to `scope` may know of a topic, shown or archived.
+    /// Topics are matched by name across Spaces, and a memory can change
+    /// Space, so a memory's history can name a topic of another one.
+    pub async fn topic_as_seen(
+        &self,
+        id: &str,
+        scope: &crate::read_scope::ReadScope,
+    ) -> Result<SeenTopic, WenlanError> {
         let conn = self.conn.lock().await;
-        let mut rows = conn.query(
-            "SELECT p.title FROM entity_page_map epm JOIN pages p ON p.id = epm.page_id WHERE epm.entity_id = ?1 AND p.kind = 'entity'",
-            libsql::params![id],
-        ).await.map_err(db_err("topic name"))?;
-        match rows.next().await.map_err(db_err("topic name row"))? {
-            Some(row) => Ok(Some(
-                row.get::<String>(0).map_err(db_err("topic name title"))?,
-            )),
-            None => Ok(None),
+        let mut rows = conn
+            .query(
+                "SELECT p.title, p.space FROM entity_page_map epm
+                   JOIN pages p ON p.id = epm.page_id
+                  WHERE epm.entity_id = ?1 AND p.kind = 'entity'",
+                libsql::params![id],
+            )
+            .await
+            .map_err(db_err("topic name"))?;
+        let Some(row) = rows.next().await.map_err(db_err("topic name row"))? else {
+            return Ok(SeenTopic::Gone);
+        };
+        let err = db_err("topic name column");
+        let space = row.get::<Option<String>>(1).map_err(&err)?;
+        if scope.matches(space.as_deref()) {
+            Ok(SeenTopic::Named(row.get::<String>(0).map_err(&err)?))
+        } else {
+            Ok(SeenTopic::OtherSpace)
         }
     }
 
     /// Put a logged main-topic change back: the memory returns to the topic
     /// it had before, and the undo is itself logged (its id is returned).
     /// Refused when the change was already undone, when the memory has been
-    /// filed elsewhere since, or when the old topic is archived now (restore
-    /// it instead; that brings its memories back).
+    /// moved again since (also when it came back to the same topic), or when
+    /// the old topic is gone, is a hub, or is archived now (restore it
+    /// instead; that brings its memories back).
     pub async fn undo_memory_topic_change(&self, change_id: i64) -> Result<i64, WenlanError> {
         let conn = self.conn.lock().await;
         conn.execute("BEGIN IMMEDIATE", ())
@@ -805,15 +825,59 @@ impl MemoryDB {
                     change.memory_id
                 )));
             };
-            if current != change.new_entity_id {
+            // A later move still stands unless it was undone or is itself what
+            // undid another; undoing an undo makes the move stand again.
+            let mut rows = conn
+                .query(
+                    "SELECT 1 FROM memory_topic_changes later
+                      WHERE later.memory_id = ?1 AND later.id > ?2 AND later.undone_by IS NULL
+                        AND NOT EXISTS (SELECT 1 FROM memory_topic_changes undone
+                                         WHERE undone.undone_by = later.id
+                                           AND undone.reason <> ?3)
+                      LIMIT 1",
+                    libsql::params![change.memory_id.as_str(), change_id, reason::UNDO],
+                )
+                .await
+                .map_err(db_err("undo topic change later"))?;
+            let moved_again = rows
+                .next()
+                .await
+                .map_err(db_err("undo topic change later row"))?
+                .is_some();
+            drop(rows);
+            if moved_again || current != change.new_entity_id {
                 return Err(WenlanError::Conflict(format!(
                     "the memory was moved again after topic move {change_id}, so nothing changed"
                 )));
             }
             if let Some(old) = change.old_entity_id.as_deref() {
                 if !Self::entity_is_active_on(&conn, old).await? {
+                    let mut rows = conn
+                        .query(
+                            "SELECT 1 FROM entity_page_map WHERE entity_id = ?1",
+                            libsql::params![old],
+                        )
+                        .await
+                        .map_err(db_err("undo topic change topic"))?;
+                    let archived = rows
+                        .next()
+                        .await
+                        .map_err(db_err("undo topic change topic row"))?
+                        .is_some();
                     return Err(WenlanError::Conflict(
-                        "the earlier topic is archived; restore it to put its memories back".into(),
+                        if archived {
+                            "the earlier topic is archived; restore it to put its memories back"
+                        } else {
+                            "the earlier topic was merged or deleted, so nothing changed"
+                        }
+                        .into(),
+                    ));
+                }
+                if !Self::hub_subset_on(&conn, &[old]).await?.is_empty() {
+                    return Err(WenlanError::Conflict(
+                        "the earlier topic is linked to so much that nothing is filed under it, \
+                         so nothing changed"
+                            .into(),
                     ));
                 }
                 conn.execute(
@@ -866,6 +930,15 @@ impl MemoryDB {
             }
         }
     }
+}
+
+/// A topic in a memory's history, as one reader may see it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SeenTopic {
+    Named(String),
+    OtherSpace,
+    /// Merged into another topic or deleted.
+    Gone,
 }
 
 fn topic_change_from_row(row: &libsql::Row) -> Result<MemoryTopicChange, WenlanError> {

@@ -1742,7 +1742,7 @@ async fn ux_graph_8_filed_elsewhere_refuses_undo_without_changes() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert!(error.error.contains("filed elsewhere"));
+    assert!(error.error.contains("moved again"));
     assert_eq!(
         db.memory_topic_changes("graph-8-memory").await.unwrap(),
         before
@@ -1794,6 +1794,50 @@ async fn ux_graph_8_other_space_matches_missing_for_both_routes() {
             .entity_id
             .as_deref(),
         Some(beta.as_str())
+    );
+}
+
+/// A memory that changed Space keeps its history, which can name a topic of the
+/// Space it left.
+#[tokio::test]
+async fn ux_graph_8_a_topic_of_another_space_is_neither_named_nor_filed_under() {
+    let (router, _tmp, db, alpha, beta, _) = graph_8_fixture().await;
+    let away = db
+        .store_entity(
+            "Secret home topic",
+            "concept",
+            Some("home"),
+            None,
+            Some(1.0),
+        )
+        .await
+        .unwrap();
+    for topic in [&away, &alpha] {
+        db.update_memory_entity_id_as("graph-8-memory", topic, "link_entity_route")
+            .await
+            .unwrap();
+    }
+    let uri = "/api/memory/graph-8-memory/topic-changes";
+    let (status, list): (StatusCode, serde_json::Value) =
+        request_typed_with_space(&router, Method::GET, uri, "work", Body::empty()).await;
+    assert_eq!(status, StatusCode::OK);
+    let text = list.to_string();
+    assert!(!text.contains("Secret") && !text.contains(&away), "{text}");
+    assert!(text.contains("a topic in another Space") && text.contains(&beta));
+    let last = db.memory_topic_changes("graph-8-memory").await.unwrap()[2].id;
+    let (status, error): (StatusCode, ErrorEnvelope) = request_typed_with_space(
+        &router,
+        Method::POST,
+        &format!("/api/memory/topic-changes/{last}/undo"),
+        "work",
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(error.error.contains("another Space"), "{}", error.error);
+    assert_eq!(
+        db.get_memory_entity_id("graph-8-memory").await.unwrap(),
+        Some(alpha)
     );
 }
 

@@ -1476,7 +1476,7 @@ carrying the authority of agreement.
 | `core/db/steep_new.rs::notes_sharing_entities` | `pub(crate)` | no | no | — | — |
 | `core/db/steep_new.rs::notes_titled` | `pub(crate)` | no | no | — | — |
 | `core/db/steep_new.rs::recent_notes` | `pub(crate)` | no | no | — | — |
-| `core/db/topic_filing.rs::topic_name` | `pub` | no | **yes** | `server/entity_graph_routes.rs::handle_topic_changes` | — |
+| `core/db/topic_filing.rs::topic_as_seen` | `pub` | no | **yes** | `server/entity_graph_routes.rs::handle_undo_topic_change`, `server/entity_graph_routes.rs::seen_topic` | — |
 | `core/db/trust_scan.rs::scan_pages` | `private` | yes | no | — | — |
 | `core/db/trust_scan.rs::trust_scan_previous_versions` | `pub` | no | no | — | — |
 | `core/db/truth_exposure.rs::conflict_identity_snapshot` | `pub` | no | **yes** | `server/page_routes.rs::visible_conflict_identity` | — |
@@ -1705,7 +1705,8 @@ carrying the authority of agreement.
 | `server/entity_graph_routes.rs::handle_merge_entity` | `pub` | no | no | — | `core/db.rs::merge_entities_in_scope` |
 | `server/entity_graph_routes.rs::handle_query_entities` | `pub` | no | no | — | `core/db/scoped_entities.rs::query_entities_scoped` |
 | `server/entity_graph_routes.rs::handle_search_entities` | `pub` | no | no | — | `core/db/scoped_entities.rs::search_entities_by_vector_scoped` |
-| `server/entity_graph_routes.rs::handle_topic_changes` | `pub` | no | no | — | `core/db/topic_filing.rs::topic_name` |
+| `server/entity_graph_routes.rs::handle_undo_topic_change` | `pub` | no | no | — | `core/db/topic_filing.rs::topic_as_seen` |
+| `server/entity_graph_routes.rs::seen_topic` | `private` | no | no | `server/entity_graph_routes.rs::handle_topic_changes` | `core/db/topic_filing.rs::topic_as_seen` |
 | `server/main/runtime.rs::load_embedding_model_in_background` | `private` | no | no | `server/main/runtime.rs::register_optional_runtime_workers` | `core/db.rs::backfill_page_embeddings` |
 | `server/main/runtime.rs::refresh_page_chunks_in_background` | `private` | no | no | `server/main/runtime.rs::register_optional_runtime_workers` | `core/db/page_chunks.rs::refresh_page_chunks_batch` |
 | `server/main/startup.rs::prepare_startup_state` | `pub(super)` | no | no | `server/main.rs::run_daemon` | `core/db/page_summary_backfill.rs::backfill_page_summaries` |
@@ -1965,6 +1966,7 @@ carrying the authority of agreement.
 | `server/code_basis_routes.rs::handle_code_basis_recheck` | `pub` | no | no | — | `core/code_basis.rs::recheck_code_basis_for_reader` |
 | `server/entity_graph_routes.rs::handle_add_entity_alias` | `pub` | no | no | — | `core/db.rs::add_entity_alias_in_scope` |
 | `server/entity_graph_routes.rs::handle_get_knowledge_graph` | `pub` | no | no | — | `core/db/scoped_entities.rs::get_knowledge_graph_scoped`, `core/db/scoped_entities.rs::get_page_graph_scoped` |
+| `server/entity_graph_routes.rs::handle_topic_changes` | `pub` | no | no | — | `server/entity_graph_routes.rs::seen_topic` |
 | `server/indexed_files_routes.rs::handle_list_indexed_files` | `pub` | no | no | — | `server/truth_guard.rs::keep_open` |
 | `server/knowledge_routes.rs::handle_delete_knowledge_folder` | `pub` | no | no | — | `server/truth_guard.rs::require_pages` |
 | `server/knowledge_routes.rs::handle_rename_knowledge_folder` | `pub` | no | no | — | `server/truth_guard.rs::require_pages` |

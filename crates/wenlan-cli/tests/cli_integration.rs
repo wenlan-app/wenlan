@@ -3538,3 +3538,32 @@ fn ux_graph_8_terminal_prints_topic_names() {
         "GET /api/memory/memory/topic-changes"
     );
 }
+
+#[test]
+fn ux_graph_8_terminal_undoes_a_move_or_says_why_not() {
+    let undo = |body: &str| {
+        let (host, requests) = common::spawn_stub(vec![(
+            "POST /api/memory/topic-changes/7/undo",
+            body.to_string(),
+        )]);
+        let assert = cli()
+            .env("WENLAN_HOST", host)
+            .env_remove("WENLAN_SPACE")
+            .env_remove("WENLAN_DEFAULT_SPACE")
+            .args(["entities", "undo-topic-change", "7", "--format", "table"])
+            .assert();
+        assert_eq!(
+            requests.recv().unwrap().0,
+            "POST /api/memory/topic-changes/7/undo"
+        );
+        assert
+    };
+    undo(r#"{"undo_id":8}"#)
+        .success()
+        .stdout(predicate::str::contains(
+            "Topic move 7 undone. The undo is move 8.",
+        ));
+    undo(r#"409:{"error":"the earlier topic is archived; restore it to put its memories back"}"#)
+        .failure()
+        .stderr(predicate::str::contains("archived; restore it"));
+}

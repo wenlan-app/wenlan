@@ -11,6 +11,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::RwLock;
+use wenlan_core::db::topic_filing::SeenTopic;
 use wenlan_core::read_scope::ReadScope;
 use wenlan_types::requests::{
     AddEntityAliasRequest, AddObservationRequest, ArchiveEntitiesRequest, ChangeEntityTypeRequest,
@@ -773,6 +774,30 @@ pub async fn handle_confirm_observation(
     Ok(Json(wenlan_types::responses::SuccessResponse { ok: true }))
 }
 
+async fn topic_scope(
+    db: &wenlan_core::db::MemoryDB,
+    headers: &HeaderMap,
+) -> Result<wenlan_core::read_scope::ReadScope, ServerError> {
+    let space = crate::space_header::space_from_headers(headers)?;
+    crate::read_scope::effective_read_scope(db, None, space.as_deref()).await
+}
+
+/// A topic's id and name for a reader held to `scope`.
+async fn seen_topic(
+    db: &wenlan_core::db::MemoryDB,
+    id: Option<String>,
+    scope: &wenlan_core::read_scope::ReadScope,
+) -> Result<(Option<String>, Option<String>), ServerError> {
+    let Some(id) = id else {
+        return Ok((None, None));
+    };
+    Ok(match db.topic_as_seen(&id, scope).await? {
+        SeenTopic::Named(name) => (Some(id), Some(name)),
+        SeenTopic::OtherSpace => (None, Some("a topic in another Space".into())),
+        SeenTopic::Gone => (Some(id), None),
+    })
+}
+
 /// The history of one memory's main topic.
 pub async fn handle_topic_changes(
     State(state): State<SharedState>,
@@ -789,22 +814,17 @@ pub async fn handle_topic_changes(
     if !db.topic_history_memory_exists(&source_id).await? {
         return Err(ServerError::NotFound("memory not found".into()));
     }
+    let scope = topic_scope(&db, &headers).await?;
     let mut changes = Vec::new();
     for change in db.memory_topic_changes(&source_id).await? {
-        let old_topic_name = match &change.old_entity_id {
-            Some(id) => db.topic_name(id).await?,
-            None => None,
-        };
-        let new_topic_name = match &change.new_entity_id {
-            Some(id) => db.topic_name(id).await?,
-            None => None,
-        };
+        let (old_topic_id, old_topic_name) = seen_topic(&db, change.old_entity_id, &scope).await?;
+        let (new_topic_id, new_topic_name) = seen_topic(&db, change.new_entity_id, &scope).await?;
         changes.push(wenlan_types::responses::TopicChange {
             id: change.id,
             memory_id: change.memory_id,
-            old_topic_id: change.old_entity_id,
+            old_topic_id,
             old_topic_name,
-            new_topic_id: change.new_entity_id,
+            new_topic_id,
             new_topic_name,
             writer: change.writer,
             reason: change.reason,
@@ -829,13 +849,22 @@ pub async fn handle_undo_topic_change(
         .clone()
         .ok_or(ServerError::DbNotInitialized)?;
     let _space_write_guard = db.lock_space_writes().await;
-    let memory_id = db
+    let (memory_id, old_topic) = db
         .topic_change_memory(id)
         .await?
         .ok_or_else(|| ServerError::NotFound("memory not found".into()))?;
     crate::memory_routes::refuse_memory_outside_space(&state, &headers, &memory_id).await?;
     if !db.topic_history_memory_exists(&memory_id).await? {
         return Err(ServerError::NotFound("memory not found".into()));
+    }
+    if let Some(old) = old_topic {
+        let scope = topic_scope(&db, &headers).await?;
+        if db.topic_as_seen(&old, &scope).await? == SeenTopic::OtherSpace {
+            return Err(wenlan_core::WenlanError::Conflict(
+                "the earlier topic is in another Space, so nothing changed".into(),
+            )
+            .into());
+        }
     }
     let undo_id = db.undo_memory_topic_change(id).await.map_err(|e| match e {
         wenlan_core::WenlanError::NotFound(_) => ServerError::NotFound("memory not found".into()),

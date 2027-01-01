@@ -375,10 +375,13 @@ fn topic_changes_text(response: &wenlan_types::responses::TopicChangesResponse) 
             "night_links" => "Nightly linking",
             "link_entity_route" => "A person or tool",
             "capture" => "Capture",
-            "merge_entities" => "Topic merge",
             "lint_repair" => "Repair",
-            "eval" => "Evaluation",
-            "refile_archived_primaries" => "Refiling",
+            "archive_entity" | "bulk_entity_lifecycle" => "Topic archiving",
+            "archive_idle_entities" => "Archiving of unused topics",
+            "refile_archived_primaries"
+            | "refile_archived_primaries_daily"
+            | "unfile_hub_links_daily"
+            | "unfile_old_hub_links" => "Wenlan's own tidying",
             "undo_topic_change" => "Undo",
             "restore_entity" => "Topic restoration",
             _ => change.writer.as_str(),

@@ -292,7 +292,7 @@ async fn ux_graph_8_one_time_repair_refiles_archived_main_topics_and_can_be_undo
     // While Alpha is archived the change cannot be undone by id.
     assert!(matches!(
         db.undo_memory_topic_change(change.id).await,
-        Err(WenlanError::Conflict(_))
+        Err(WenlanError::Conflict(why)) if why.contains("archived; restore it")
     ));
 
     // Restoring Alpha also puts back what the repair moved off it.
@@ -448,6 +448,59 @@ async fn hub_topic(db: &MemoryDB) -> String {
         .unwrap();
     }
     hub
+}
+
+#[tokio::test]
+async fn ux_graph_8_undo_never_discards_a_later_move_or_files_under_the_hub() {
+    let (db, _dir) = test_db().await;
+    let alpha = topic(&db, "Alpha").await;
+    let beta = topic(&db, "Beta").await;
+    let gamma = topic(&db, "Gamma").await;
+    let refused = |result: Result<i64, WenlanError>, why: &str| {
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains(why), "{error}");
+    };
+    add_memory(&db, "m", "Alpha and Beta").await;
+    for id in [&alpha, &beta, &gamma, &beta] {
+        db.update_memory_entity_id_as("m", id, "test")
+            .await
+            .unwrap();
+    }
+    // Back on Beta, but by a later choice than the first move's.
+    let moves = db.memory_topic_changes("m").await.unwrap();
+    assert_eq!(moves.len(), 3);
+    refused(
+        db.undo_memory_topic_change(moves[0].id).await,
+        "moved again",
+    );
+    // Undone newest first, every move can be taken back.
+    for (change, back_to) in moves.iter().rev().zip([&gamma, &beta, &alpha]) {
+        db.undo_memory_topic_change(change.id).await.unwrap();
+        assert_eq!(
+            db.get_memory_entity_id("m").await.unwrap().as_ref(),
+            Some(back_to)
+        );
+    }
+
+    let hub = hub_topic(&db).await;
+    db.conn
+        .lock()
+        .await
+        .execute(
+            "UPDATE memories SET entity_id = ?1 WHERE source_id = 'm'",
+            libsql::params![hub.as_str()],
+        )
+        .await
+        .unwrap();
+    db.update_memory_entity_id_as("m", &beta, "test")
+        .await
+        .unwrap();
+    let last = db.memory_topic_changes("m").await.unwrap().pop().unwrap();
+    assert_eq!(last.old_entity_id.as_ref(), Some(&hub));
+    refused(
+        db.undo_memory_topic_change(last.id).await,
+        "nothing is filed under it",
+    );
 }
 
 #[tokio::test]

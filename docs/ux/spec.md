@@ -2545,11 +2545,16 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   memories to another shown, specific topic they are linked to, or leaves them
   unfiled, and restoring the topic puts them back unless you filed them under
   another shown topic since. Every move of a memory's main topic
-  records who moved it, why and when, and can be undone. Tests:
+  records who moved it, why and when, and can be undone, unless it was moved
+  again since or the earlier topic can't take it back. A first filing is not a
+  move. Tests:
   `ux_graph_8_move_is_listed_and_undone_through_route`,
   `ux_graph_8_undo_twice_is_refused`,
   `ux_graph_8_filed_elsewhere_refuses_undo_without_changes`,
   `ux_graph_8_other_space_matches_missing_for_both_routes`,
+  `ux_graph_8_a_topic_of_another_space_is_neither_named_nor_filed_under`,
+  `ux_graph_8_undo_never_discards_a_later_move_or_files_under_the_hub`,
+  `ux_graph_8_terminal_undoes_a_move_or_says_why_not`,
   `ux_graph_8_a_forgotten_memory_reads_like_a_missing_one`,
   `ux_graph_8_terminal_prints_topic_names`.
   原文：「都同意，請根據這去解決根本問題」（2026-11-08，回覆信任檢查清單：記憶的主題看內容決定，歸錯可以查、可以退回）
