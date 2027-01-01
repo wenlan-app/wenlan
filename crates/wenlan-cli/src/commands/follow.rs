@@ -84,7 +84,7 @@ fn with_space(mut arguments: Value, caller: &Caller) -> Value {
 
 /// The files that follow pages, as the doc_fix tool lists them.
 fn file_follows(session: &mut Session, caller: &Caller) -> Result<Vec<(String, Vec<String>)>> {
-    let listed = session.call_json(
+    let listed = session.read_json(
         "doc_fix",
         with_space(json!({ "action": "follows" }), caller),
     )?;
@@ -144,7 +144,7 @@ pub fn run_follow(
     format: ResolvedFormat,
     quiet: bool,
 ) -> Result<()> {
-    let mut session = Session::start(caller)?;
+    let mut session = Session::start_for_pages(caller)?;
     let lead_id = resolve_page(&mut session, caller, &args.page)?;
     let lead = read_page(&mut session, &lead_id)?;
     let lead_title = title_of(&lead).to_string();
@@ -198,7 +198,7 @@ pub fn run_unfollow(
     format: ResolvedFormat,
     quiet: bool,
 ) -> Result<()> {
-    let mut session = Session::start(caller)?;
+    let mut session = Session::start_for_pages(caller)?;
     let lead_id = match &args.page {
         Some(page) => Some(resolve_page(&mut session, caller, page)?),
         None => None,
@@ -226,7 +226,7 @@ pub fn run_unfollow(
         );
     }
     let page_id = resolve_page(&mut session, caller, &args.what)?;
-    let answer = session.call_json("read_page", json!({ "page_id": page_id }))?;
+    let answer = session.read_json("read_page", json!({ "page_id": page_id }))?;
     let bases: Vec<(String, String)> = answer
         .get("basis")
         .and_then(Value::as_array)
@@ -286,10 +286,10 @@ pub fn run_follows(
     format: ResolvedFormat,
     quiet: bool,
 ) -> Result<()> {
-    let mut session = Session::start(caller)?;
+    let mut session = Session::start_for_pages(caller)?;
     if let Some(page) = args.page {
         let page_id = resolve_page(&mut session, caller, &page)?;
-        let answer = session.call_json("read_page", json!({ "page_id": page_id }))?;
+        let answer = session.read_json("read_page", json!({ "page_id": page_id }))?;
         let bases = answer.get("basis").cloned().unwrap_or(json!([]));
         if quiet {
             return Ok(());
@@ -317,7 +317,7 @@ pub fn run_follows(
     }
     let files = file_follows(&mut session, caller).unwrap_or_default();
     let waiting = session
-        .call_json(
+        .read_json(
             "steep",
             with_space(json!({ "action": "list", "limit": 100 }), caller),
         )

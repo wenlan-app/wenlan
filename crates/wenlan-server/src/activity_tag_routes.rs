@@ -85,10 +85,11 @@ pub async fn handle_list_activities(
         })
     });
     let scoped = asked.clone();
+    let fetch = limit.saturating_add(db.stopped_page_count(&view.grant).await?);
     let activities = match asked {
         None => db
             .list_agent_activity_filtered_scoped(
-                limit,
+                fetch,
                 agent_name.as_deref(),
                 since,
                 &scope,
@@ -130,7 +131,7 @@ pub async fn handle_list_activities(
             }
             // One pass over the log for every listed Space.
             db.list_agent_activity_in_scopes(
-                limit,
+                fetch,
                 agent_name.as_deref(),
                 since,
                 &scopes,
@@ -141,10 +142,11 @@ pub async fn handle_list_activities(
             .map_err(|e| ServerError::Internal(e.to_string()))?
         }
     };
-    let activities =
+    let mut activities =
         wenlan_core::truth_adapter::redact_page_activity_detail(&db, &view.grant, activities)
             .await
             .map_err(|e| ServerError::Internal(e.to_string()))?;
+    activities.truncate(limit);
     Ok(Json(wenlan_types::responses::ActivityResponse {
         activities,
         spaces: scoped,

@@ -28,6 +28,45 @@ fn look_from_row(row: &libsql::Row) -> PageLook {
 
 const LOOK_COLUMNS: &str = "id, html, api, kept_at, session, last_error";
 
+/// When a look was last shown, in milliseconds, for ordering. A look kept
+/// before migration 179 recorded that has no `shown_until`, so it falls back
+/// to when it was made, which is all that is known about it.
+const SHOWN_LAST: &str = "COALESCE(shown_until, kept_at * 1000)";
+
+/// Take the page's active look off, remembering when it stopped being shown,
+/// so the look before the next one is the one that was showing and not the
+/// newest one made. `except` is a look that is about to be made active: it
+/// never stopped being shown, so it is left alone.
+///
+/// Milliseconds, and at least one past the latest this page already holds:
+/// `kept_at` is whole seconds, and putting a look back and replacing it
+/// inside one second (or one millisecond, or after the clock steps back)
+/// must still order the way it happened.
+async fn stop_showing(
+    conn: &libsql::Connection,
+    page_id: &str,
+    except: Option<i64>,
+) -> Result<(), WenlanError> {
+    conn.execute(
+        &format!(
+            "UPDATE page_looks
+                SET active = 0,
+                    shown_until = MAX(
+                        ?2,
+                        COALESCE(
+                            (SELECT MAX({SHOWN_LAST}) FROM page_looks WHERE page_id = ?1),
+                            0
+                        ) + 1
+                    )
+              WHERE page_id = ?1 AND active = 1 AND (?3 IS NULL OR id != ?3)"
+        ),
+        libsql::params![page_id, chrono::Utc::now().timestamp_millis(), except],
+    )
+    .await
+    .map_err(db_err("stop showing look"))?;
+    Ok(())
+}
+
 impl MemoryDB {
     /// Migration 164: the `page_looks` table. Created only when missing, so a
     /// crash before the version bump replays cleanly.
@@ -58,6 +97,42 @@ impl MemoryDB {
             .await
             .map_err(db_err("m164 bump"))?;
         log::info!("[migration] Migration 164 applied: page looks");
+        Ok(())
+    }
+
+    /// Migration 179: `page_looks.shown_until`, when a look last stopped
+    /// being shown (UX-LOOK-5). Nullable and never guessed for a look kept
+    /// before it; those order by `kept_at`. Added only when missing, so a
+    /// crash before the version bump replays cleanly.
+    pub(super) async fn migrate_179_page_look_shown_until(
+        &self,
+        prior_version: i64,
+    ) -> Result<(), WenlanError> {
+        self.backup_before_migration(179, prior_version).await?;
+        let conn = self.conn.lock().await;
+        let has_column = {
+            let mut rows = conn
+                .query(
+                    "SELECT 1 FROM pragma_table_info('page_looks')
+                      WHERE name = 'shown_until'",
+                    (),
+                )
+                .await
+                .map_err(db_err("m179 columns"))?;
+            rows.next()
+                .await
+                .map_err(db_err("m179 column row"))?
+                .is_some()
+        };
+        if !has_column {
+            conn.execute("ALTER TABLE page_looks ADD COLUMN shown_until INTEGER", ())
+                .await
+                .map_err(db_err("m179 add column"))?;
+        }
+        conn.execute("PRAGMA user_version = 179", ())
+            .await
+            .map_err(db_err("m179 bump"))?;
+        log::info!("[migration] Migration 179 applied: when a page look was shown last");
         Ok(())
     }
 
@@ -146,12 +221,7 @@ impl MemoryDB {
             .await
             .map_err(db_err("set look begin"))?;
         let result = async {
-            conn.execute(
-                "UPDATE page_looks SET active = 0 WHERE page_id = ?1 AND active = 1",
-                libsql::params![page_id],
-            )
-            .await
-            .map_err(db_err("set look deactivate"))?;
+            stop_showing(&conn, page_id, None).await?;
             conn.execute(
                 "INSERT INTO page_looks (page_id, html, api, kept_at, session, active)
                  VALUES (?1, ?2, ?3, ?4, ?5, 1)",
@@ -200,19 +270,19 @@ impl MemoryDB {
             .and_then(|row| row.get::<i64>(0).ok());
         drop(rows);
         if active.is_some() {
-            conn.execute(
-                "UPDATE page_looks SET active = 0 WHERE page_id = ?1",
-                libsql::params![page_id],
-            )
-            .await
-            .map_err(db_err("remove look"))?;
+            // Only the look that was showing stops now; the earlier ones
+            // keep the time each of them stopped.
+            stop_showing(&conn, page_id, None).await?;
         }
         Ok(active)
     }
 
     /// Make an earlier version the page's look. `version` names it; `None`
-    /// takes the newest version that is not active. Returns the version now
-    /// active, or `None` when there is none to bring back.
+    /// takes the version shown most recently that is not active: the one
+    /// the look showing now replaced, or the one last taken off, never
+    /// simply the newest one made.
+    /// Returns the version now active, or `None` when there is none to bring
+    /// back.
     pub async fn restore_page_look(
         &self,
         page_id: &str,
@@ -229,8 +299,10 @@ impl MemoryDB {
             }
             None => {
                 conn.query(
-                    "SELECT id FROM page_looks WHERE page_id = ?1 AND active = 0
-                      ORDER BY kept_at DESC, id DESC LIMIT 1",
+                    &format!(
+                        "SELECT id FROM page_looks WHERE page_id = ?1 AND active = 0
+                          ORDER BY {SHOWN_LAST} DESC, id DESC LIMIT 1"
+                    ),
                     libsql::params![page_id],
                 )
                 .await
@@ -250,14 +322,11 @@ impl MemoryDB {
             .await
             .map_err(db_err("restore look begin"))?;
         let result = async {
+            stop_showing(&conn, page_id, Some(target)).await?;
             conn.execute(
-                "UPDATE page_looks SET active = 0 WHERE page_id = ?1 AND active = 1",
-                libsql::params![page_id],
-            )
-            .await
-            .map_err(db_err("restore look deactivate"))?;
-            conn.execute(
-                "UPDATE page_looks SET active = 1, last_error = NULL WHERE id = ?1",
+                "UPDATE page_looks
+                    SET active = 1, last_error = NULL, shown_until = NULL
+                  WHERE id = ?1",
                 libsql::params![target],
             )
             .await
@@ -279,7 +348,9 @@ impl MemoryDB {
         }
     }
 
-    /// Every kept version of the page's look, newest first.
+    /// Every kept version of the page's look: the one showing first, then
+    /// the one shown most recently, so the second is the look the first
+    /// replaced even when a newer one was made and put aside in between.
     pub async fn list_page_look_versions(
         &self,
         page_id: &str,
@@ -287,9 +358,12 @@ impl MemoryDB {
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
-                "SELECT id, kept_at, session, active, LENGTH(CAST(html AS BLOB))
-                   FROM page_looks WHERE page_id = ?1
-                  ORDER BY kept_at DESC, id DESC",
+                &format!(
+                    "SELECT id, kept_at, session, active, LENGTH(CAST(html AS BLOB)),
+                            shown_until
+                       FROM page_looks WHERE page_id = ?1
+                      ORDER BY active DESC, {SHOWN_LAST} DESC, id DESC"
+                ),
                 libsql::params![page_id],
             )
             .await
@@ -299,6 +373,7 @@ impl MemoryDB {
             out.push(PageLookVersion {
                 id: row.get::<i64>(0).unwrap_or_default(),
                 kept_at: row.get::<i64>(1).unwrap_or_default(),
+                shown_until: row.get::<Option<i64>>(5).unwrap_or(None),
                 session: row.get::<Option<String>>(2).unwrap_or(None),
                 active: row.get::<i64>(3).unwrap_or_default() == 1,
                 bytes: row.get::<i64>(4).unwrap_or_default(),
