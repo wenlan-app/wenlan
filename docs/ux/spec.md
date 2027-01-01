@@ -7455,7 +7455,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   - **How people get there:** first a version that understands both layouts and moves nothing.
     Then Wenlan asks once, and moves pages, Spaces, rules, skills and About you together.
     Proposed by the agents, not yet confirmed by Qi-Xuan, the rest: if one
-    part cannot be moved, all of it stays where it was. The same step moves it back. A pages folder the person chose themselves stays where it is. Without a yes nothing moves, and nothing
+    part cannot be moved, all of it stays where it was. A library that was moved can be moved back in one step. A pages folder the person chose themselves stays where it is. Without a yes nothing moves, and nothing
     stops working. If a `Wenlan` folder that is not a library is there already, Wenlan
     leaves it alone and says so.
   - **One library with Spaces**, not several libraries or vaults for one person. A Space is
@@ -7473,7 +7473,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   原文：「I don't see the space separation in anywhere.」（2027-01-01 07:25Z）；「Space, why not a dedicated folder?」（07:27Z）；「What about this, what's the best future status」（07:28Z）；to the picture above：「Yes, please update related spec docs」（07:33Z）
 
 - **UX-ANYWHERE-26** `planned` A person can have their own library and be in a team at the same
-  time, and the pages, memories, rules and skills of one never enter the other's place.
+  time, and the pages, memories, rules and skills of one never enter the other's place unless the person sends them.
   - **Today:** one computer that stays on keeps the team's pages, and teammates read them from
     there. A page reaches the team only when the person sends it (UX-SHARE-2), as a second copy,
     and the person's own stays where it was. The person's shared copy never holds the team's pages.
@@ -7481,8 +7481,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     Tried on a made-up library on 2027-01-01 with one person: a page that was not sent was nowhere
     in the team's folder. Not tried: a second person who joins.
   - **Missing:** on the computer that keeps a team's pages, the daily backup (UX-CLI-22) leaves out the
-    copies teammates read, and who is in the team. To be repaired, and going back to an older backup must not show teammates a page
-    that was taken back since.
+    copies teammates read, with the team's rules and skills.
+    To be repaired, and going back to an older backup must not show teammates a page
+    that was taken back since. Who is in the team stays out of every backup.
   - **Later, a direction the agents proposed (shown to Qi-Xuan 2027-01-01 07:01Z, no answer to this part):** the team gets a private place of its own, such as
     `acme/wenlan` in the company's GitHub, never inside a person's. It has the same shape as a
     person's library (UX-ANYWHERE-25): folders for what the whole team sees, and one folder per
@@ -7502,7 +7503,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   a file already, but in the data folder, one per memory and named by a code.
   Proposed by the agents, not yet confirmed by Qi-Xuan, the rest: newest first, each with its day and who saved it.
   The folder is for reading. Each file says at the top that Wenlan writes it and that a change made
-  there is not taken in. Such a change is written over, and the version with it is kept beside the file once. What is forgotten leaves it within 5 minutes. It is one more thing written
+  there is not taken in. Such a change is written over, and the text with it is kept beside the file. What is forgotten or deleted leaves the file, and any text kept beside it, within 5 minutes. It is one more thing written
   from the library and never read back, so the
   file copy in the data folder stays what Wenlan rebuilds from: moving that copy here would put what a restore depends
   on where anyone can edit it.
@@ -7528,7 +7529,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
 |23 memories, rules and skills readable too|First|the tests named there|the repository opened in a browser, on a made-up library|
 |24 what travels|First|the tests named there|two computers and the shared copy opened side by side, on a made-up library with every kind|
 |25 one folder, a folder per Space|First: the version that moves nothing. Later, in a release after it: the question and the move|the tests named there|a copy of a real library moved, and moved back, on a Mac and on Windows, the folder open in Obsidian, and an installed plugin of 0.24.10 still finding Wenlan|
-|27 memories readable on the computer|First|the tests named there|the folder opened in a file manager on a made-up library with two Spaces|
+|27 memories readable on the computer|Later, with the move of 25, so that no folder appears before the question|the tests named there|the folder opened in a file manager on a made-up library with two Spaces|
 |26 a person and a team|First: the backup. Later: the rest|the tests named there|the computer that keeps the team gone back to a backup; two people on two computers, one page sent and one not|
 |21 an edit made on GitHub|Later|the test named there|a file changed in the browser|
 |1, 5, 9 reach with computers off|First|the tests named there, on a made-up library of 5,000 pages|two real AI tools on the web, all computers off: save in one, read in the other, one of them in Chinese|
