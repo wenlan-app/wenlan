@@ -8718,12 +8718,16 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   Activity's "ready for review" count (also in Settings and Diagnostics). On the
   Review screen, each chip counts exactly the rows its filter shows, "All" is
   the sum of the chips, and the header is the "All" number. Pages counts the
-  page decisions, the pages whose sources changed (all of them, with the true
-  total from the daemon, not only the first ten listed) and the notes whose
-  source note or code changed. Each section heading counts only its own rows.
+  page decisions and the notes whose source note or code changed. Pages that are
+  only out of date are nobody's decision (UX-HAND-16) and count nowhere: one
+  quiet line under the decisions says how many there are, with the true total
+  from the daemon ("54 pages may be out of date."), and Show opens the list,
+  where a page can still be updated. Nothing else to decide reads as all caught
+  up, also when that line is there. That they count nowhere is proposed by the
+  agents, shown to Qi-Xuan as a picture on 2027-01-01. Test
+  `ux_review_2_pages_only_out_of_date_are_one_line_and_not_counted`. Each section heading counts only its own rows.
   A "+" shows only when a total is genuinely unknown. Known gap, not yet equal
-  with Activity: pages to refresh and notes whose code changed count in Review
-  only (the first comes from a distill run the Review screen starts, the second
+  with Activity: notes whose code changed count in Review only (that
   re-reads the files behind every code basis and depends on the everyday model,
   so Activity cannot count them without doing that work on every refresh). The
   AI-tool listing (`list_refinements`) lists only the proposals waiting for a
@@ -8731,7 +8735,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   source or code, or pages to refresh, and it leaves what Wenlan found out
   unless `action` names it. There is no terminal listing of the queue and no
   sidebar count. The dialog's "3 of N" counts only the items the dialog walks
-  (decisions and pages to refresh), so it is lower than "All" by the notes with
+  (the decisions; opened from the out-of-date list, that list), so it is lower than "All" by the notes with
   a changed source or code, which are decided on the note.
   Summary of the maintainer's 2026-12-09 ask (not his words): the same number
   everywhere on one screen.

@@ -40,10 +40,17 @@ vi.mock("../../lib/tauri", async () => {
     listRecentChanges: vi.fn(),
     clipboardWrite: vi.fn(),
     listAgents: vi.fn(),
+    // The panel now gates "All caught up" on these too, so they must settle
+    // empty here rather than reach a daemon that is not there. Their own
+    // rows and failures are covered in DistillReviewPanel.basis.test.tsx.
+    listBasisPending: vi.fn().mockResolvedValue([]),
+    listCodeBasisPending: vi.fn().mockResolvedValue([]),
+    getResolvedRouting: vi.fn().mockResolvedValue(null),
   };
 });
 
 import {
+  listBasisPending,
   listAgents,
   distillReview,
   listPendingRevisions,
@@ -172,6 +179,7 @@ beforeEach(async () => {
   vi.mocked(listAgents).mockResolvedValue([]);
   vi.mocked(distillReview).mockResolvedValue(reviewPayload);
   vi.mocked(listRecentChanges).mockResolvedValue([]);
+  vi.mocked(listBasisPending).mockResolvedValue([]);
   vi.mocked(listPendingRevisions).mockResolvedValue([]);
   vi.mocked(listRefinements).mockResolvedValue({ proposals: [] });
   vi.mocked(listUnconfirmedMemories).mockResolvedValue([]);
@@ -217,6 +225,11 @@ beforeEach(async () => {
   });
 });
 
+/** Out-of-date pages start as one quiet line; Show opens their cards. */
+async function showStalePages(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: "Show" }));
+}
+
 describe("DistillReviewPanel", () => {
   it("leaves housekeeping out of Review: duplicate merges, new terms and source repair are found on Activity", async () => {
     vi.mocked(listRefinements).mockResolvedValue({ proposals: [
@@ -255,10 +268,13 @@ describe("DistillReviewPanel", () => {
   it("keeps background discovery out of decisions and offers Activity as its destination", async () => {
     const { user, onOpenActivity } = renderPanel();
 
-    expect(await screen.findByText("Retrieval Pipeline")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Pages with new sources" })).toBeInTheDocument();
-    expect(screen.getByText("Retrieval Pipeline")).toBeInTheDocument();
-    expect(screen.getByText(/not all out-of-date pages are listed/i)).toBeInTheDocument();
+    // One listed page, the list cut and no total from the daemon: the line
+    // itself carries the "+", with no heading and no card while closed.
+    expect(await screen.findByText("1+ pages may be out of date.")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Pages with new sources" })).toBeNull();
+    expect(screen.queryByText("Retrieval Pipeline")).toBeNull();
+    expect(screen.queryByText(/not all out-of-date pages are listed/i)).toBeNull();
+    expect(screen.getByRole("button", { name: "Show" })).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByText(/Background discoveries are available in Activity/)).toBeInTheDocument();
     expect(screen.queryByText("Vector clocks")).toBeNull();
     expect(screen.queryByRole("heading", { name: "New page candidates" })).toBeNull();
@@ -266,10 +282,15 @@ describe("DistillReviewPanel", () => {
     expect(screen.queryByRole("button", { name: "Review Temporal page refresh" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Review Vector clocks" })).toBeNull();
     const filters = screen.getByRole("group", { name: "Filter reviews" });
-    expect(within(filters).getByRole("button", { name: /^All1\+$/ })).toBeInTheDocument();
+    expect(within(filters).getByRole("button", { name: /^All0$/ })).toBeInTheDocument();
+    expect(within(filters).queryByRole("button", { name: /^Pages/ })).toBeNull();
     expect(within(filters).queryByRole("button", { name: /^Candidates/ })).toBeNull();
     expect(within(filters).queryByRole("button", { name: /^Topics/ })).toBeNull();
     expect(screen.queryByText("Coffee routine")).toBeNull();
+    await showStalePages(user);
+    expect(screen.getByText("Retrieval Pipeline")).toBeInTheDocument();
+    expect(screen.getByText(/not all out-of-date pages are listed/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Hide" })).toHaveAttribute("aria-expanded", "true");
     await user.click(screen.getByRole("button", { name: "Open Activity" }));
     expect(onOpenActivity).toHaveBeenCalledTimes(1);
     expect(distillReview).toHaveBeenCalledTimes(1);
@@ -278,7 +299,7 @@ describe("DistillReviewPanel", () => {
 
   it("keeps candidate source previews out of review cards", async () => {
     renderPanel();
-    expect(await screen.findByText("Retrieval Pipeline")).toBeInTheDocument();
+    expect(await screen.findByText("1+ pages may be out of date.")).toBeInTheDocument();
     expect(screen.queryByText(truncateForTest(fallbackSource, 72))).toBeNull();
     expect(screen.queryByText(truncateForTest(fallbackSource, 140))).toBeNull();
     expect(screen.queryByText(fallbackSecondSource)).toBeNull();
@@ -287,6 +308,7 @@ describe("DistillReviewPanel", () => {
   it("opens a stale page card and refreshes it through redistill", async () => {
     const { user, onPageClick } = renderPanel();
 
+    await showStalePages(user);
     await user.click(
       await screen.findByRole("button", { name: /Review Retrieval Pipeline/ }),
     );
@@ -311,6 +333,7 @@ describe("DistillReviewPanel", () => {
     vi.mocked(clipboardWrite).mockResolvedValue(undefined);
     const { user } = renderPanel();
 
+    await showStalePages(user);
     await user.click(
       await screen.findByRole("button", { name: /Review Retrieval Pipeline/ }),
     );
@@ -325,6 +348,28 @@ describe("DistillReviewPanel", () => {
     expect(clipboardWrite).toHaveBeenCalledWith("/wenlan write my pages");
   });
 
+  it("says one source updated, and does not promise the AI tool updates the page on its next use", async () => {
+    vi.mocked(distillReview).mockResolvedValue({
+      ...reviewPayload,
+      stale_pages: [{ ...reviewPayload.stale_pages[0], sources_updated_count: 1 }],
+      stale_truncated: false,
+    });
+    vi.mocked(redistillPage).mockResolvedValue({ status: "skipped", updated: false, hint: "needs an LLM" });
+    const { user } = renderPanel();
+
+    await showStalePages(user);
+    expect(screen.getByText("1 source updated")).toBeInTheDocument();
+    await user.click(
+      await screen.findByRole("button", { name: /Review Retrieval Pipeline/ }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Refresh page" }));
+
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Copy command" })).toBeInTheDocument());
+    expect(within(dialog).getByText(/It stays as it is until you or your AI tool updates it/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/next time it uses this page/)).toBeNull();
+  });
+
   it("copies the Codex wording of the update command for a Codex user", async () => {
     vi.mocked(listAgents).mockResolvedValue([
       { name: "codex", agent_type: "codex", created_at: 1, last_seen_at: 2 } as Awaited<ReturnType<typeof listAgents>>[number],
@@ -333,6 +378,7 @@ describe("DistillReviewPanel", () => {
     vi.mocked(clipboardWrite).mockResolvedValue(undefined);
     const { user } = renderPanel();
 
+    await showStalePages(user);
     await user.click(
       await screen.findByRole("button", { name: /Review Retrieval Pipeline/ }),
     );
@@ -348,7 +394,8 @@ describe("DistillReviewPanel", () => {
       .mockRejectedValueOnce(new Error("HTTP POST /api/distill returned 500"));
     const { user } = renderPanel();
 
-    expect(await screen.findByText("Retrieval Pipeline")).toBeInTheDocument();
+    await showStalePages(user);
+    expect(screen.getByText("Retrieval Pipeline")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /^refresh$/i }));
 
@@ -359,7 +406,7 @@ describe("DistillReviewPanel", () => {
   it("keeps manual refresh available after the initial load", async () => {
     const { user } = renderPanel();
 
-    await screen.findByText("Retrieval Pipeline");
+    await screen.findByText("1+ pages may be out of date.");
     await user.click(screen.getByRole("button", { name: /^refresh$/i }));
 
     expect(distillReview).toHaveBeenCalledTimes(2);
@@ -382,16 +429,25 @@ describe("DistillReviewPanel review queue", () => {
     expect(await screen.findByRole("heading", { name: "All caught up" })).toBeInTheDocument();
   });
 
-  it("marks the pending count with + when stale pages are truncated", async () => {
+  it("puts the + on the out-of-date line, never on the decision count, when stale pages are truncated with no total", async () => {
     vi.mocked(distillReview).mockResolvedValue({ ...reviewPayload, stale_truncated: true });
+    vi.mocked(listPendingRevisions).mockResolvedValue([
+      revision({ target_source_id: "mem_target", revision_content: "Prefers pnpm for installs" }),
+    ]);
     renderPanel();
-    expect(await screen.findByText(/^\d+\+ to decide$/)).toBeInTheDocument();
+    expect(await screen.findByText("1+ pages may be out of date.")).toBeInTheDocument();
+    expect(screen.getByText("1 to decide")).toBeInTheDocument();
+    expect(screen.queryByText(/^\d+\+ to decide$/)).toBeNull();
   });
 
-  it("shows the plain pending count when nothing is truncated", async () => {
+  it("shows the plain pending count and a singular out-of-date line when nothing is truncated", async () => {
     vi.mocked(distillReview).mockResolvedValue({ ...reviewPayload, stale_truncated: false });
+    vi.mocked(listPendingRevisions).mockResolvedValue([
+      revision({ target_source_id: "mem_target", revision_content: "Prefers pnpm for installs" }),
+    ]);
     renderPanel();
-    expect(await screen.findByText(/^\d+ to decide$/)).toBeInTheDocument();
+    expect(await screen.findByText("1 page may be out of date.")).toBeInTheDocument();
+    expect(screen.getByText(/^1 to decide$/)).toBeInTheDocument();
   });
 
   it("shows no decisions waiting when only background discoveries remain", async () => {
@@ -448,6 +504,7 @@ describe("DistillReviewPanel review queue", () => {
 
   it("hides stale pages locally and restores them without making a daemon decision", async () => {
     const { user } = renderPanel();
+    await showStalePages(user);
     await user.click(await screen.findByRole("button", { name: /Review Retrieval Pipeline/ }));
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: "Hide" }));
@@ -494,7 +551,7 @@ describe("DistillReviewPanel review queue", () => {
     renderPanel();
 
     expect(await screen.findByRole("heading", { name: "Memory revisions" })).toBeInTheDocument();
-    expect(screen.getByText("2+ to decide")).toBeInTheDocument();
+    expect(screen.getByText("1 to decide")).toBeInTheDocument();
     // The card titles itself with the target memory's real name once fetched.
     expect(await screen.findByRole("button", { name: /Review Target memory/ })).toBeInTheDocument();
   });
@@ -515,11 +572,11 @@ describe("DistillReviewPanel review queue", () => {
       expect([...dels].some((el) => el.textContent?.includes("npm"))).toBe(true);
       expect([...inss].some((el) => el.textContent?.includes("pnpm"))).toBe(true);
     });
-    // The stale page remains actionable; candidate/topic discovery is excluded.
-    expect(within(dialog).getByText("1 of 2")).toBeInTheDocument();
+    // Opened from a decision, the dialog walks only decisions.
+    expect(within(dialog).getByText("1 of 1")).toBeInTheDocument();
   });
 
-  it.each([false, true])("refreshes after page approval and skips its stale card (refresh fails: %s)", async (refreshFails) => {
+  it.each([false, true])("refreshes after page approval and does not advance into the out-of-date list (refresh fails: %s)", async (refreshFails) => {
     const samePage = { ...reviewPayload.stale_pages[0], page_id: "page_stale", title: "Approved page" };
     const otherPage = { ...samePage, page_id: "page_other", title: "Other stale page" };
     vi.mocked(distillReview).mockResolvedValueOnce({ ...reviewPayload, stale_pages: [samePage, otherPage], stale_truncated: false });
@@ -528,12 +585,16 @@ describe("DistillReviewPanel review queue", () => {
     vi.mocked(listPendingRevisions).mockResolvedValueOnce([revision({ target_source_id: "page_stale", target_kind: "page", revision_content: "Updated page content" })]).mockResolvedValue([]);
     vi.mocked(getPage).mockImplementation(async (id: string) => ({ id, title: id === "page_stale" ? "Approved page" : "Other stale page", content: "Previous page content", summary: null, entity_id: null, domain: null, source_memory_ids: [], version: 1, status: "active", created_at: "2026-07-09T00:00:00Z", last_compiled: "2026-07-09T00:00:00Z", last_modified: "2026-07-09T00:00:00Z" }));
     const { user } = renderPanel();
+    await showStalePages(user);
     await waitFor(() => expect(screen.getAllByRole("button", { name: /Review Approved page/ })).toHaveLength(2));
     await user.click(screen.getAllByRole("button", { name: /Review Approved page/ })[0]);
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: "Approve" }));
     await waitFor(() => expect(distillReview).toHaveBeenCalledTimes(2));
-    expect(await within(dialog).findByText("Other stale page")).toBeInTheDocument();
+    // The dialog walks only decisions, so it finishes instead of advancing
+    // to a stale card; the out-of-date list stays open behind it.
+    expect(await within(dialog).findByRole("heading", { name: "Review complete" })).toBeInTheDocument();
+    expect(within(dialog).queryByText("Other stale page")).toBeNull();
     await user.click(within(dialog).getByRole("button", { name: /close/i }));
     if (refreshFails) expect(screen.getByRole("button", { name: /Review Approved page/ })).toBeInTheDocument();
     else expect(screen.queryByRole("button", { name: /Review Approved page/ })).not.toBeInTheDocument();
@@ -632,8 +693,8 @@ describe("DistillReviewPanel review queue", () => {
     await user.click(await screen.findByRole("button", { name: /Review Title mem_a/ }));
     const dialog = await screen.findByRole("dialog");
     expect(await within(dialog).findByRole("heading", { name: "Title mem_a" })).toBeInTheDocument();
-    // Two revisions and one stale page remain actionable.
-    expect(within(dialog).getByText("1 of 3")).toBeInTheDocument();
+    // Two revisions; the out-of-date page is not in this dialog's list.
+    expect(within(dialog).getByText("1 of 2")).toBeInTheDocument();
 
     await user.click(within(dialog).getByRole("button", { name: "Approve" }));
 
@@ -876,7 +937,7 @@ describe("DistillReviewPanel review queue", () => {
       ]),
     );
     renderPanel();
-    await screen.findByText("Retrieval Pipeline");
+    await screen.findByText("1+ pages may be out of date.");
     expect(screen.queryByRole("button", { name: /1 hidden/ })).toBeNull();
     expect(JSON.parse(localStorage.getItem("wenlan.review.hidden.v1") ?? "[]")).toHaveLength(1);
   });
@@ -909,6 +970,152 @@ describe("DistillReviewPanel review queue", () => {
     });
     await user.click(row);
     expect(onPageClick).toHaveBeenCalledWith("page_recent");
+  });
+});
+
+describe("DistillReviewPanel out-of-date pages", () => {
+  const stalePage = (i: number) => ({
+    page_id: `stale-${i}`,
+    title: `Out of date ${i}`,
+    summary: null,
+    source_memory_ids: [],
+    sources_updated_count: 1,
+    stale_reason: "source_updated",
+    user_edited: false,
+  });
+  const clean: DistillReviewResponse = {
+    pages_created: 0,
+    scoped: false,
+    created_ids: [],
+    pending: [],
+    stale_pages: [],
+    stale_truncated: false,
+    orphan_topics: [],
+  };
+
+  it("ux_review_2_pages_only_out_of_date_are_one_line_and_not_counted", async () => {
+    vi.mocked(distillReview).mockResolvedValue({
+      ...clean,
+      stale_pages: Array.from({ length: 10 }, (_, i) => stalePage(i)),
+      stale_truncated: true,
+      stale_total: 54,
+    });
+    // One page decision, so the Pages chip exists and must not carry the 54.
+    vi.mocked(listRefinements).mockResolvedValue({ proposals: [
+      { id: "merge", action: "page_merge", source_ids: ["page-keep", "page-absorb"], payload: null, confidence: 0.9, created_at: "2026-11-06T00:00:00Z" },
+    ] } as unknown as Awaited<ReturnType<typeof listRefinements>>);
+    const { user } = renderPanel();
+
+    expect(await screen.findByText("54 pages may be out of date.")).toBeInTheDocument();
+    expect(screen.getByText("1 to decide")).toBeInTheDocument();
+    const filters = screen.getByRole("group", { name: "Filter reviews" });
+    expect(within(filters).getByRole("button", { name: /^All1$/ })).toBeInTheDocument();
+    expect(within(filters).getByRole("button", { name: /^Pages1$/ })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Pages with new sources" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Review Out of date/ })).toBeNull();
+
+    await showStalePages(user);
+    expect(screen.getAllByRole("button", { name: /Review Out of date/ })).toHaveLength(10);
+    expect(screen.getByText("Not all out-of-date pages are listed.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Review Out of date 0" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Page refresh")).toBeInTheDocument();
+    // Opened from the out-of-date list, the dialog walks only that list.
+    expect(within(dialog).getByText("1 of 10")).toBeInTheDocument();
+  });
+
+  it("reads as all caught up when only out-of-date pages remain", async () => {
+    vi.mocked(distillReview).mockResolvedValue({
+      ...clean,
+      stale_pages: Array.from({ length: 3 }, (_, i) => stalePage(i)),
+    });
+    renderPanel();
+
+    expect(await screen.findByRole("heading", { name: "All caught up" })).toBeInTheDocument();
+    expect(screen.getByText("3 pages may be out of date.")).toBeInTheDocument();
+    expect(screen.queryByText(/to decide$/)).toBeNull();
+  });
+
+  it("does not say review complete in the dialog while a revision still waits", async () => {
+    vi.mocked(distillReview).mockResolvedValue({ ...clean, stale_pages: [stalePage(0)] });
+    vi.mocked(listPendingRevisions).mockResolvedValue([
+      revision({ target_source_id: "mem_target", revision_content: "Prefers pnpm for installs" }),
+    ]);
+    const { user } = renderPanel();
+
+    expect(await screen.findByText("1 to decide")).toBeInTheDocument();
+    await showStalePages(user);
+    await user.click(screen.getByRole("button", { name: "Review Out of date 0" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Refresh page" }));
+
+    // The out-of-date list is done; Review is not, and the dialog says the
+    // same number as the header behind it, without the complete hint.
+    expect(
+      await within(dialog).findByRole("heading", { name: "1 to decide" }),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText("Review complete")).toBeNull();
+    expect(within(dialog).queryByText("You can close this review.")).toBeNull();
+  });
+
+  it("does not say review complete after the last decision when another request failed", async () => {
+    vi.mocked(distillReview).mockResolvedValue(clean);
+    vi.mocked(listBasisPending).mockRejectedValue(new Error("HTTP GET returned 500"));
+    vi.mocked(listPendingRevisions)
+      .mockResolvedValueOnce([
+        revision({ target_source_id: "mem_target", revision_content: "Prefers pnpm for installs" }),
+      ])
+      .mockResolvedValue([]);
+    const { user } = renderPanel();
+
+    await user.click(await screen.findByRole("button", { name: /Review Target memory/ }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+
+    expect(
+      await within(dialog).findByRole("heading", { name: "Couldn't load review items." }),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText("Review complete")).toBeNull();
+  });
+
+  it("still says review complete when no decision waits, then reads all caught up", async () => {
+    vi.mocked(distillReview).mockResolvedValue({ ...clean, stale_pages: [stalePage(0)] });
+    const { user } = renderPanel();
+
+    await showStalePages(user);
+    await user.click(screen.getByRole("button", { name: "Review Out of date 0" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Refresh page" }));
+
+    expect(
+      await within(dialog).findByRole("heading", { name: "Review complete" }),
+    ).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByRole("heading", { name: "All caught up" })).toBeInTheDocument();
+  });
+
+  it("keeps the Pages chip, still pressed, after its last merge resolves while a page is out of date", async () => {
+    vi.mocked(distillReview).mockResolvedValue({ ...clean, stale_pages: [stalePage(0)] });
+    vi.mocked(listRefinements)
+      .mockResolvedValueOnce({ proposals: [
+        { id: "merge", action: "page_merge", source_ids: ["page-keep", "page-absorb"], payload: null, confidence: 0.9, created_at: "2026-11-06T00:00:00Z" },
+      ] } as unknown as Awaited<ReturnType<typeof listRefinements>>)
+      .mockResolvedValue({ proposals: [] });
+    const { user } = renderPanel();
+
+    const filters = await screen.findByRole("group", { name: "Filter reviews" });
+    await user.click(await within(filters).findByRole("button", { name: /^Pages1$/ }));
+    await user.click(await screen.findByRole("button", { name: /Page merge/ }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Dismiss" }));
+
+    // Pages counts 0 now — the out-of-date page counts nowhere — but it is
+    // the filter in use, so its chip stays and stays pressed.
+    const chip = await within(filters).findByRole("button", { name: /^Pages0$/ });
+    expect(chip).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("1 page may be out of date.")).toBeInTheDocument();
   });
 });
 
