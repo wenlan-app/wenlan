@@ -27080,7 +27080,11 @@ async fn accepted_page_merge_advances_survivor_source_revision() {
             .source_memory_ids
             .into_iter()
             .collect::<HashSet<_>>(),
-        HashSet::from(["source-survivor".to_string(), "source-absorbed".to_string()])
+        HashSet::from([
+            "source-both-a".to_string(),
+            "source-both-b".to_string(),
+            "source-absorbed".to_string(),
+        ])
     );
 }
 
