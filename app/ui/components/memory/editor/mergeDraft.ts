@@ -44,11 +44,32 @@ function hunks(before: readonly string[], after: readonly string[]): Hunk[] | nu
   return found;
 }
 
-/** The same change read from the end, which places repeated lines the other way. */
-function hunksFromEnd(before: readonly string[], after: readonly string[]): Hunk[] | null {
-  const found = hunks([...before].reverse(), [...after].reverse());
-  return found && found.reverse().map(({ from, to, lines }) =>
+/** Where each line with words of the starting text went, or that it is gone. */
+function keptLines(before: readonly string[], change: readonly Hunk[]): string {
+  const kept: number[] = [];
+  let at = 0;
+  let shift = 0;
+  const keep = (to: number) => { for (; at < to; at += 1) if (before[at].trim()) kept.push(at, at + shift); };
+  for (const { from, to, lines } of change) {
+    keep(from);
+    at = to;
+    shift += lines.length - (to - from);
+  }
+  keep(before.length);
+  return kept.join();
+}
+
+/**
+ * The change from `before` to `after`, and when a line with words appears twice
+ * and could have moved otherwise, also as read from the end.
+ */
+function readings(before: readonly string[], after: readonly string[]): Hunk[][] | null {
+  const first = hunks(before, after);
+  const reversed = first && hunks([...before].reverse(), [...after].reverse());
+  if (!reversed) return null;
+  const other = reversed.reverse().map(({ from, to, lines }) =>
     ({ from: before.length - to, to: before.length - from, lines: [...lines].reverse() }));
+  return keptLines(before, first) === keptLines(before, other) ? [first] : [first, other];
 }
 
 /**
@@ -58,16 +79,25 @@ function hunksFromEnd(before: readonly string[], after: readonly string[]): Hunk
  */
 function boundaries(lines: readonly string[]): boolean[] {
   const blank = (line: string | undefined) => line === undefined || line.trim() === "";
-  const item = /^\s*([-*+]|\d+[.)])\s/;
+  const rule = /^\s*([-*_])(\s*\1){2,}\s*$/;
+  const item = (line: string) => /^\s*([-*+]|\d+[.)])\s/.test(line) && !rule.test(line);
+  // Indented code starts after anything but a line of a paragraph.
+  const opensCode = (line: string | undefined) =>
+    line === undefined || blank(line) || rule.test(line) || /^(#{1,6}\s|\s*(`{3,}|~{3,}))/.test(line);
   const indented = (line: string | undefined) => line !== undefined && /^( {4}|\t)/.test(line) && !blank(line);
+  const nextWords: (string | undefined)[] = [];
+  for (let index = lines.length - 1, words: string | undefined; index >= 0; index -= 1) {
+    nextWords[index] = words;
+    if (!blank(lines[index])) words = lines[index];
+  }
   const between = [true];
   let fence: string | null = null;
   let inList = false;
   let inCode = false;
   lines.forEach((line, index) => {
-    if (item.test(line) && !inCode) inList = true;
+    if (item(line) && !inCode) inList = true;
     else if (!blank(line) && !/^\s/.test(line)) inList = false;
-    if (!blank(line)) inCode = indented(line) && !inList && (inCode || blank(lines[index - 1]));
+    if (!blank(line)) inCode = indented(line) && !inList && (inCode || opensCode(lines[index - 1]));
     const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1] ?? null;
     if (fence !== null) {
       if (mark?.startsWith(fence) && line.trim() === mark) fence = null;
@@ -77,7 +107,7 @@ function boundaries(lines: readonly string[]): boolean[] {
       between.push(false);
       return;
     }
-    if (inCode && indented(lines.slice(index + 1).find((later) => !blank(later)))) { between.push(false); return; }
+    if (inCode && indented(nextWords[index])) { between.push(false); return; }
     const next = lines[index + 1];
     between.push(blank(line) || blank(next) || /^\s*([-*+]|\d+[.)]|#{1,6})\s/.test(next) || /^#{1,6}\s/.test(line));
   });
@@ -95,18 +125,17 @@ export function mergeEdits(base: string, theirs: string, mine: string): TextEdit
   if (mine === theirs) return [];
   const baseLines = linesOf(base);
   const mineLines = linesOf(mine);
-  const theirLines = linesOf(theirs);
-  const owns = [hunks, hunksFromEnd].map((read) => read(baseLines, mineLines));
-  const readings = [hunks, hunksFromEnd].map((read) => read(baseLines, theirLines))
-    .flatMap((their) => owns.map((own) => join(baseLines, mineLines, their, own)));
-  const [first] = readings;
-  return first && readings.every((one) => one?.text === first.text) ? first.edits : null;
+  const own = readings(baseLines, mineLines);
+  const their = readings(baseLines, linesOf(theirs));
+  if (!own || !their) return null;
+  const joins = their.flatMap((one) => own.map((other) => join(baseLines, mineLines, one, other)));
+  const [first] = joins;
+  return first && joins.every((one) => one?.text === first.text) ? first.edits : null;
 }
 
 function join(
-  baseLines: readonly string[], mineLines: readonly string[], their: Hunk[] | null, own: Hunk[] | null,
+  baseLines: readonly string[], mineLines: readonly string[], their: readonly Hunk[], own: readonly Hunk[],
 ): { edits: TextEdit[]; text: string } | null {
-  if (!their || !own) return null;
   const between = boundaries(baseLines);
   const whole = ({ from, to }: Hunk) => {
     while (!between[from]) from -= 1;

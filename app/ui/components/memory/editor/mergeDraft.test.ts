@@ -95,6 +95,10 @@ describe("mergeEdits", () => {
       .toBe("## Tea\n\n$10\n\nHot.\n\n## Coffee\n\n$12\n");
   });
 
+  it("UX-SAVE-1 does not take the blank lines between paragraphs for repeated lines", () => {
+    expect.soft(merge("p0\n\nT\n\np1\n\np2\n", "M\n\np1\n\np2\n", "p0\n\np1\n\np2\n")).toBe("M\n\nT\n\np1\n\np2\n");
+  });
+
   it("UX-SAVE-1 asks when two changes would meet in one code block", () => {
     const open = "Intro.\n\nMiddle.\n\nEnd.\n";
     // Theirs opens a block above, drops what stood between, and ours lands inside it.
@@ -103,6 +107,10 @@ describe("mergeEdits", () => {
     expect.soft(merge(indented.replace("a = 1", "a = 9"), indented.replace("b = 2", "b = 9"), indented)).toBeNull();
     expect.soft(merge(indented.replace("a = 1", "a = 9"), indented.replace("Done.", "All done."), indented))
       .toBe("Run this\n\n    a = 9\n\n    b = 2\n\nAll done.\n");
+    for (const opener of ["## Run\n", "Intro.\n\n* * *\n\n"]) {
+      const block = `${opener}    a = 1\n\n    b = 2\n`;
+      expect.soft(merge(block.replace("a = 1", "a = 9"), block.replace("b = 2", "b = 9"), block)).toBeNull();
+    }
     // Indented text of a list item is not code.
     const list = "- a\n\n    one\n\n    two\n";
     expect.soft(merge(list.replace("one", "one, theirs"), list.replace("two", "two, mine"), list))
