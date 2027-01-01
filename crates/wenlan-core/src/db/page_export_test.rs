@@ -760,9 +760,10 @@ async fn ux_who_7_a_memory_deletes_for_good_past_a_damaged_page_copy() {
     }
 }
 
-/// UX-WHO-7: only a delete gets past a damaged copy. Putting an earlier
-/// version back never guesses which source its numbers pointed to, neither
-/// while the copy that knew is damaged nor after the delete removed it.
+/// UX-WHO-7: a changed or deleted source gets past a damaged copy, an export
+/// and a restore do not. Putting an earlier version back never guesses which
+/// source its numbers pointed to, neither while the copy that knew is damaged
+/// nor after the delete removed it.
 #[tokio::test]
 async fn ux_who_7_an_earlier_version_never_guesses_the_sources_of_a_damaged_copy() {
     let (db, _dir) = test_db().await;
@@ -805,6 +806,14 @@ async fn ux_who_7_an_earlier_version_never_guesses_the_sources_of_a_damaged_copy
         .unwrap();
     }
     db.capture_page_export("page", &scope()).await.unwrap();
+    // No copy is damaged: a version older than the copies reads its list.
+    db.export_fixture_sql("INSERT INTO page_history(page_id,version,title,content,source_memory_ids,edited_by,created_at) VALUES('page',0,'Pay','Older. [1]',?1,'test',0)", sources).await;
+    let links = db
+        .restored_page_links("page", 0, &current)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(links.citations.unwrap()[0].locator, "mem_a");
     db.export_fixture_sql(
         &format!(
             "UPDATE app_metadata SET value=substr(value,1,length(value)-1)
@@ -816,6 +825,9 @@ async fn ux_who_7_an_earlier_version_never_guesses_the_sources_of_a_damaged_copy
     .await;
     assert!(db.restored_page_links("page", 1, &current).await.is_err());
     assert!(db.capture_page_export("page", &scope()).await.is_err());
+    // Forgetting is not stopped, and leaves the damaged copy in place.
+    db.forget_memory("mem_a", "test", "test").await.unwrap();
+    assert!(db.restored_page_links("page", 1, &current).await.is_err());
 
     db.delete_memory_permanently("mem_pay").await.unwrap();
     db.capture_page_export("page", &scope()).await.unwrap();

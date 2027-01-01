@@ -70,7 +70,7 @@ struct State {
     source_revision: i64,
     space_id: Option<String>,
     raw_citations: Option<String>,
-    /// A source is being deleted: saved copies that cannot be read are left
+    /// A source changes or goes: saved copies that cannot be read are left
     /// out. Everything else that needs the copies fails on one.
     skip_unreadable: bool,
 }
