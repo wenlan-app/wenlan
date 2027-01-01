@@ -955,6 +955,7 @@ async fn ux_who_19_undo_works_after_the_page_got_a_new_name() {
         .await
         .unwrap();
     assert!(undo.left.is_empty(), "{:?}", undo.left);
+    assert!(!undo.left_may_be_incomplete);
     let back = db.get_page("base-page").await.unwrap().unwrap();
     assert_eq!(back.content, BEFORE);
     assert_eq!(back.title, "Kites of Mira");
@@ -985,6 +986,7 @@ async fn ux_who_19_undo_changes_nothing_of_a_correction_that_was_stopped() {
         .await
         .unwrap();
     assert!(undo.put_back.is_empty());
+    assert!(undo.left_may_be_incomplete);
     assert!(undo.left.iter().all(|left| left.why == LeftReason::Stopped));
     let named: Vec<&str> = undo.left.iter().map(|left| left.id.as_str()).collect();
     for id in ["base-page", "first-page", "second-page"] {
@@ -992,6 +994,16 @@ async fn ux_who_19_undo_changes_nothing_of_a_correction_that_was_stopped() {
     }
     assert_eq!(text_of(&db, "base-page").await, AFTER);
     assert!(db.memory_stands(&memory).await.unwrap());
+
+    // Stopped before it noted anything: nothing to name, and that is said too.
+    stopped.entries.clear();
+    stopped.pages.clear();
+    db.save_correction_receipt(stopped).await.unwrap();
+    let undo = undo_source_correction(&db, &report.undo_id, None)
+        .await
+        .unwrap();
+    assert!(undo.put_back.is_empty() && undo.left.is_empty());
+    assert!(undo.left_may_be_incomplete);
 }
 
 #[tokio::test]
