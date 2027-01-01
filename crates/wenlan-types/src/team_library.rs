@@ -271,6 +271,7 @@ pub enum JoinedTeamPage {
     /// withdrawn, or they lost access.
     NotShared,
     Unreachable {
+        /// [`LINK_ENDED`], or words for the log.
         reason: String,
     },
 }
