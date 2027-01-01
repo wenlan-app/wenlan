@@ -150,6 +150,7 @@ pub mod sessions;
 pub mod settled_decisions;
 pub mod skill_grow;
 pub mod source_annotations;
+mod source_correction;
 pub(crate) mod source_lines;
 mod source_sync;
 mod space_context;
@@ -35016,7 +35017,7 @@ impl MemoryDB {
         Self::mark_pages_depending_on_memory_sources_except(
             conn,
             &[(source.to_string(), source_id.to_string())],
-            None,
+            &[],
         )
         .await
         .map(|_| ())
@@ -35030,18 +35031,18 @@ impl MemoryDB {
         conn: &libsql::Connection,
         sources: &[(String, String)],
     ) -> Result<(), WenlanError> {
-        Self::mark_pages_depending_on_memory_sources_except(conn, sources, None)
+        Self::mark_pages_depending_on_memory_sources_except(conn, sources, &[])
             .await
             .map(|_| ())
     }
 
-    /// `excluded_page_id` is the SOURCE Page of a renamed document, whose own
+    /// `excluded_pages` holds the SOURCE Page of a renamed document, whose own
     /// identity moves in the same transaction and whose compiled state stays
     /// current. Returns the pages it invalidated.
     async fn mark_pages_depending_on_memory_sources_except(
         conn: &libsql::Connection,
         sources: &[(String, String)],
-        excluded_page_id: Option<&str>,
+        excluded_pages: &[String],
     ) -> Result<Vec<String>, WenlanError> {
         let mut unique_sources: Vec<_> = sources
             .iter()
@@ -35107,7 +35108,7 @@ impl MemoryDB {
                         "inventory page id for memory source {source_id}: {e}"
                     ))
                 })?;
-                if excluded_page_id == Some(page_id.as_str()) {
+                if excluded_pages.contains(&page_id) {
                     continue;
                 }
                 *affected_pages.entry(page_id).or_default() += 1;
@@ -35257,7 +35258,9 @@ impl MemoryDB {
                 let citing_pages = Self::mark_pages_depending_on_memory_sources_except(
                     &conn,
                     &[(source.to_string(), old_source_id.to_string())],
-                    source_page_ids.map(|(old_page_id, _)| old_page_id),
+                    source_page_ids
+                        .map(|(old_page_id, _)| old_page_id.to_string())
+                        .as_slice(),
                 )
                 .await?;
                 for page_id in &citing_pages {
@@ -36810,6 +36813,15 @@ impl MemoryDB {
         old_source_id: &str,
         new_source_id: &str,
     ) -> Result<(), WenlanError> {
+        Self::replace_memory_page_dependency_except(conn, old_source_id, new_source_id, &[]).await
+    }
+
+    async fn replace_memory_page_dependency_except(
+        conn: &libsql::Connection,
+        old_source_id: &str,
+        new_source_id: &str,
+        excluded_pages: &[String],
+    ) -> Result<(), WenlanError> {
         // A page cites a memory through a live `cites` edge or, in pages
         // written before edges, only through the `source_memory_ids` JSON
         // mirror. Both move.
@@ -36845,7 +36857,12 @@ impl MemoryDB {
             return Ok(());
         }
 
-        Self::mark_pages_depending_on_memory_source(conn, "memory", old_source_id).await?;
+        Self::mark_pages_depending_on_memory_sources_except(
+            conn,
+            &[("memory".to_string(), old_source_id.to_string())],
+            excluded_pages,
+        )
+        .await?;
 
         // G6 Stage 2 PR 2b: the page_sources/page_evidence insert-under-new-id
         // + delete-old-id rebind stops here -- `edges` is the sole live
@@ -58741,6 +58758,12 @@ impl MemoryDB {
             let _ = conn.execute("ROLLBACK", ()).await;
             return Err(error);
         }
+        if let Some(memory_id) = basis.decision.as_deref() {
+            if let Err(error) = settled_decisions::refuse_if_fallen(&conn, memory_id).await {
+                let _ = conn.execute("ROLLBACK", ()).await;
+                return Err(error);
+            }
+        }
 
         let reviewed_source_update = match (
             consume_revision_id,
@@ -59927,7 +59950,9 @@ impl MemoryDB {
                     // Compare unix epoch to RFC3339 last_compiled
                     if let Ok(compiled) = chrono::DateTime::parse_from_rfc3339(&page.last_compiled)
                     {
-                        if modified > compiled.timestamp() {
+                        if modified > compiled.timestamp()
+                            && !source_correction::seen(&conn, &page.id, sid).await?
+                        {
                             return Ok(true);
                         }
                     }

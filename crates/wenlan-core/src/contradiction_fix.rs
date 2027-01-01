@@ -1262,6 +1262,9 @@ pub(crate) async fn changed_sources(
         if (memory.last_modified < compiled && !joined) || gained {
             continue;
         }
+        if db.source_correction_seen(&page.id, id).await? {
+            continue;
+        }
         let decision = memory.memory_type.as_deref() == Some("decision");
         if joined
             && !decision
@@ -1488,9 +1491,42 @@ async fn set_unfinished(
             ..waits
         })
     };
-    if let Some(unfinished) = unfinished {
-        all.insert(page_id.to_string(), unfinished);
+    if let Some(mut unfinished) = unfinished {
+        // Undone while the page was checked: nothing waits for it any more.
+        let mut undone = Vec::new();
+        for id in &unfinished.points {
+            if db.forgotten_version(id).await?.is_some() {
+                undone.push(id.clone());
+            }
+        }
+        if !stops_waiting(&mut unfinished, &undone) {
+            all.insert(page_id.to_string(), unfinished);
+        }
     }
+    db.set_app_metadata(UNFINISHED_KEY, &serde_json::to_string(&all)?)
+        .await
+}
+
+/// Take these memories off what a page waits for. `true` when it waited for
+/// nothing else.
+fn stops_waiting(waits: &mut Unfinished, undone: &[String]) -> bool {
+    let gone = |id: &String| undone.contains(id);
+    if !waits.points.iter().any(gone) {
+        return false;
+    }
+    for points in [&mut waits.points, &mut waits.fresh, &mut waits.asked] {
+        points.retain(|id| !gone(id));
+    }
+    // What a check found so far may be about them.
+    waits.so_far = None;
+    waits.points.is_empty()
+}
+
+/// No page waits to be checked against these memories any more.
+pub(crate) async fn stop_waiting_for(db: &MemoryDB, undone: &[String]) -> Result<(), WenlanError> {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let mut all = all_unfinished(db).await?;
+    all.retain(|_, waits| !stops_waiting(waits, undone));
     db.set_app_metadata(UNFINISHED_KEY, &serde_json::to_string(&all)?)
         .await
 }
@@ -1968,6 +2004,14 @@ fn not_for_it(facts: &SpaceFacts, page: &Page) -> bool {
 /// nothing or no longer stands. From here on the pages carry the decision, so
 /// a conversation that goes away loses none of them.
 pub async fn put_first(db: &MemoryDB, decision: &str) -> Result<Vec<String>, WenlanError> {
+    put_first_except(db, decision, &[]).await
+}
+
+pub(crate) async fn put_first_except(
+    db: &MemoryDB,
+    decision: &str,
+    excluded_pages: &[String],
+) -> Result<Vec<String>, WenlanError> {
     let Some(settled) = db.decision_that_replaced(decision).await? else {
         return Ok(Vec::new());
     };
@@ -2004,6 +2048,9 @@ pub async fn put_first(db: &MemoryDB, decision: &str) -> Result<Vec<String>, Wen
     }
     let mut first = Vec::new();
     for page in pages {
+        if excluded_pages.contains(&page.id) {
+            continue;
+        }
         // One that cites it and is up to date followed it already.
         let followed =
             page.stale_reason.is_none() && page.source_memory_ids.iter().any(|id| id == decision);
@@ -2686,6 +2733,11 @@ async fn check_page_now(
             }
             Err(error) => {
                 log::warn!("[contradiction-fix] note {} not changed: {error}", page.id);
+                if !db.memory_stands(&point.memory_id).await? {
+                    // Undone meanwhile: it contradicts nothing any more.
+                    waiting -= group.len();
+                    continue;
+                }
                 break;
             }
         }
@@ -2776,7 +2828,7 @@ fn may_be_theirs(sentence: &PageSentence) -> bool {
 }
 
 /// Whether nobody else reads the page, alone or with its Space (UX-ASK-1).
-async fn only_theirs(page: &Page) -> Result<bool, WenlanError> {
+pub(crate) async fn only_theirs(page: &Page) -> Result<bool, WenlanError> {
     let facts = space_facts().await?;
     let filed = crate::space_context::normalize_unfiled_space(page.space.clone());
     Ok(!facts.shared_alone(&page.id)
@@ -2787,7 +2839,7 @@ async fn only_theirs(page: &Page) -> Result<bool, WenlanError> {
 tokio::task_local! {
     static ROOTS: wenlan_types::session_context::TranscriptRoots;
     /// Whether others read every Space now.
-    static SHARED: std::sync::Arc<std::sync::atomic::AtomicBool>;
+    pub(crate) static SHARED: std::sync::Arc<std::sync::atomic::AtomicBool>;
 }
 
 fn transcript_roots() -> wenlan_types::session_context::TranscriptRoots {
@@ -3139,6 +3191,7 @@ async fn change_in_place_now(
                     basis: crate::db::BasisWrite {
                         actor: NIGHT_AGENT.to_string(),
                         person_asked: Some(said.to_string()),
+                        decision: Some(memory_id.to_string()),
                         ..crate::db::BasisWrite::default()
                     },
                     citations,
@@ -3147,12 +3200,11 @@ async fn change_in_place_now(
             .await
         }
         None => {
-            Box::pin(crate::post_write::update_page(
+            Box::pin(crate::post_write::update_page_for_decision(
                 db,
                 page_id,
                 req,
-                "re_distill",
-                false,
+                memory_id,
                 knowledge_path,
                 citations,
             ))
@@ -3161,13 +3213,9 @@ async fn change_in_place_now(
     }
     .map_err(|e| e.to_string())?;
     if result.wrote {
+        crate::source_correction::confirm_bases_after_check(db, memory_id).await;
         // Its own version, not one somebody wrote right after it.
-        let now = expected_version + 1;
-        // The change stands either way; only its history says less.
-        if let Err(error) = db.note_page_decision(page_id, now, memory_id).await {
-            log::warn!("[contradiction-fix] page {page_id}: {error}");
-        }
-        return Ok(InPlace::Wrote(now));
+        return Ok(InPlace::Wrote(expected_version + 1));
     }
     if let Some(card) = result.revision_card_id {
         return Ok(InPlace::Staged {
@@ -3436,6 +3484,23 @@ fn without_marks(text: &str, code: bool) -> String {
     }
 }
 
+pub(crate) fn unique_word_span(text: &str, words: &str) -> Option<std::ops::Range<usize>> {
+    let joins = |c: char| c.is_alphanumeric() && u32::from(c) < 0x2E80;
+    let mut places = text.char_indices().map(|(at, _)| at).filter(|at| {
+        if words.is_empty() || !text[*at..].starts_with(words) {
+            return false;
+        }
+        let joined_before = words.starts_with(joins) && text[..*at].ends_with(joins);
+        let joined_after = words.ends_with(joins) && text[*at + words.len()..].starts_with(joins);
+        !joined_before && !joined_after
+    });
+    let at = places.next()?;
+    if places.next().is_some() {
+        return None;
+    }
+    Some(at..at + words.len())
+}
+
 /// `sentence` with each `was` put right, and without citation marks, unless it is
 /// a line of `code`. `None`
 /// when one of them does not stand there as words of its own exactly once, so
@@ -3446,7 +3511,6 @@ fn with_changes(sentence: &str, changes: &[Change], code: bool) -> Option<String
     static LINK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"\]\([^)]*\)|\[\[[^\]]*\]\]|https?://\S+").unwrap()
     });
-    let joins = |c: char| c.is_alphanumeric() && u32::from(c) < 0x2E80;
     let whole = without_marks(sentence, code);
     // Cut inside a stretch of code: no telling a citation from its numbers.
     if whole != sentence && sentence.matches('`').count() % 2 == 1 {
@@ -3460,15 +3524,9 @@ fn with_changes(sentence: &str, changes: &[Change], code: bool) -> Option<String
     let mut spans: Vec<(usize, usize, &str)> = Vec::new();
     for change in changes {
         let was = without_marks(&change.was, code);
-        let mut places = sentence.match_indices(was.as_str()).filter(|(at, _)| {
-            let end = at + was.len();
-            let cut_left = was.starts_with(joins) && sentence[..*at].ends_with(joins);
-            let cut_right = was.ends_with(joins) && sentence[end..].starts_with(joins);
-            !was.is_empty() && !cut_left && !cut_right
-        });
-        let (at, _) = places.next()?;
-        let end = at + was.len();
-        if places.next().is_some() || links.iter().any(|l| at < l.end && l.start < end) {
+        let span = unique_word_span(&sentence, &was)?;
+        let (at, end) = (span.start, span.end);
+        if links.iter().any(|l| at < l.end && l.start < end) {
             return None;
         }
         spans.push((at, end, change.becomes.as_deref()?));

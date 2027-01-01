@@ -141,6 +141,7 @@ pub mod skill_grow;
 pub mod skill_locations;
 pub mod skill_registry;
 pub mod source_check;
+pub mod source_correction;
 pub mod sources;
 pub mod space_context;
 pub mod space_folders;
