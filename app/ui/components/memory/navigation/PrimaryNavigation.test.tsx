@@ -253,7 +253,7 @@ describe("PrimaryNavigation", () => {
       onOpenPinnedPage={vi.fn()} onMovePinnedPage={movePinnedPage}
     />);
     const row = (name: string) => screen.getByRole("button", { name }).closest(".notes-pinned-page") as HTMLElement;
-    const dataTransfer = { effectAllowed: "" };
+    const dataTransfer = { effectAllowed: "", setData: vi.fn() };
     fireEvent.dragStart(row("A"), { dataTransfer });
     fireEvent.drop(row("B"), { dataTransfer });
     expect(readPinnedPages().map((page) => page.id)).toEqual(["b", "a", "h"]);
