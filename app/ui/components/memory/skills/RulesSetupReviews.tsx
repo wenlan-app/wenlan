@@ -20,6 +20,8 @@ import { postTeamFollowNotice, useRulesOverview } from "./RulesStoreList";
 import { isCommit } from "./SkillsNeedYou";
 import "./rulesSetup.css";
 
+/** The daemon's refusal of a yes that no longer fits what was shown; the change stays. */
+const WAITING_PLAN_OUT_OF_DATE = "Your rules or AI tools changed after this was suggested, so nothing was changed. This change is still waiting. It can be suggested again, or you can say no to it on the Rules page.";
 /** The daemon's refusal when the skipped tools changed after the preview; it is shown in the person's language. */
 const SKIPPED_CHANGED_AFTER_PREVIEW = "A tool was reviewed after this preview";
 
@@ -419,25 +421,46 @@ function answeredWithPlan(plan: PersonalRulePlan, apply: boolean, item: RulesRev
     && item.card.files.every((file) => putsBackFile(plan, file, list.review_tools[file]?.id));
 }
 
-/** `same`: other waiting plans that say exactly the same; they are left out with the answer. */
-export function usePlanAnswer(plan: PersonalRulePlan, same: readonly string[] = []) {
+/** All a plan shows, without which one it is and who suggested it. */
+const planShown = (plan: PersonalRulePlan) => JSON.stringify({ ...plan, id: "", proposer: "", expires_at: 0 });
+
+/** `same`: other waiting plans that say exactly the same; they are left out
+ *  with the answer. When the shown one is out of date, Apply takes one of
+ *  them that shows exactly the same. */
+export function usePlanAnswer(plan: PersonalRulePlan, same: readonly PersonalRulePlan[] = []) {
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<"rulesSetup.skippedChangedAfterPreview" | "rulesSetup.changeFailed" | "rulesSetup.busyNothingChanged" | false>(false);
+  const [failed, setFailed] = useState<"rulesSetup.waitingPlanOutOfDate" | "rulesSetup.skippedChangedAfterPreview" | "rulesSetup.changeFailed" | "rulesSetup.busyNothingChanged" | false>(false);
   async function answer(apply: boolean) {
     setBusy(true);
     setFailed(false);
     try {
-      if (apply) postTeamFollowNotice(client, (await applyPersonalRulePlan(plan, true))?.team);
-      else await declinePageRuleMerge(plan.id);
+      let answered = plan;
+      if (apply) {
+        const twins = same.filter((twin) => planShown(twin) === planShown(plan));
+        const applyFirst = async (): Promise<Awaited<ReturnType<typeof applyPersonalRulePlan>>> => {
+          try {
+            return await applyPersonalRulePlan(answered, true);
+          } catch (error) {
+            const next = String(error).includes(WAITING_PLAN_OUT_OF_DATE) && twins.shift();
+            if (!next) throw error;
+            answered = next;
+            return applyFirst();
+          }
+        };
+        postTeamFollowNotice(client, (await applyFirst())?.team);
+      } else await declinePageRuleMerge(plan.id);
       // The same proposal made again is answered with it, so it does not come back.
-      for (const id of same) await declinePageRuleMerge(id).catch(() => undefined);
+      for (const { id } of [plan, ...same]) {
+        if (id !== answered.id) await declinePageRuleMerge(id).catch(() => undefined);
+      }
       // Answered: the row leaves now, not after the next read.
       await dropAnswered(client, (item, list) => answeredWithPlan(plan, apply, item, list));
     } catch (error) {
       // A tool reviewed after the preview changes who gets the change, so the
       // card says that instead of the generic failure (UX-SKILL-39).
-      setFailed(String(error).includes(SKIPPED_CHANGED_AFTER_PREVIEW) ? "rulesSetup.skippedChangedAfterPreview"
+      setFailed(String(error).includes(WAITING_PLAN_OUT_OF_DATE) ? "rulesSetup.waitingPlanOutOfDate"
+        : String(error).includes(SKIPPED_CHANGED_AFTER_PREVIEW) ? "rulesSetup.skippedChangedAfterPreview"
         : isRulesBusy(error) ? "rulesSetup.busyNothingChanged" : "rulesSetup.changeFailed");
     } finally {
       await refreshRulesSetup(client);

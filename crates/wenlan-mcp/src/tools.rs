@@ -9309,10 +9309,23 @@ impl WenlanMcpServer {
             try_call!(client.patch(endpoint, &request), verb)
         };
         let changed_since = !receipt.conflicts.is_empty();
+        let details_step = receipt
+            .unsaved_add_details_message(&request)
+            .map(|message| {
+                format!("{message} To find each one, call brief, then read it with `item`.")
+            });
         let mut value = serde_json::to_value(receipt)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
         if changed_since {
             forget_the_versions(&mut value);
+        }
+        if let Some(details_step) = details_step {
+            value["next_step"] = if changed_since {
+                format!("{BRIEF_CHANGED_SINCE} {details_step}").into()
+            } else {
+                details_step.into()
+            };
+        } else if changed_since {
             value["next_step"] = BRIEF_CHANGED_SINCE.into();
         }
         Ok(CallToolResult::structured(value))
@@ -11004,6 +11017,9 @@ impl WenlanMcpServer {
                 if outdated {
                     result.content.push(ContentBlock::text("Your earlier suggestion was outdated and set aside. Check that you read the current skill."));
                 }
+                if let Some(hold) = proposal.hold.filter(|hold| hold.is_delivery()) {
+                    result.content.push(ContentBlock::text(hold.sentence()));
+                }
                 waits_as = Some(proposal.id.clone());
                 skill_action = if proposal.changes.is_some() {
                     "updated"
@@ -11011,9 +11027,11 @@ impl WenlanMcpServer {
                     "created"
                 };
                 if let Some(answer) = self.ask_about_proposed_skill(&peer, &proposal.id).await {
+                    let mut delivery_note = None;
                     let answer = answer.map(|(words, back)| {
-                        if let Some(rule_answer_tool::Accepted::Skill(back)) = back {
+                        if let Some(rule_answer_tool::Accepted::Skill(back, note)) = back {
                             undo = Some(back);
+                            delivery_note = note;
                         }
                         words
                     });
@@ -11023,7 +11041,9 @@ impl WenlanMcpServer {
                         self.knows_saved_skill(&skill_name).await;
                     }
                     let (Ok(words) | Err(words)) = answer;
-                    tell_the_answer(&mut result, words, saved);
+                    let words = delivery_note
+                        .map_or_else(|| words.to_owned(), |note| format!("{words} {note}"));
+                    tell_the_answer(&mut result, &words, saved);
                 } else {
                     result
                         .content

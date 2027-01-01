@@ -58,6 +58,14 @@ fn where_now(line: &ToolChangeSentLine) -> String {
     } else {
         "Now the same in every tool that has it.".into()
     };
+    for left in line
+        .left_out
+        .iter()
+        .flatten()
+        .filter(|left| left.why == LeftOutReason::FolderGone)
+    {
+        said.push_str(&format!(" {} was left out, its folder is gone.", left.tool));
+    }
     if !line.other_files.is_empty() {
         said = format!("{said} Also changed: {}.", line.other_files.join(", "));
     }
