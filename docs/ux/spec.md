@@ -7535,10 +7535,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     The names of a team's Spaces and folders do go along in the order of the sidebar.
     Tried on a made-up library on 2027-01-01 with one person: a page that was not sent was nowhere
     in the team's folder. Not tried: a second person who joins.
-  - **Missing:** on the computer that keeps a team's pages, the daily backup (UX-CLI-22) leaves out the
-    copies teammates read, with the team's rules and skills.
-    To be repaired, and going back to an older backup must not show teammates a page
-    that was taken back since. Who is in the team stays out of every backup.
+    On the computer that keeps a team's pages, the daily backup also holds the copies teammates
+    read, with the team's rules and skills. They never go back by themselves, so going back to an
+    older backup shows teammates no page that was taken back since (UX-CLI-22). Who is in the
+    team stays out of every backup.
   - **Later, a direction the agents proposed (shown to Qi-Xuan 2027-01-01 07:01Z, no answer to this part):** the team gets a private place of its own, such as
     `acme/wenlan` in the company's GitHub, never inside a person's. It has the same shape as a
     person's library (UX-ANYWHERE-25): folders for what the whole team sees, and one folder per
@@ -7547,8 +7547,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   - **Open:** whether a team Space that only some members may see gets a repository of its own,
     since GitHub lets people into a whole repository and not into one folder.
   Tests to write: `ux_anywhere_26_a_page_not_sent_is_nowhere_in_the_teams_place`,
-  `ux_anywhere_26_the_persons_shared_copy_holds_no_page_of_a_team`,
-  `ux_cli_22_the_backup_holds_the_teams_pages`.
+  `ux_anywhere_26_the_persons_shared_copy_holds_no_page_of_a_team`.
   原文：「and the team dir structure, what about a person and a team at the same time」（2027-01-01 06:23Z）
 
 - **UX-ANYWHERE-27** `planned` A person can read their memories as files on their own
@@ -8121,7 +8120,13 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   to a named one, also when a damaged library keeps Wenlan from starting. Going
   back is the person's own: it says what will happen and asks in their terminal,
   and an AI tool is told the command to pass on. What was there is kept, and the
-  receipt names the command that undoes it. Saved keys, sign-ins and settings are
+  receipt names the command that undoes it. The pages, rules and skills of a team
+  kept on this computer are in it too. They never go back by themselves, so a page
+  taken back since is never shown to teammates again. The receipt says where the older
+  copy is, and a page from it is shared again by hand for now. Who is in the team is in
+  no backup, nor are the folders of Spaces an older Wenlan hosted for a team, which name
+  everyone in them (proposed by the agents, 2027-01-01). A pages folder that overlaps one
+  a team shares gets no backup, and Wenlan says why. Saved keys, sign-ins and settings are
   in no backup and stay as they are: rules sync that was turned off stays off,
   and so does a tool that was turned off, or whose notes Wenlan was told not to
   read; memories from those notes that the backup holds come back with it.
@@ -8131,7 +8136,9 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   and says why, and a restore that stopped part way keeps the library closed
   until the same command finishes it. Seven are kept, plus any that hold more
   than twice as much as the newest, so a library that came back empty never
-  pushes out the whole ones. `wenlan status` names the last one, and why the last
+  pushes out the whole ones. When all rules, all skills or all added files are gone, the
+  newest copy that has them stays too. One file deleted among others that stay is kept
+  for the seven backups, no longer. `wenlan status` names the last one, and why the last
   try failed when it did. Tests
   `ux_cli_22_a_damaged_library_comes_back_whole_and_the_restore_can_be_undone`,
   `going_back_keeps_which_tools_are_on_and_can_be_undone`,
@@ -8143,7 +8150,8 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   `a_week_is_kept_and_a_shrunken_library_pushes_nothing_out`,
   `ux_cli_22_a_file_added_in_the_app_comes_back`,
   `ux_cli_22_added_files_are_copied_after_the_database`,
-  `the_list_says_what_there_is_and_how_to_go_back`.
+  `the_list_says_what_there_is_and_how_to_go_back`,
+  `ux_cli_22_the_backup_holds_the_teams_pages`.
   原文：card "Yes, in this order"（2026-12-24），item 3 "A daily backup you can
   restore: one copy a day, and one step to go back".
 
