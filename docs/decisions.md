@@ -17,7 +17,7 @@ are in the hidden `~/.wenlan`, beside the program, and the other rules in the da
 
 - **Chosen:** `~/Wenlan/` with `spaces/<Space>/` holding that Space's `pages`, `memories`,
   `rules` and `skills`, the same four folders at the top for what is in no Space or counts
-  everywhere, `USER.md` for About you, and a hidden `.wenlan/` inside it for Wenlan's own
+  everywhere, `agents` and `connectors` (never a key in them) once there are any, `USER.md` for About you, and a hidden `.wenlan/` inside it for Wenlan's own
   files. GitHub or Drive gets the same folders, without About you while that stays on its computer. The old `~/.wenlan` shrinks to links, with
   a copy of the program on Windows. One person has one library with Spaces.
 - **How:** first a version that understands both layouts and moves nothing, then one
@@ -35,6 +35,8 @@ are in the hidden `~/.wenlan`, beside the program, and the other rules in the da
     then sync the same files.
   - Memories as files that take edits. What a restore depends on would be where anyone can
     change it, so they are there to read.
+  - Folders for hooks, plugins, `DESIGN.md` and `AGENTS.md`. The maintainer agreed to the reasons, which are in
+    UX-ANYWHERE-24 with what still has no place.
   - For the folder of saved versions: `Sync data`, `System (do not edit)` and `versions`.
 - **The cost:** one level more to open, and everything that reads pages has to learn to leave
   the other folders alone.

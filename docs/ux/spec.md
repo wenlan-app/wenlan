@@ -7435,20 +7435,32 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     library on GitHub.
   - **Should be added** (suggested by the agents, no answer yet): a page's looks, maps, the
     settings of a Space, its "How I work" pages and its skills.
-  - **Also suggested by the agents, no answer yet:** what a person shares between their AI tools on one
-    computer (UX-SKILL-26) and no shared copy holds today. Subagents and connectors (MCP servers,
-    never a key, only the name of the setting it is in) get a folder of their own, `agents` and `connectors`, that is
-    there only when there is something in it. A command goes with the skills. Hooks run programs by themselves, so
-    they come later, with a yes on each computer. Permissions and plugins stay with each tool.
+  - **Will be added** (decided by Qi-Xuan, 2027-01-01 07:52Z, 「Yes」): agents and connectors, in the
+    folders `agents` and `connectors` of UX-ANYWHERE-25. Today they are only shared between the AI
+    tools of one computer (UX-SKILL-26). A connector (an MCP server) travels without its keys. Suggested by
+    the agents: the file names the setting a key is in, the person gives each computer the key themselves, and a
+    connector with a key written inside it stays on its computer, and Wenlan says so.
+  - **No place of their own, with the reason** (decided with the same yes): a hook comes later,
+    because it runs programs by itself, so each computer asks first. Each AI tool installs its own
+    plugins, and Wenlan may keep a list of them later. `DESIGN.md` and decisions describe one project, so they are
+    pages in its Space or stay with its code. `AGENTS.md` is what `rules` becomes in each tool.
+  - **Suggested by the agents, no answer yet:** a command goes with the skills, because it is a skill
+    the person starts by name. Permissions stay with each tool. There is no `SOUL.md`. How every AI tool talks
+    is a rule, and the character of one agent stands in its own file.
   - **Open:** About you. Today it stays on its computer on purpose (UX-YOU-5, UX-ANYWHERE-9). The
     agents suggest that it travels to the person's own computers and never further. Until there is an
     answer it does not.
+  - **Found missing on 2027-01-01** (「What sth in locally ow haven't find their way home here?」,
+    07:53Z), suggested by the agents, no answer yet: files the person added to Wenlan as a source are
+    copied to `~/.wenlan/sources`, and nothing else holds that copy. Their text is in the library, and
+    the files are in no shared copy and no daily backup. They get a folder `sources`, stay on
+    their computer, and are added to the backup (UX-CLI-22). A theme the person made, and their picture, stay on their computer.
   - **Later:** the Brief and handoffs (settled 2027-01-01 02:19Z, 「Handoffs and briefs put them
     in the todo later」). Suggested by the agents: people and topics the person named or joined, and
     suggestions that wait for the person, so they can be answered on any computer.
   - **Stays out** (suggested by the agents): sign-ins and keys, always. Settings of one computer.
-    Conversations kept whole, which are large and the most private. Source files, which stay where the
-    person keeps them while the page keeps the link. The search index, which each computer makes again.
+    Conversations kept whole, which are large and the most private. Files and folders that are only connected stay where the
+    person keeps them, and the page keeps the link. The search index, which each computer makes again.
     Programs, logs and the daily backups.
   A kind of thing added to Wenlan later gets a line here in the same change.
   Tests to write:
@@ -7456,7 +7468,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   原文：「Are u sure that capture everything we have currently?」（2027-01-01 06:22Z）；「I don't want to let the discussion fade away.」（2027-01-01 06:46Z）；「I remember we had like that something like then the agent and I don't know, like plugin, like connector, like basically many more harness files」（2027-01-01 07:45Z）
 
 - **UX-ANYWHERE-25** `planned` One folder a person can see, `Wenlan`, holds their whole
-  library, and each Space is one folder in it. Decided by Qi-Xuan, 2027-01-01 07:33Z.
+  library, and each Space is one folder in it. Decided by Qi-Xuan, 2027-01-01 07:33Z, `agents` and
+  `connectors` at 07:52Z.
   Nothing has moved yet.
 
   ```text
@@ -7468,6 +7481,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     memories/    memories in no Space
     rules/       rules that count everywhere
     skills/      skills that count everywhere
+    agents/      agents for every AI tool, when there are any
+    connectors/  connectors for every AI tool, without keys, when there are any
     USER.md      About you
     .wenlan/     Wenlan's own files
   ```
@@ -7475,13 +7490,15 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   - **Today:** pages (unless the person chose another folder), `USER.md`, saved skills and the
     rules read only when needed are in a hidden folder, `~/.wenlan`, beside the program. The rules
     every AI tool gets, each tool's own, and skills brought in from a tool are in the rules store in
-    Wenlan's data folder. The pages of a Space have a folder only when the person chose that,
+    Wenlan's data folder. Agents and connectors have no original there. They are in each tool's own folder
+    and settings, and the rules store remembers what Wenlan put where. The pages of a Space have a folder only when the person chose that,
     and its skills are in `~/.wenlan/spaces/<Space>/skills/`. Memories have no folder made for a
     person to read (UX-ANYWHERE-27). Another requirement that names `~/.wenlan` or Wenlan's folder means
     this place, until the move.
-  - **What counts there:** pages, rules, skills and About you in this folder are the real
-    files, and an edit made in any editor stands. Memories are for reading. About you, rules,
-    skills and memories are never taken for pages, so what shares or exports pages
+  - **What counts there:** pages, rules, skills, agents, connectors and About you in this folder are
+    the real files, and an edit made in any editor stands. A person who has no agents or no connectors never sees
+    that folder. Memories are for reading. About you, rules,
+    skills, agents, connectors and memories are never taken for pages, so what shares or exports pages
     never meets them (UX-YOU-5).
   - **`.wenlan` inside it** holds what the library needs and a person leaves alone. The search
     index, sign-ins and settings of this one computer stay in Wenlan's data folder.
@@ -7497,7 +7514,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     look there for the program. On Windows, where such a link may need special rights, it keeps a
     copy of the program. Wenlan never promises that it will disappear.
   - **How people get there:** first a version that understands both layouts and moves nothing.
-    Then Wenlan asks once, and moves pages, Spaces, rules, skills and About you together.
+    Then Wenlan asks once, and moves pages, Spaces, rules, skills, agents, connectors and About you together.
     Proposed by the agents, not yet confirmed by Qi-Xuan, the rest: if one
     part cannot be moved, all of it stays where it was. A library that was moved can be moved back in one step. A pages folder the person chose themselves stays where it is. Without a yes nothing moves, and nothing
     stops working. If a `Wenlan` folder that is not a library is there already, Wenlan
@@ -7508,13 +7525,26 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     `versions` (「I don't like to code a version as well.」, 06:46Z) for the folder of saved
     versions, `Sync data` (「can it be more better named?」, 06:22Z), and keeping `.wenlan` beside
     `Wenlan` (「I mean why .wenlan not sit under wenlan」, 07:27Z).
-  - **Open:** where added source files go, and the small files of one computer that sit in `~/.wenlan` today,
-    such as `spaces.toml` and the undo steps of About you (the agents suggest Wenlan's data folder).
+  - **What has no place yet,** suggested by the agents, no answer yet:
+    - The Brief of a Space becomes `BRIEF.md` in the folder of the Space, written by Wenlan and only for reading,
+      as `sessions/_status/<Space>.md` is today. A handoff is not a file. It updates the Brief and
+      leaves memories, so nothing stands beside it.
+    - Session logs of older versions, in `~/.wenlan/sessions`, are written no more, and may be
+      the only copy of what they say. They move to `.wenlan` unchanged.
+    - Files added as a source go to `sources` at the top, and the pages' links to them follow.
+    - How a page looks, maps and the settings of a Space go to `.wenlan`.
+    - What belongs to one computer goes to Wenlan's data folder: `spaces.toml`, which
+      names folders with code, and the undo steps of About you.
+    - A connected Obsidian vault stays where it is. Wenlan's copy of its notes stays with the pages.
+    - Saves that wait for Wenlan to start are taken in before the move.
+    - Anything else found in `~/.wenlan` stays there untouched, and Wenlan lists it for the person.
   Tests to write: `ux_anywhere_25_a_version_that_knows_both_layouts_moves_nothing`,
   `ux_anywhere_25_memories_rules_and_skills_are_never_taken_for_pages`,
   `ux_anywhere_25_one_yes_moves_everything_or_nothing`,
+  `ux_anywhere_25_what_has_no_place_stays_and_is_listed`,
+  `ux_anywhere_25_a_connector_file_never_holds_a_key`,
   `ux_anywhere_25_the_readable_folders_have_the_same_names_in_both_places`.
-  原文：「I don't see the space separation in anywhere.」（2027-01-01 07:25Z）；「Space, why not a dedicated folder?」（07:27Z）；「What about this, what's the best future status」（07:28Z）；to the picture above：「Yes, please update related spec docs」（07:33Z）
+  原文：「I don't see the space separation in anywhere.」（2027-01-01 07:25Z）；「Space, why not a dedicated folder?」（07:27Z）；「What about this, what's the best future status」（07:28Z）；to the picture above：「Yes, please update related spec docs」（07:33Z）；to adding `agents` and `connectors`：「Yes, what about SOUL.md?」（07:52Z）；「What sth in locally ow haven't find their way home here? There's the migration coming」（07:53Z）
 
 - **UX-ANYWHERE-26** `planned` A person can have their own library and be in a team at the same
   time, and the pages, memories, rules and skills of one never enter the other's place unless the person sends them.
