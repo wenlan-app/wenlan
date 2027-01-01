@@ -558,6 +558,12 @@ impl WenlanClient {
         if let Some(session) = &self.session {
             req = req.header(SESSION_HEADER, session.to_string());
         }
+        if crate::tools::muse_surface::plain_reply() {
+            req = req.header(
+                wenlan_types::sessions::SURFACE_HEADER,
+                wenlan_types::sessions::DIRECTORY_SURFACE,
+            );
+        }
         if let Some(space) = crate::lock_state::locked_space() {
             req = req.header(SPACE_HEADER, space);
             if let Some(id) = crate::lock_state::locked_space_id() {

@@ -290,6 +290,9 @@ html[data-theme="light"] .wiki-shared-tools-rail { background: var(--mem-bg); }
 .wiki-workspace-reading { flex-direction: row; }
 .wiki-workspace-reading.wiki-shared-inspector-open { box-sizing:border-box;padding-right:var(--wiki-shared-inspector-width, 360px); }
 .wiki-shared-tools-rail { position:absolute;inset:0 0 auto auto;z-index:60;display:flex;min-height:52px;align-items:stretch;pointer-events:none;background:color-mix(in srgb, var(--mem-text) 3%, var(--mem-bg)); }
+/* Above an open side panel the bar reaches back to the tabs, so no strip of the page shows between. */
+/* Its empty part takes a dropped tab and moves the window, as the tab bar it covers did. */
+.wiki-shared-inspector-open > .wiki-shared-tools-rail { min-width:var(--wiki-shared-inspector-width, 360px);justify-content:flex-end;pointer-events:auto; }
 .wiki-shared-tools-rail .wiki-shared-document-tools { min-height:52px;pointer-events:auto; }
 /* Preserve the existing header gutter when tools move out of their group. */
 .wiki-shared-tools-rail .wiki-shared-document-tools:not(:empty) { padding-inline-end:12px; }

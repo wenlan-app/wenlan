@@ -42,6 +42,9 @@ export function previewText(markdown: string): string {
   }).join("\n").replace(/(?<!`)(`+)(?!`)([\s\S]*?)(?<!`)\1(?!`)/g, (_match, _ticks, text: string) => preserve(text));
   return protectedText
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    // A kept picture is not words; an embedded page reads as its name.
+    .replace(/!\[\[[^\]]+\.(?:png|jpe?g|gif|webp|svg|avif|heic)(?:\|[^\]]*)?\]\]/gi, " ")
+    .replace(/!(?=\[\[)/g, "")
     .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
     .replace(/\[\[([^\]]+)\]\]/g, "$1")
     .replace(/\[\d+\]\(#citation:\d+\)|(?<!\S)\[\d+\](?=\s|[.,!?;:，。！？；：]|$)/g, "")

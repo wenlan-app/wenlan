@@ -708,7 +708,7 @@ async fn ux_find_11_a_question_the_person_asked_comes_back_as_one() {
 }
 
 #[tokio::test]
-async fn ux_mem_17_a_memory_on_hold_names_no_tool() {
+async fn ux_mem_19_a_memory_on_hold_names_no_tool() {
     let (router, _tmp, db) = common::test_app_no_gate().await;
     common::insert_memory(
         &db,

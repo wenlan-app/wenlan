@@ -83,6 +83,8 @@ describe("shareFailure", () => {
     const locked = "Wenlan may not write in its own library, so it could not finish this. Run `wenlan stop` and `wenlan start`.";
     expect(refused(locked)).toBe(locked);
     await i18n.changeLanguage("zh-Hant");
+    expect(refused("This place already holds another library, and this computer has things of its own too."))
+      .toBe("裡面已經有一個資料庫。你同意之前什麼都不會送出。");
     expect(say(`${put} returned 422 Unprocessable Entity: {"error":"the team server at https://team.example.com did not answer in time"}`)).toBe("無法連線團隊伺服器。");
     expect(refused(locked)).toBe(i18n.t("setup.errors.permission"));
     // The service words its own reasons in English only.

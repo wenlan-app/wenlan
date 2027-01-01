@@ -170,8 +170,13 @@ core/db/settled_decisions.rs::is_settled  only checks existence
 core/db/settled_decisions.rs::link_saved  write check and forgetting
 core/db/settled_decisions.rs::next_confirmed_decision  only ids
 core/db/settled_decisions.rs::next_one  only ids and timestamps
+core/db/settled_decisions.rs::refuse_if_fallen  write check, returns nothing of the memory
 core/db/settled_decisions.rs::replacements_since  only counts
 core/db/settled_decisions.rs::settled_decisions_since  only ids
+core/db/source_correction.rs::follow_page  write check; already filters forgotten rows, writes only digests and versions
+core/db/source_correction.rs::link_correction  write check inside the transaction, returns only whether it linked
+core/db/source_correction.rs::title  already leaves out a forgotten memory
+core/db/source_correction.rs::undo_correction  already filters forgotten rows, returns the person's own text to them
 core/db/source_lines.rs::note_lines_on  reads source text for attribution, stores hashes and source ids, returns unit
 core/db/space_context.rs::get_space_by_id  memory subquery only counts
 core/db/steep.rs::list_source_check_pages  returns page rows; memory subquery only checks pending card existence

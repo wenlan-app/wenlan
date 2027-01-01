@@ -27,13 +27,14 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::meeting::{open_library, Members};
 use super::merge::merge3;
 use super::rules::{
     and_replaced, has_hidden_character, read_versions, still_there, that_joins, write_text, Kept,
     RuleVersion, Written, MAX_BYTES,
 };
 use super::version::{head_of, is_lost, sha256_hex, write_version_under, SKILLS_DIR};
-use super::{common_base, common_bases, share_settings_at, Scope, ShareSettings, LIBRARY_KEY};
+use super::{common_base, common_bases, ShareSettings, LIBRARY_KEY};
 use wenlan_types::rulesync_skill::{
     MAX_SAVED_SKILL_BYTES, MAX_SAVED_SKILL_FILES, MAX_SAVED_SKILL_FILE_BYTES,
 };
@@ -185,7 +186,7 @@ pub async fn exchange(
     settings_path: &Path,
     mine: &Mine,
 ) -> Result<Found, WenlanError> {
-    let Some((settings, folder)) = library(settings_path)? else {
+    let Some((settings, folder, members)) = library(settings_path)? else {
         return Ok(Found::default());
     };
     super::say_not_synced(settings_path, "skills", mine.not_synced.clone());
@@ -194,7 +195,7 @@ pub async fn exchange(
     let before = seen.clone();
     let mine = mine.clone();
     let (seen, found) = tokio::task::spawn_blocking(move || {
-        let found = pass(&settings, &folder, &mine, &mut seen);
+        let found = pass(&settings, &folder, Some(&members), &mine, &mut seen);
         (seen, found)
     })
     .await
@@ -219,10 +220,11 @@ pub async fn offered(db: &MemoryDB, offer: &Offer) -> Result<(), WenlanError> {
 fn pass(
     settings: &ShareSettings,
     folder: &Path,
+    only: Option<&Members>,
     mine: &Mine,
     seen: &mut AllSeen,
 ) -> Result<Found, WenlanError> {
-    let mut read = read_versions(folder, SKILLS_DIR, a_skill)?;
+    let mut read = read_versions(folder, only, SKILLS_DIR, a_skill)?;
     let mut found = Found::default();
     let names = mine.travel.keys().chain(read.parts.keys()).cloned();
     for name in &names.collect::<BTreeSet<String>>() {
@@ -555,10 +557,10 @@ pub struct KeptText {
 /// Every text the library keeps beside a skill. Empty when this computer
 /// shares no library, or its folder is not there.
 pub async fn kept(settings_path: &Path) -> Result<Vec<KeptText>, WenlanError> {
-    let Some((settings, folder)) = library(settings_path)? else {
+    let Some((settings, folder, members)) = library(settings_path)? else {
         return Ok(Vec::new());
     };
-    in_background(move || kept_in(&settings, &folder)).await
+    in_background(move || kept_in(&settings, &folder, Some(&members))).await
 }
 
 /// The person was `shown` these texts of one file, each beside the one in
@@ -574,21 +576,17 @@ pub async fn settle(
     shown: &[KeptText],
     stays: Option<&str>,
 ) -> Result<bool, WenlanError> {
-    let Some((settings, folder)) = library(settings_path)? else {
+    let Some((settings, folder, members)) = library(settings_path)? else {
         return Ok(false);
     };
     let (shown, stays) = (shown.to_vec(), stays.map(str::to_owned));
-    in_background(move || settle_in(&settings, &folder, &shown, stays)).await
+    in_background(move || settle_in(&settings, &folder, Some(&members), &shown, stays)).await
 }
 
-/// This computer's share of the library, and the folder the versions are in.
-fn library(settings_path: &Path) -> Result<Option<(ShareSettings, PathBuf)>, WenlanError> {
-    let Some(settings) = share_settings_at(settings_path, &Scope::Library)? else {
-        return Ok(None);
-    };
-    let folder = super::library::engine_folder(Path::new(&settings.folder));
-    let there = !settings.read_only && matches!(super::read_space_file(&folder), Ok(Some(_)));
-    Ok(there.then_some((settings, folder)))
+/// This computer's share of the library, the folder the versions are in, and
+/// whose count.
+fn library(settings_path: &Path) -> Result<Option<(ShareSettings, PathBuf, Members)>, WenlanError> {
+    open_library(settings_path)
 }
 
 async fn in_background<T: Send + 'static>(
@@ -599,10 +597,14 @@ async fn in_background<T: Send + 'static>(
         .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))?
 }
 
-fn kept_in(settings: &ShareSettings, folder: &Path) -> Result<Vec<KeptText>, WenlanError> {
+fn kept_in(
+    settings: &ShareSettings,
+    folder: &Path,
+    only: Option<&Members>,
+) -> Result<Vec<KeptText>, WenlanError> {
     let computers = super::read_space_file(folder)?.map(|space| space.devices);
     let computers = computers.unwrap_or_default();
-    let read = read_versions(folder, SKILLS_DIR, a_skill)?;
+    let read = read_versions(folder, only, SKILLS_DIR, a_skill)?;
     let mut found = Vec::new();
     for (skill, versions) in read.parts {
         let Some(head) = head_of(&versions) else {
@@ -633,13 +635,14 @@ fn kept_in(settings: &ShareSettings, folder: &Path) -> Result<Vec<KeptText>, Wen
 fn settle_in(
     settings: &ShareSettings,
     folder: &Path,
+    only: Option<&Members>,
     shown: &[KeptText],
     stays: Option<String>,
 ) -> Result<bool, WenlanError> {
     let Some(KeptText { skill, file, .. }) = shown.first() else {
         return Ok(false);
     };
-    let read = read_versions(folder, SKILLS_DIR, a_skill)?;
+    let read = read_versions(folder, only, SKILLS_DIR, a_skill)?;
     if read.unread.contains(skill) {
         return Err(WenlanError::Validation(format!(
             "The library is still arriving on this computer. Try {skill} again in a minute."
@@ -678,6 +681,13 @@ fn settle_in(
     let kept = [kept, settled];
     let written = write_text(settings, folder, SKILLS_DIR, skill, parents, text, kept)?;
     Ok(written.is_some())
+}
+
+/// How many skills the library in this folder holds.
+pub(super) fn how_many_in(folder: &Path) -> Result<usize, WenlanError> {
+    Ok(read_versions(folder, None, SKILLS_DIR, a_skill)?
+        .parts
+        .len())
 }
 
 fn a_skill(id: &str) -> Option<String> {

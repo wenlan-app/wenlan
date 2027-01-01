@@ -50,7 +50,8 @@ impl CliSpaceInputs {
             explicit_space: nonempty(explicit_space.as_deref()),
             all_spaces,
             cwd,
-            spaces_file: dirs::home_dir().map(|home| home.join(".wenlan/spaces.toml")),
+            spaces_file: dirs::home_dir()
+                .map(|home| wenlan_types::places::Place::SpacesFile.under(&home)),
         }
     }
 }

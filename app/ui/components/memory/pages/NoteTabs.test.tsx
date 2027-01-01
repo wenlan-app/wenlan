@@ -145,8 +145,12 @@ describe("NoteTabs", () => {
     const { props } = renderTabs({ onMoveToOtherGroup, moveLabel: "Move to other group" });
     const tab = screen.getByRole("tab", { name: "Second page" });
 
+    expect(tab).toHaveAttribute("title", "Second page");
     fireEvent.contextMenu(tab, { clientX: 20, clientY: 30 });
-    await user.click(await screen.findByRole("menuitem", { name: "Move to other group" }));
+    const move = await screen.findByRole("menuitem", { name: "Move to other group" });
+    // The browser's own label for the tab would lie over the menu.
+    expect(tab).not.toHaveAttribute("title");
+    await user.click(move);
 
     expect(onMoveToOtherGroup).toHaveBeenCalledOnce();
     expect(onMoveToOtherGroup).toHaveBeenCalledWith(tabs[1]);
