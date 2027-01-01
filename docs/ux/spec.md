@@ -7660,7 +7660,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `wenlan github library` turns it on. Wenlan uses only a private repository
   that is empty or already holds a Wenlan library, never one beside another way
   the library syncs, and never syncs a notes folder with that repository. Edits
-  on two computers come together, and signing out leaves every page here and on
+  on two computers come together. A line the person typed stays when an AI tool
+  edits that page before it is sent: where the edits cannot be put together, that
+  version is kept as a page of its own. Signing out leaves every page here and on
   GitHub. When the same person signs in again here, the library comes back to
   the same repository by itself, unless they had stopped it, also when GitHub
   cannot be reached just then or Wenlan restarts. While it waits, Settings and
@@ -7670,7 +7672,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   no upload starts; one that is already going out finishes. AI tools can see
   where the library is kept and how it stands, in `wenlan github`, and cannot
   change it.
-  Test: `ux_sign_9_the_old_library_stays_away_after_a_restart`.
+  Tests: `ux_sign_9_the_old_library_stays_away_after_a_restart`,
+  `person_line_under_a_later_ai_edit_is_not_lost`,
+  `person_line_under_a_clashing_ai_edit_is_not_lost`.
   原文：「simple one's better」（2026-12-27 06:53Z，對象：儲存庫名字）；選擇卡「In your own Google or GitHub」（2026-12-27 16:56Z）
 - **UX-SIGN-10** `planned` The Wenlan account knows how a person signs in, where
   their library is and which computers they use, and never holds a page. On a
