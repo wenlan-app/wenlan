@@ -7369,11 +7369,12 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   原文：「Thought that it's a tool only for the development. […] But I'm open to that.」（2027-01-01 01:44Z）
 - **UX-ANYWHERE-14** `planned` When a computer that
   already has pages connects to a library that also has pages, Wenlan asks the person
-  once before bringing them together, and before anything is sent. It says how many pages, archived pages,
-  memories, rules and skills on each side, and the place they go to. The person says yes or keeps them
-  apart. A yes counts for the library that was shown, known by its own id, and not for another
-  one that takes its place. A computer with nothing of its own is asked nothing. Added by the agents:
-  the question also comes when one side has no pages but something else of its own: memories, archived pages, rules, skills or About you. And a cloud folder that is
+  once before bringing them together. The person says yes or keeps them apart. An empty computer is
+  asked nothing. Added by the agents, not yet confirmed by Qi-Xuan: the question comes before anything is
+  sent. It says how many pages, archived pages,
+  memories, rules and skills on each side, and the place they go to. A yes counts for the library that
+  was shown, known by its own id, and not for another
+  one that takes its place. The question also comes when one side has no pages but something else of its own: memories, archived pages, rules, skills or About you. And a cloud folder that is
   not downloaded yet counts as not known, so Wenlan waits, and a library that syncs again by itself after
   signing in is checked the same way. When two begin in the same empty folder at the same moment, neither takes in
   anything of the other, both stop, and the question comes then.
@@ -7382,7 +7383,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_anywhere_14_an_empty_computer_is_asked_nothing`.
   原文：「Promises good.」（2027-01-01 06:05Z, on the four promises of the page "How your library travels"）
 - **UX-ANYWHERE-15** `planned` The person sees what AI tools saved while every computer was off, with which tool and
-  when, and can undo each one. Undo keeps what was written after it. Accepting a
+  when, and can undo each one. Added by the agents, not yet confirmed by Qi-Xuan: undo keeps what was written after it. Accepting a
   suggestion changes only the lines it is about, on the page as it is then. Where those lines
   were changed since, nothing is written over and the person sees both.
   Tests to write:
@@ -7453,7 +7454,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   nobody types there by mistake. What is changed there anyway does not come into Wenlan, and the next
   time Wenlan writes that file it is replaced, or taken away with its page. GitHub and Drive keep the
   version before in their own history. Whichever computer is on can write these files, because the list of their names travels with the
-  library. Today only the `README.md` there says that `Pages` is for reading.
+  library. Today only the `README.md` in the shared copy says that `Pages` is for reading.
   Tests to write:
   `ux_anywhere_21_a_file_for_reading_says_so_and_is_write_protected`,
   `ux_anywhere_21_any_computer_takes_away_what_left_the_library`.
@@ -7508,9 +7509,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     computers and never to a team (UX-ANYWHERE-28).
   - **Found missing on 2027-01-01** (「What sth in locally ow haven't find their way home here?」,
     07:53Z), suggested by the agents, no answer yet: files the person added to Wenlan as a source are
-    copied to `~/.wenlan/sources`, and nothing else holds that copy. Their text is in the library, and
-    the files are in no shared copy and no daily backup. They get a folder `sources`, stay on
-    their computer, and are added to the backup (UX-CLI-22). A theme the person made, and their picture, stay on their computer.
+    copied to `~/.wenlan/sources`. Their text is in the library, and the files are in no shared copy. The
+    daily backup holds them (UX-CLI-22). They get a folder `sources` and stay on their computer. A theme the person made, and their picture, stay on their computer.
   - **Later:** the Brief and handoffs (settled 2027-01-01 02:19Z, 「Handoffs and briefs put them
     in the todo later」). Suggested by the agents: people and topics the person named or joined, and
     suggestions that wait for the person, so they can be answered on any computer.
@@ -7560,17 +7560,17 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
     never meets them (UX-YOU-5). Pages are read and written only in `pages` folders. A connected
     Obsidian vault keeps its copy inside `pages/`, whatever its name is, and a folder that lies in the library
     cannot be connected.
-  - **The folder a file lies in says which Space it is in.** A note in `spaces/Work/pages/Rules` gives
+  - **The folder a file lies in says which Space it is in.** Proposed by the agents, not yet confirmed by Qi-Xuan: a note in `spaces/Work/pages/Rules` gives
     rules to Work only, whether or not anything else records a Space for it. Two Spaces whose names differ
     only in capitals get two folders, and a Space keeps the folder it was given. When a Space is renamed,
     its pages, rules and skills go along.
-  - **An edit made by hand** counts once the editor has finished it. A file that is gone for a moment
+  - **An edit made by hand.** Proposed by the agents, not yet confirmed by Qi-Xuan: it counts once the editor has finished it. A file that is gone for a moment
     deletes nothing. Where Wenlan puts a file together itself, such as a saved skill with the
     person's additions, an edit in it is kept before the file is written again. Another file changed or
     added by hand in a skill's folder stops that skill's update, and Wenlan names the file.
-  - **A key in a connector's file:** the file stays where it is, goes to no AI tool and into no backup,
+  - **A key in a connector's file.** Proposed by the agents, not yet confirmed by Qi-Xuan: the file stays where it is, goes to no AI tool and into no backup,
     and Wenlan says so.
-  - **An agent or a connector that comes from another computer** is off there until the person turns it
+  - **An agent or a connector that comes from another computer.** Proposed by the agents, not yet confirmed by Qi-Xuan: it is off there until the person turns it
     on, because it can start a program.
   - **`.wenlan` inside it** holds what the library needs and a person leaves alone. The search
     index, sign-ins and settings of this one computer stay in Wenlan's data folder.
@@ -7587,9 +7587,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   - **The program** is in `~/.local/bin`, where a Mac or Linux keeps a person's own programs. On Windows,
     proposed by the agents, `%LOCALAPPDATA%\Programs\Wenlan\bin`, beside the app. One release before,
     the plugins learn to look there.
-  - **The plugins on a new computer**: before a version stops making the old folder, each way to install it
+  - **The plugins on a new computer.** Proposed by the agents, not yet confirmed by Qi-Xuan: before a version stops making the old folder, each way to install it
     is tried with the plugins people have, and both the program and the Space they pick must be right. A plugin too
-    old for it says so. The time since the last release proves nothing.
+    old for it says so.
   - **The old `~/.wenlan`**: a new install never gets it. One that is there stays while plugins, terminals or
     AI tools' settings still look there for the program, with a few links, or a copy of the program on
     Windows, where such a link may need special rights. Wenlan never promises that it will disappear.
@@ -7642,7 +7642,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   原文：「I don't see the space separation in anywhere.」（2027-01-01 07:25Z）；「Space, why not a dedicated folder?」（07:27Z）；「What about this, what's the best future status」（07:28Z）；to the picture above：「Yes, please update related spec docs」（07:33Z）；to adding `agents` and `connectors`：「Yes, what about SOUL.md?」（07:52Z）；「What sth in locally ow haven't find their way home here? There's the migration coming」（07:53Z）
 
 - **UX-ANYWHERE-26** `planned` A person can have their own library and be in a team at the same
-  time, and the pages, memories, rules and skills of one never enter the other's place unless the person sends them. A page that came from a team stays the
+  time, and the pages, memories, rules and skills of one never enter the other's place unless the person sends them. Proposed by the agents, not yet confirmed by Qi-Xuan: a page that came from a team stays the
   team's after the person leaves it, also when it is renamed or brought back from the archive, until they make a copy of their own.
   - **Today:** one computer that stays on keeps the team's pages, and teammates read them from
     there. A page reaches the team only when the person sends it (UX-SHARE-2), as a second copy,
