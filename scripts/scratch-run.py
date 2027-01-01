@@ -38,7 +38,23 @@ INSIDE = ("HOME", "WENLAN_DATA_DIR", "WENLAN_DEV_STATE_DIR", "CODEX_HOME")
 KEEP = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "USER", "LOGNAME", "SHELL")
 SANDBOX = "/usr/bin/sandbox-exec"
 REAL_PORT = 7878
-REAL_LIBRARY = (".wenlan", ".local/share/wenlan", "Library/Application Support/wenlan")
+REAL_LIBRARY = (
+    ".wenlan",
+    ".local/share/wenlan",
+    "Library/Application Support/wenlan",
+    # Not all of ~/Wenlan: on a Mac that is ~/wenlan too, maybe this checkout.
+    "Wenlan/pages",
+    "Wenlan/memories",
+    "Wenlan/rules",
+    "Wenlan/skills",
+    "Wenlan/spaces",
+    "Wenlan/agents",
+    "Wenlan/connectors",
+    "Wenlan/sources",
+    "Wenlan/knowledge",
+    "Wenlan/USER.md",
+    "Wenlan/.wenlan",
+)
 # Each asks a system service to act, and that service is not held by the block.
 # /usr/bin/security does too, but an AI tool reads its own login through it.
 OUTSIDE = (

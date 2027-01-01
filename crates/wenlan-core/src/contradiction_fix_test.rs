@@ -2327,7 +2327,7 @@ async fn ux_who_15_a_decision_nobody_named_is_asked_about_once() {
         r#"{"replaced": []}"#,
     ] {
         db.note_unnamed_decision("new").await.unwrap();
-        assert_eq!(super::waiting(&db).await.unwrap().decisions, 1);
+        assert_eq!(waiting_once_looked(&db).await.decisions, 1);
         let asked = super::telling(|_| {}, super::check_next_in_chat(&db, &model(answer), None))
             .await
             .unwrap();
@@ -2511,6 +2511,9 @@ async fn change_theirs(how: Try) -> Came {
         )
         .await
         .unwrap();
+        // Only the pass over new decisions finds such a page, and it starts
+        // with the second it is first asked in.
+        super::decision_cursor(&db).await.unwrap();
     }
     save_in(
         &db,
@@ -3778,6 +3781,13 @@ async fn ux_ask_10_a_fact_with_another_value_corrects_the_page() {
     }
 }
 
+/// What waits once every saved fact was looked at: a chat stops looking when
+/// its time is up, which a slow computer reaches before the first one.
+async fn waiting_once_looked(db: &MemoryDB) -> super::Waiting {
+    super::look_at_facts(db, None).await;
+    super::waiting(db).await.unwrap()
+}
+
 async fn check_all(db: &MemoryDB, model: &InTurn<'_>) {
     while super::check_next_in_chat(db, model, None)
         .await
@@ -3812,10 +3822,12 @@ async fn ux_ask_10_a_plain_fact_reaches_the_page_that_says_otherwise() {
     check_all(&db, &in_turn(&[])).await;
     save(&db, "aside", "The office plants need water.", "fact", None).await;
     let nothing = super::Waiting::default();
-    assert_eq!(super::waiting(&db).await.unwrap(), nothing);
+    assert_eq!(waiting_once_looked(&db).await, nothing);
     let fix = "The queue is on Postgres, not Redis.";
     save(&db, "fix", fix, "fact", None).await;
-    let waits = super::waiting(&db).await.unwrap();
+    // Looked at in time or not, a chat hears that something waits.
+    assert_ne!(super::waiting(&db).await.unwrap(), nothing);
+    let waits = waiting_once_looked(&db).await;
     assert_eq!((waits.decisions, waits.pages), (0, 2));
     let model = in_turn(&[
         answer(&[]),
@@ -3831,7 +3843,7 @@ async fn ux_ask_10_a_plain_fact_reaches_the_page_that_says_otherwise() {
     assert!(after.stale_reason.is_none());
     let links = db.get_page("page_links").await.unwrap().unwrap();
     assert!(links.content.contains("[[Store#Queue on Postgres]]"));
-    assert_eq!(super::waiting(&db).await.unwrap(), nothing);
+    assert_eq!(waiting_once_looked(&db).await, nothing);
 }
 
 /// Automatic Steep checks no plain fact before its own test passed: it asks
@@ -3873,7 +3885,7 @@ async fn ux_ask_10_a_decision_that_is_not_settled_reaches_the_page_too() {
     super::start_here(&db).await.unwrap();
     let fix = "The queue is on Postgres, not Redis.";
     save(&db, "web", fix, "decision", None).await;
-    let waits = super::waiting(&db).await.unwrap();
+    let waits = waiting_once_looked(&db).await;
     assert_eq!((waits.decisions, waits.pages), (0, 1));
     let model = in_turn(&[answer(&[wrong(1, "Redis", Some("Postgres"))])]);
     check_all(&db, &model).await;
@@ -3945,7 +3957,7 @@ async fn ux_ask_10_only_newer_word_on_the_same_thing_drops_a_fact() {
         old_store_page(&db, "We use Redis for the queue [1].\n\nMore to com.\n").await;
         check_all(&db, &in_turn(&[])).await;
         save(&db, "fact", "We use Postgres for the queue.", kind, None).await;
-        assert_eq!(super::waiting(&db).await.unwrap().pages, 1);
+        assert_eq!(waiting_once_looked(&db).await.pages, 1);
         tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
         if newer {
             save(&db, "back", "We use Redis for the queue.", "fact", None).await;

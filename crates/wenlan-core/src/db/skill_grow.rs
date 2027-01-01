@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Durable consent, checkpoint, undo, and suggestion state for Space rules.
 
+use std::collections::{BTreeSet, HashSet};
+
 use super::{not_hidden_by_superseder, not_self_archived, MemoryDB, UNFILED_SPACE_ID};
 use crate::error::WenlanError;
 use crate::read_scope::ReadScope;
@@ -12,6 +14,9 @@ const SUGGESTION_PREFIX: &str = "suggestion:";
 const FILE_PREFIX: &str = "file:";
 const NIGHT_BUDGET_KEY: &str = "night_budget";
 const SAVED_RULES_PREFIX: &str = "saved-rules:";
+/// Every page id that was ever a scope's rules page. A row above names only
+/// the page in use; the one it replaced still holds its rules.
+const HELD_RULES_KEY: &str = "held-rules";
 
 /// The rule pages the person keeps for their own tools. Null/malformed rows
 /// yield NULL, so callers select or test only concrete ids.
@@ -58,6 +63,7 @@ pub struct SavedRule {
 /// accept or dismissal of a waiting save's card each read a row, change it
 /// and write it back.
 static SAVED_RULES_EDIT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static HELD_RULES_EDIT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The "Rules I saved" page of one scope: a Space, or every Space.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -247,7 +253,81 @@ impl MemoryDB {
             .find(|state| state.space_id == space_id))
     }
 
+    /// Every page that holds rules now or held them before, and every page that
+    /// is archived or still a draft: what a reader that gets no rules leaves out. Ledger rows from
+    /// before `HELD_RULES_KEY` forgot the pages they replaced, nearly always
+    /// because the person archived them. The flag says whether any page must have a file.
+    pub async fn pages_kept_from_a_directory(
+        &self,
+    ) -> Result<(HashSet<String>, bool), WenlanError> {
+        // In this order: a writer puts the page it replaces on the held list
+        // before the ledger names the new one, so a page gone from the first
+        // read is on the second.
+        let mut ids: HashSet<String> = self.personal_rule_page_ids().await?.into_iter().collect();
+        ids.extend(self.held_rules_pages().await?);
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query("SELECT id FROM pages WHERE status <> 'active'", ())
+            .await
+            .map_err(db_err("pages not active"))?;
+        while let Some(row) = rows.next().await.map_err(db_err("page row not active"))? {
+            ids.insert(row.get(0).map_err(db_err("page id not active"))?);
+        }
+        drop(rows);
+        let has_files = conn
+            .query(
+                "SELECT 1 FROM pages WHERE status = 'active' AND kind <> 'entity' LIMIT 1",
+                (),
+            )
+            .await
+            .map_err(db_err("active pages"))?
+            .next()
+            .await
+            .map_err(db_err("active page row"))?
+            .is_some();
+        ids.remove("");
+        Ok((ids, has_files))
+    }
+
+    pub(super) async fn held_rules_pages(&self) -> Result<Vec<String>, WenlanError> {
+        let row = self.get_sync_state(LEDGER, HELD_RULES_KEY).await?;
+        // Unlike the other rows, one that cannot be read is an error: taken for
+        // an empty list, it would show the pages it names.
+        row.map_or(Ok(Vec::new()), |row| {
+            serde_json::from_str(&row.content_hash)
+                .map_err(|error| WenlanError::Generic(format!("held rules pages: {error}")))
+        })
+    }
+
+    /// Writes only when a page is new to the list.
+    pub async fn remember_rules_pages(
+        &self,
+        pages: impl IntoIterator<Item = &str>,
+    ) -> Result<(), WenlanError> {
+        let _one_writer = HELD_RULES_EDIT.lock().await;
+        let mut ids: BTreeSet<String> = self.held_rules_pages().await?.into_iter().collect();
+        let before = ids.len();
+        ids.extend(
+            pages
+                .into_iter()
+                .filter(|id| !id.is_empty())
+                .map(str::to_string),
+        );
+        if ids.len() == before {
+            return Ok(());
+        }
+        self.set_skill_ledger(HELD_RULES_KEY, &ids).await
+    }
+
     pub async fn set_space_rules_state(&self, state: &SpaceRulesState) -> Result<(), WenlanError> {
+        // The page in use until now may predate the list, so both go on it.
+        let before = self.space_rules_state(&state.space_id).await?;
+        self.remember_rules_pages(
+            [before.as_ref(), Some(state)]
+                .into_iter()
+                .filter_map(|state| state?.rules_page_id.as_deref()),
+        )
+        .await?;
         self.set_skill_ledger(&format!("{SPACE_PREFIX}{}", state.space_id), state)
             .await
     }
@@ -285,6 +365,8 @@ impl MemoryDB {
         let before = page.clone();
         let out = change(&mut page);
         if page != before {
+            self.remember_rules_pages([before.page_id.as_str(), &page.page_id])
+                .await?;
             self.set_skill_ledger(&format!("{SAVED_RULES_PREFIX}{}", page.space_id), &page)
                 .await?;
         }

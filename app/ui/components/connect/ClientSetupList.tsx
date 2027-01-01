@@ -70,9 +70,10 @@ export default function ClientSetupList({
     [added, clients, connectedFamilies, disconnectedClientTypes],
   );
 
-  const notInstalledNames = (clients ?? [])
+  const notInstalledNames = [...new Set((clients ?? [])
     .filter((client) => client.detected.kind === "no")
-    .map((client) => familyDisplayName(familyOfClient(client.client_type)));
+    .map((client) => familyOfClient(client.client_type))
+    .filter((family) => !connectedFamilies.has(family)))].map(familyDisplayName);
   // Chinese ListFormat glues "和" to Latin names ("Kiro和Kimi Code"); the 、 list reads cleanly.
   const notInstalledList = notInstalledNames.length === 0
     ? ""

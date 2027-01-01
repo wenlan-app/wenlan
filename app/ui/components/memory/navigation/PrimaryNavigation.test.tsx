@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { Pulse } from "@phosphor-icons/react";
 import { NEW_SIDEBAR_ORDER, PrimaryNavigation } from "./PrimaryNavigation";
+import { movePinnedPage, pinPage, readPinnedPages } from "./pinnedPages";
 import type { GlobalNavigation } from "./viewState";
 
 const labels = {
@@ -224,20 +225,39 @@ describe("PrimaryNavigation", () => {
     />);
     const row = (title: string) => screen.getByRole("button", { name: title }).closest(".notes-pinned-page") as HTMLElement;
     const drag = (from: string, to: string) => {
-      const dataTransfer = { effectAllowed: "" };
+      const dataTransfer = { effectAllowed: "", setData: vi.fn() };
       fireEvent.dragStart(row(from), { dataTransfer });
+      // WebKitGTK, the Linux app's web view, drops only a drag that carries something.
+      expect(dataTransfer.setData).toHaveBeenCalledWith("application/x-wenlan-star", expect.any(String));
       fireEvent.dragOver(row(to), { dataTransfer });
       fireEvent.drop(row(to), { dataTransfer });
     };
-    // One row down: before the row after the target.
+    // The handler passes the row that received the drop.
     drag("One", "Two");
-    expect(move).toHaveBeenLastCalledWith("p1", "p3");
+    expect(move).toHaveBeenLastCalledWith("p1", "p2");
     // Onto the last row: the last place.
     drag("One", "Three");
-    expect(move).toHaveBeenLastCalledWith("p1", null);
+    expect(move).toHaveBeenLastCalledWith("p1", "p3");
     // Up: above the row it is dropped on, as before.
     drag("Three", "One");
     expect(move).toHaveBeenLastCalledWith("p3", "p1");
+  });
+
+  it("keeps a hidden starred page after a page dropped onto the last visible row", () => {
+    localStorage.clear();
+    for (const id of ["a", "b", "h"]) pinPage({ id, title: id.toUpperCase() });
+    render(<PrimaryNavigation
+      active={null} labels={{ ...labels, pinned: "Pinned" }}
+      onNavigateHome={vi.fn()} {...SECTIONS} onNavigateSpaces={vi.fn()}
+      pinnedPages={readPinnedPages().filter((page) => page.id !== "h")}
+      onOpenPinnedPage={vi.fn()} onMovePinnedPage={movePinnedPage}
+    />);
+    const row = (name: string) => screen.getByRole("button", { name }).closest(".notes-pinned-page") as HTMLElement;
+    const dataTransfer = { effectAllowed: "", setData: vi.fn() };
+    fireEvent.dragStart(row("A"), { dataTransfer });
+    fireEvent.drop(row("B"), { dataTransfer });
+    expect(readPinnedPages().map((page) => page.id)).toEqual(["b", "a", "h"]);
+    localStorage.clear();
   });
 
   it("UX-FIND-6: with nothing pinned the left side has no pinned group", () => {

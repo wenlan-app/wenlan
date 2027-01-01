@@ -2046,3 +2046,74 @@ async fn ux_ask_8_a_short_source_that_stands_keeps_its_sentence() {
     let claimed = claim(&db, "page_t", &global, None).await.unwrap();
     assert!(!claimed.note.contains(long), "{}", claimed.note);
 }
+
+/// A page whose line is `summary`, rewritten through steep so the backups
+/// sentence comes first. Returns the line after the rewrite.
+async fn backups_first(db: &MemoryDB, id: &str, summary: Option<&str>) -> Option<String> {
+    stale_page(db, id, &["mem_a", "mem_b"]).await;
+    db.update_page_content(id, BODY_AB, &["mem_a", "mem_b"], "re_distill")
+        .await
+        .unwrap();
+    db.update_page_summary(id, summary).await.unwrap();
+    db.set_page_stale(id, "source_updated").await.unwrap();
+    let token = claim(db, id, &ReadScope::Global, None)
+        .await
+        .unwrap()
+        .token
+        .unwrap();
+    let body = "Nightly backups copy the SQLite file to iCloud Drive [2]. \
+                Tally stores every invoice in one SQLite file next to the app [1].";
+    assert_eq!(rewrite(db, &token, body).await.unwrap().outcome, "written");
+    page(db, id).await.summary
+}
+
+#[tokio::test]
+async fn ux_find_13_a_steep_rewrite_keeps_a_summary_someone_wrote() {
+    let (db, _dir) = test_db().await;
+    memory(&db, "mem_a", SRC_A).await;
+    memory(&db, "mem_b", SRC_B).await;
+    let theirs = "How Tally keeps its books, and what is still open";
+    assert_eq!(
+        backups_first(&db, "page_theirs", Some(theirs))
+            .await
+            .as_deref(),
+        Some(theirs)
+    );
+    // Wenlan's own line was the old first sentence, so it follows the body.
+    assert_eq!(
+        backups_first(&db, "page_wenlans", Some(SRC_A))
+            .await
+            .as_deref(),
+        Some(SRC_B)
+    );
+}
+
+#[tokio::test]
+async fn ux_find_13_a_steep_rewrite_fills_a_page_without_a_summary() {
+    let (db, _dir) = test_db().await;
+    memory(&db, "mem_a", SRC_A).await;
+    memory(&db, "mem_b", SRC_B).await;
+    for (id, none) in [("page_none", None), ("page_blank", Some(""))] {
+        assert_eq!(backups_first(&db, id, none).await.as_deref(), Some(SRC_B));
+    }
+    // A hand edit still gives a page without a line no line of its own.
+    stale_page(&db, "page_hand", &["mem_a", "mem_b"]).await;
+    db.update_page_content("page_hand", BODY_AB, &["mem_a", "mem_b"], "manual_edit")
+        .await
+        .unwrap();
+    assert_eq!(page(&db, "page_hand").await.summary, None);
+}
+
+#[tokio::test]
+async fn ux_find_13_a_line_differing_only_in_source_marks_is_refreshed() {
+    let (db, _dir) = test_db().await;
+    memory(&db, "mem_a", SRC_A).await;
+    memory(&db, "mem_b", SRC_B).await;
+    // Taken by Wenlan before its source marks were checked.
+    assert_eq!(
+        backups_first(&db, "page_marks", Some(BODY_A))
+            .await
+            .as_deref(),
+        Some(SRC_B)
+    );
+}

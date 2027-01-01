@@ -304,7 +304,7 @@ async fn pages_for_space(
         .filter(|page| {
             wenlan_core::truth_contract::TruthGrant::Automatic
                 .for_tool()
-                .allows_page(&page.content)
+                .allows(page)
         })
         .take(MAX_PAGES_PER_SPACE)
     {
@@ -416,7 +416,7 @@ async fn source_line_is_eligible(
     if current.review_required
         || !wenlan_core::truth_contract::TruthGrant::Automatic
             .for_tool()
-            .allows_page(&current.content)
+            .allows(&current)
     {
         return Ok(false);
     }
@@ -490,7 +490,7 @@ async fn write_maintained_rules_page(
     if page.review_required
         || !wenlan_core::truth_contract::TruthGrant::Automatic
             .for_tool()
-            .allows_page(&page.content)
+            .allows(&page)
     {
         return Ok(false);
     }
@@ -851,7 +851,7 @@ impl OwnRulePages {
             if page.review_required
                 || !wenlan_core::truth_contract::TruthGrant::Automatic
                     .for_tool()
-                    .allows_page(&page.content)
+                    .allows(&page)
             {
                 continue;
             }
@@ -916,7 +916,7 @@ impl OwnRulePages {
                 || page.review_required
                 || !wenlan_core::truth_contract::TruthGrant::Automatic
                     .for_tool()
-                    .allows_page(&page.content)
+                    .allows(&page)
             {
                 continue;
             }
@@ -1054,7 +1054,7 @@ async fn readable_rules_page(
     if page.review_required
         || !wenlan_core::truth_contract::TruthGrant::Automatic
             .for_tool()
-            .allows_page(&page.content)
+            .allows(&page)
     {
         return Ok(None);
     }
@@ -1281,6 +1281,32 @@ async fn db_and_page_root(
     ))
 }
 
+/// Whether the call came through an app directory's listing (UX-CLOUD-12).
+/// Any value counts: the header only takes access away.
+pub(crate) fn from_directory(headers: &HeaderMap) -> bool {
+    headers.contains_key(wenlan_types::sessions::SURFACE_HEADER)
+}
+
+/// Every page a directory connection gets nothing of: the pages that hold
+/// rules or ever held them, every archived page, and every page that is or
+/// was in a folder named Rules. A folder record that is gone or unreadable refuses the call.
+pub(crate) async fn rules_pages(state: &SharedState) -> Result<HashSet<String>, ServerError> {
+    let (db, root) = db_and_page_root(state).await?;
+    // The folder first: a page moved out after this is in the answer, and one
+    // moved out before it is on the list read next.
+    let folder = match &root {
+        Some(root) => wenlan_core::export::knowledge::remember_rules_folder_pages(&db, root).await,
+        None => Ok(Some(Vec::new())),
+    };
+    let (mut ids, has_files) = db.pages_kept_from_a_directory().await?;
+    if has_files {
+        ids.extend(folder?.ok_or_else(|| {
+            wenlan_core::WenlanError::Conflict("page_projection_state_missing".into())
+        })?);
+    }
+    Ok(ids)
+}
+
 /// Both hosted tools resolve IDs against the same approved master.
 async fn shared_rule_lines(
     state: &SharedState,
@@ -1360,6 +1386,23 @@ pub async fn handle_read_rules(
         ));
     }
     let own = OwnRulePages::load(&db, page_root.as_deref()).await?;
+    if from_directory(&headers) {
+        // One Space's own rules and nothing else, so nothing else is
+        // recorded as read either (UX-CLOUD-12).
+        if no_space_named(&headers, query.space.as_deref()) {
+            return Err(ServerError::ValidationError("Name a Space.".into()));
+        }
+        let space = resolved_space(&db, &headers, query.space.as_deref()).await?;
+        let mut response = read_rules_for_space(&db, &own, &space).await?;
+        response.lines.retain(|line| !line.general);
+        response.rules_page_id = None;
+        if record && !response.lines.is_empty() {
+            db.record_skill_rules_read(&tool, &space.id, &response.lines)
+                .await?;
+        }
+        response.repo_rules = repo_rules(space.name).await;
+        return Ok(PageResponse::Local(response));
+    }
     // The app lists the saved-rules pages under Rules by their ids, so a
     // renamed one stays there and a page that only has the title does not.
     let saved_pages = if by_tool {
@@ -1400,12 +1443,7 @@ pub async fn handle_read_rules(
     let mut response = read_rules_for_space(&db, &own, &space).await?;
     // The repository's own AGENTS.md is this project's own layer: read here,
     // never copied (UX-SKILL-47).
-    let space_name = space.name.clone();
-    response.repo_rules =
-        tokio::task::spawn_blocking(move || wenlan_core::repo_wiki::repo_own_rules(&space_name))
-            .await
-            .ok()
-            .flatten();
+    response.repo_rules = repo_rules(space.name.clone()).await;
     if let Some(mut projected) = projected {
         response.lines.retain(|line| !line.general);
         let known: HashSet<_> = response
@@ -1447,6 +1485,13 @@ pub async fn handle_read_rules(
         .extend(general.into_iter().map(|(_, line)| line));
     response.saved_rules_page_ids = saved_pages;
     Ok(PageResponse::Local(response))
+}
+
+async fn repo_rules(space: String) -> Option<String> {
+    tokio::task::spawn_blocking(move || wenlan_core::repo_wiki::repo_own_rules(&space))
+        .await
+        .ok()
+        .flatten()
 }
 
 fn no_space_named(headers: &HeaderMap, query_space: Option<&str>) -> bool {
@@ -3034,7 +3079,7 @@ async fn sync_rules_files(
             let record = setup.data.join("project-checkouts.json");
             let mapping_record = record.clone();
             match tokio::task::spawn_blocking(move || {
-                let spaces = setup.home.join(".wenlan/spaces.toml");
+                let spaces = wenlan_types::places::Place::SpacesFile.under(&setup.home);
                 let mut mappings_complete = true;
                 let mappings: Vec<(PathBuf, String)> = match std::fs::read_to_string(&spaces) {
                     Ok(text) if text.trim().is_empty() => Vec::new(),
@@ -5074,9 +5119,31 @@ pub async fn handle_undo_space_rules(
     }))
 }
 
+/// How long a change a person made to their skill stays on the page with Undo.
+const APPLIED_SHOWN_FOR: std::time::Duration = std::time::Duration::from_secs(14 * 86_400);
+
+/// Whether Undo would still work, on a change made in the last 14 days. The
+/// backup is written when the change is made, so its time is the change's.
+fn can_still_undo(stored: &StoredSkillSuggestion) -> bool {
+    let recent = || {
+        let made = std::fs::symlink_metadata(stored.backup_file.as_deref()?)
+            .and_then(|backup| backup.modified())
+            .ok()?;
+        Some(made.elapsed().map_or(true, |age| age < APPLIED_SHOWN_FOR))
+    };
+    let unchanged = || {
+        let now = read_regular_nofollow(&validated_skill_path(stored).ok()?).ok()?;
+        Some(stored.applied_hash.as_deref() == Some(content_hash(&now).as_str()))
+    };
+    recent() == Some(true) && unchanged() == Some(true)
+}
+
+/// The suggestions that wait for the person. `?with_applied=true` adds the
+/// ones they said yes to and can still take back, marked `applied`.
 pub async fn handle_suggestions(
     State(state): State<SharedState>,
     headers: HeaderMap,
+    Query(asked): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Json<Vec<SkillSuggestion>>, ServerError> {
     crate::memory_routes::require_person_to_accept(&headers)?;
     let db = state
@@ -5088,25 +5155,26 @@ pub async fn handle_suggestions(
     if !feature_enabled() {
         return Ok(Json(Vec::new()));
     }
+    let with_applied = asked.get("with_applied").is_some_and(|v| v == "true");
     let mut suggestions = Vec::new();
-    let pending: Vec<_> = db
+    let shown: Vec<_> = db
         .skill_suggestions()
         .await?
         .into_iter()
-        .filter(|item| {
-            matches!(
-                item.status,
-                SuggestionStatus::Pending | SuggestionStatus::Applying
-            )
+        .filter(|item| match item.status {
+            SuggestionStatus::Pending | SuggestionStatus::Applying => true,
+            SuggestionStatus::Applied => with_applied && can_still_undo(item),
+            _ => false,
         })
         .collect();
-    if pending.is_empty() {
+    if shown.is_empty() {
         return Ok(Json(suggestions));
     }
     // Read once for all of them.
     let approved = approved_rule_ids(&db).await?;
-    for item in pending {
+    for mut item in shown {
         if approved.contains(&item.suggestion.source_rule_id) {
+            item.suggestion.applied = item.status == SuggestionStatus::Applied;
             suggestions.push(item.suggestion);
         }
     }

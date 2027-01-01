@@ -291,7 +291,13 @@ pub(super) fn scan_tree(
     Ok((folders, pages))
 }
 
+/// A missing file is a folder with no pages yet.
 pub(super) fn read_state_strict(control: &Dir) -> Result<KnowledgeState, WenlanError> {
+    Ok(read_recorded_state(control)?.unwrap_or_default())
+}
+
+/// `None` when there is no state file.
+pub(super) fn read_recorded_state(control: &Dir) -> Result<Option<KnowledgeState>, WenlanError> {
     let mut budget = RepairReadBudget::new();
     let Some((bytes, _, _)) = read_optional_projection_state_identity_nofollow(
         control,
@@ -299,7 +305,7 @@ pub(super) fn read_state_strict(control: &Dir) -> Result<KnowledgeState, WenlanE
         &mut budget,
     )?
     else {
-        return Ok(KnowledgeState::default());
+        return Ok(None);
     };
     let json: serde_json::Value = serde_json::from_slice(&bytes)
         .map_err(|_| WenlanError::Conflict("page_projection_state_invalid".into()))?;
@@ -344,7 +350,7 @@ pub(super) fn read_state_strict(control: &Dir) -> Result<KnowledgeState, WenlanE
             ));
         }
     }
-    Ok(state)
+    Ok(Some(state))
 }
 
 fn save_state(control: &Dir, state: &KnowledgeState) -> Result<(), WenlanError> {

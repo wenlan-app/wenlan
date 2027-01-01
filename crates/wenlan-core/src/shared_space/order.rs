@@ -21,9 +21,9 @@ use std::path::Path;
 
 use wenlan_types::sidebar_order::SidebarOrder;
 
+use super::meeting::{open_library, Members};
 use super::rules::{read_versions, write_text};
 use super::version::ORDER_DIR;
-use super::{share_settings_at, Scope};
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
 use crate::sidebar_order::{self, Moved};
@@ -34,16 +34,13 @@ const SPACE: &str = "space:";
 /// Put the order here and the library's in step. The caller decides whether
 /// the order goes along yet.
 pub async fn exchange(db: &MemoryDB, settings_path: &Path) -> Result<(), WenlanError> {
-    let Some(settings) = share_settings_at(settings_path, &Scope::Library)? else {
+    let Some((settings, folder, members)) = open_library(settings_path)? else {
         return Ok(());
     };
-    let folder = &super::library::engine_folder(Path::new(&settings.folder));
-    if settings.read_only || !matches!(super::read_space_file(folder), Ok(Some(_))) {
-        return Ok(());
-    }
+    let folder = &folder;
     let here = sidebar_order::load_moved(db).await?;
     let at = folder.to_path_buf();
-    let library = tokio::task::spawn_blocking(move || newest(&at))
+    let library = tokio::task::spawn_blocking(move || newest(&at, &members))
         .await
         .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))??;
     if library.is_none() && here.at == 0 {
@@ -88,9 +85,9 @@ pub async fn exchange(db: &MemoryDB, settings_path: &Path) -> Result<(), WenlanE
 
 /// The order in the folder that was moved last. One that cannot be read is
 /// left out until it can be.
-fn newest(folder: &Path) -> Result<Option<Moved>, WenlanError> {
+fn newest(folder: &Path, members: &Members) -> Result<Option<Moved>, WenlanError> {
     let known = |id: &str| (id == SIDEBAR).then_some(());
-    let read = read_versions(folder, ORDER_DIR, known)?;
+    let read = read_versions(folder, Some(members), ORDER_DIR, known)?;
     Ok(read
         .parts
         .into_values()

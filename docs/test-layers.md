@@ -113,9 +113,21 @@ runs every other check. GitHub keeps only one waiting main run and drops an
 older one when the next PR lands, so a main push plans the full Linux suite
 instead of its own diff: the run that finishes also covers the dropped ones.
 
+**Machines.** GitHub runs 20 of our jobs at a time, first come first served, and
+has no way to let the merge queue go first. So most long jobs of pull requests and
+of the main push take turns: each has a `concurrency` group they all share
+(`turn-...` in `ci.yml`). Together these hold at most twelve Linux and two Windows
+machines, and the queue finds the rest free or held by short jobs. The two slowest,
+`linux-integration` and `canonical-acceptance`, have two turns each: with one, a
+replay of a day's runs made them wait hours. A pull request alone on a quiet day
+runs as before, except that `lint` and the contract tests share a turn. The Release
+PR, the `release` branch and the nightly run take no turns. Put a new long job in
+one of these groups.
+
 **One watcher for the merge queue.** `merge-queue-watch.yml` looks at every
 unfinished queue run and cancels it at the first failed job, or once the queue
-has rebuilt the entry on a new branch. It is not a required check.
+has rebuilt the entry on a new branch. When an entry has been testing for an hour it
+comments on that pull request. It is not a required check.
 
 **The main push does not repeat Linux work the merge queue just did.** Main is
 fast-forwarded to the exact commit the queue tested, so on a push to `main`

@@ -1050,10 +1050,33 @@ pub fn plan_sentence_gate(
     let current_markers = crate::citations::marker_spans(current);
     let old_norms: Vec<&str> = old_units.iter().map(|u| u.norm.as_str()).collect();
     let new_norms: Vec<&str> = new_units.iter().map(|u| u.norm.as_str()).collect();
-    let still_there: HashSet<&str> = new_norms.iter().copied().collect();
-    let ops = pair_protected_deletions(align(&old_norms, &new_norms), |o| {
-        protected.contains(&o) && !still_there.contains(old_norms[o])
-    });
+    let aligned = align(&old_norms, &new_norms);
+    // A protected sentence that only moved is kept. One copy in `new` stands
+    // for one sentence, so a line the person wrote twice needs two.
+    let mut copies: HashMap<&str, usize> = HashMap::new();
+    for norm in &new_norms {
+        *copies.entry(norm).or_default() += 1;
+    }
+    for op in &aligned {
+        if let AlignOp::Equal(o, _) = op {
+            copies.entry(old_norms[*o]).and_modify(|left| *left -= 1);
+        }
+    }
+    let lost: HashSet<usize> = aligned
+        .iter()
+        .filter_map(|op| match op {
+            AlignOp::Delete(o) | AlignOp::Replace(o, _) if protected.contains(o) => Some(*o),
+            _ => None,
+        })
+        .filter(|o| match copies.get_mut(old_norms[*o]) {
+            Some(left) if *left > 0 => {
+                *left -= 1;
+                false
+            }
+            _ => true,
+        })
+        .collect();
+    let ops = pair_protected_deletions(aligned, |o| lost.contains(&o));
 
     // Replacements of a span of `new`, and insertions at a byte position of
     // `new`, both applied at the end from the back. Each carries the current
@@ -1066,7 +1089,7 @@ pub fn plan_sentence_gate(
         match *op {
             AlignOp::Equal(_, n) | AlignOp::Insert(n) => anchor = Some(n),
             AlignOp::Replace(o, n) => {
-                if protected.contains(&o) && !still_there.contains(old_norms[o]) {
+                if lost.contains(&o) {
                     let unit = &old_units[o];
                     replacements.push((
                         new_units[n].start,
@@ -1084,7 +1107,7 @@ pub fn plan_sentence_gate(
                 anchor = Some(n);
             }
             AlignOp::Delete(o) => {
-                if !protected.contains(&o) || still_there.contains(old_norms[o]) {
+                if !lost.contains(&o) {
                     continue;
                 }
                 let unit = &old_units[o];

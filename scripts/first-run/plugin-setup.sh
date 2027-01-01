@@ -107,8 +107,8 @@ check_output skill-pin-matches-release "wenlan@$VERSION setup" -- grep -oE "$BOO
 GAUNTLET_TIMEOUT=900 check skill-bootstrap -- bash -c "$BOOTSTRAP"
 BOOTSTRAP_LOG="$GAUNTLET_OUT/checks/skill-bootstrap.log"
 check_output bootstrap-last-line "See it: wenlan open" -- grep -F "See it: wenlan open" "$BOOTSTRAP_LOG"
-export PATH="$HOME/.wenlan/bin:$PATH"
-info path-export 'export PATH="$HOME/.wenlan/bin:$PATH"'
+export PATH="$HOME/.wenlan/bin:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$PATH"
+info path-export 'export PATH="$HOME/.wenlan/bin:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin:$PATH"'
 if [ "$OS" = Linux ]; then
     check unit-file-exists -- test -f "$UNIT"
 else
@@ -131,7 +131,7 @@ check setup-finish -- wenlan setup --finish
 check setup-finish-connected -- bash -c '[ -s "$1" ] && ! grep -E "could not be fully set up|was not connected" "$1"' _ "$GAUNTLET_OUT/checks/setup-finish.log"
 
 # Step 4: doctor through the resolved binary, as the skill does.
-W="$(command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
+W="$(PATH="$PATH:$HOME/.wenlan/bin:$HOME/.local/bin:$HOME/AppData/Local/Programs/Wenlan/bin"; command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
 info doctor-binary "$W"
 check_output doctor "Daemon: running on" -- "$W" doctor
 

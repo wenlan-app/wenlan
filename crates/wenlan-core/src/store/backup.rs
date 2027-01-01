@@ -47,6 +47,7 @@ pub const KEEP: usize = 7;
 const COLLAPSE_FLOOR: usize = 20;
 
 const DATABASE: &str = "memorydb/origin_memory.db";
+const ADDED_FILES: &str = "sources";
 
 /// Where a part lives.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -63,6 +64,9 @@ struct Part {
     /// Part of a restore, never of a daily copy: what an older database must
     /// not find next to it.
     only_moved_aside: bool,
+    /// Kept in every copy and never put back: an older one would show
+    /// teammates a page that was taken back since.
+    never_back: bool,
 }
 
 const fn part(root: Root, path: &'static str) -> Part {
@@ -70,14 +74,24 @@ const fn part(root: Root, path: &'static str) -> Part {
         root,
         path,
         only_moved_aside: false,
+        never_back: false,
     }
 }
+
+/// What a team on this computer shares.
+const TEAM: Part = Part {
+    root: Root::Data,
+    path: crate::team_library::TEAMS_DIR,
+    only_moved_aside: false,
+    never_back: true,
+};
 
 const fn aside(path: &'static str) -> Part {
     Part {
         root: Root::Data,
         path,
         only_moved_aside: true,
+        never_back: false,
     }
 }
 
@@ -87,6 +101,11 @@ const fn aside(path: &'static str) -> Part {
 /// The switch for rules sync, the prompts, the themes and `intelligence.toml`
 /// are settings, so they are not here: going back must not turn on again what
 /// the person turned off. A backup that still holds them keeps them unused.
+///
+/// A team's member list is not here either: it says who may read, and an older
+/// one would let in someone who was removed. The folders of Spaces a team shares
+/// the older way name everyone in them, so they are left out too; the person's
+/// own pages in those Spaces are in the library.
 const PARTS: &[Part] = &[
     part(Root::Pages, ""),
     part(Root::Data, "rulesync"),
@@ -101,6 +120,9 @@ const PARTS: &[Part] = &[
     part(Root::Data, DATABASE),
     // After the database, so none it names is missing.
     part(Root::Data, "originals"),
+    TEAM,
+    // The files a person added in the app: Wenlan's copy may be the only one.
+    part(Root::Home, ADDED_FILES),
     aside("memorydb/origin_memory.db-wal"),
     aside("memorydb/origin_memory.db-shm"),
     // Its log would put the later writes back into the older database.
@@ -209,6 +231,16 @@ impl Part {
 
     fn is_rulesync(&self) -> bool {
         self.root == Root::Data && self.path == "rulesync"
+    }
+
+    /// Which of its entries are never copied. Of the added files none: a zip
+    /// may be called `x.lock`, and so is the folder with what was in it.
+    fn stays_in_place(&self) -> fn(&str) -> bool {
+        if self.path == ADDED_FILES {
+            |_| false
+        } else {
+            stays_in_place
+        }
     }
 }
 
@@ -429,6 +461,19 @@ fn separate(places: &Places) -> Result<(), WenlanError> {
             "your pages folder holds Wenlan's own folders. Give your pages a folder of their own.",
         ));
     }
+    // What a team shares is never put back, and the older kind of shared Space
+    // is left out. Through the pages folder both would be.
+    let real = |path: PathBuf| path.canonicalize().unwrap_or(path);
+    let pages = real(part(Root::Pages, "").live(places));
+    for team in [TEAM.live(places), places.data.join(crate::team::SPACES_DIR)] {
+        let team = real(team);
+        if pages.starts_with(&team) || team.starts_with(&pages) {
+            return Err(invalid(
+                "your pages folder is, holds or lies in a folder a team shares. Give your \
+                 pages a folder of their own.",
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -497,7 +542,7 @@ async fn fill(
             let skip = if part.is_rulesync() {
                 left_out
             } else {
-                stays_in_place
+                part.stays_in_place()
             };
             bytes += copy(&from, &to, Some(skip))?;
             if part.is_rulesync() {
@@ -584,6 +629,30 @@ pub fn list(backups: &Path) -> Vec<Backup> {
     found
 }
 
+/// Every file and folder of what a team has here, at any depth, also when the
+/// person put it on another disk behind a link. A folder counts too: its time
+/// is when something in it was taken out.
+pub fn team_files(places: &Places) -> Vec<PathBuf> {
+    let mut found = vec![TEAM.live(places)];
+    let mut at = 0;
+    while at < found.len() {
+        if !found[at].is_symlink() {
+            let inside = std::fs::read_dir(&found[at]).into_iter().flatten();
+            found.extend(inside.flatten().map(|entry| entry.path()));
+        }
+        at += 1;
+    }
+    found
+}
+
+/// Whether there is a file at `path` or anywhere under it.
+fn holds_files(path: &Path) -> bool {
+    path.is_file()
+        || std::fs::read_dir(path).is_ok_and(|mut entries| {
+            entries.any(|entry| entry.is_ok_and(|e| holds_files(&e.path())))
+        })
+}
+
 /// Records why the last try made no backup, for `wenlan backup`, or clears it.
 pub fn note_failure(backups: &Path, reason: Option<String>) {
     let file = backups.join(FAILURE_FILE);
@@ -602,6 +671,7 @@ pub fn last_failure(backups: &Path) -> Option<String> {
 /// Removes daily copies past the newest [`KEEP`]. One that holds more than
 /// twice the pages or memories of the newest stays: a library that came back
 /// damaged or empty must not push out the copies it could be restored from.
+/// Nor does the last copy go of rules, skills or added files that are gone.
 pub fn prune(backups: &Path) -> Result<usize, WenlanError> {
     let daily: Vec<Backup> = list(backups)
         .into_iter()
@@ -611,9 +681,22 @@ pub fn prune(backups: &Path) -> Result<usize, WenlanError> {
         return Ok(0);
     };
     let collapsed = |then: usize, now: usize| then >= COLLAPSE_FLOOR && now * 2 < then;
+    // What the newest lacks and no copy before this one in the list has.
+    let mut gone: Vec<String> = PARTS
+        .iter()
+        .filter(|part| part.root != Root::Pages && part.path != DATABASE)
+        .map(Part::name)
+        .filter(|name| !holds_files(&newest.dir.join(name)))
+        .collect();
     let mut removed = 0;
-    for old in daily.iter().skip(KEEP) {
-        if collapsed(old.pages, newest.pages) || collapsed(old.memories, newest.memories) {
+    for (at, old) in daily.iter().enumerate() {
+        let before = gone.len();
+        gone.retain(|name| !holds_files(&old.dir.join(name)));
+        if at < KEEP
+            || gone.len() < before
+            || collapsed(old.pages, newest.pages)
+            || collapsed(old.memories, newest.memories)
+        {
             continue;
         }
         remove(&old.dir)?;
@@ -669,6 +752,8 @@ pub struct Restored {
     /// they were before. False when they went back too: undoing a restore, or
     /// a library that could not be read.
     pub settings_kept: bool,
+    /// Where the backup has a team's pages, rules and skills. None go back.
+    pub team_copy: Option<PathBuf>,
 }
 
 /// Puts `backup` in place of what is there. The caller holds the data
@@ -694,13 +779,13 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
              after that.",
         ));
     }
-    let parts: Vec<&Part> = PARTS
-        .iter()
-        .filter(|part| part.only_moved_aside || record.parts.contains(&part.name()))
-        .collect();
-
     let earlier = unfinished(&places.data).filter(|earlier| !earlier.before_restore.is_empty());
     let resumed = earlier.is_some();
+    let parts: Vec<&Part> = PARTS
+        .iter()
+        .filter(|part| !part.never_back)
+        .filter(|part| part.only_moved_aside || record.parts.contains(&part.name()))
+        .collect();
     let started = earlier.unwrap_or_else(|| Unfinished {
         backup: backup.name.clone(),
         before_restore: format!("{BEFORE_RESTORE}{}", stamp(now)),
@@ -711,6 +796,15 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
             .collect(),
     });
     let before = places.backups.join(&started.before_restore);
+    if !resumed && exists(&before) {
+        // Two in one second, as when the clocks go back. Whatever is in that
+        // folder, and also when its record can't be read, it is an earlier
+        // one's: only the restore that began it goes on with it.
+        return Err(invalid(
+            "another restore set its copy aside in this same second, so nothing was changed. \
+             Run the command again.",
+        ));
+    }
 
     // A part's staged copy sits next to the place it goes, so putting it
     // there is one rename.
@@ -733,7 +827,7 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
             if let Some(parent) = to.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            copy(&from, &to, Some(stays_in_place))?;
+            copy(&from, &to, Some(part.stays_in_place()))?;
             if to.is_dir() {
                 // A try that stopped may have moved today's folder already.
                 let kept = before.join(part.name());
@@ -742,10 +836,10 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
                 } else {
                     part.live(places)
                 };
-                carry_over(&today, &to)?;
+                carry_over(&today, &to, part.stays_in_place())?;
                 if backup.before_restore {
                     // Set aside with the rest when no folder took its place.
-                    carry_over(&from, &to)?;
+                    carry_over(&from, &to, part.stays_in_place())?;
                 }
                 if part.is_rulesync() {
                     // What a backup leaves out for holding a key is still here.
@@ -797,6 +891,18 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
 
     let marker = places.data.join(UNFINISHED_FILE);
     std::fs::create_dir_all(&before)?;
+    // A shared page can leave the team when its library goes back, so what the
+    // team has today is kept with the rest.
+    let (team, team_kept) = (TEAM.live(places), before.join(TEAM.name()));
+    if exists(&team) && !exists(&team_kept) {
+        let kept = std::fs::create_dir_all(before.join("data"))
+            .and_then(|()| copy(&team, &team_kept, Some(stays_in_place)));
+        if let Err(error) = kept {
+            clear_staged();
+            remove(if resumed { &team_kept } else { &before })?;
+            return Err(error.into());
+        }
+    }
     let started = Unfinished {
         backup: backup.name.clone(),
         ..started
@@ -830,7 +936,7 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
         // Only a first try can be taken back whole: a second one replaced
         // parts the first had already put in place.
         let undone = !resumed
-            && PARTS.iter().all(|part| {
+            && PARTS.iter().filter(|part| !part.never_back).all(|part| {
                 let (live, kept) = (part.live(places), before.join(part.name()));
                 let touched = done.iter().any(|done| std::ptr::eq(*done, part));
                 (!touched || remove(&live).is_ok())
@@ -869,6 +975,7 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
         before_restore: before,
         rules_need_a_new_start,
         settings_kept,
+        team_copy: Some(backup.dir.join(TEAM.name())).filter(|copy| holds_files(copy)),
     })
 }
 
@@ -908,9 +1015,9 @@ fn copy_blobs(
     Ok(size)
 }
 
-/// What [`stays_in_place`] in `live` goes into the staged folder, unless one
-/// of that name is there.
-fn carry_over(live: &Path, staged: &Path) -> std::io::Result<()> {
+/// What `stays` in `live` goes into the staged folder, unless one of that name
+/// is there.
+fn carry_over(live: &Path, staged: &Path, stays: fn(&str) -> bool) -> std::io::Result<()> {
     let entries = match std::fs::read_dir(live) {
         Ok(entries) => entries,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
@@ -919,7 +1026,7 @@ fn carry_over(live: &Path, staged: &Path) -> std::io::Result<()> {
     for entry in entries {
         let entry = entry?;
         let to = staged.join(entry.file_name());
-        if stays_in_place(&entry.file_name().to_string_lossy()) && !exists(&to) {
+        if stays(&entry.file_name().to_string_lossy()) && !exists(&to) {
             copy(&entry.path(), &to, None)?;
         }
     }
