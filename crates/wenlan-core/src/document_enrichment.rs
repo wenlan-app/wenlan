@@ -1043,7 +1043,7 @@ async fn clear_stored_text(
             .await?;
         }
     }
-    db.delete_by_source_id("memory", doc_source_id).await
+    db.source_went_away(doc_source_id).await
 }
 
 #[allow(clippy::too_many_arguments)]

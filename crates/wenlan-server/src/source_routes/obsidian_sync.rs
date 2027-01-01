@@ -192,7 +192,7 @@ async fn delete_note_chunks_except(
     };
     let mut failures = 0;
     for id in ids.into_iter().filter(|id| !keep.contains(id)) {
-        if let Err(error) = db.delete_by_source_id("memory", &id).await {
+        if let Err(error) = db.source_went_away(&id).await {
             tracing::warn!("[sync] chunk delete failed for {id}: {error}");
             failures += 1;
         }

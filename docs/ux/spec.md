@@ -7977,9 +7977,15 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   to a forgotten chat, and the import's result says how many chats were left
   out and that restoring them and importing again brings them in. A note file
   that is renamed or moved counts as a new note, so its text comes in again.
+  A forgotten note stays forgotten if its file disappears or is emptied and later returns.
   Proposed by the agents, not yet confirmed by Qi-Xuan. Tests
   `ux_add_7_a_deleted_forgotten_note_part_stays_forgotten_when_pasted_back` and
-  `ux_add_7_a_forgotten_part_is_scoped_to_its_note_and_cleared_while_absent`.
+  `ux_add_7_a_forgotten_part_is_scoped_to_its_note_and_cleared_while_absent`,
+  `ux_add_7_a_forgotten_note_stays_forgotten_when_its_file_returns_folder`,
+  `ux_add_7_a_forgotten_note_stays_forgotten_when_its_file_returns_okf`,
+  `ux_add_7_a_forgotten_note_stays_forgotten_when_its_file_returns_vault`,
+  `ux_add_7_a_file_nobody_forgot_still_goes_and_comes_back`, and
+  `ux_add_7_an_emptied_file_keeps_its_forgotten_note_forgotten`.
 
 ## Signing in to sync
 

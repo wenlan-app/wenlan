@@ -160,6 +160,16 @@ impl MemoryDB {
         Ok(stored)
     }
 
+    /// A file, or a part of one, is no longer there: its rows go. What a person
+    /// forgot stays as it is, so it stays forgotten, and can still be restored,
+    /// when the file comes back.
+    pub async fn source_went_away(&self, source_id: &str) -> Result<(), WenlanError> {
+        if self.import_source_is_forgotten(source_id).await? {
+            return Ok(());
+        }
+        self.delete_by_source_id("memory", source_id).await
+    }
+
     pub(super) async fn import_source_is_forgotten_on(
         conn: &libsql::Connection,
         source_id: &str,

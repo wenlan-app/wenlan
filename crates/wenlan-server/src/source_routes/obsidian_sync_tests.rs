@@ -242,6 +242,28 @@ async fn found(db: &MemoryDB, words: &str) -> bool {
 }
 
 #[tokio::test]
+async fn ux_add_7_a_forgotten_note_stays_forgotten_when_its_file_returns_vault() {
+    let _lock = data_dir_lock().await;
+    let _env = DataDirGuard::new();
+    let (db, _db_dir) = new_test_db().await;
+    let vault = tempfile::tempdir().unwrap();
+    let text = note("Harbour");
+    let path = write(vault.path(), "harbour.md", &text);
+    register_vault(vault.path());
+    sync(&db).await;
+    let id = chunk_id(&path, 0);
+    assert!(found(&db, "Harbour is a note").await);
+    db.forget_memory(&id, "person", "test").await.unwrap();
+    std::fs::remove_file(&path).unwrap();
+    sync(&db).await;
+    write(vault.path(), "harbour.md", &text);
+    sync(&db).await;
+    assert!(!found(&db, "Harbour is a note").await);
+    assert!(db.restore_forgotten_memory(&id, "person").await.unwrap());
+    assert!(found(&db, "Harbour is a note").await);
+}
+
+#[tokio::test]
 async fn ux_add_7_a_forgotten_part_of_a_note_stays_forgotten_when_the_note_changes() {
     let _lock = data_dir_lock().await;
     let _env = DataDirGuard::new();

@@ -156,6 +156,57 @@ fn doc_id(path: &Path) -> String {
 }
 
 #[tokio::test]
+async fn ux_add_7_a_forgotten_note_stays_forgotten_when_its_file_returns_okf() {
+    let _lock = data_dir_lock().await;
+    let _env = DataDirGuard::new();
+    let pages = tempfile::tempdir().unwrap();
+    let bundle = tempfile::tempdir().unwrap();
+    let text = concept("Harbour", "", "");
+    let path = write(bundle.path(), "concepts/harbour.md", &text);
+    register_okf_source(bundle.path(), None, pages.path());
+    let (db, _db_dir) = new_test_db().await;
+    sync(&db).await;
+    drain(&db).await;
+    let id = doc_id(&path);
+    assert!(!db
+        .get_memories_by_source_id("memory", &id)
+        .await
+        .unwrap()
+        .is_empty());
+    db.forget_memory(&id, "person", "test").await.unwrap();
+    std::fs::remove_file(&path).unwrap();
+    sync(&db).await;
+    let page_id = source_page_id(SOURCE_ID, &key(&path));
+    let page_before = db
+        .get_page(&page_id)
+        .await
+        .unwrap()
+        .map(|page| page.version);
+    write(bundle.path(), "concepts/harbour.md", &text);
+    sync(&db).await;
+    drain(&db).await;
+    assert!(db
+        .get_memories_by_source_id("memory", &id)
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        db.get_page(&page_id)
+            .await
+            .unwrap()
+            .map(|page| page.version),
+        page_before
+    );
+    assert!(db.restore_forgotten_memory(&id, "person").await.unwrap());
+    assert!(db
+        .get_memories_by_source_id("memory", &id)
+        .await
+        .unwrap()
+        .iter()
+        .any(|row| row.content.contains("Harbour is a concept")));
+}
+
+#[tokio::test]
 async fn okf_sync_queues_only_concepts_and_records_the_batch_position() {
     let _lock = data_dir_lock().await;
     let _env = DataDirGuard::new();

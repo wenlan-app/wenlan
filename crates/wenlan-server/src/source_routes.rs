@@ -1261,7 +1261,7 @@ pub(crate) async fn sync_directory_source(
     // Clean up vanished files that were not renamed (sources matched earlier).
     for (path, doc_source_id) in files_to_delete {
         if !renamed_files.contains(&path) {
-            let _ = db.delete_by_source_id("memory", &doc_source_id).await;
+            let _ = db.source_went_away(&doc_source_id).await;
             let _ = db.delete_sync_state(&id, &path).await;
             let _ = db.dequeue_document(&id, &path).await;
         }
@@ -3365,6 +3365,158 @@ mod tests {
             let page = db.get_page(&page_id).await.unwrap().unwrap();
             assert_eq!(page.content.contains(text), kept);
         }
+    }
+
+    #[tokio::test]
+    async fn ux_add_7_a_forgotten_note_stays_forgotten_when_its_file_returns_folder() {
+        let _lock = crate::TEST_DATA_DIR_LOCK
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        let _env = DataDirGuard::new();
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("note.txt");
+        let text = "The harbour plan describes a ferry leaving every morning.";
+        let source = "directory-notes".to_string();
+        register_directory_source(&source, root.path());
+        let (db, _db_dir) = new_test_db().await;
+        let state = Arc::new(RwLock::new(ServerState {
+            db: Some(db.clone()),
+            ..ServerState::default()
+        }));
+        let doc = format!("{source}::{}", path.display());
+        let page_id =
+            wenlan_core::document_enrichment::source_page_id(&source, &path.to_string_lossy());
+        std::fs::write(&path, text).unwrap();
+        handle_sync_source(State(state.clone()), Path(source.clone()))
+            .await
+            .unwrap();
+        db.forget_memory(&doc, "person", "test").await.unwrap();
+        std::fs::remove_file(&path).unwrap();
+        handle_sync_source(State(state.clone()), Path(source.clone()))
+            .await
+            .unwrap();
+        let page_before = db
+            .get_page(&page_id)
+            .await
+            .unwrap()
+            .map(|page| page.version);
+        std::fs::write(&path, text).unwrap();
+        handle_sync_source(State(state), Path(source))
+            .await
+            .unwrap();
+        assert!(db
+            .get_memories_by_source_id("memory", &doc)
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            db.get_page(&page_id)
+                .await
+                .unwrap()
+                .map(|page| page.version),
+            page_before
+        );
+        assert!(db.restore_forgotten_memory(&doc, "person").await.unwrap());
+        assert!(db
+            .get_memories_by_source_id("memory", &doc)
+            .await
+            .unwrap()
+            .iter()
+            .any(|row| row.content.contains(text)));
+    }
+
+    #[tokio::test]
+    async fn ux_add_7_a_file_nobody_forgot_still_goes_and_comes_back() {
+        let _lock = crate::TEST_DATA_DIR_LOCK
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        let _env = DataDirGuard::new();
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("note.txt");
+        let text = "The harbour plan describes a ferry leaving every morning.";
+        let source = "directory-notes".to_string();
+        register_directory_source(&source, root.path());
+        let (db, _db_dir) = new_test_db().await;
+        let state = Arc::new(RwLock::new(ServerState {
+            db: Some(db.clone()),
+            ..ServerState::default()
+        }));
+        let doc = format!("{source}::{}", path.display());
+        std::fs::write(&path, text).unwrap();
+        handle_sync_source(State(state.clone()), Path(source.clone()))
+            .await
+            .unwrap();
+        assert!(!db
+            .get_memories_by_source_id("memory", &doc)
+            .await
+            .unwrap()
+            .is_empty());
+        std::fs::remove_file(&path).unwrap();
+        handle_sync_source(State(state.clone()), Path(source.clone()))
+            .await
+            .unwrap();
+        assert!(db
+            .get_memories_by_source_id("memory", &doc)
+            .await
+            .unwrap()
+            .is_empty());
+        std::fs::write(&path, text).unwrap();
+        handle_sync_source(State(state), Path(source))
+            .await
+            .unwrap();
+        assert!(db
+            .get_memories_by_source_id("memory", &doc)
+            .await
+            .unwrap()
+            .iter()
+            .any(|row| row.content.contains(text)));
+    }
+
+    #[tokio::test]
+    async fn ux_add_7_an_emptied_file_keeps_its_forgotten_note_forgotten() {
+        let _lock = crate::TEST_DATA_DIR_LOCK
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        let _env = DataDirGuard::new();
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("note.txt");
+        let text = "The harbour plan describes a ferry leaving every morning.";
+        let source = "directory-notes".to_string();
+        register_directory_source(&source, root.path());
+        let (db, _db_dir) = new_test_db().await;
+        let state = Arc::new(RwLock::new(ServerState {
+            db: Some(db.clone()),
+            ..ServerState::default()
+        }));
+        let doc = format!("{source}::{}", path.display());
+        std::fs::write(&path, text).unwrap();
+        handle_sync_source(State(state.clone()), Path(source.clone()))
+            .await
+            .unwrap();
+        db.forget_memory(&doc, "person", "test").await.unwrap();
+        std::fs::write(&path, "").unwrap();
+        handle_sync_source(State(state.clone()), Path(source.clone()))
+            .await
+            .unwrap();
+        std::fs::write(&path, text).unwrap();
+        handle_sync_source(State(state), Path(source))
+            .await
+            .unwrap();
+        assert!(db
+            .get_memories_by_source_id("memory", &doc)
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(db.restore_forgotten_memory(&doc, "person").await.unwrap());
+        assert!(db
+            .get_memories_by_source_id("memory", &doc)
+            .await
+            .unwrap()
+            .iter()
+            .any(|row| row.content.contains(text)));
     }
 
     #[tokio::test]

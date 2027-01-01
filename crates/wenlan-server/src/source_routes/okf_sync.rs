@@ -405,7 +405,7 @@ pub(super) async fn sync_okf_source_in_batches(
         if renamed_files.contains(&path) {
             continue;
         }
-        let _ = db.delete_by_source_id("memory", &doc_source_id).await;
+        let _ = db.source_went_away(&doc_source_id).await;
         let _ = db.delete_sync_state(&id, &path).await;
         let _ = db.dequeue_document(&id, &path).await;
         if let Err(error) = db.delete_okf_concept(&source_page_id(&id, &path)).await {
@@ -467,7 +467,7 @@ async fn remove_concept(
     knowledge_path: &Path,
 ) -> Result<(), WenlanError> {
     let doc_source_id = document_source_id(source_id, Path::new(file_key), Some(knowledge_path));
-    db.delete_by_source_id("memory", &doc_source_id).await?;
+    db.source_went_away(&doc_source_id).await?;
     db.delete_okf_concept(&source_page_id(source_id, file_key))
         .await?;
     db.dequeue_document(source_id, file_key).await
