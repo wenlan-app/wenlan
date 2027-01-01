@@ -16,7 +16,7 @@ import { displayUrl, isBareUrlLink } from "../../lib/displayUrl";
 import { isFollowedAnywhere } from "../../lib/materialCards";
 import MermaidDiagram from "./MermaidDiagram";
 import { remarkReadingWikilinks, type ResolvedReadingWikilink } from "../../lib/readingWikilinks";
-import { attachmentKind, attachmentName, attachmentUrl, lookAgainForMissingEmbeds, mediaEmbedIsMissing, mediaEmbedUrl, parseMediaEmbed, soundName, useAttachmentsDir, useEmbedAnswers, videoSource } from "../../lib/pageAttachments";
+import { attachmentKind, attachmentName, attachmentUrl, lookAgainForEmbeds, mediaEmbedIsMissing, mediaEmbedUrl, parseMediaEmbed, soundName, useAttachmentsDir, useEmbedAnswers, videoSource } from "../../lib/pageAttachments";
 import { MaterialCard, MaterialFile, TextFileState } from "./page/MaterialCard";
 import { remarkCallouts, remarkObsidianEmbeds } from "../../lib/readingObsidian";
 
@@ -105,7 +105,7 @@ function EmbedMedia({ inner, alt, width }: { inner: string; alt: string; width?:
   const pageId = useContext(EmbedPageContext);
   const embed = parseMediaEmbed(inner);
   const [failed, setFailed] = useState<string | null>(() => {
-    if (embed) lookAgainForMissingEmbeds(pageId, embed);
+    if (embed) lookAgainForEmbeds(pageId, embed);
     return null;
   });
   const url = embed ? mediaEmbedUrl(embed, pageId) : null;

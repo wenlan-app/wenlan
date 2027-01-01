@@ -177,6 +177,10 @@ export function NoteReviewNotice({ page, onReview, onShowSources, disabled = fal
     ? basisNeedingAttention(page.basis).filter((entry) => !(pageRevisionPending && entry.state === "pending"))
     : [];
   const codeLines = codeBasis ? codeBasisNeedingAttention(page.code_basis, modelAvailable) : [];
+  // A page it builds on changed and nothing above says so: the page itself is
+  // what may be out of date (UX-ASK-10), not only its source.
+  const basisMayBeOutOfDate = staleMessage === null && !pageRevisionPending
+    && basisLines.some((entry) => entry.state === "pending" && !entry.minor_only);
   // Basis lines alone leave the review row empty; drawing it anyway adds a blank row and a gap above them.
   const hasTopRow = pendingItems.length > 0 || staleMessage !== null || queryFailed || capped;
   const hasContent = hasTopRow || basisLines.length > 0 || codeLines.length > 0;
@@ -237,6 +241,7 @@ export function NoteReviewNotice({ page, onReview, onShowSources, disabled = fal
         onClick={() => onReview()}
       >{t("noteReview.openQueue")}</button>}
     </div>}
+    {basisMayBeOutOfDate && <p className="note-review-notice__message">{t("noteReview.mayBeOutOfDate")}</p>}
     {basis && basisLines.length > 0 && <NoteBasisLines
       {...basis}
       pageId={page.id}
