@@ -85,7 +85,7 @@ impl SpaceFacts {
         let home = dirs::home_dir();
         let spaces_file = home
             .as_ref()
-            .map(|home| crate::places::Place::SpacesFile.under(home));
+            .map(|home| wenlan_types::places::Place::SpacesFile.under(home));
         Self::read(
             &shared_space::settings_path(),
             &crate::repo_wiki::store_path(),

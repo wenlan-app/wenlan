@@ -3033,7 +3033,7 @@ async fn sync_rules_files(
             let record = setup.data.join("project-checkouts.json");
             let mapping_record = record.clone();
             match tokio::task::spawn_blocking(move || {
-                let spaces = wenlan_core::places::Place::SpacesFile.under(&setup.home);
+                let spaces = wenlan_types::places::Place::SpacesFile.under(&setup.home);
                 let mut mappings_complete = true;
                 let mappings: Vec<(PathBuf, String)> = match std::fs::read_to_string(&spaces) {
                     Ok(text) if text.trim().is_empty() => Vec::new(),

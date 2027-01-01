@@ -30,7 +30,7 @@ const RECHECK: Duration = Duration::from_secs(30);
 /// Read what `cwd` says about the Space. Runs `git`; call it off the async
 /// runtime.
 pub fn hint_for(cwd: &Path, home: Option<&Path>) -> FolderSpaceHint {
-    let spaces_file = home.map(|home| wenlan_core::places::Place::SpacesFile.under(home));
+    let spaces_file = home.map(|home| wenlan_types::places::Place::SpacesFile.under(home));
     folder_space_hint(cwd, spaces_file.as_deref(), home)
 }
 

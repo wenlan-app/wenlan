@@ -80,7 +80,7 @@ pub(super) async fn prepare_startup_state(
         if let Some(home) = dirs::home_dir() {
             wenlan_core::migrate_rename::migrate_and_log(
                 &home.join(".origin"),
-                &wenlan_core::places::Place::Whole.under(&home),
+                &wenlan_types::places::Place::Whole.under(&home),
             );
         }
     }
@@ -262,7 +262,7 @@ pub(super) async fn prepare_startup_state(
     //   manually after verifying.
     if default_home_writes {
         if let Some(home) = dirs::home_dir() {
-            use wenlan_core::places::Place;
+            use wenlan_types::places::Place;
             let wenlan_dot = Place::Whole.under(&home);
             for place in [Place::Pages, Place::Sessions, Place::BriefStatus] {
                 if let Err(e) = std::fs::create_dir_all(place.under(&home)) {
@@ -767,7 +767,7 @@ pub(super) async fn prepare_startup_state(
     // from resurrecting it after this first check.
     if !repair_recovery_pending {
         if let Some(home) = dirs::home_dir() {
-            let legacy_default_path = wenlan_core::places::Place::SpacesFile.under(&home);
+            let legacy_default_path = wenlan_types::places::Place::SpacesFile.under(&home);
             match db_arc
                 .import_legacy_default_once(&legacy_default_path)
                 .await

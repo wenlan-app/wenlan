@@ -43,6 +43,7 @@ pub mod pages;
 pub mod palace;
 pub mod person_key;
 pub mod personal_rules;
+pub mod places;
 pub mod remote_link;
 pub mod repair;
 pub mod repair_current;

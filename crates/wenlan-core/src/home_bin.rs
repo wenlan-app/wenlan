@@ -189,7 +189,7 @@ pub fn backup_stamp_now() -> String {
 }
 
 pub fn home_bin_dir(home: &Path) -> PathBuf {
-    crate::places::Place::Programs.under(home)
+    wenlan_types::places::Place::Programs.under(home)
 }
 
 pub fn executable_name(stem: &str, host: DesktopHost) -> String {

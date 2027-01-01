@@ -1978,7 +1978,7 @@ pub(crate) fn wenlan_mcp_candidate_sources_for(
     if let Some(home) = home {
         candidates.push((
             with_exe_suffix(
-                wenlan_core::places::Place::Programs
+                wenlan_types::places::Place::Programs
                     .under(home)
                     .join("wenlan-mcp"),
                 host,

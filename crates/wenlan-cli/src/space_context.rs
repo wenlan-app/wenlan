@@ -51,7 +51,7 @@ impl CliSpaceInputs {
             all_spaces,
             cwd,
             spaces_file: dirs::home_dir()
-                .map(|home| wenlan_core::places::Place::SpacesFile.under(&home)),
+                .map(|home| wenlan_types::places::Place::SpacesFile.under(&home)),
         }
     }
 }

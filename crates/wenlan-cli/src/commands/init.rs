@@ -27,7 +27,7 @@ fn folder_hint(cwd: &Path) -> FolderSpaceHint {
     let home = dirs::home_dir();
     let spaces_file = home
         .as_ref()
-        .map(|home| wenlan_core::places::Place::SpacesFile.under(home));
+        .map(|home| wenlan_types::places::Place::SpacesFile.under(home));
     folder_space::folder_space_hint(cwd, spaces_file.as_deref(), home.as_deref())
 }
 

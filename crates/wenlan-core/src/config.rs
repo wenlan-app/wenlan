@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::error::WenlanError;
-use crate::places::Place;
 use crate::sources::{Source, SourceType, SyncStatus};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use wenlan_types::places::Place;
 use wenlan_types::sources::AiChanges;
 
 fn default_true() -> bool {
