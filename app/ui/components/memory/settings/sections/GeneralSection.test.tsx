@@ -7,6 +7,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import {
   exportPagesAsOkf,
   getOpenIn,
+  getIndexStatus,
   getKnowledgePath,
   getTelemetryStatus,
   isRunAtLoginEnabled,
@@ -27,6 +28,7 @@ vi.mock("../../../../lib/tauri", async () => {
   isOkfExportDaemonTooOld: actual.isOkfExportDaemonTooOld,
   exportPagesAsOkf: vi.fn(),
   getKnowledgePath: vi.fn(),
+  getIndexStatus: vi.fn(),
   openFile: vi.fn(),
   getProfile: vi.fn(() =>
     Promise.resolve({
@@ -76,8 +78,25 @@ function renderGeneralSection() {
   };
 }
 
+/** The daemon's status as the app hands it over, with no backup failure
+ *  unless the test names one. */
+function indexStatus(daily_backup?: { last_taken_at?: number; failure: string }) {
+  return {
+    is_running: true,
+    files_indexed: 0,
+    files_total: 0,
+    last_error: null,
+    sources_connected: [],
+    reranker: { state: "disabled" } as const,
+    reranker_light: { state: "disabled" } as const,
+    reranker_mode: "off",
+    ...(daily_backup ? { daily_backup } : {}),
+  };
+}
+
 beforeEach(() => {
   vi.mocked(getKnowledgePath).mockResolvedValue("/Users/test/Wenlan/pages");
+  vi.mocked(getIndexStatus).mockResolvedValue(indexStatus());
   vi.mocked(openFile).mockResolvedValue(undefined);
 });
 
@@ -124,6 +143,55 @@ describe("GeneralSection page storage location", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open folder" }));
     expect(await screen.findByText("Finder unavailable")).toBeInTheDocument();
     unmount();
+  });
+});
+
+describe("GeneralSection daily backup", () => {
+  it("UX-CLI-22: settings says that the last daily backup failed, and why", async () => {
+    const takenAt = 1_798_632_000;
+    vi.mocked(getIndexStatus).mockResolvedValue(
+      indexStatus({ last_taken_at: takenAt, failure: "not enough free disk space" }),
+    );
+    const first = renderGeneralSection();
+    const date = new Date(takenAt * 1000).toLocaleDateString("en", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+    const line = await screen.findByText(
+      `The last daily backup failed. not enough free disk space Newest backup: ${date}.`,
+    );
+    // Where the library's folder is shown, not a row of its own.
+    expect(line.closest(".settings-row")?.textContent).toContain("/Users/test/Wenlan/pages");
+    first.unmount();
+
+    vi.mocked(getIndexStatus).mockResolvedValue(indexStatus({ failure: "the library was busy" }));
+    const second = renderGeneralSection();
+    expect(
+      await screen.findByText("The last daily backup failed. the library was busy There is none yet."),
+    ).toBeInTheDocument();
+    second.unmount();
+
+    // No field: the last try worked, or the daemon predates it. Nothing is
+    // said either way, once the status really has been read.
+    vi.mocked(getIndexStatus).mockResolvedValue(indexStatus());
+    const third = renderGeneralSection();
+    expect(await screen.findByText("/Users/test/Wenlan/pages")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(third.queryClient.getQueryState(["indexStatus"])?.status).toBe("success"),
+    );
+    expect(screen.queryByText(/last daily backup failed/)).not.toBeInTheDocument();
+    third.unmount();
+
+    // A status that can't be read says nothing about backups either.
+    vi.mocked(getIndexStatus).mockRejectedValue(new Error("daemon unavailable"));
+    const fourth = renderGeneralSection();
+    expect(await screen.findByText("/Users/test/Wenlan/pages")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(fourth.queryClient.getQueryState(["indexStatus"])?.status).toBe("error"),
+    );
+    expect(screen.queryByText(/last daily backup failed/)).not.toBeInTheDocument();
+    fourth.unmount();
   });
 });
 

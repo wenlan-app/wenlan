@@ -525,6 +525,23 @@ pub struct StatusResponse {
     /// or before its first run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files_mirror: Option<FilesMirrorStatus>,
+    /// The daily backup, only when the last try failed, so Settings can say
+    /// so where it shows the library's folder (UX-CLI-22). Absent when the
+    /// last try worked, and on daemons that predate it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daily_backup: Option<DailyBackupStatus>,
+}
+
+/// Why the last daily backup could not be made, and when the newest daily
+/// one was taken. There only when the last try failed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DailyBackupStatus {
+    /// Unix seconds of the newest daily backup, when there is one. A copy a
+    /// restore set aside is not one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_taken_at: Option<i64>,
+    /// Why the last try made no backup, as `wenlan backup` shows it.
+    pub failure: String,
 }
 
 /// Where the file copy of the database stands (`<data root>/files-mirror/`).
@@ -3518,6 +3535,7 @@ mod reranker_status_tests {
             capabilities: vec!["default_save_space".into()],
             truth: None,
             files_mirror: None,
+            daily_backup: None,
         };
         let json = serde_json::to_string(&s).unwrap();
         let parsed: StatusResponse = serde_json::from_str(&json).unwrap();

@@ -145,6 +145,15 @@ export interface IndexStatus {
   reranker: RerankerStatus;
   reranker_light: RerankerStatus;
   reranker_mode: string;
+  /** Only when the last daily backup failed; missing otherwise. */
+  daily_backup?: DailyBackupStatus | null;
+}
+
+export interface DailyBackupStatus {
+  /** Unix seconds of the newest daily backup, when there is one. */
+  last_taken_at?: number | null;
+  /** Why the last try made no backup, as the daemon kept it. */
+  failure: string;
 }
 
 export type RerankerStatus =
