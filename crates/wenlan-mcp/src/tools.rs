@@ -4314,7 +4314,11 @@ fn render_brief_items(
     let pinned = asked_item(brief, whole_item);
     let except = pinned.map(|item| item.id.as_str());
     if let Some(item) = pinned {
-        output.push_str("Asked-for item:\n");
+        output.push_str(if whole_item.is_some() {
+            "Asked-for item:\n"
+        } else {
+            "Matching item:\n"
+        });
         output.push_str(&line_of(item, item.text.trim()));
     }
     let groups = [
@@ -5700,7 +5704,7 @@ impl WenlanMcpServer {
             return query_success(output);
         }
 
-        let output = match response.state {
+        let mut output = match response.state {
             wenlan_types::BriefReadState::SpaceNotResolved => {
                 // A new install has no Space yet: say that nothing is wrong
                 // and what makes one, so the tool does not report a failure.
@@ -5768,34 +5772,35 @@ impl WenlanMcpServer {
                 ) {
                     output.push_str(&format!("\n{line}\n"));
                 }
-                if let Some(related) = response.related_context.as_ref() {
-                    let results_json = if related.results.is_empty() {
-                        "none".to_string()
-                    } else {
-                        let hits = recall_hits(&related.results, &related.query);
-                        let (shown, _) =
-                            fit_to_budget(&hits, crate::query_output::REPLY_BUDGET_TOKENS / 4)?;
-                        let mut json = json_lines(shown)?;
-                        if shown.len() < hits.len() {
-                            json.push_str(&format!(
-                                "\n({} more related results not shown; use recall to search.)",
-                                hits.len() - shown.len()
-                            ));
-                        }
-                        json
-                    };
-                    output.push_str(&format!(
-                        "\nRelated Context (query: {}):\n{}",
-                        related.query, results_json
-                    ));
-                    if related.words_only {
-                        output.push_str("\n\n");
-                        output.push_str(wenlan_types::responses::WORDS_ONLY_NOTE);
-                    }
-                }
+
                 output
             }
         };
+        if let Some(related) = response.scoped_context() {
+            let results_json = if related.results.is_empty() {
+                "none".to_string()
+            } else {
+                let hits = recall_hits(&related.results, &related.query);
+                let (shown, _) =
+                    fit_to_budget(&hits, crate::query_output::REPLY_BUDGET_TOKENS / 4)?;
+                let mut json = json_lines(shown)?;
+                if shown.len() < hits.len() {
+                    json.push_str(&format!(
+                        "\n({} more related results not shown; use recall to search.)",
+                        hits.len() - shown.len()
+                    ));
+                }
+                json
+            };
+            output.push_str(&format!(
+                "\nRelated Context (query: {}):\n{}",
+                related.query, results_json
+            ));
+            if related.words_only {
+                output.push_str("\n\n");
+                output.push_str(wenlan_types::responses::WORDS_ONLY_NOTE);
+            }
+        }
         let mut output = match response.state {
             wenlan_types::BriefReadState::SpaceNotResolved => output,
             _ => {
@@ -10290,7 +10295,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Read the current Space Brief when resuming project work or when the user asks to catch up. Every item returns its one-line text and id; AI-facing details are omitted unless `item` names that id. Omit `topic` to return only the Brief, or provide it to append separately labeled related context from the same Space. Reads never create or mutate a Brief; the first handoff update can create it.",
+        description = "Catch up on project work. Omit `topic` for the Brief alone (one line and id per item). A topic adds saved context from the same Space even before the first handoff, plus details if one open item matches. Pass `item` for that id's details instead. Reads never create or change a Brief.",
         annotations(
             title = "Brief",
             read_only_hint = true,
@@ -12201,7 +12206,7 @@ const BRIEF_GETTING_STARTED: &str = "While the library is new, brief also return
 /// Web-write keeps the query-only wording except where it forbids saving.
 fn query_surface_description(name: &str, allows_writes: bool) -> String {
     let text: &str = match name {
-                    "brief" => "Read an existing Space Brief to catch up on project work. Omit topic for the Brief alone, or provide a topic for separately labeled related context from the same Space. Returns the resolution state, Space, optional Brief summary and active/backlog items, and optional related context. This tool does not create or update a Brief; report missing or unresolved context without inventing it.",
+                    "brief" => "Catch up on project work. Omit topic for the Brief alone. A topic finds related context from the same Space even when no Brief exists, plus details if one open item matches. Report missing or unresolved context without inventing it. This tool does not create or update a Brief.",
                     "recall" => "Use this when the user asks to retrieve a saved fact, decision, lesson, or reference within the authorized Space. Do not use for general knowledge unrelated to the library, saving or changing memories, installing software, starting a daemon, or configuring a connection. Searching for setup instructions is not a substitute for performing a requested installation. Provide a natural-language query and omit memory_type by default; do not infer its stored tag from words in the title or query, and use that filter only when the user explicitly requests it or the stored classification is known. You may set a result limit or request reranking. If an inferred optional filter returns no results, retry without that inferred filter in the same authorized Space; never remove an explicit user filter or broaden Space. Returns matching memories and supplemental pages with source IDs, titles, content, the day each was last changed, and archive and pending-review status. `waiting_for_update` marks a page whose sources changed since it was written, or with a sentence that waits for the user's answer: trust a memory that disagrees with it, whichever day is later, and say so if you rely on the page. When citing a result, cite its returned human-readable title; its source_id is an opaque tool identifier that may contain a local path, so do not use the source_id as the citation label and do not invent a URL for it. Preserve and reuse exact IDs verbatim for follow-up calls. Search records the query and accessed memory IDs in local activity history; it does not rewrite stored knowledge.",
                     "get_page_sources" => "Look up the supporting sources for an existing knowledge page using its opaque page_id. Returns the page ID and available linked sources with source IDs, titles, content, and archive and pending-review status. Sources whose memory is unavailable are omitted, including their identifiers; do not invent missing evidence or infer why it is unavailable. When citing a source, cite its returned human-readable title; its source_id is an opaque tool identifier that may contain a local path, so do not use the source_id as the citation label and do not invent a URL for it. Preserve and reuse exact IDs verbatim for follow-up calls. This tool does not create, refresh, edit, or delete pages or sources.",
                     "read_space_rules" => "Read approved rules for the resolved Space, with source page titles and rule ids. Empty means disabled or not accepted.",
@@ -19471,6 +19476,52 @@ mod tests {
             space: Some("work".into()),
             session: None,
         }
+    }
+
+    #[tokio::test]
+    async fn topic_context_survives_missing_brief_in_both_profiles() {
+        let _pin = pin_space(None).await;
+        let mut response = big_brief(0, |_| String::new());
+        response.state = wenlan_types::BriefReadState::BriefNotCreated;
+        response.brief = None;
+        response.related_context = Some(wenlan_types::BriefRelatedContext {
+            query: "Harbour export".into(),
+            results: vec![],
+            words_only: true,
+        });
+        let (mock, server) = brief_server(&response, ToolProfile::Standard).await;
+        let text = text_of(&server.brief_impl(brief_params(None, None)).await.unwrap());
+        assert!(
+            text.contains("Related Context (query: Harbour export)"),
+            "{text}"
+        );
+        let projected = query_output::project_brief(&response, 0, None, false).unwrap();
+        assert_eq!(projected.related_context.unwrap().query, "Harbour export");
+        drop(mock);
+    }
+
+    #[tokio::test]
+    async fn topic_brief_keeps_matching_details_past_pagination_in_both_profiles() {
+        let _pin = pin_space(None).await;
+        let mut response = big_brief(400, |n| format!("Work item {n}"));
+        for item in &mut response.brief.as_mut().unwrap().backlog {
+            item.details = None;
+        }
+        response.brief.as_mut().unwrap().backlog[0].details = Some("UTF-16LE".into());
+        let (mock, server) = brief_server(&response, ToolProfile::Standard).await;
+        let text = text_of(
+            &server
+                .brief_impl(brief_params(None, Some(400)))
+                .await
+                .unwrap(),
+        );
+        assert!(text.contains("UTF-16LE"), "{text}");
+        let projected = query_output::project_brief(&response, 400, None, false).unwrap();
+        assert_eq!(
+            projected.brief.unwrap().backlog[0].details.as_deref(),
+            Some("UTF-16LE")
+        );
+        drop(mock);
     }
 
     #[tokio::test]

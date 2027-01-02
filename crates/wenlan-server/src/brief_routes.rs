@@ -188,28 +188,21 @@ pub async fn handle_read_brief(
             getting_started,
         }));
     };
-    let Some(mut brief) = db.get_brief_by_space_name(&space).await? else {
-        let (code_basis_pending, code_basis_pending_explained) =
-            code_basis_pending_for(&db, &space, &view.grant).await;
-        return Ok(PageResponse::Local(BriefReadResponse {
-            state: BriefReadState::BriefNotCreated,
-            space: Some(space),
-            brief: None,
-            related_context: None,
-            code_basis_pending,
-            code_basis_pending_explained,
-            getting_started,
-        }));
-    };
-
+    let mut brief = db.get_brief_by_space_name(&space).await?;
     let requested_item = request
         .item
         .as_deref()
         .map(str::trim)
         .filter(|item| !item.is_empty());
-    for item in brief.active.iter_mut().chain(brief.backlog.iter_mut()) {
-        if requested_item != Some(item.id.as_str()) {
-            item.details = None;
+    if let Some(brief) = brief.as_mut() {
+        let selected = requested_item.map(str::to_owned).or_else(|| {
+            wenlan_core::brief_text::topic_item(brief, request.topic.as_deref())
+                .map(|item| item.id.clone())
+        });
+        for item in brief.active.iter_mut().chain(brief.backlog.iter_mut()) {
+            if selected.as_deref() != Some(item.id.as_str()) {
+                item.details = None;
+            }
         }
     }
 
@@ -304,15 +297,16 @@ pub async fn handle_read_brief(
 
     // A Brief that was actually read is listed on the session card when the
     // caller names its session. This is bookkeeping beside the read: it never
-    // creates or changes a Brief or a Space, and nothing is recorded for the
-    // unresolved and not-created answers above.
-    crate::session_routes::note_session_read(
-        db.clone(),
-        &headers,
-        wenlan_types::SessionReadKind::Brief,
-        &space,
-        wenlan_core::db::sessions::session_read_space_of(Some(&space)).into(),
-    );
+    // creates or changes a Brief or a Space. Memory hits count independently.
+    if brief.is_some() {
+        crate::session_routes::note_session_read(
+            db.clone(),
+            &headers,
+            wenlan_types::SessionReadKind::Brief,
+            &space,
+            wenlan_core::db::sessions::session_read_space_of(Some(&space)).into(),
+        );
+    }
 
     if let Some(related) = &related_context {
         let ids = related
@@ -325,9 +319,13 @@ pub async fn handle_read_brief(
     }
 
     Ok(PageResponse::Local(BriefReadResponse {
-        state: BriefReadState::Ready,
+        state: if brief.is_some() {
+            BriefReadState::Ready
+        } else {
+            BriefReadState::BriefNotCreated
+        },
         space: Some(space),
-        brief: Some(brief),
+        brief,
         related_context,
         code_basis_pending,
         code_basis_pending_explained,

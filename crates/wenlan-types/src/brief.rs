@@ -118,6 +118,23 @@ pub struct BriefReadResponse {
     pub getting_started: Option<GettingStarted>,
 }
 
+impl BriefReadResponse {
+    /// A topic can have hits before the first handoff. A missing-Brief
+    /// response carrying a Brief is inconsistent, so do not surface its hits.
+    pub fn scoped_context(&self) -> Option<&BriefRelatedContext> {
+        match self.state {
+            BriefReadState::Ready => self.related_context.as_ref(),
+            BriefReadState::BriefNotCreated
+                if self.brief.is_none()
+                    && self.space.as_deref().is_some_and(|s| !s.trim().is_empty()) =>
+            {
+                self.related_context.as_ref()
+            }
+            _ => None,
+        }
+    }
+}
+
 /// The next thing a new user does, in the same order as the app's
 /// getting-started checklist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

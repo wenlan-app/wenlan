@@ -736,6 +736,14 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   Test `ux_hand_5_session_start_brief_is_wired_to_its_behavioral_test` and
   `plugin/hooks/test-brief-context.sh`; server test
   `brief_omits_details_by_default_and_returns_only_requested_item_details`.
+- **UX-HAND-18** `shipped` A single `brief` request with a topic in the
+  terminal or an AI tool finds matching saved context in the selected Space
+  even before its first handoff. When the topic matches exactly one open
+  item, its details come too, without the agent knowing its id. Plain reads and explicit
+  item requests keep UX-HAND-5. Reading never creates a Brief.
+  Owner words: "Ideally whether it's a one-off agent or long-lived session,
+  we should provide necessary context" (2027-01-01, on fixing both gaps).
+  Test `ux_hand_18_topic_finds_saved_context_and_item_details`.
 - **UX-HAND-6** `shipped` A failed save is never reported as saved. When the Brief
   changed since it was read, the terminal says what of a handoff or Brief update was not
   saved and what to do, and ends as a failure, also when only a part was refused. One
