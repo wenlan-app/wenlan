@@ -666,3 +666,25 @@ async fn ux_cli_22_a_teams_folders_never_come_in_through_the_pages() {
     let error = library.take(NOON).await.unwrap_err().to_string();
     assert!(error.contains("your pages folder"), "{error}");
 }
+
+/// The reason is kept in the data folder, so a backup folder that cannot
+/// even be made, the failure a person can best repair, still says why.
+#[test]
+fn ux_cli_22_a_backup_folder_that_cannot_be_made_still_says_why() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("wenlan");
+    let backups = root.path().join("wenlan-backups");
+    std::fs::write(&backups, "a plain file, not a folder").unwrap();
+
+    note_failure(
+        &data,
+        Some("the backup folder could not be made".to_string()),
+    );
+    assert_eq!(
+        last_failure(&data).as_deref(),
+        Some("the backup folder could not be made")
+    );
+
+    note_failure(&data, None);
+    assert_eq!(last_failure(&data), None);
+}

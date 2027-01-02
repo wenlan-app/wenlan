@@ -140,10 +140,11 @@ fn queue_status_wire(
 /// with the reason the daemon kept and when the newest daily copy was taken.
 /// A copy a restore set aside is not a daily one, as in `wenlan status`.
 fn daily_backup_status(
+    data: &std::path::Path,
     backups: &std::path::Path,
 ) -> Option<wenlan_types::responses::DailyBackupStatus> {
     use wenlan_core::store::backup;
-    let failure = backup::last_failure(backups)?;
+    let failure = backup::last_failure(data)?;
     Some(wenlan_types::responses::DailyBackupStatus {
         last_taken_at: backup::list(backups)
             .into_iter()
@@ -251,7 +252,10 @@ pub async fn handle_status(
         capabilities: vec!["default_save_space".to_string()],
         truth,
         files_mirror: crate::files_mirror::read_status(),
-        daily_backup: daily_backup_status(&wenlan_core::store::backup::backups_dir()),
+        daily_backup: daily_backup_status(
+            &wenlan_core::config::data_root(),
+            &wenlan_core::store::backup::backups_dir(),
+        ),
     }))
 }
 
@@ -2247,11 +2251,12 @@ mod recent_endpoints_tests {
     /// Settings can only say the daily backup failed if the status carries
     /// it: the reason the daemon kept, and the newest daily copy (never one
     /// a restore set aside). Once a backup worked the field is gone, so
-    /// nothing on screen keeps reporting an old failure. The folder is the
+    /// nothing on screen keeps reporting an old failure. The folders are the
     /// test's own, so no real library's backups are read or touched.
     #[test]
     fn ux_cli_22_the_status_carries_why_the_last_daily_backup_failed() {
         use wenlan_core::store::backup;
+        let data = tempfile::tempdir().unwrap();
         let backups = tempfile::tempdir().unwrap();
         for (name, taken_at) in [
             ("2026-12-30-120000", 1_798_632_000),
@@ -2268,11 +2273,8 @@ mod recent_endpoints_tests {
         )
         .unwrap();
 
-        backup::note_failure(
-            backups.path(),
-            Some("not enough free disk space".to_string()),
-        );
-        status.daily_backup = super::daily_backup_status(backups.path());
+        backup::note_failure(data.path(), Some("not enough free disk space".to_string()));
+        status.daily_backup = super::daily_backup_status(data.path(), backups.path());
         let wire = serde_json::to_value(&status).unwrap();
         assert_eq!(
             wire["daily_backup"]["failure"],
@@ -2284,8 +2286,8 @@ mod recent_endpoints_tests {
             "the newest daily copy, not the newer one a restore set aside"
         );
 
-        backup::note_failure(backups.path(), None);
-        status.daily_backup = super::daily_backup_status(backups.path());
+        backup::note_failure(data.path(), None);
+        status.daily_backup = super::daily_backup_status(data.path(), backups.path());
         let wire = serde_json::to_value(&status).unwrap();
         assert!(
             wire.get("daily_backup").is_none(),

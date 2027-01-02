@@ -121,11 +121,11 @@ fn plain(error: &anyhow::Error) -> String {
 }
 
 fn finish_backup(
-    backups: &Path,
+    data: &Path,
     result: anyhow::Result<Backup>,
     clean_up: impl FnOnce() -> anyhow::Result<usize>,
 ) -> anyhow::Result<()> {
-    backup::note_failure(backups, result.as_ref().err().map(plain));
+    backup::note_failure(data, result.as_ref().err().map(plain));
     let taken = result?;
     tracing::info!(
         "[daily_backup] {} pages, {} memories, {} bytes in {}",
@@ -157,9 +157,7 @@ async fn tick(shared: &SharedState) -> anyhow::Result<()> {
         }
         let result =
             room_for(&places).and_then(|()| Ok(handle.block_on(backup::take(&db, &places, now))?));
-        finish_backup(&places.backups, result, || {
-            Ok(backup::prune(&places.backups)?)
-        })
+        finish_backup(&places.data, result, || Ok(backup::prune(&places.backups)?))
     })
     .await?
 }
@@ -171,24 +169,26 @@ mod tests {
     #[test]
     fn cleanup_failure_does_not_note_a_failed_backup() {
         let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join("newest");
-        std::fs::create_dir(&dir).unwrap();
+        let data = root.path().join("data");
+        let backups = root.path().join("backups");
+        let dir = backups.join("newest");
+        std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join(backup::RECORD_FILE),
             r#"{"format":1,"taken_at":1000,"schema":1,"pages":1,"memories":1,"bytes":1,"parts":[]}"#,
         )
         .unwrap();
-        let newest = backup::list(root.path()).into_iter().next().unwrap();
-        backup::note_failure(root.path(), Some("earlier failure".into()));
+        let newest = backup::list(&backups).into_iter().next().unwrap();
+        backup::note_failure(&data, Some("earlier failure".into()));
 
-        let result = finish_backup(root.path(), Ok(newest.clone()), || {
-            assert_eq!(backup::last_failure(root.path()), None);
+        let result = finish_backup(&data, Ok(newest.clone()), || {
+            assert_eq!(backup::last_failure(&data), None);
             Err(anyhow::anyhow!("cleanup failed"))
         });
 
         assert_eq!(result.unwrap_err().to_string(), "cleanup failed");
-        assert_eq!(backup::last_failure(root.path()), None);
-        assert_eq!(backup::list(root.path()), vec![newest]);
+        assert_eq!(backup::last_failure(&data), None);
+        assert_eq!(backup::list(&backups), vec![newest]);
     }
 
     #[test]
