@@ -5798,7 +5798,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   first. The text is the one Wenlan gives the person's tools, also when a skill was
   brought in from a tool and changed in Wenlan since: an AI tool that edits what
   it read does not put older words back. After a restore it is the text the skill was
-  brought in with, until the tools get the saved one again. A skill that
+  brought in with, until the tools get the saved one again. When a tool has
+  Wenlan's current plugin and a previous tool is gone, an old imported copy
+  of a built-in cannot supply stale instructions in place of that plugin.
+  A person's own skill with the same name keeps its place. A skill that
   holds a key or password is never listed. An installed skill whose safety check
   did not pass, or whose stored files can't be read whole, is listed once by name, in no tool, with why and a next step; its
   text is never given out (brought in line with the code 2026-12-31, proposed by the agents, not yet confirmed by Qi-Xuan: #1601 chose to name it). Only text files of
@@ -5808,6 +5811,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   connection never see or reach them. The web app is told to read the skill that
   fits before a task; its first read names them all (UX-HAND-14).
   Tests `ux_skill_35_the_owners_web_ai_app_lists_and_reads_held_skills`,
+  `obsolete_builtin_copy_reads_current_plugin`,
   `ux_skill_35_a_skill_is_read_with_the_words_the_tools_have`,
   `ux_skill_35_only_a_restore_sets_the_saved_copy_aside`,
   `ux_skill_35_other_remote_connections_never_read_held_skills`,
@@ -6308,6 +6312,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   read again; the line stays for 14 days, then Wenlan deletes the folders it
   set aside, and a skill Wenlan installed or saved has no Undo. A refused removal says
   "Couldn't remove: …" in the tab and the skill stays.
+  When an old imported copy of a built-in has no folder left, the person's
+  terminal can offer to remove just that record. The question says the
+  built-in stays. A changed record, a returning folder or another source
+  with that name stops the removal. The usual Undo applies.
+  Checked by `obsolete_builtin_removal_rechecks_record_and_live_folders`.
   Before any Remove, Wenlan names the exact source folders it will take; if
   one is `~/.agents/skills/<name>`, it says tools reading that shared folder
   will lose the skill, and the Undo line lists every folder it took. It removes

@@ -2530,6 +2530,44 @@ async fn remove_once(
             .iter()
             .find(|skill| skill.name == name)
             .map(|skill| skill.store);
+        if store == Some(HeldSkillStore::Builtin) {
+            let preview = client.preview_remove_skill_as_person(name, None).await?;
+            if let Some(version) = preview
+                .obsolete_copy_version
+                .filter(|_| preview.folders.is_empty())
+            {
+                println!(
+                    "Removes the old copy of {} from Wenlan. The built-in skill stays.",
+                    one_line(name)
+                );
+                println!();
+                if !person_says_yes(
+                    &mut std::io::stdin().lock(),
+                    &mut std::io::stdout(),
+                    &format!("Remove the old copy of {}?", one_line(name)),
+                )? {
+                    return Ok(None);
+                }
+                let removed = client
+                    .remove_obsolete_builtin_as_person(name, &version)
+                    .await?;
+                let json =
+                    super::receipt::json(&removed, client.base_url(), removal_undo(&removed))?;
+                show(format, quiet, &json, |_| {
+                    let mut old_copy = removed.clone();
+                    old_copy.removed = format!("{} (old copy)", one_line(name));
+                    format!(
+                        "{}The built-in skill stays.\n",
+                        removed_for_a_person(&old_copy, client.base_url())
+                    )
+                })?;
+                return Ok(Some(removed));
+            }
+            bail!(
+                "The built-in skill {} cannot be removed this way. Its installed copy stays.",
+                one_line(name)
+            );
+        }
         let saved = store.is_some_and(is_saved_skill_store);
         let taken_in = store == Some(HeldSkillStore::Personal);
         let local = if saved {

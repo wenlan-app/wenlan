@@ -163,6 +163,7 @@ pub async fn skills_remove(
                 tool,
                 shared,
                 expected_folders,
+                obsolete_copy_version: None,
             },
         )
         .await

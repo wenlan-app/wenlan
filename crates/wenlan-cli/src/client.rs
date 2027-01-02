@@ -2499,6 +2499,27 @@ impl WenlanClient {
                 tool: tool.map(str::to_string),
                 shared,
                 expected_folders: expected_folders.map(|folders| folders.to_vec()),
+                obsolete_copy_version: None,
+            },
+            None,
+            false,
+        )
+        .await
+    }
+
+    pub(crate) async fn remove_obsolete_builtin_as_person(
+        &self,
+        name: &str,
+        version: &str,
+    ) -> Result<wenlan_types::skill_registry::SkillRemoveResponse> {
+        self.post_json_as_person(
+            "/api/skills/registry/remove",
+            &wenlan_types::skill_registry::SkillRemoveRequest {
+                name: name.to_string(),
+                tool: None,
+                shared: false,
+                expected_folders: Some(Vec::new()),
+                obsolete_copy_version: Some(version.to_string()),
             },
             None,
             false,
