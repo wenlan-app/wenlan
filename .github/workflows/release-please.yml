@@ -79,14 +79,18 @@ jobs:
         id: release-gate
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          OBSERVED_RUN_ID: ${{ github.event.workflow_run.id }}
+          OBSERVED_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          OBSERVED_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          OBSERVED_LINE: ${{ github.event.workflow_run.head_branch }}
         run: |
           python3 scripts/release-promotion.py consume-main-receipt \
             --repository "$GITHUB_REPOSITORY" \
-            --sha "${{ github.event.workflow_run.head_sha }}" \
-            --line "${{ github.event.workflow_run.head_branch }}" \
+            --sha "$OBSERVED_HEAD_SHA" \
+            --line "$OBSERVED_LINE" \
             --temp-root "$RUNNER_TEMP" \
-            --main-run-id "${{ github.event.workflow_run.id }}" \
-            --main-run-attempt "${{ github.event.workflow_run.run_attempt }}" \
+            --main-run-id "$OBSERVED_RUN_ID" \
+            --main-run-attempt "$OBSERVED_RUN_ATTEMPT" \
             --github-output "$GITHUB_OUTPUT"
 
   create-validated-tag:
