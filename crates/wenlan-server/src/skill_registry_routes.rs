@@ -57,6 +57,22 @@ const MAX_IMPORT_NAMES: usize = 200;
 /// name cannot interleave their file swaps.
 static SKILLS_CHANGE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// With rules sync on, the AI tools get the skills as they are now. A failure
+/// is in the log, and the next sync tries again.
+pub(crate) async fn bring_skills_to_tools() {
+    let _one_at_a_time = SKILLS_CHANGE_LOCK.lock().await;
+    let done = on_disk(|| {
+        let on = wenlan_core::config::may_write_tool_files()
+            && wenlan_core::rulesync_personal::enabled();
+        on.then(rulesync_registry::invoke_delivery).transpose()
+    });
+    match done.await {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => tracing::warn!("[skills] not brought to the AI tools: {error:#}"),
+        Err(error) => tracing::warn!("[skills] not brought to the AI tools: {error}"),
+    }
+}
+
 pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<SharedState> {
     router
         .route("/api/skills/registry/search", get(handle_registry_search))

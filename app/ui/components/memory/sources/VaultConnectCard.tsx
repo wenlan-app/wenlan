@@ -118,7 +118,8 @@ export default function VaultConnectCard({ variant, onConnected, onPick }: Props
       // Kick the vault's (or graph's) first import now; the daemon's 30s
       // scheduler follows later changes (same rationale as AddSourceDialog).
       if (source.source_type === "obsidian" || source.source_type === "logseq") {
-        syncRegisteredSource(source.id).then(() => {
+        // After a failure the source's status says so.
+        void syncRegisteredSource(source.id).catch(() => undefined).then(() => {
           queryClient.invalidateQueries({ queryKey: ["registeredSources"] });
           queryClient.invalidateQueries({ queryKey: ["vault-connect-progress", source.id] });
         });

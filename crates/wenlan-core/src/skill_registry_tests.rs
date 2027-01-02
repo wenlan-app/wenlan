@@ -1735,3 +1735,136 @@ fn ux_skill_42_a_long_skill_is_listed_as_too_large() {
         assert_eq!(refused.is_empty(), !large, "{name}: {refused}");
     }
 }
+
+#[test]
+fn skill_registry_space_rename_keeps_tool_files() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("held");
+    let source = scratch.path().join("pack");
+    let tool = scratch.path().join("tool");
+    std::fs::create_dir(&source).unwrap();
+    std::fs::write(
+        source.join("SKILL.md"),
+        "---\nname: pack\ndescription: Pack.\n---\n\nPack.\n",
+    )
+    .unwrap();
+    import_local_fully_shown(&root, &source, 1).unwrap();
+    set_scope(
+        &root,
+        "pack",
+        Scope::Space {
+            name: "Trips".into(),
+        },
+    )
+    .unwrap();
+    deliver(&root, "pack", std::slice::from_ref(&tool)).unwrap();
+    std::fs::write(tool.join("pack/my-notes.txt"), "Mine").unwrap();
+    std::fs::write(root.join("spaces/Trips/skills/pack/my-notes.txt"), "Held").unwrap();
+
+    follow_renamed_space(&root, std::slice::from_ref(&tool), "Trips", "Journeys").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(root.join("spaces/Journeys/skills/pack/my-notes.txt")).unwrap(),
+        "Held"
+    );
+    assert_eq!(
+        std::fs::read_to_string(tool.join("pack/my-notes.txt")).unwrap(),
+        "Mine"
+    );
+    assert!(std::fs::read_to_string(tool.join("pack/SKILL.md"))
+        .unwrap()
+        .contains("Space \"Journeys\""));
+
+    let occupied = root.join("spaces/Expeditions/skills/pack");
+    std::fs::create_dir_all(&occupied).unwrap();
+    std::fs::write(occupied.join("mine.txt"), "Leave this").unwrap();
+    let error = follow_renamed_space(
+        &root,
+        std::slice::from_ref(&tool),
+        "Journeys",
+        "Expeditions",
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("already exists"));
+    assert!(root.join("spaces/Journeys/skills/pack/SKILL.md").exists());
+    assert_eq!(
+        std::fs::read_to_string(occupied.join("mine.txt")).unwrap(),
+        "Leave this"
+    );
+    assert_eq!(
+        std::fs::read_to_string(tool.join("pack/my-notes.txt")).unwrap(),
+        "Mine"
+    );
+    let blocked = scratch.path().join("blocked/pack");
+    std::fs::create_dir_all(blocked.join("SKILL.md")).unwrap();
+    std::fs::write(blocked.join(MANAGED_MARKER), "").unwrap();
+    let error = follow_renamed_space(
+        &root,
+        &[scratch.path().join("blocked"), tool.clone()],
+        "Journeys",
+        "Voyages",
+    )
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains(&blocked.join("SKILL.md").display().to_string())
+            && std::fs::read_to_string(tool.join("pack/SKILL.md"))
+                .unwrap()
+                .contains("Space \"Voyages\"")
+    );
+}
+
+#[test]
+fn ux_space_6_skills_kept_for_a_renamed_space_follow_it() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("home");
+    let kept_for = |name: &str| Scope::Space { name: name.into() };
+    for (name, space) in [("pack", "Trips"), ("plan", "Trips"), ("cook", "Home")] {
+        let source = scratch.path().join(name);
+        std::fs::create_dir(&source).unwrap();
+        std::fs::write(
+            source.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: Words.\n---\n\nDo it.\n"),
+        )
+        .unwrap();
+        import_local_fully_shown(&root, &source, 1).unwrap();
+        set_scope(&root, name, kept_for(space)).unwrap();
+    }
+    set_additions(&root, "pack", "My own line.").unwrap();
+    // One tool has Wenlan's copy, the other a skill of the person's own.
+    let tools = ["ours", "own"].map(|tool| scratch.path().join(tool));
+    deliver(&root, "pack", &tools[..1]).unwrap();
+    std::fs::create_dir_all(tools[1].join("pack")).unwrap();
+    std::fs::write(tools[1].join("pack/SKILL.md"), "Mine.").unwrap();
+
+    let followed = follow_renamed_space(&root, &tools, "Trips", "Journeys").unwrap();
+    assert_eq!(followed, 2);
+    let copy = std::fs::read_to_string(tools[0].join("pack/SKILL.md")).unwrap();
+    assert!(copy.contains("Space \"Journeys\""), "{copy}");
+    let own = std::fs::read_to_string(tools[1].join("pack/SKILL.md")).unwrap();
+    assert_eq!(own, "Mine.");
+    assert!(!tools[0].join("plan").exists(), "it was not there before");
+
+    let scopes: Vec<_> = list_installed(&root).into_iter().map(|s| s.scope).collect();
+    assert_eq!(
+        scopes,
+        [kept_for("Home"), kept_for("Journeys"), kept_for("Journeys")]
+    );
+    let ready = root.join("spaces/Journeys/skills/pack/SKILL.md");
+    let ready = std::fs::read_to_string(ready).unwrap();
+    assert!(ready.contains("My own line."), "{ready}");
+    assert!(ready.contains("Space \"Journeys\""), "{ready}");
+    assert!(!root.join("spaces/Trips").exists());
+
+    // Only the capitals change: one folder on most Macs and on Windows.
+    let followed = follow_renamed_space(&root, &[], "Journeys", "journeys").unwrap();
+    assert_eq!(followed, 2);
+    let folders: Vec<_> = std::fs::read_dir(root.join("spaces"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert!(folders.contains(&"journeys".into()) && !folders.contains(&"Journeys".into()));
+    let skills = list_installed(&root).into_iter();
+    let moved = skills.filter(|skill| skill.scope == kept_for("journeys"));
+    assert_eq!(moved.count(), 2);
+}

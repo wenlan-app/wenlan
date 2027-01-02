@@ -95,6 +95,14 @@ async fn sync(db: &Arc<MemoryDB>) -> SyncStatsResponse {
         .0
 }
 
+/// What a sync that could not look at the folder says.
+async fn refused(db: &Arc<MemoryDB>) -> String {
+    handle_sync_source(State(server_state(db)), RoutePath(SOURCE_ID.to_string()))
+        .await
+        .expect_err("nothing was synced")
+        .to_string()
+}
+
 /// Run the document worker without a provider until nothing is claimable:
 /// each queued concept is parsed, embedded, and gets its source page.
 async fn drain(db: &Arc<MemoryDB>) -> usize {
@@ -211,8 +219,8 @@ async fn okf_sync_refuses_a_wenlan_export_root_and_a_deleted_space_until_fixed()
     write(export.path(), ".wenlan-okf-export.json", "{}");
     let exported = write(export.path(), "pages/alpha.md", &concept("Alpha", "", ""));
     register_okf_source(export.path(), None, pages.path());
-    let stats = sync(&db).await;
-    assert_eq!(stats.files_found, 0);
+    let said = refused(&db).await;
+    assert!(said.contains("does not take back in"), "{said}");
     assert!(!queued(&db, &exported).await);
     assert!(matches!(
         loaded_source_status(SOURCE_ID),
@@ -222,7 +230,7 @@ async fn okf_sync_refuses_a_wenlan_export_root_and_a_deleted_space_until_fixed()
     let bundle = tempfile::tempdir().unwrap();
     let alpha = write(bundle.path(), "alpha.md", &concept("Alpha", "", ""));
     register_okf_source(bundle.path(), Some("Research"), pages.path());
-    sync(&db).await;
+    assert!(refused(&db).await.contains("Research"));
     assert!(!queued(&db, &alpha).await, "no import into a missing Space");
     assert!(matches!(
         loaded_source_status(SOURCE_ID),

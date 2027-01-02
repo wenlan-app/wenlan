@@ -488,6 +488,11 @@ fn chats_line(result: &wenlan_types::import::ImportChatExportResponse) -> String
             " {n} chats you forgot were left out. To bring them in, restore them with `wenlan undo` and import again."
         ),
     };
+    let files_missing = match result.originals_failed {
+        0 => String::new(),
+        1 => " Not all files of 1 chat could be kept. Its text is in.".to_string(),
+        n => format!(" Not all files of {n} chats could be kept. Their text is in."),
+    };
     if new + updated == 0 && known > 0 {
         return format!(
             "Nothing new: {} already in Wenlan{unreadable}.{forgotten}",
@@ -506,6 +511,7 @@ fn chats_line(result: &wenlan_types::import::ImportChatExportResponse) -> String
     }
     line.push_str(&unreadable);
     line.push('.');
+    line.push_str(&files_missing);
     line.push_str(&forgotten);
     line
 }
@@ -651,8 +657,18 @@ async fn register_source(
 
 fn format_stats(id: &str, stats: &SyncStats) -> String {
     let mut out = format!(
-        "Synced {}: {} file(s) found, {} ingested, {} skipped, {} error(s)\n",
-        id, stats.files_found, stats.ingested, stats.skipped, stats.errors,
+        "Synced {}: {} file(s) found, {} {}, {} skipped, {} error(s)\n",
+        id,
+        stats.files_found,
+        stats.ingested,
+        // A bundle's files are only handed over here, and read later.
+        if stats.waiting_files.is_some() {
+            "new or changed"
+        } else {
+            "ingested"
+        },
+        stats.skipped,
+        stats.errors,
     );
     if let Some(detail) = &stats.error_detail {
         out.push_str(&format!("  error detail: {}\n", detail));
@@ -824,6 +840,7 @@ mod tests {
                 conversations_unreadable: unreadable,
                 memories_stored: new,
                 originals_kept: 0,
+                originals_failed: 0,
             })
         };
         assert_eq!(line(1, 0, 0, 0), "Imported 1 chat.");
@@ -855,11 +872,17 @@ mod tests {
             conversations_unreadable: 0,
             memories_stored: 0,
             originals_kept: 0,
+            originals_failed: 0,
         };
         assert_eq!(
             chats_line(&result),
             "1 chat you forgot was left out. To bring it in, restore it with `wenlan undo` and import again."
         );
+        result.conversations_new = 3;
+        result.originals_failed = 1;
+        assert!(chats_line(&result).starts_with(
+            "Imported 3 chats. Not all files of 1 chat could be kept. Its text is in."
+        ));
         result.conversations_left_out = 2;
         assert!(chats_line(&result).contains(
             "2 chats you forgot were left out. To bring them in, restore them with `wenlan undo` and import again."
@@ -994,5 +1017,7 @@ mod tests {
         };
         let out = format_stats("okf-wiki", &s);
         assert!(out.contains("1000 file(s) queued for preparation, 200 waiting"));
+        assert!(out.contains("1000 new or changed"), "{out}");
+        assert!(!out.contains("ingested"), "{out}");
     }
 }

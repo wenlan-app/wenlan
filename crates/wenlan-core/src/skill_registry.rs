@@ -1389,6 +1389,15 @@ fn write_record(dir: &Path, record: &InstalledSkill) -> Result<(), RegistryError
     std::fs::rename(&tmp, &path).map_err(io_err(&path))
 }
 
+fn write_skill_md(path: &Path, bytes: &[u8]) -> Result<(), RegistryError> {
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))
+        .map_err(io_err(path))?;
+    std::io::Write::write_all(&mut tmp, bytes).map_err(io_err(path))?;
+    tmp.persist(path)
+        .map_err(|error| io_err(path)(error.error))?;
+    Ok(())
+}
+
 /// Write the author's files into the Wenlan folder under `scope`, keep any
 /// additions, and rebuild the ready copy. Refuses a name that holds a
 /// different skill, or a folder Wenlan did not download.
@@ -1511,8 +1520,84 @@ pub fn set_scope(root: &Path, name: &str, scope: Scope) -> Result<InstalledSkill
     }
     record.scope = scope;
     write_record(&target, &record)?;
-    rebuild(&target, &record)?;
+    let author = meta(&target).join(AUTHOR_DIR).join("SKILL.md");
+    let bytes = std::fs::read(&author).map_err(io_err(&author))?;
+    let text = String::from_utf8_lossy(&bytes);
+    let additions = std::fs::read_to_string(meta(&target).join(ADDITIONS_FILE)).unwrap_or_default();
+    let ready = compose_skill_md(&text, &record.scope, &additions);
+    write_skill_md(&target.join("SKILL.md"), ready.as_bytes())?;
     Ok(record)
+}
+
+/// Every skill kept for the Space `from` is kept for `to` from now on, its new
+/// name, also in the copies Wenlan put into `tool_dirs`. One that can't move
+/// stays where it is, and the error says why.
+pub fn follow_renamed_space(
+    root: &Path,
+    tool_dirs: &[PathBuf],
+    from: &str,
+    to: &str,
+) -> Result<usize, RegistryError> {
+    change_capitals(root, from, to)?;
+    let mut followed = 0;
+    let mut failed = Vec::new();
+    for (_, record) in all_records(root) {
+        if !matches!(&record.scope, Scope::Space { name } if name == from) {
+            continue;
+        }
+        let name = &record.name;
+        let is_ours = |tool: &&PathBuf| tool.join(name).join(MANAGED_MARKER).is_file();
+        let copies: Vec<PathBuf> = tool_dirs.iter().filter(is_ours).cloned().collect();
+        let moved = set_scope(root, name, Scope::Space { name: to.into() });
+        match moved.and_then(|record| {
+            if crate::rulesync_personal::enabled() {
+                return Ok(());
+            }
+            let ready = skill_dir(root, &record.scope, name).join("SKILL.md");
+            let bytes = std::fs::read(&ready).map_err(io_err(&ready))?;
+            let mut errors = Vec::new();
+            for tool in &copies {
+                let target = tool.join(name).join("SKILL.md");
+                if let Err(error) = write_skill_md(&target, &bytes) {
+                    errors.push(error.to_string());
+                }
+            }
+            if errors.is_empty() {
+                Ok(())
+            } else {
+                Err(RegistryError::Refused(errors.join("; ")))
+            }
+        }) {
+            Ok(_) => followed += 1,
+            Err(error) => failed.push(format!("{name}: {error}")),
+        }
+    }
+    // The old folder goes once nothing is left in it.
+    let skills = skills_dir(root, &Scope::Space { name: from.into() });
+    if followed > 0 && std::fs::remove_dir(&skills).is_ok() {
+        let _ = skills.parent().map(std::fs::remove_dir);
+    }
+    if failed.is_empty() {
+        return Ok(followed);
+    }
+    Err(RegistryError::Refused(failed.join("; ")))
+}
+
+/// Most Macs and Windows take `trips` and `Trips` for one folder: nothing can
+/// move from one into the other, so the folder itself gets the new capitals.
+fn change_capitals(root: &Path, from: &str, to: &str) -> Result<(), RegistryError> {
+    let spaces = root.join("spaces");
+    let folder = crate::space_folders::folder_name;
+    let [old, new] = [from, to].map(|name| spaces.join(folder(name)));
+    if folder(from).to_lowercase() != folder(to).to_lowercase() {
+        return Ok(());
+    }
+    let is_new = |entry: std::fs::DirEntry| entry.path() == new;
+    let listed = std::fs::read_dir(&spaces).is_ok_and(|all| all.flatten().any(is_new));
+    if old == new || listed || !new.exists() {
+        return Ok(());
+    }
+    std::fs::rename(&old, &new).map_err(io_err(&old))
 }
 
 /// Copy the ready copy into each tool skills folder. A same-named folder

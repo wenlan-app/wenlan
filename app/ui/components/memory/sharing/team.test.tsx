@@ -138,6 +138,20 @@ describe("JoinSharedDialog code mode", () => {
     expect(teamRememberMembership).toHaveBeenCalledWith(link);
   });
 
+  it("UX-ADD-8 joining a team says what did not come in", async () => {
+    vi.mocked(teamJoin).mockResolvedValue({
+      url: "https://team.example.com",
+      me: { member_id: "me", name: "Dee", team: { id: "t1", name: "Acme" }, spaces: [{ space: "Product", access: "write" }, { space: "Research", access: "read" }] },
+    });
+    vi.mocked(joinTeamSpace).mockResolvedValue({ exported: 0, applied: 3, conflicts: 1, skipped: 2 });
+    wrap(<JoinSharedDialog onClose={() => undefined} />);
+    await userEvent.click(screen.getByLabelText("Invite link"));
+    await userEvent.paste("https://team.example.com/join#wlt_abc");
+    await userEvent.click(await screen.findByRole("button", { name: "Join Acme" }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringContaining("2 pages were edited here too.")));
+    expect(toast).toHaveBeenCalledWith("4 pages could not be taken yet.");
+  });
+
   it("lists team-only library Spaces instead of saying nothing is open, and never syncs them", async () => {
     vi.mocked(teamJoin).mockResolvedValue({
       url: "https://team.example.com",

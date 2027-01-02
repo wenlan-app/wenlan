@@ -6854,6 +6854,8 @@ export interface ImportChatExportResponse {
   conversations_unreadable?: number;
   conversations_skipped_existing: number;
   conversations_left_out?: number;
+  /** Chats whose files could not all be kept; their text is in. */
+  originals_failed?: number;
   memories_stored: number;
 }
 
