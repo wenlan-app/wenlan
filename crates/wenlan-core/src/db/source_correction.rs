@@ -3,7 +3,7 @@
 
 use super::{MemoryDB, WenlanError};
 use crate::source_correction::{
-    digest, CorrectedSource, LeftReason, LeftSource, PageToCheck, Receipt, SourceCorrectionUndo,
+    digest, CorrectedSource, LeftReason, LeftSource, Receipt, SourceCorrectionUndo,
 };
 
 fn error() -> WenlanError {
@@ -287,32 +287,6 @@ impl MemoryDB {
             }
         }
         Ok(None)
-    }
-
-    /// The pages that cite this page or are based on it.
-    pub(crate) async fn pages_using_page(&self, id: &str) -> Result<Vec<PageToCheck>, WenlanError> {
-        let conn = self.conn.lock().await;
-        let mut rows = conn
-            .query(
-                "SELECT p.id, p.title FROM pages p
-                 WHERE p.status = 'active' AND COALESCE(p.kind, 'concept') != 'entity'
-                   AND p.id IN (
-                       SELECT src_id FROM edges WHERE edge_type = 'cites' AND src_kind = 'page'
-                          AND dst_kind = 'memory' AND dst_id = ?1 AND valid_until IS NULL
-                       UNION SELECT page_id FROM page_basis WHERE basis_page_id = ?1)
-                 ORDER BY p.id",
-                libsql::params![id],
-            )
-            .await
-            .map_err(|_| error())?;
-        let mut pages = Vec::new();
-        while let Some(row) = rows.next().await.map_err(|_| error())? {
-            pages.push(PageToCheck {
-                id: row.get(0).map_err(|_| error())?,
-                title: row.get(1).map_err(|_| error())?,
-            });
-        }
-        Ok(pages)
     }
 
     pub(crate) async fn save_correction_receipt(

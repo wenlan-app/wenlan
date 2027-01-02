@@ -600,6 +600,10 @@ pub async fn correct_at_source(
     };
     // Every source once, the page itself included, so a circle ends.
     let mut seen = HashSet::from([request.page_id.clone()]);
+    let page_space = db
+        .get_page(&request.page_id)
+        .await?
+        .and_then(|page| page.space);
     let mut wanted = request.source_ids.clone();
     let mut memories = Vec::new();
     while !wanted.is_empty() {
@@ -609,7 +613,23 @@ pub async fn correct_at_source(
                 continue;
             }
             match source(db, &id).await {
-                Ok(source) => sources.push((id, source)),
+                Ok(source) => {
+                    let space = match &source {
+                        Source::Memory(memory) => memory.space.as_deref(),
+                        Source::Page(page) => page.space.as_deref(),
+                    };
+                    if space.is_some() && space != page_space.as_deref() {
+                        let kind = match &source {
+                            Source::Memory(_) => "memory",
+                            Source::Page(_) => "page",
+                        };
+                        report
+                            .left
+                            .push(leave(db, kind, &id, LeftReason::Unsure).await);
+                    } else {
+                        sources.push((id, source));
+                    }
+                }
                 Err(left) => report.left.push(left),
             }
         }
@@ -772,12 +792,11 @@ pub async fn correct_at_source(
             .left
             .push(leave(db, "memory", &id, LeftReason::Unsure).await);
     }
-    for page in changed_pages.iter().skip(1) {
-        to_check.extend(db.pages_using_page(page).await.unwrap_or_default());
-    }
     let mut listed: HashSet<String> = changed_pages.into_iter().collect();
     to_check.retain(|page| listed.insert(page.id.clone()));
-    report.pages_to_check = to_check;
+    if model.corrects_sentences() {
+        report.pages_to_check = to_check;
+    }
     Ok(report)
 }
 
@@ -850,6 +869,9 @@ async fn put_page_back(
     let text = digest(&page.content);
     if text == entry.old_digest {
         return Ok(None);
+    }
+    if page.review_required {
+        return Err(leave_page(&page, LeftReason::Locked));
     }
     if text != entry.new_digest || page.status != "active" {
         return Err(changed(&page));

@@ -1392,8 +1392,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `UX-WHO-18: after a short fix, Fix now waits for a new selection, which sends exactly its words`.
 - **UX-WHO-19** `shipped` One Fix now also reaches the source. When the
   sentence came from a memory or another Wenlan page that says the same wrong
-  thing, that source is corrected too, and other pages that use it are checked
-  next. The page says what else was fixed, and one Undo puts all of it back.
+  thing, that source is corrected too. Pages waiting on a corrected memory are
+  listed for checking when the model can check sentences. The page says what
+  else was fixed, and one Undo puts it back unless a page was locked since.
+  Undo names a locked page and leaves it as it is.
   If Undo is pressed while the source is still being corrected, it waits for
   the correction and then puts everything back. Putting the page back before a
   fix also puts that fix's sources back and names anything left and why. An AI
@@ -1408,7 +1410,12 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   Qi-Xuan, 2026-12-31: "The source like memories, file, page, and many more can
   be fixed quickly", then "yes" to this behaviour (that the fix stands when
   its source could not be corrected is the agents' own addition).
-  Tests: `ux_who_19_the_memory_behind_the_sentence_is_corrected_and_one_undo_brings_it_back`,
+  Sources are remembered when the fix is saved, and sources in another Space are left as they are.
+  Tests: `ux_who_19_undo_leaves_pages_locked_since`,
+  `ux_who_19_no_pages_listed_when_model_cannot_check_sentences`,
+  `ux_who_19_sources_stay_as_they_were_when_fixed`,
+  `ux_who_19_sources_in_another_space_are_left`,
+  `ux_who_19_the_memory_behind_the_sentence_is_corrected_and_one_undo_brings_it_back`,
   `ux_who_19_source_page_is_corrected_and_undone_exactly`,
   `ux_who_19_one_undo_puts_back_the_other_pages`,
   `ux_who_19_an_undo_after_a_stop_says_the_list_may_not_be_all`,

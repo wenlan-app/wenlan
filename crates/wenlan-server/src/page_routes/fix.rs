@@ -401,6 +401,21 @@ pub(super) async fn fix_with(
     ) {
         return Err(fix_error(Code::FixAnswerTooLong, current));
     }
+    let remembered = async {
+        let (db, page) = named_page(state, id, place.view).await?;
+        let (from, to) =
+            source::whole_sentences(&content, req.start, req.start + replacement.len());
+        let mut ids = wenlan_core::citations::sources_behind(
+            &content,
+            &page.citations,
+            &page.source_memory_ids,
+            from,
+            to,
+        );
+        ids.extend(wenlan_core::page_history::basis_page_ids(&db, id).await?);
+        Ok::<_, ServerError>((db, ids))
+    }
+    .await;
     let kept = (req.start, checked.content.len() - req.end);
     let refresh = wenlan_types::requests::RefreshPageRequest {
         organize_space: None,
@@ -446,6 +461,13 @@ pub(super) async fn fix_with(
                     && row.edited_by == "agent_refresh"
                     && row.content == content
             }) {
+                if let Ok((db, ids)) = &remembered {
+                    if let Ok(value) = serde_json::to_string(ids) {
+                        let _ = db
+                            .set_app_metadata(&source::sources_key(id, row.version), &value)
+                            .await;
+                    }
+                }
                 return Ok(Json(FixPageRangeResponse {
                     version: row.version,
                     replacement,
@@ -469,6 +491,13 @@ pub(super) async fn fix_with(
     };
     match (outcome, write.version) {
         (wenlan_core::post_write::WriteOutcome::Wrote, Some(version)) => {
+            if let Ok((db, ids)) = &remembered {
+                if let Ok(value) = serde_json::to_string(ids) {
+                    let _ = db
+                        .set_app_metadata(&source::sources_key(id, version), &value)
+                        .await;
+                }
+            }
             Ok(Json(FixPageRangeResponse {
                 version,
                 replacement,

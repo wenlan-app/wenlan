@@ -115,6 +115,30 @@ async fn ux_who_19_a_page_it_relies_on_is_asked_about_too() {
 }
 
 #[tokio::test]
+async fn ux_who_19_sources_stay_as_they_were_when_fixed() {
+    let (scratch, id) = scratch().await;
+    cite(&scratch, &id).await;
+    let first = new_page(&scratch.db, "First").await;
+    let second = new_page(&scratch.db, "Second").await;
+    scratch
+        .db
+        .mark_page_basis(&id, &first, 1, "test")
+        .await
+        .unwrap();
+    let req = fixed(&scratch, &id).await;
+    scratch.db.unmark_page_basis(&id, &first).await.unwrap();
+    scratch
+        .db
+        .mark_page_basis(&id, &second, 1, "test")
+        .await
+        .unwrap();
+    assert_eq!(
+        asked(&scratch, &id, &req).await.unwrap().source_ids,
+        ["mem_day", &first]
+    );
+}
+
+#[tokio::test]
 async fn ux_who_19_only_the_person_may_correct_a_source() {
     let (scratch, id) = scratch().await;
     let person = || {

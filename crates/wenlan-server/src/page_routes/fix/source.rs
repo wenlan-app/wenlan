@@ -29,6 +29,10 @@ fn undo_key(id: &str, version: i64) -> String {
     format!("fix_source_undo:{id}:{version}")
 }
 
+pub(super) fn sources_key(id: &str, version: i64) -> String {
+    format!("fix_source_list:{id}:{version}")
+}
+
 pub(in crate::page_routes) async fn restore<T>(
     db: &wenlan_core::db::MemoryDB,
     id: &str,
@@ -209,15 +213,11 @@ pub(super) async fn what_to_correct(
     }
     refuse_turned_off(state, tool, current).await?;
     let (from, to) = whole_sentences(&fixed, req.start, end);
-    let mut source_ids = wenlan_core::citations::sources_behind(
-        &fixed,
-        &page.citations,
-        &page.source_memory_ids,
-        from,
-        to,
-    );
-    // A page another page relies on carries no number in the text.
-    source_ids.extend(wenlan_core::page_history::basis_page_ids(&db, id).await?);
+    let source_ids: Vec<String> = db
+        .get_app_metadata(&sources_key(id, req.version))
+        .await?
+        .and_then(|value| serde_json::from_str(&value).ok())
+        .ok_or_else(|| fix_error(Code::FixPageChanged, current))?;
     Ok(SourceCorrection {
         undo_id: uuid::Uuid::new_v4().to_string(),
         page_id: id.to_string(),
@@ -230,7 +230,7 @@ pub(super) async fn what_to_correct(
 
 /// `start..end` widened to the sentences it touches: "on Tuesday" alone says
 /// nothing a source could be checked against.
-fn whole_sentences(content: &str, start: usize, end: usize) -> (usize, usize) {
+pub(super) fn whole_sentences(content: &str, start: usize, end: usize) -> (usize, usize) {
     wenlan_core::authorship::sentence_units(content)
         .iter()
         .filter(|unit| unit.start < end && unit.end > start)
