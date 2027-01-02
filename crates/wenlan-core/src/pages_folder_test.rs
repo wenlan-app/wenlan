@@ -207,6 +207,54 @@ fn an_interrupted_copy_is_finished_not_duplicated() {
     assert!(!to.join(format!("{MOVING_PREFIX}alpha.md")).exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn an_interrupted_move_to_the_same_folder_through_a_link_changes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tmp.path().join("pages");
+    let to = tmp.path().join("link");
+    fill(&from);
+    std::os::unix::fs::symlink(&from, &to).unwrap();
+    let staging = from.join(format!("{MOVING_PREFIX}alpha.md"));
+    std::fs::write(&staging, b"partial").unwrap();
+
+    assert_eq!(move_pages_folder(&from, &to).unwrap(), 0);
+    assert_eq!(std::fs::read(from.join("alpha.md")).unwrap(), b"alpha");
+    assert_eq!(
+        std::fs::read(from.join(".wenlan/state.json")).unwrap(),
+        b"{}"
+    );
+    assert_eq!(
+        std::fs::read(from.join("_sources/mem_1.md")).unwrap(),
+        b"stub"
+    );
+    assert_eq!(std::fs::read(staging).unwrap(), b"partial");
+    assert_eq!(std::fs::read_dir(&from).unwrap().count(), 4);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn same_folder_via_data_volume_keeps_the_page() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = std::fs::canonicalize(tmp.path()).unwrap();
+    let to = Path::new("/System/Volumes/Data").join(from.strip_prefix("/").unwrap());
+    if !to.try_exists().unwrap() {
+        eprintln!("Skipping: {} does not exist", to.display());
+        return;
+    }
+    let canonical_to = std::fs::canonicalize(&to).unwrap();
+    eprintln!(
+        "Canonical paths: {} and {}",
+        from.display(),
+        canonical_to.display()
+    );
+    assert_ne!(from, canonical_to);
+    std::fs::write(from.join("page.md"), b"page").unwrap();
+
+    assert_eq!(move_pages_folder(&from, &to).unwrap(), 0);
+    assert_eq!(std::fs::read(from.join("page.md")).unwrap(), b"page");
+}
+
 #[test]
 fn a_different_file_already_at_the_new_name_stops_the_move() {
     let tmp = tempfile::tempdir().unwrap();
