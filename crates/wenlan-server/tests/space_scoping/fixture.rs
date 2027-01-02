@@ -110,7 +110,11 @@ impl ScopeFixture {
         header_space: Option<&str>,
     ) -> Response<Body> {
         let mut builder = Request::builder().method(method).uri(uri);
-        if uri.ends_with("/notes") || uri.ends_with("/delete") || uri == "/api/memory/noted-by" {
+        if uri.ends_with("/notes")
+            || uri.ends_with("/delete")
+            || uri.contains("/fix/source")
+            || uri == "/api/memory/noted-by"
+        {
             builder = builder
                 .header(
                     wenlan_types::requests::CALLER_HEADER,

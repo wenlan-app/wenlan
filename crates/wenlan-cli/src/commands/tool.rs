@@ -278,6 +278,19 @@ fn mcp_binary() -> Result<PathBuf> {
     )
 }
 
+#[derive(Debug)]
+pub(super) struct ToolAnswerError {
+    pub text: String,
+    pub no_clear_answer: bool,
+}
+
+impl std::fmt::Display for ToolAnswerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+impl std::error::Error for ToolAnswerError {}
+
 /// One `wenlan-mcp` process, initialized and ready for requests.
 pub struct Session {
     child: Child,
@@ -361,7 +374,11 @@ impl Session {
                 .context("read from wenlan-mcp")?
                 == 0
             {
-                bail!("wenlan-mcp stopped before answering. Check that Wenlan is running: wenlan status");
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "wenlan-mcp stopped before answering. Check that Wenlan is running: wenlan status",
+                )
+                .into());
             }
             let Ok(message) = serde_json::from_str::<Value>(line.trim()) else {
                 continue;
@@ -428,14 +445,19 @@ impl Session {
             return Ok((text, None));
         }
         if result.get("isError").and_then(Value::as_bool) == Some(true) {
-            bail!(
-                "{}",
-                if text.is_empty() {
-                    "The tool reported an error.".to_string()
+            let no_clear_answer = result
+                .pointer("/_meta/wenlan~1no-answer")
+                .and_then(Value::as_bool)
+                == Some(true);
+            return Err(ToolAnswerError {
+                text: if text.is_empty() {
+                    "The tool reported an error.".into()
                 } else {
                     text
-                }
-            );
+                },
+                no_clear_answer,
+            }
+            .into());
         }
         let card = result
             .get("_meta")

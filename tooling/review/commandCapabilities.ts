@@ -150,6 +150,7 @@ export const REVIEW_COMMAND_CAPABILITIES = {
     "rename_page",
     "update_page",
     "fix_page_range",
+    "fix_page_source",
     "get_fix_tool",
     "delete_page",
     "archive_page",

@@ -139,11 +139,26 @@ describe("page history", () => {
     expect(updatePage).toHaveBeenLastCalledWith(expect.objectContaining({ content: "One.", restoredFrom: 1 }));
   });
 
+  it("ux_who_19_putting_back_an_ai_change_puts_its_source_back_too", async () => {
+    vi.mocked(updatePage).mockResolvedValueOnce({ outcome: "saved" } as Awaited<ReturnType<typeof updatePage>>);
+    const dialog = await openWithPutBack(history[0]!, history);
+    await userEvent.click(await within(dialog).findByRole("button", { name: PUT_BACK }));
+    await waitFor(() => expect(updatePage).toHaveBeenCalledWith(expect.objectContaining({ id: "page-1", restoredFrom: 2 })));
+  });
+
   it("says so when the page changed again before the text could go back", async () => {
     const latest = saved(3, "Three.");
     const dialog = await openWithPutBack(latest, [latest, saved(2, "Two.")]);
     await userEvent.click(await within(dialog).findByRole("button", { name: PUT_BACK }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Couldn't put this text back");
+  });
+
+  it("gives Wenlan's own reason when it refuses to put the text back", async () => {
+    vi.mocked(updatePage).mockResolvedValueOnce({ outcome: "failure", kind: "validation", status: 422, message: "This page is locked." });
+    const latest = saved(3, "Three.");
+    const dialog = await openWithPutBack(latest, [latest, saved(2, "Two.")]);
+    await userEvent.click(await within(dialog).findByRole("button", { name: PUT_BACK }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("This page is locked.");
   });
 
   it("UX-HIST-2: an edit compares with the edit before it, a source with its own earlier version", () => {

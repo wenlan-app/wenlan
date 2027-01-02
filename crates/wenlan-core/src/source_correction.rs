@@ -22,6 +22,7 @@ static CORRECTION_LOCK: Mutex<()> = Mutex::const_new(());
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SourceCorrection {
+    pub undo_id: String,
     pub page_id: String,
     pub was: String,
     pub now: String,
@@ -47,8 +48,7 @@ pub enum LeftReason {
     NeverSaidIt,
     Unsure,
     ChangedSince,
-    /// The correction itself was stopped halfway, so Undo changes nothing. It
-    /// names what it knows of: pages that use these are to be looked at too.
+    /// A source or page that needs a look after a correction was stopped.
     Stopped,
 }
 
@@ -79,8 +79,7 @@ pub struct SourceCorrectionReport {
 pub struct SourceCorrectionUndo {
     pub put_back: Vec<CorrectedSource>,
     pub left: Vec<LeftSource>,
-    /// The correction was stopped halfway: nothing was put back, and `left` may
-    /// not be all, even when it is empty. Whatever shows this Undo says so.
+    /// The correction was stopped, so `left` may not list everything to check.
     pub left_may_be_incomplete: bool,
 }
 
@@ -106,8 +105,7 @@ pub(crate) struct Receipt {
     pub entries: Vec<Entry>,
     #[serde(default)]
     pub pages: Vec<PageEntry>,
-    /// Every source was gone through. Without it Undo cannot know what stands
-    /// where, and only names what to look at.
+    /// Every source was gone through.
     #[serde(default)]
     pub finished: bool,
 }
@@ -592,7 +590,7 @@ pub async fn correct_at_source(
     knowledge_path: Option<&Path>,
 ) -> Result<SourceCorrectionReport, WenlanError> {
     let mut report = SourceCorrectionReport {
-        undo_id: uuid::Uuid::new_v4().to_string(),
+        undo_id: request.undo_id.clone(),
         ..Default::default()
     };
     let mut receipt = Receipt {
@@ -602,6 +600,10 @@ pub async fn correct_at_source(
     };
     // Every source once, the page itself included, so a circle ends.
     let mut seen = HashSet::from([request.page_id.clone()]);
+    let page_space = db
+        .get_page(&request.page_id)
+        .await?
+        .and_then(|page| page.space);
     let mut wanted = request.source_ids.clone();
     let mut memories = Vec::new();
     while !wanted.is_empty() {
@@ -611,7 +613,23 @@ pub async fn correct_at_source(
                 continue;
             }
             match source(db, &id).await {
-                Ok(source) => sources.push((id, source)),
+                Ok(source) => {
+                    let space = match &source {
+                        Source::Memory(memory) => memory.space.as_deref(),
+                        Source::Page(page) => page.space.as_deref(),
+                    };
+                    if space.is_some() && space != page_space.as_deref() {
+                        let kind = match &source {
+                            Source::Memory(_) => "memory",
+                            Source::Page(_) => "page",
+                        };
+                        report
+                            .left
+                            .push(leave(db, kind, &id, LeftReason::Unsure).await);
+                    } else {
+                        sources.push((id, source));
+                    }
+                }
                 Err(left) => report.left.push(left),
             }
         }
@@ -774,12 +792,11 @@ pub async fn correct_at_source(
             .left
             .push(leave(db, "memory", &id, LeftReason::Unsure).await);
     }
-    for page in changed_pages.iter().skip(1) {
-        to_check.extend(db.pages_using_page(page).await.unwrap_or_default());
-    }
     let mut listed: HashSet<String> = changed_pages.into_iter().collect();
     to_check.retain(|page| listed.insert(page.id.clone()));
-    report.pages_to_check = to_check;
+    if model.corrects_sentences() {
+        report.pages_to_check = to_check;
+    }
     Ok(report)
 }
 
@@ -853,6 +870,9 @@ async fn put_page_back(
     if text == entry.old_digest {
         return Ok(None);
     }
+    if page.review_required {
+        return Err(leave_page(&page, LeftReason::Locked));
+    }
     if text != entry.new_digest || page.status != "active" {
         return Err(changed(&page));
     }
@@ -896,7 +916,12 @@ async fn stopped_halfway(db: &MemoryDB, receipt: &Receipt) -> Result<Vec<LeftSou
     let mut left = Vec::new();
     let mut pages: Vec<String> = receipt.changed_pages().split_off(1);
     for entry in receipt.entries.iter().filter(|e| e.state != "undone") {
-        left.push(leave(db, "memory", &entry.old_id, LeftReason::Stopped).await);
+        let id = if db.get_memory_detail(&entry.new_id).await?.is_some() {
+            &entry.new_id
+        } else {
+            &entry.old_id
+        };
+        left.push(leave(db, "memory", id, LeftReason::Stopped).await);
         let waits = crate::contradiction_fix::waiting_for(db, &entry.new_id).await?;
         pages.extend(waits.into_iter().map(|page| page.page_id));
         pages.extend(db.pages_changed_for(&entry.new_id).await?);
@@ -912,23 +937,60 @@ async fn stopped_halfway(db: &MemoryDB, receipt: &Receipt) -> Result<Vec<LeftSou
     Ok(left)
 }
 
+/// Sources that remain when a page is restored without changing them.
+pub async fn source_correction_remaining(
+    db: &MemoryDB,
+    undo_id: &str,
+) -> Result<SourceCorrectionUndo, WenlanError> {
+    let _guard = CORRECTION_LOCK.lock().await;
+    let Some(receipt) = db.correction_receipt(undo_id).await? else {
+        return Ok(SourceCorrectionUndo {
+            left_may_be_incomplete: true,
+            ..Default::default()
+        });
+    };
+    if !receipt.finished {
+        return Ok(SourceCorrectionUndo {
+            left: stopped_halfway(db, &receipt).await?,
+            left_may_be_incomplete: true,
+            ..Default::default()
+        });
+    }
+    let mut left = Vec::new();
+    for entry in receipt
+        .entries
+        .iter()
+        .filter(|entry| entry.state != "undone")
+    {
+        left.push(leave(db, "memory", &entry.new_id, LeftReason::ChangedSince).await);
+    }
+    for entry in receipt.pages.iter().filter(|entry| entry.state != "undone") {
+        if let Some(page) = db.get_page(&entry.id).await? {
+            left.push(leave_page(&page, LeftReason::ChangedSince));
+        }
+    }
+    Ok(SourceCorrectionUndo {
+        left,
+        ..Default::default()
+    })
+}
+
 pub async fn undo_source_correction(
     db: &MemoryDB,
     undo_id: &str,
     knowledge_path: Option<&Path>,
 ) -> Result<SourceCorrectionUndo, WenlanError> {
     let _guard = CORRECTION_LOCK.lock().await;
-    if let Some(receipt) = db.correction_receipt(undo_id).await? {
-        if !receipt.finished {
-            return Ok(SourceCorrectionUndo {
-                left: stopped_halfway(db, &receipt).await?,
-                left_may_be_incomplete: true,
-                ..Default::default()
-            });
-        }
-    }
-    // The memories first: a page put back cites the old ones again.
+    let receipt_before = db.correction_receipt(undo_id).await?;
+    let incomplete = receipt_before
+        .as_ref()
+        .is_none_or(|receipt| !receipt.finished);
+    let mut needs_look = match &receipt_before {
+        Some(receipt) if incomplete => stopped_halfway(db, receipt).await?,
+        _ => Vec::new(),
+    };
     let mut undo = db.undo_correction(undo_id).await?;
+    undo.left_may_be_incomplete = incomplete;
     let Some(mut receipt) = db.correction_receipt(undo_id).await? else {
         return Ok(undo);
     };
@@ -947,6 +1009,7 @@ pub async fn undo_source_correction(
         }
         match put_page_back(db, Some(undo_id), &receipt.pages[at], knowledge_path).await {
             Ok(put_back) => {
+                needs_look.retain(|item| item.kind != "page" || item.id != receipt.pages[at].id);
                 note(&mut undo, put_back);
                 receipt.pages[at].state = "undone".into();
                 // Lost, a second Undo finds the old text there and does nothing.
@@ -980,6 +1043,18 @@ pub async fn undo_source_correction(
     if let Err(error) = db.confirm_corrected_bases(&pages, &wrote).await {
         log::warn!("[source-correction] a page still asks to confirm its basis: {error}");
     }
+    needs_look.retain(|item| {
+        item.kind == "page"
+            && !undo
+                .put_back
+                .iter()
+                .any(|back| back.kind == item.kind && back.id == item.id)
+            && !undo
+                .left
+                .iter()
+                .any(|left| left.kind == item.kind && left.id == item.id)
+    });
+    undo.left.extend(needs_look);
     Ok(undo)
 }
 

@@ -24,6 +24,7 @@ struct Model {
     asked: std::sync::Mutex<String>,
     limit: usize,
     first_fails: bool,
+    checks_pages: bool,
 }
 
 #[async_trait]
@@ -39,6 +40,10 @@ impl LlmProvider for Model {
 
     fn is_available(&self) -> bool {
         true
+    }
+
+    fn corrects_sentences(&self) -> bool {
+        self.checks_pages
     }
 
     fn synthesis_token_limit(&self) -> usize {
@@ -61,6 +66,7 @@ fn model(reply: &'static str) -> Model {
         asked: Default::default(),
         limit: 8000,
         first_fails: false,
+        checks_pages: true,
     }
 }
 
@@ -94,6 +100,7 @@ impl LlmProvider for SlowModel {
 
 fn request(id: &str) -> SourceCorrection {
     SourceCorrection {
+        undo_id: uuid::Uuid::new_v4().to_string(),
         page_id: "kite-page".into(),
         was: "blue kite".into(),
         now: "green kite".into(),
@@ -123,6 +130,51 @@ async fn save_titled(db: &MemoryDB, source: &str, id: &str, title: &str, content
 }
 
 const REPLY: &str = r#"[{"source":1,"was":"blue kite","becomes":"green kite"}]"#;
+
+#[tokio::test]
+async fn ux_who_19_sources_in_another_space_are_left() {
+    let (db, _dir) = test_db().await;
+    db.create_space("other", None, false).await.unwrap();
+    page_citing(&db, "kite-page", AFTER, None).await;
+    page_citing(&db, "base-page", BEFORE, None).await;
+    save(&db, "memory", "kite", BEFORE).await;
+    db.update_memory_space("kite", "other").await.unwrap();
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page(
+        "other-page",
+        "Other",
+        None,
+        BEFORE,
+        None,
+        Some("other"),
+        &[],
+        &now,
+    )
+    .await
+    .unwrap();
+    db.mark_page_basis("base-page", "other-page", 1, "test")
+        .await
+        .unwrap();
+    let mut ask = request("base-page");
+    ask.source_ids.push("kite".into());
+    let report = correct_at_source(&db, ask, &model(REPLY), None)
+        .await
+        .unwrap();
+    assert_eq!(text_of(&db, "base-page").await, AFTER);
+    assert_eq!(text_of(&db, "other-page").await, BEFORE);
+    assert_eq!(
+        db.get_memory_detail("kite").await.unwrap().unwrap().content,
+        BEFORE
+    );
+    assert!(report
+        .left
+        .iter()
+        .any(|left| left.id == "kite" && left.why == LeftReason::Unsure));
+    assert!(report
+        .left
+        .iter()
+        .any(|left| left.id == "other-page" && left.why == LeftReason::Unsure));
+}
 
 #[tokio::test]
 async fn ux_who_19_memory_corrects_only_the_wrong_words() {
@@ -678,38 +730,50 @@ async fn page_is_left(db: &MemoryDB, why: LeftReason) {
 
 #[tokio::test]
 async fn ux_who_19_source_page_is_corrected_and_undone_exactly() {
-    let (db, _dir) = test_db().await;
-    page_citing(&db, "base-page", BEFORE, None).await;
-    page_based_on(&db, "user-page", "base-page").await;
-    let report = correct_at_source(&db, request("base-page"), &model(REPLY), None)
-        .await
-        .unwrap();
-    assert!(report.left.is_empty(), "{:?}", report.left);
-    assert_eq!(report.corrected[0].kind, "page");
-    assert_eq!(report.corrected[0].id, "base-page");
-    assert_eq!(report.corrected[0].was, "blue kite");
-    assert_eq!(report.corrected[0].now, "green kite");
-    assert_eq!(report.page_version, None);
-    let to_check: Vec<_> = report.pages_to_check.iter().map(|p| &p.id).collect();
-    assert_eq!(to_check, ["user-page"]);
-    let corrected = db.get_page("base-page").await.unwrap().unwrap();
-    assert_eq!(corrected.content, AFTER);
+    for unfinished in [false, true] {
+        let (db, _dir) = test_db().await;
+        page_citing(&db, "base-page", BEFORE, None).await;
+        page_based_on(&db, "user-page", "base-page").await;
+        let report = correct_at_source(&db, request("base-page"), &model(REPLY), None)
+            .await
+            .unwrap();
+        assert!(report.left.is_empty(), "{:?}", report.left);
+        assert_eq!(report.corrected[0].kind, "page");
+        assert_eq!(report.corrected[0].id, "base-page");
+        assert_eq!(report.corrected[0].was, "blue kite");
+        assert_eq!(report.corrected[0].now, "green kite");
+        assert_eq!(report.page_version, None);
+        let to_check: Vec<_> = report.pages_to_check.iter().map(|p| &p.id).collect();
+        assert!(to_check.is_empty());
+        let corrected = db.get_page("base-page").await.unwrap().unwrap();
+        assert_eq!(corrected.content, AFTER);
 
-    let undo = undo_source_correction(&db, &report.undo_id, None)
-        .await
-        .unwrap();
-    assert!(undo.left.is_empty(), "{:?}", undo.left);
-    assert_eq!(undo.put_back[0].id, "base-page");
-    let back = db.get_page("base-page").await.unwrap().unwrap();
-    assert_eq!(back.content, BEFORE);
-    assert!(back.version > corrected.version);
+        if unfinished {
+            let mut receipt = db
+                .correction_receipt(&report.undo_id)
+                .await
+                .unwrap()
+                .unwrap();
+            receipt.finished = false;
+            db.save_correction_receipt(&receipt).await.unwrap();
+        }
+        let undo = undo_source_correction(&db, &report.undo_id, None)
+            .await
+            .unwrap();
+        assert_eq!(undo.left_may_be_incomplete, unfinished);
+        assert!(undo.left.is_empty(), "{:?}", undo.left);
+        assert_eq!(undo.put_back[0].id, "base-page");
+        let back = db.get_page("base-page").await.unwrap().unwrap();
+        assert_eq!(back.content, BEFORE);
+        assert!(back.version > corrected.version);
 
-    let again = undo_source_correction(&db, &report.undo_id, None)
-        .await
-        .unwrap();
-    assert!(again.put_back.is_empty() && again.left.is_empty());
-    let still = db.get_page("base-page").await.unwrap().unwrap();
-    assert_eq!(still.version, back.version);
+        let again = undo_source_correction(&db, &report.undo_id, None)
+            .await
+            .unwrap();
+        assert!(again.put_back.is_empty() && again.left.is_empty());
+        let still = db.get_page("base-page").await.unwrap().unwrap();
+        assert_eq!(still.version, back.version);
+    }
 }
 
 #[tokio::test]
@@ -961,7 +1025,7 @@ async fn ux_who_19_undo_works_after_the_page_got_a_new_name() {
 }
 
 #[tokio::test]
-async fn ux_who_19_undo_changes_nothing_of_a_correction_that_was_stopped() {
+async fn ux_who_19_undo_restores_recognisable_sources_after_a_stop() {
     let (db, _dir) = test_db().await;
     let report = corrected_with_two_pages(&db).await;
     let memory = report.corrected[0].id.clone();
@@ -969,9 +1033,19 @@ async fn ux_who_19_undo_changes_nothing_of_a_correction_that_was_stopped() {
     let page = db.get_page("base-page").await.unwrap().unwrap();
     save_text(&db, &page, AFTER.into()).await;
     // Wenlan stopped while it saved the page, before it knew how that ended.
+    save(&db, "memory", "unlinked", AFTER).await;
     let mut receipt = db.correction_receipt(&report.undo_id).await.unwrap();
     let stopped = receipt.as_mut().unwrap();
     stopped.finished = false;
+    let mut missing = stopped.entries[0].clone();
+    missing.new_id = "never-saved".into();
+    missing.state = "started".into();
+    stopped.entries.insert(0, missing);
+    let mut unlinked = stopped.entries[1].clone();
+    unlinked.new_id = "unlinked".into();
+    unlinked.new_digest = super::digest(AFTER);
+    unlinked.state = "started".into();
+    stopped.entries.push(unlinked);
     stopped.pages.push(super::PageEntry {
         id: page.id,
         old_version: page.version,
@@ -984,17 +1058,13 @@ async fn ux_who_19_undo_changes_nothing_of_a_correction_that_was_stopped() {
     let undo = undo_source_correction(&db, &report.undo_id, None)
         .await
         .unwrap();
-    assert!(undo.put_back.is_empty());
     assert!(undo.left_may_be_incomplete);
-    assert!(undo.left.iter().all(|left| left.why == LeftReason::Stopped));
-    let named: Vec<&str> = undo.left.iter().map(|left| left.id.as_str()).collect();
-    for id in ["base-page", "first-page", "second-page"] {
-        assert!(named.contains(&id), "{id} is not in {named:?}");
-    }
     assert_eq!(text_of(&db, "base-page").await, AFTER);
-    assert!(db.memory_stands(&memory).await.unwrap());
+    assert!(undo.left.iter().any(|left| left.id == "base-page"));
+    assert!(!db.memory_stands(&memory).await.unwrap());
+    assert!(db.memory_stands("kite").await.unwrap());
+    assert!(!db.memory_stands("unlinked").await.unwrap());
 
-    // Stopped before it noted anything: nothing to name, and that is said too.
     stopped.entries.clear();
     stopped.pages.clear();
     db.save_correction_receipt(stopped).await.unwrap();
@@ -1003,6 +1073,10 @@ async fn ux_who_19_undo_changes_nothing_of_a_correction_that_was_stopped() {
         .unwrap();
     assert!(undo.put_back.is_empty() && undo.left.is_empty());
     assert!(undo.left_may_be_incomplete);
+    let missing = undo_source_correction(&db, "no-receipt", None)
+        .await
+        .unwrap();
+    assert!(missing.left.is_empty() && missing.left_may_be_incomplete);
 }
 
 #[tokio::test]
@@ -1086,6 +1160,19 @@ async fn corrected_with_two_pages(db: &MemoryDB) -> SourceCorrectionReport {
     db.create_space("kites", None, false).await.unwrap();
     save(db, "memory", "kite", BEFORE).await;
     db.update_memory_space("kite", "kites").await.unwrap();
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page(
+        "kite-page",
+        "Kite",
+        None,
+        AFTER,
+        None,
+        Some("kites"),
+        &[],
+        &now,
+    )
+    .await
+    .unwrap();
     db.age_memories(7200).await;
     let then = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
     for id in ["first-page", "second-page"] {
@@ -1137,6 +1224,86 @@ async fn ux_who_19_one_undo_puts_back_the_other_pages() {
         .await
         .unwrap();
     assert!(again.put_back.is_empty() && again.left.is_empty());
+}
+
+#[tokio::test]
+async fn ux_who_19_undo_leaves_pages_locked_since() {
+    for checked in [false, true] {
+        let (db, _dir) = test_db().await;
+        let (report, id) = if checked {
+            let report = corrected_with_two_pages(&db).await;
+            settle_after_correction(&db, &report.undo_id, &PageModel::default(), None)
+                .await
+                .unwrap();
+            (report, "first-page")
+        } else {
+            page_citing(&db, "base-page", BEFORE, None).await;
+            let report = correct_at_source(&db, request("base-page"), &model(REPLY), None)
+                .await
+                .unwrap();
+            (report, "base-page")
+        };
+        db.set_page_review_required(id, true).await.unwrap();
+        let before = db.get_page(id).await.unwrap().unwrap();
+        let undo = undo_source_correction(&db, &report.undo_id, None)
+            .await
+            .unwrap();
+        assert!(undo
+            .left
+            .iter()
+            .any(|left| left.id == id && left.why == LeftReason::Locked));
+        let after = db.get_page(id).await.unwrap().unwrap();
+        assert_eq!(after.content, before.content);
+        assert_eq!(after.version, before.version);
+    }
+}
+
+#[tokio::test]
+async fn ux_who_19_no_pages_listed_when_model_cannot_check_sentences() {
+    let (db, _dir) = test_db().await;
+    db.create_space("kites", None, false).await.unwrap();
+    save(&db, "memory", "kite", BEFORE).await;
+    db.update_memory_space("kite", "kites").await.unwrap();
+    db.age_memories(7200).await;
+    let then = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+    db.insert_page(
+        "kite-page",
+        "Kite",
+        None,
+        AFTER,
+        None,
+        Some("kites"),
+        &[],
+        &then,
+    )
+    .await
+    .unwrap();
+    db.insert_page(
+        "other-page",
+        "Other",
+        None,
+        BEFORE,
+        None,
+        Some("kites"),
+        &["kite"],
+        &then,
+    )
+    .await
+    .unwrap();
+    db.set_page_review_status("other-page", "confirmed")
+        .await
+        .unwrap();
+    let mut answer = model(REPLY);
+    answer.checks_pages = false;
+    let report = correct_at_source(&db, request("kite"), &answer, None)
+        .await
+        .unwrap();
+    assert_eq!(report.corrected.len(), 1);
+    assert!(report.pages_to_check.is_empty());
+    assert!(settle_after_correction(&db, &report.undo_id, &answer, None)
+        .await
+        .unwrap()
+        .is_empty());
 }
 
 #[tokio::test]

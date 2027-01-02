@@ -2208,6 +2208,7 @@ pub fn run() {
             search::list_orphan_links,
             search::update_page,
             search::fix_page_range,
+            search::fix_page_source,
             search::record_page_editor_diagnostic,
             search::archive_page,
             search::delete_page,

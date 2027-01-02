@@ -187,6 +187,24 @@ test("Undo after a change from elsewhere puts nothing back and leaves no box", a
   expect(mock.calls().filter((call) => call.command === "update_page").length).toBe(saves + 1);
 });
 
+test("an Undo that Wenlan refuses gives its own reason, not a lost connection", async ({ page }) => {
+  await openFixturePage(page, [fixture()]);
+  await openBox(page);
+  await page.getByTestId("fix-now-note").fill("Tuesday");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("fix-now-undo")).toBeVisible();
+  await page.evaluate(() => {
+    const bridge = window as unknown as { __wenlanTauriInvoke: (c: string, a: unknown) => Promise<unknown> };
+    const invoke = bridge.__wenlanTauriInvoke;
+    bridge.__wenlanTauriInvoke = async (command, args) => command === "update_page"
+      ? { outcome: "failure", kind: "validation", status: 422, message: "This page is locked." }
+      : invoke(command, args);
+  });
+  await page.getByTestId("fix-now-undo").click();
+  await expect(page.getByText("This page is locked.")).toBeVisible();
+  await expect(page.getByTestId("fix-now-before")).toHaveCount(0);
+});
+
 test("leaving for Activity while Claude Code answers and coming back shows the fix with Undo", async ({ page }) => {
   await openFixturePage(page, [fixture()], {}, { fix_page_range: 1500 });
   await openBox(page);

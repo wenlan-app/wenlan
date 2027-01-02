@@ -1217,6 +1217,23 @@ pub struct FixPageRangeRequest {
     pub note: String,
 }
 
+/// Body for `POST /api/pages/{id}/fix/source`: a fix that landed, so the
+/// memory or page the sentence came from can be corrected too.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FixSourceRequest {
+    /// The page version the fix made.
+    pub version: i64,
+    /// Where the new text starts in that version's Markdown body, in bytes.
+    pub start: usize,
+    /// What stood there before the fix.
+    pub was: String,
+    /// What stands there now.
+    pub now: String,
+    /// What the person wrote.
+    pub note: String,
+}
+
 /// Body for `POST /api/memory/{id}/update-page` (the human save). The edit
 /// itself is an [`UpdatePageRequest`]; the extra fields are flattened in
 /// so the wire stays one flat object.

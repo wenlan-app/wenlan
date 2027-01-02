@@ -5994,7 +5994,7 @@ export type UpdatePageFailureKind =
 export type BasisConfirmOutcome = "confirmed" | "moved_on" | "not_saved";
 
 export type UpdatePageOutcome =
-  | { outcome: "saved"; basisConfirm?: BasisConfirmOutcome; skippedTools?: SkippedTool[] }
+  | { outcome: "saved"; basisConfirm?: BasisConfirmOutcome; skippedTools?: SkippedTool[]; sourcesPutBack?: UndoFixSourceReport }
   | {
       outcome: "upgrade_required";
       reportedVersion: string;
@@ -6092,6 +6092,43 @@ export async function fixPageRange(
     if (typeof status === "number" || /returned \d{3}/.test(text)) throw new FixPageRangeError(text, "other");
     throw error;
   }
+}
+
+export interface FixSourceItem {
+  kind: "memory" | "page";
+  id: string;
+  title: string;
+  /** Why it was left as it is: `original` (the person's own file, an import,
+   * an old chat), `locked`, `shared`, `unsure`, `never_said_it`; after an
+   * Undo, `changed_since`, or `stopped` when Wenlan stopped during the fix. */
+  why?: string | null;
+}
+
+/** What Fix now did to the sources of a fixed sentence. */
+export interface FixSourceReport {
+  corrected: FixSourceItem[];
+  left: FixSourceItem[];
+  /** Other pages that may say the old thing too; they are checked next. */
+  pages_to_check: FixSourceItem[];
+  /** The fixed page's version, when correcting its source moved it on. */
+  page_version?: number | null;
+}
+
+/** Fix now, second half: correct the memory or page the fixed sentence came from. */
+export async function fixPageSource(
+  id: string,
+  input: { tool?: FixTool | null; version: number; start: number; was: string; now: string; note: string },
+): Promise<FixSourceReport> {
+  const { tool, ...request } = input;
+  return invoke<FixSourceReport>("fix_page_source", { id, tool: tool ?? null, request });
+}
+
+/** Puts back what {@link fixPageSource} corrected for the fix that made
+ * `version`; answers what it could not put back. */
+export interface UndoFixSourceReport {
+  left: FixSourceItem[];
+  /** The fix was stopped halfway: `left` may not be all, even when empty. */
+  left_may_be_incomplete?: boolean;
 }
 
 /** @deprecated Use {@link updatePage} instead. */

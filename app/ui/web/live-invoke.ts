@@ -893,6 +893,12 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       a.request,
       AS_PERSON,
     ),
+  fix_page_source: (a) =>
+    post(
+      `/api/pages/${enc(String(a.id))}/fix/source${a.tool === "claude-code" || a.tool === "codex" ? `?tool=${a.tool}` : ""}`,
+      a.request,
+      AS_PERSON,
+    ),
   // As the app's command: `held-back` for none because Codex failed its self-test.
   get_fix_tool: () => get("/api/status")
     .then((r) => r?.fix_tool === "none" && r?.fix_codex_held_back ? "held-back" : r?.fix_tool ?? null),
@@ -1389,9 +1395,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
           message: "Daemon did not confirm the page update.",
         };
       }
-      return response.basis_confirm
-        ? { outcome: "saved", basisConfirm: response.basis_confirm }
-        : { outcome: "saved" };
+      return { outcome: "saved", ...(response.basis_confirm ? { basisConfirm: response.basis_confirm } : {}), ...(response.sources_put_back ? { sourcesPutBack: response.sources_put_back } : {}) };
     } catch (error) {
       if (!(error instanceof HttpError)) throw error;
       if (error.status === 409) {

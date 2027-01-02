@@ -77,6 +77,10 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
             post(handle_restore_page_version),
         )
         .route("/api/pages/{id}/fix", post(fix::handle_fix_page_range))
+        .route(
+            "/api/pages/{id}/fix/source",
+            post(fix::source::handle_fix_page_source),
+        )
         .route("/api/pages/{id}/review", post(handle_review_page))
         .route(
             "/api/pages/{id}/review-required",
@@ -2906,8 +2910,30 @@ pub async fn handle_update_page(
     PageResponse<wenlan_types::responses::ManualPageWriteResponse, MemberManualWrite>,
     ServerError,
 > {
+    tokio::spawn(Box::pin(update_page(
+        state,
+        header_space,
+        actor,
+        id,
+        headers,
+        wire,
+    )))
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+}
+
+async fn update_page(
+    state: Arc<RwLock<ServerState>>,
+    header_space: Option<String>,
+    actor: Option<crate::team_actor::ActingMember>,
+    id: String,
+    headers: HeaderMap,
+    wire: wenlan_types::requests::ManualPageEditRequest,
+) -> Result<
+    PageResponse<wenlan_types::responses::ManualPageWriteResponse, MemberManualWrite>,
+    ServerError,
+> {
     let private = actor.is_none();
-    let _rules = crate::skill_grow::RulesPageWrite::begin(&state, Some(&id)).await;
     let wenlan_types::requests::ManualPageEditRequest {
         edit: req,
         minor,
@@ -2962,12 +2988,6 @@ pub async fn handle_update_page(
     // then can a heading whose words changed be read as renamed.
     let edited_from = (req.expected_version == Some(before.version)).then_some(before.content);
     let edited_to = req.content.clone();
-    let rule_edit = if private {
-        crate::skill_grow::page_rules::PageEdit::begin(&db, page_root.as_deref(), &id, &headers)
-            .await?
-    } else {
-        None
-    };
 
     // Use captured server state, never global config (which would point an
     // isolated handler at the user's vault). Core commits DB + receipt first.
@@ -2975,7 +2995,8 @@ pub async fn handle_update_page(
     // confirmed in this save's own transaction and only if the basis is still
     // at that version, so a save made any other way never confirms. A person's
     // save marks nothing: marks are an agent's statement of what it read.
-    let result = wenlan_core::post_write::page_write(
+    // Boxed: unboxed, this nests deep enough to overflow a 2 MB worker stack.
+    let write = Box::pin(wenlan_core::post_write::page_write(
         &db,
         wenlan_core::post_write::PageWrite::UpdatePreservingSources {
             page_id: &id,
@@ -3022,6 +3043,31 @@ pub async fn handle_update_page(
                 person_fix: false,
                 summary: None,
             },
+        },
+    ));
+    let ((result, rule_edit), sources_put_back) = fix::source::restore(
+        &db,
+        &id,
+        restored_from,
+        &headers,
+        private && header_space.is_none(),
+        page_root.as_deref(),
+        async {
+            let _rules = crate::skill_grow::RulesPageWrite::begin(&state, Some(&id)).await;
+            let rule_edit = if private {
+                crate::skill_grow::page_rules::PageEdit::begin(
+                    &db,
+                    page_root.as_deref(),
+                    &id,
+                    &headers,
+                )
+                .await?
+            } else {
+                None
+            };
+
+            let result = write.await?;
+            Ok((result.outcome, (result, rule_edit)))
         },
     )
     .await?;
@@ -3085,6 +3131,7 @@ pub async fn handle_update_page(
             };
             Ok(PageResponse::for_caller(
                 ManualPageWriteResponse {
+                    sources_put_back,
                     basis_confirm: result.basis_confirm,
                     ok: true,
                     projection_status,
@@ -3169,6 +3216,7 @@ pub async fn handle_refresh_page(
         None,
         private,
         None,
+        false,
     )
     .await;
     if let (Some(session), Some(db), Ok((wenlan_core::post_write::WriteOutcome::Wrote, _))) =
@@ -3335,6 +3383,7 @@ async fn handle_refresh_page_inner(
     // A Fix now write: how many bytes at the start and at the end of the
     // page must come through unchanged (everything outside the selection).
     person_fix: Option<(usize, usize)>,
+    person_restore: bool,
 ) -> Result<
     (
         wenlan_core::post_write::WriteOutcome,
@@ -3782,7 +3831,7 @@ async fn handle_refresh_page_inner(
                 restored_from,
                 decision: None,
                 follows: false,
-                person_fix: person_fix.is_some(),
+                person_fix: person_fix.is_some() || (person_restore && person_asked.is_none()),
                 // A member's summary lands with the body, under its check.
                 summary: if private {
                     None
@@ -3986,10 +4035,11 @@ async fn handle_refresh_page_inner(
 /// Put an earlier version's text and sources back as a new version. It is an
 /// AI tool's write and takes the same path as a refresh (version check,
 /// damage guard, an original's read-only body, citation marks, the Space
-/// guard, the lock), and its history entry says "restored version N". A
-/// restore that would change or remove the person's sentences needs
-/// `person_asked`, the person's own words (UX-WHO-2); without it the restore
-/// is refused rather than half applied. Refusals carry a typed `code`
+/// guard, the lock), and its history entry says "restored version N".
+/// An AI tool's restore that changes the person's sentences needs
+/// `person_asked`, the person's own words (UX-WHO-2). The person on this
+/// computer can put those sentences back directly on an unlocked page; on a
+/// locked page the restore waits as a card. Refusals carry a typed `code`
 /// ([`wenlan_types::responses::RestorePageVersionErrorCode`]).
 pub async fn handle_restore_page_version(
     State(state): State<Arc<RwLock<ServerState>>>,
@@ -3999,7 +4049,21 @@ pub async fn handle_restore_page_version(
     headers: HeaderMap,
     Json(req): Json<wenlan_types::requests::RestorePageVersionRequest>,
 ) -> Result<Json<wenlan_types::responses::RestorePageVersionResponse>, ServerError> {
-    let _rules = crate::skill_grow::RulesPageWrite::begin(&state, Some(&id)).await;
+    tokio::spawn(
+        async move { restore_page_version(state, id, header_space, view, headers, req).await },
+    )
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+}
+
+async fn restore_page_version(
+    state: Arc<RwLock<ServerState>>,
+    id: String,
+    header_space: Option<String>,
+    view: crate::truth_guard::TruthView,
+    headers: HeaderMap,
+    req: wenlan_types::requests::RestorePageVersionRequest,
+) -> Result<Json<wenlan_types::responses::RestorePageVersionResponse>, ServerError> {
     use wenlan_types::responses::RestorePageVersionErrorCode as Code;
     let proposer = crate::agent_presence::agent_name_header(&headers)
         .map(str::trim)
@@ -4061,7 +4125,10 @@ pub async fn handle_restore_page_version(
         .into_iter()
         .find(|row| row.version == req.version)
         .ok_or_else(|| restore_version_error(Code::RestoreVersionUnknown, page.version))?;
+    let local_person = header_space.is_none() && fix::is_local_person(&headers);
+    let person_restore = local_person && !page.review_required;
     if person_asked.is_none()
+        && !local_person
         && wenlan_core::sentences::write_touches_person_sentences(&db, &page, &earlier.content)
             .await?
     {
@@ -4091,18 +4158,55 @@ pub async fn handle_restore_page_version(
         minor: None,
         person_asked,
     };
-    let (outcome, mut write) = handle_refresh_page_inner(
-        view,
-        State(state),
-        Path(id.clone()),
-        header_space.as_deref(),
-        proposer.as_deref(),
-        Json(refresh),
+    let root = state
+        .read()
+        .await
+        .lint_config
+        .page_root()
+        .map(std::path::Path::to_path_buf);
+    let ((outcome, mut write), sources) = fix::source::restore(
+        &db,
+        &id,
         Some(req.version),
-        true,
-        None,
+        &headers,
+        header_space.is_none(),
+        root.as_deref(),
+        async {
+            let _rules = crate::skill_grow::RulesPageWrite::begin(&state, Some(&id)).await;
+            let result = handle_refresh_page_inner(
+                view,
+                State(state),
+                Path(id.clone()),
+                header_space.as_deref(),
+                proposer.as_deref(),
+                Json(refresh),
+                Some(req.version),
+                true,
+                None,
+                person_restore,
+            )
+            .await;
+            let result = match result {
+                Err(ServerError::Conflict(message)) => {
+                    let current = db
+                        .get_page(&id)
+                        .await?
+                        .map(|page| page.version)
+                        .unwrap_or(page.version);
+                    if current != req.expected_version {
+                        return Err(restore_version_error(Code::RestoreVersionConflict, current));
+                    }
+                    return Err(ServerError::Conflict(message));
+                }
+                other => other?,
+            };
+            Ok((result.0, result))
+        },
     )
     .await?;
+    if let Some(warning) = sources.as_ref().and_then(fix::source::restore_warning) {
+        write.warnings.push(warning);
+    }
     if let (Some(session), wenlan_core::post_write::WriteOutcome::Wrote) = (&session, outcome) {
         // Best effort, as for a refresh: the page is already written.
         if let Err(error) = db

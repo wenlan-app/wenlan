@@ -663,14 +663,30 @@ async fn undo(
             let Ok(earlier) = page_undo(&now.history, now.current_version, *version) else {
                 bail!("\"{}\" changed again just now, so nothing was undone. Run `wenlan undo` to see what can be undone.", one_line(&name));
             };
-            let said = Session::start_for_pages(caller)?.call_text(
-                "restore_page_version",
-                serde_json::json!({ "page_id": id, "version": earlier, "expected_version": version }),
-            )?;
+            use std::io::IsTerminal;
+            let arguments = serde_json::json!({ "page_id": id, "version": earlier, "expected_version": version });
+            let said = if super::person_way::is_the_persons(caller)
+                && super::page_tools::confirm_is_the_persons(
+                    client.names_an_agent() || client.session().is_some(),
+                    std::io::stdin().is_terminal(),
+                    std::io::stdout().is_terminal(),
+                )
+                && client.is_local()
+                && client.person_key().await.is_some()
+            {
+                super::person_way::call("restore_page_version", &arguments)
+            } else {
+                Session::start_for_pages(caller)?.call_text("restore_page_version", arguments)
+            }
+            .map_err(page_undo_error)?;
+            if said.contains("\ngated: true") {
+                bail!("This change is waiting for you to accept it on the page.");
+            }
             ensure!(said.starts_with("Restored version "), "{said}");
+            let warnings = super::page_tools::warnings_in(&said);
             let mut item = receipt(UpdatedKind::Page, name, put_back, Some(OpenItem::Page(id)));
             item.scope = Some(format!("version {earlier}"));
-            (Some(item), super::page_tools::warnings_in(&said))
+            (Some(item), warnings)
         }
         Change::ArchivedPage { id, version } => {
             let restored = client.restore_archived_page(id, *version).await?;
@@ -880,6 +896,23 @@ fn day(at: i64) -> String {
         .unwrap_or_default()
 }
 
+fn page_undo_error(error: anyhow::Error) -> anyhow::Error {
+    if error
+        .downcast_ref::<super::tool::ToolAnswerError>()
+        .is_some_and(|answer| answer.no_clear_answer)
+        || error.downcast_ref::<std::io::Error>().is_some()
+        || error
+            .downcast_ref::<reqwest::Error>()
+            .is_some_and(|error| error.is_connect() || error.is_timeout() || error.is_body())
+    {
+        anyhow::anyhow!(
+            "The connection dropped before Wenlan answered. Look at the page before you try again."
+        )
+    } else {
+        error
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -889,6 +922,18 @@ mod tests {
     fn undo_refusal_names_the_cause() {
         assert_eq!(confirm_undo_person(true, false, true, "abc").unwrap_err().to_string(), "This undo works only when you run it in a terminal. Run `wenlan undo abc` again without a pipe or redirect.");
         assert!(confirm_undo_person(false, true, true, "abc").unwrap_err().to_string().starts_with("Only you can undo this change. Run `wenlan undo abc` from your own terminal outside an AI session."));
+    }
+
+    #[test]
+    fn page_undo_reports_a_lost_answer() {
+        let error = super::super::tool::ToolAnswerError {
+            text: "timeout".into(),
+            no_clear_answer: true,
+        };
+        assert_eq!(
+            page_undo_error(error.into()).to_string(),
+            "The connection dropped before Wenlan answered. Look at the page before you try again."
+        );
     }
 
     fn item(version: i64, kind: &str, text: bool, from: Option<i64>) -> PageHistoryItem {

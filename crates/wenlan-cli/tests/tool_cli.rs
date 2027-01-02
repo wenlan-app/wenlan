@@ -243,6 +243,75 @@ fn pages_rename_finds_the_page_by_title_and_sends_its_current_version() {
 }
 
 #[test]
+fn page_restore_receipt_shows_the_saved_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let mcp = stand_in(
+        dir.path(),
+        &[
+            text(
+                &json!({"page":{"id":"page_a","title":"Before", "version":2},"sources":[]})
+                    .to_string(),
+            ),
+            text("Restored version 1 of page page_a"),
+            text(
+                &json!({"page":{"id":"page_a","title":"After", "version":3},"sources":[]})
+                    .to_string(),
+            ),
+        ],
+    );
+    cli(&mcp)
+        .args(["--format", "table", "pages", "restore", "page_a", "1"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("\"After\""));
+    let sent = calls(dir.path());
+    let names: Vec<_> = sent
+        .iter()
+        .map(|call| call["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["read_page", "restore_page_version", "read_page"]);
+}
+
+#[test]
+fn ux_who_19_undo_prints_what_is_saved_after_everything_went_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mcp = stand_in(
+        dir.path(),
+        &[text(
+            "Restored version 1 of page page_a\nwarning: What is saved now: Atlas ships Monday.",
+        )],
+    );
+    let edit = |version: i64| {
+        json!({"kind":"ai_edit", "at":1_800_000_000 + version,
+        "version":version, "edited_by":"agent_refresh", "text":format!("Text {version}")})
+    };
+    let revisions = json!({"page_id":"page_a", "current_version":2, "user_edited":false,
+        "entries":[], "history":[edit(2), edit(1)]})
+    .to_string();
+    let (host, _requests) = common::spawn_stub(vec![
+        ("GET /api/health", json!({"status":"ok", "db_initialized":true, "version":"test", "data_root":dir.path()}).to_string()),
+        ("GET /api/pages/recent-changes?limit=100", json!([{"page_id":"page_a", "title":"Atlas", "change_kind":"revised", "changed_at_ms":1_800_000_002_000_i64}]).to_string()),
+        ("GET /api/pages/page_a/revisions?include=text", revisions.clone()),
+        ("GET /api/pages/page_a/revisions?include=text", revisions),
+        ("GET /api/activities?actions=forget,memory_restore", json!({"activities":[]}).to_string()),
+        ("GET /api/rules/setup/review?with_also=true", "{}".into()),
+    ]);
+    let code = wenlan_types::undo::undo_code("page", "page_a", 2);
+    let mut command = cli(&mcp);
+    common::outside_ai_tools(&mut command);
+    command
+        .env("WENLAN_HOST", host)
+        .env("WENLAN_DATA_DIR", dir.path())
+        .args(["undo", &code])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "What is saved now: Atlas ships Monday.",
+        ));
+    assert_eq!(calls(dir.path())[0]["name"], "restore_page_version");
+}
+
+#[test]
 fn pages_write_on_an_existing_page_keeps_its_sources_and_version() {
     let dir = tempfile::tempdir().unwrap();
     let mut reply = text("Refreshed page page_a\nwarning: Source missing.\nsentence_proposals: 1 (waiting)\nedits_not_applied: 1 (kept)\n- kept \"old\"; you wanted \"new\"; waits for the person as proposal sp_1\nnext_step: Review.");
@@ -861,7 +930,11 @@ fn in_the_persons_terminal_undo_puts_a_stopped_page_back() {
         ("GET /api/rules/setup/review?with_also=true", "{}".into()),
         (
             "POST /api/pages/page_a/restore-version",
-            theirs(json!({"restored_from": 1, "write": {"ok": true, "write_outcome": "wrote"}})),
+            theirs(
+                json!({"restored_from": 1, "write": {"ok": true, "write_outcome": "wrote", "warnings": [
+                    "The page is back as it was, but this couldn't be put back: \"Atlas ships Monday\" (it changed or could not be put back)"
+                ]}}),
+            ),
         ),
     ]);
     let mut command = cli(&mcp);
@@ -870,16 +943,80 @@ fn in_the_persons_terminal_undo_puts_a_stopped_page_back() {
         .env("WENLAN_DATA_DIR", dir.path());
     let code = wenlan_types::undo::undo_code("page", "page_a", 2);
     let said = common::in_terminal(&command, &["undo", &code], "");
+    let calls: Vec<_> = requests.try_iter().map(|(line, _)| line).collect();
     assert!(
-        requests
-            .try_iter()
-            .any(|(line, _)| line == "POST /api/pages/page_a/restore-version"),
-        "{said}"
+        calls
+            .iter()
+            .any(|line| line == "POST /api/pages/page_a/restore-version"),
+        "{calls:?}"
     );
+    assert!(said.contains("Atlas ships Monday"), "{said}");
     assert!(
         said.contains("Atlas") && said.contains("version 1"),
         "{said}"
     );
+}
+
+#[test]
+fn ux_who_19_piped_page_undo_leaves_sources_for_a_terminal() {
+    const KEY: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("person.key"), KEY).unwrap();
+    let warning = "The page is back as it was, but this couldn't be put back: \"Atlas ships Monday\" (only the person can put it back)";
+    let mcp = stand_in(
+        dir.path(),
+        &[text(&format!(
+            "Restored version 1 of page page_a\nwarning: {warning}"
+        ))],
+    );
+    let edit = |version: i64| {
+        json!({"kind": "ai_edit", "at": 1_800_000_000 + version,
+        "version": version, "edited_by": "agent_refresh", "text": format!("Text {version}")})
+    };
+    let revisions = json!({"page_id":"page_a", "current_version":2, "user_edited":false,
+        "entries":[], "history":[edit(2), edit(1)]})
+    .to_string();
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/health", json!({"status":"ok", "db_initialized":true, "version":"test", "data_root":dir.path()}).to_string()),
+        ("GET /api/pages/recent-changes?limit=100", json!([{"page_id":"page_a", "title":"Atlas", "change_kind":"revised", "changed_at_ms":1_800_000_002_000_i64}]).to_string()),
+        ("GET /api/pages/page_a/revisions?include=text", revisions.clone()),
+        ("GET /api/pages/page_a/revisions?include=text", revisions),
+        ("GET /api/activities?actions=forget,memory_restore", json!({"activities":[]}).to_string()),
+        ("GET /api/rules/setup/review?with_also=true", "{}".into()),
+    ]);
+    let code = wenlan_types::undo::undo_code("page", "page_a", 2);
+    let mut command = cli(&mcp);
+    common::outside_ai_tools(&mut command);
+    let output = command
+        .env("WENLAN_HOST", host)
+        .env("WENLAN_DATA_DIR", dir.path())
+        .env_remove("WENLAN_SESSION")
+        .env_remove("CODEX_THREAD_ID")
+        .args(["undo", &code])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let calls: Vec<_> = requests.try_iter().map(|(line, _)| line).collect();
+    let sent = self::calls(dir.path());
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["name"], "restore_page_version");
+    assert_eq!(
+        sent[0]["arguments"],
+        json!({"page_id":"page_a", "version":1, "expected_version":2})
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|line| line == "POST /api/memory/page_a/update-page"),
+        "{calls:?}"
+    );
+    let said = String::from_utf8_lossy(&output.stdout).to_string()
+        + &String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains(warning), "{said}");
 }
 
 /// Run with no terminal at all, as a program does, a page request is not the

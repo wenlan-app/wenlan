@@ -17,6 +17,9 @@ use wenlan_core::llm_provider::{LlmError, LlmProvider, LlmRequest};
 use wenlan_types::requests::FixPageRangeRequest;
 use wenlan_types::responses::{FixPageRangeErrorCode as Code, FixPageRangeResponse};
 
+#[path = "fix/source.rs"]
+pub mod source;
+
 /// The tool a fix is asked of and credited to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tool {
@@ -81,51 +84,14 @@ pub async fn handle_fix_page_range(
     axum::extract::Query(shown): axum::extract::Query<ShownTool>,
     Json(req): Json<FixPageRangeRequest>,
 ) -> Result<Json<FixPageRangeResponse>, ServerError> {
-    // An unknown Space is answered as on every page route (422); a known
-    // one still means the call came through a Space's tools.
-    if header_space.is_some() {
-        let db = state
-            .read()
-            .await
-            .db
-            .clone()
-            .ok_or(ServerError::DbNotInitialized)?;
-        crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
-    }
-    // The person check runs before a tool is looked for, so an AI tool or a
-    // teammate never starts one.
-    if actor.is_some() || header_space.is_some() || !is_local_person(&headers) {
-        return Err(fix_error(Code::FixNotThePerson, None, Tool::Neither));
-    }
-    use wenlan_core::agent_cli_llm::{AgentCliProvider, VERSION_WAIT};
-    // A client that says nothing about the tool (an older app, whose box
-    // says "Claude Code") is answered by Claude Code alone, as before.
-    let names_tool = shown.tool.is_some();
-    let tool = if names_tool {
-        Tool::from_id(AgentCliProvider::tool_to_ask())
-    } else {
-        Tool::ClaudeCode
-    };
-    // The person was shown one tool: another is never asked instead.
-    if let Some(shown) = shown.tool.as_deref() {
-        as_shown(tool, shown, AgentCliProvider::codex_refused())?;
-    }
+    only_the_person(&state, header_space.as_deref(), actor.is_some(), &headers).await?;
+    let tool = tool_to_ask(&shown)?;
     let settings = wenlan_core::shared_space::settings_path();
     // Before Codex's self-test: a tool turned off is not started at all.
     let checked = check(&state, &id, &view, &settings, &req, tool).await?;
     #[cfg(test)]
     tests::LOOKED_FOR_CLAUDE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let model = if names_tool {
-        AgentCliProvider::find(VERSION_WAIT).await
-    } else {
-        AgentCliProvider::find_claude_code(VERSION_WAIT).await
-    }
-    .map(|p| Arc::new(p) as Arc<dyn LlmProvider>);
-    // Found again since the check: the tool may have changed in between
-    // (Claude Code installed meanwhile, say). Nothing is sent then.
-    if let Some(found) = model.as_deref() {
-        same_tool(tool, found.name())?;
-    }
+    let model = find_tool(&shown, tool).await?;
     // The tool looked for, when none answered: Codex held back by its
     // self-test is said as such.
     let missing = tool;
@@ -135,6 +101,64 @@ pub async fn handle_fix_page_range(
         settings: &settings,
     };
     fix_with(&state, &place, &req, checked, model.as_deref(), missing).await
+}
+
+/// The person on this computer, or a refusal. Checked before a tool is looked
+/// for, so an AI tool or a teammate never starts one.
+async fn only_the_person(
+    state: &SharedState,
+    header_space: Option<&str>,
+    teammate: bool,
+    headers: &HeaderMap,
+) -> Result<(), ServerError> {
+    // An unknown Space is answered as on every page route (422); a known
+    // one still means the call came through a Space's tools.
+    if header_space.is_some() {
+        let db = state
+            .read()
+            .await
+            .db
+            .clone()
+            .ok_or(ServerError::DbNotInitialized)?;
+        crate::read_scope::effective_read_scope(&db, None, header_space).await?;
+    }
+    if teammate || header_space.is_some() || !is_local_person(headers) {
+        return Err(fix_error(Code::FixNotThePerson, None, Tool::Neither));
+    }
+    Ok(())
+}
+
+/// The tool that would be asked. A client that says nothing about the tool
+/// (an older app, whose box says "Claude Code") is answered by Claude Code
+/// alone, as before; where one was shown, another is never asked instead.
+fn tool_to_ask(shown: &ShownTool) -> Result<Tool, ServerError> {
+    use wenlan_core::agent_cli_llm::AgentCliProvider;
+    let Some(shown) = shown.tool.as_deref() else {
+        return Ok(Tool::ClaudeCode);
+    };
+    let tool = Tool::from_id(AgentCliProvider::tool_to_ask());
+    as_shown(tool, shown, AgentCliProvider::codex_refused())?;
+    Ok(tool)
+}
+
+/// [`tool_to_ask`]'s tool, started.
+async fn find_tool(
+    shown: &ShownTool,
+    tool: Tool,
+) -> Result<Option<Arc<dyn LlmProvider>>, ServerError> {
+    use wenlan_core::agent_cli_llm::{AgentCliProvider, VERSION_WAIT};
+    let found = if shown.tool.is_some() {
+        AgentCliProvider::find(VERSION_WAIT).await
+    } else {
+        AgentCliProvider::find_claude_code(VERSION_WAIT).await
+    }
+    .map(|provider| Arc::new(provider) as Arc<dyn LlmProvider>);
+    // Found again since the check: the tool may have changed in between
+    // (Claude Code installed meanwhile, say). Nothing is sent then.
+    if let Some(found) = found.as_deref() {
+        same_tool(tool, found.name())?;
+    }
+    Ok(found)
 }
 
 /// The tool to ask against the one the person was shown: none, or a Codex
@@ -180,7 +204,7 @@ pub(super) struct Place<'a> {
 /// The person, in the app on this computer: the person marker (checked
 /// against the person key before routing), no AI tool name, no session, and
 /// a daemon that only listens on this computer.
-fn is_local_person(headers: &HeaderMap) -> bool {
+pub(super) fn is_local_person(headers: &HeaderMap) -> bool {
     matches!(
         crate::security::bind_scope_from_env(),
         crate::security::BindScope::Unset | crate::security::BindScope::Loopback
@@ -197,18 +221,12 @@ pub(super) struct Checked {
     content: String,
 }
 
-/// Every check that needs no model, in the order the person would want to
-/// hear about them. `tool` is the one that would be asked: it must not be
-/// turned off in Wenlan.
-pub(super) async fn check(
+/// The page this caller may read by its id, with the library it is in.
+async fn named_page(
     state: &SharedState,
     id: &str,
     view: &crate::truth_guard::TruthView,
-    settings: &std::path::Path,
-    req: &FixPageRangeRequest,
-    tool: Tool,
-) -> Result<Checked, ServerError> {
-    let fix_error = |code, current| fix_error(code, current, tool);
+) -> Result<(Arc<wenlan_core::db::MemoryDB>, wenlan_types::pages::Page), ServerError> {
     let db = state
         .read()
         .await
@@ -227,6 +245,39 @@ pub(super) async fn check(
         .get_page(id)
         .await?
         .ok_or_else(|| ServerError::NotFound("page not found".into()))?;
+    Ok((db, page))
+}
+
+async fn refuse_turned_off(
+    state: &SharedState,
+    tool: Tool,
+    current: Option<i64>,
+) -> Result<(), ServerError> {
+    if tool.id().is_some() {
+        crate::agent_presence::refuse_changes_from_a_tool_turned_off(
+            state,
+            &HeaderMap::new(),
+            tool.id(),
+        )
+        .await
+        .map_err(|_| fix_error(Code::FixToolTurnedOff, current, tool))?;
+    }
+    Ok(())
+}
+
+/// Every check that needs no model, in the order the person would want to
+/// hear about them. `tool` is the one that would be asked: it must not be
+/// turned off in Wenlan.
+pub(super) async fn check(
+    state: &SharedState,
+    id: &str,
+    view: &crate::truth_guard::TruthView,
+    settings: &std::path::Path,
+    req: &FixPageRangeRequest,
+    tool: Tool,
+) -> Result<Checked, ServerError> {
+    let fix_error = |code, current| fix_error(code, current, tool);
+    let (_, page) = named_page(state, id, view).await?;
     let current = Some(page.version);
     if page.status == "archived" {
         return Err(fix_error(Code::FixPageArchived, current));
@@ -259,15 +310,7 @@ pub(super) async fn check(
     if note.is_empty() || note.chars().count() > MAX_NOTE_CHARS {
         return Err(fix_error(Code::FixNoteInvalid, current));
     }
-    if tool.id().is_some() {
-        crate::agent_presence::refuse_changes_from_a_tool_turned_off(
-            state,
-            &HeaderMap::new(),
-            tool.id(),
-        )
-        .await
-        .map_err(|_| fix_error(Code::FixToolTurnedOff, current))?;
-    }
+    refuse_turned_off(state, tool, current).await?;
     Ok(Checked {
         version: page.version,
         sources: page.source_memory_ids,
@@ -318,13 +361,7 @@ pub(super) async fn fix_with(
     };
     let (before, after) = context(&checked.content, req.start, req.end);
     // Turned off while the tool was being looked for: it is not asked.
-    crate::agent_presence::refuse_changes_from_a_tool_turned_off(
-        state,
-        &HeaderMap::new(),
-        Some(tool_id),
-    )
-    .await
-    .map_err(|_| fix_error(Code::FixToolTurnedOff, current))?;
+    refuse_turned_off(state, tool, current).await?;
     let mark = uuid::Uuid::new_v4().simple().to_string();
     let answer = model
         .generate(prompt(&mark, before, &req.text, after, req.note.trim()))
@@ -364,6 +401,21 @@ pub(super) async fn fix_with(
     ) {
         return Err(fix_error(Code::FixAnswerTooLong, current));
     }
+    let remembered = async {
+        let (db, page) = named_page(state, id, place.view).await?;
+        let (from, to) =
+            source::whole_sentences(&content, req.start, req.start + replacement.len());
+        let mut ids = wenlan_core::citations::sources_behind(
+            &content,
+            &page.citations,
+            &page.source_memory_ids,
+            from,
+            to,
+        );
+        ids.extend(wenlan_core::page_history::basis_page_ids(&db, id).await?);
+        Ok::<_, ServerError>((db, ids))
+    }
+    .await;
     let kept = (req.start, checked.content.len() - req.end);
     let refresh = wenlan_types::requests::RefreshPageRequest {
         organize_space: None,
@@ -388,6 +440,7 @@ pub(super) async fn fix_with(
         None,
         true,
         Some(kept),
+        false,
     )
     .await;
     let (outcome, write) = match result {
@@ -408,6 +461,13 @@ pub(super) async fn fix_with(
                     && row.edited_by == "agent_refresh"
                     && row.content == content
             }) {
+                if let Ok((db, ids)) = &remembered {
+                    if let Ok(value) = serde_json::to_string(ids) {
+                        let _ = db
+                            .set_app_metadata(&source::sources_key(id, row.version), &value)
+                            .await;
+                    }
+                }
                 return Ok(Json(FixPageRangeResponse {
                     version: row.version,
                     replacement,
@@ -431,6 +491,13 @@ pub(super) async fn fix_with(
     };
     match (outcome, write.version) {
         (wenlan_core::post_write::WriteOutcome::Wrote, Some(version)) => {
+            if let Ok((db, ids)) = &remembered {
+                if let Ok(value) = serde_json::to_string(ids) {
+                    let _ = db
+                        .set_app_metadata(&source::sources_key(id, version), &value)
+                        .await;
+                }
+            }
             Ok(Json(FixPageRangeResponse {
                 version,
                 replacement,

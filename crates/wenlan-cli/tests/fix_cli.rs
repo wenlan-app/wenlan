@@ -337,6 +337,77 @@ fn in_the_persons_terminal_a_fix_prints_both_lines_and_the_undo() {
     );
 }
 
+/// A page with sources: the terminal corrects where the words came from too,
+/// with the same tool, and says what was left.
+#[cfg(target_os = "linux")]
+#[test]
+fn ux_who_19_the_terminals_fix_reaches_the_source_and_says_so() {
+    let report = json!({
+        "corrected": [{"kind": "memory", "id": "mem_1", "title": "Atlas ships in Marhc."}],
+        "left": [
+            {"kind": "memory", "id": "mem_2", "title": "Old chat", "why": "original"},
+            {"kind": "memory", "id": "mem_3", "title": "Team size", "why": "never_said_it"}
+        ],
+        "pages_to_check": [{"kind": "page", "id": "page_2", "title": "Roadmap"}]
+    });
+    for (answer, said) in [
+        (
+            with_key(report.to_string()),
+            "Also fixed where it came from: \"Atlas ships in Marhc\"\r\n\
+             1 other page that may say the same is checked next.\r\n\
+             Left as is, so it still says the old thing: \"Old chat\"\r\n\
+             Undo:",
+        ),
+        (
+            "409:{\"error\":\"no\"}".to_string(),
+            "Couldn't check where this came from, so it may still say the old thing.\r\nUndo:",
+        ),
+    ] {
+        let data = tempfile::tempdir().unwrap();
+        let health = health(data.path());
+        let mut sourced = page(CONTENT);
+        sourced["source_memory_ids"] = json!(["mem_1", "mem_2", "mem_3"]);
+        let mut routes = vec![("GET /api/health", health); 6];
+        routes.extend([
+            (
+                "GET /api/pages?status=active&knowledge_only=true&limit=200&offset=0",
+                with_key(json!({ "pages": [sourced] }).to_string()),
+            ),
+            (
+                "GET /api/pages/page_atlas",
+                with_key(json!({ "page": sourced }).to_string()),
+            ),
+            (
+                "GET /api/status",
+                json!({ "is_running": true, "fix_tool": "claude-code" }).to_string(),
+            ),
+            (
+                "POST /api/pages/page_atlas/fix?tool=claude-code",
+                with_key(json!({"version": 5, "replacement": "March"}).to_string()),
+            ),
+            (
+                "POST /api/pages/page_atlas/fix/source?tool=claude-code",
+                answer,
+            ),
+        ]);
+        let (host, requests) = common::spawn_stub(routes);
+        let text = common::in_terminal(
+            &person(&host, data.path()),
+            &["fix", "Atlas", "--text", "Marhc", "--note", "spelling"],
+            "",
+        );
+        assert!(text.contains(said), "{text}");
+        let (_, body) = requests
+            .try_iter()
+            .find(|(line, _)| line == "POST /api/pages/page_atlas/fix/source?tool=claude-code")
+            .expect("the source was asked about");
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap(),
+            json!({"version": 5, "start": 24, "was": "Marhc", "now": "March", "note": "spelling"})
+        );
+    }
+}
+
 #[test]
 fn an_ai_tool_session_or_pipe_is_refused_and_nothing_is_sent() {
     // An AI tool's shell that names no tool still has no terminal.

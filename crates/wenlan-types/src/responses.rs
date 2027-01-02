@@ -1624,6 +1624,40 @@ pub struct FixPageRangeResponse {
     pub tool: Option<String>,
 }
 
+/// One source of a fixed sentence, or a page that uses it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FixSourceItem {
+    /// `memory`, `page`, or what kind of source was left as it is.
+    pub kind: String,
+    pub id: String,
+    pub title: String,
+    /// Why it was left as it is: `original`, `locked`, `shared`, `unsure`,
+    /// `never_said_it`, or `changed_since` after an Undo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+}
+
+/// Result of `POST /api/pages/{id}/fix/source`.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct FixSourceReport {
+    pub corrected: Vec<FixSourceItem>,
+    pub left: Vec<FixSourceItem>,
+    /// Other pages that may say the old thing too; they are checked next.
+    pub pages_to_check: Vec<FixSourceItem>,
+    /// The fixed page's version, when correcting its source moved it on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_version: Option<i64>,
+}
+
+/// Sources left in place when a page is put back.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct SourcesPutBackReport {
+    pub left: Vec<FixSourceItem>,
+    /// The fix was stopped halfway: `left` may not be all, even when empty.
+    #[serde(default)]
+    pub left_may_be_incomplete: bool,
+}
+
 /// Why `POST /api/pages/{id}/fix` wrote nothing, sent as `code` in the error
 /// body next to `error` (one plain sentence) and `current_version`. Clients
 /// switch on the code, never on the text.
@@ -1741,6 +1775,8 @@ pub struct PageReviewRequiredResponse {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ManualPageWriteResponse {
     pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sources_put_back: Option<SourcesPutBackReport>,
     pub projection_status: PageProjectionStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub projection_error: Option<String>,
@@ -3697,6 +3733,7 @@ mod manual_page_projection_compatibility_tests {
     fn committed_save_with_pending_projection_decodes_as_saved_for_existing_clients() {
         let response = ManualPageWriteResponse {
             basis_confirm: None,
+            sources_put_back: None,
             ok: true,
             projection_status: PageProjectionStatus::Pending,
             projection_error: Some("external edit preserved".into()),

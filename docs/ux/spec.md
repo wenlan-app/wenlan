@@ -1390,21 +1390,38 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `UX-WHO-18: keyboard only: select, open the box, fix`,
   `UX-WHO-18: a refused fix says why and changes nothing`,
   `UX-WHO-18: after a short fix, Fix now waits for a new selection, which sends exactly its words`.
-- **UX-WHO-19** `planned` One Fix now also reaches the source. When the
+- **UX-WHO-19** `shipped` One Fix now also reaches the source. When the
   sentence came from a memory or another Wenlan page that says the same wrong
-  thing, that source is corrected too, and other pages that use it are checked
-  next. The page says what else was fixed, and one Undo puts all of it back.
+  thing, that source is corrected too. Pages waiting on a corrected memory are
+  listed for checking when the model can check sentences. The page says what
+  else was fixed, and one Undo puts it back unless a page was locked since.
+  Undo names a locked page and leaves it as it is.
+  If Undo is pressed while the source is still being corrected, it waits for
+  the correction and then puts everything back. Putting the page back before a
+  fix also puts that fix's sources back and names anything left and why. An AI
+  tool can put the page back and is told which sources stay as they are.
   Your own files, imported texts and old chats are left as they are, and the
   page says that they still say the old thing. If the source could not be
   corrected, the fix on the page stands and the page says so. If Wenlan was
-  stopped halfway, Undo changes nothing, names what to look at and says that
-  this may not be all, so pages that use these should be looked at too. Whatever
-  shows an Undo must say that once it is connected, also when there is nothing to
-  name; today only the part underneath exists and marks it in its answer
-  (proposed by the agents, not yet confirmed by Qi-Xuan).
+  stopped halfway, the page still goes back and what can be recognised goes
+  back. The person is told what stayed, that other things may have changed,
+  and to look at pages that use them (proposed by the agents, not yet confirmed
+  by Qi-Xuan).
   Qi-Xuan, 2026-12-31: "The source like memories, file, page, and many more can
   be fixed quickly", then "yes" to this behaviour (that the fix stands when
   its source could not be corrected is the agents' own addition).
+  Sources are remembered when the fix is saved, and sources in another Space are left as they are.
+  Tests: `ux_who_19_undo_leaves_pages_locked_since`,
+  `ux_who_19_no_pages_listed_when_model_cannot_check_sentences`,
+  `ux_who_19_sources_stay_as_they_were_when_fixed`,
+  `ux_who_19_sources_in_another_space_are_left`,
+  `ux_who_19_the_memory_behind_the_sentence_is_corrected_and_one_undo_brings_it_back`,
+  `ux_who_19_source_page_is_corrected_and_undone_exactly`,
+  `ux_who_19_one_undo_puts_back_the_other_pages`,
+  `ux_who_19_an_undo_after_a_stop_says_the_list_may_not_be_all`,
+  `ux_who_19_undo_before_the_source_answers_still_puts_the_source_back`,
+  `ux_who_19_undo_prints_what_is_saved_after_everything_went_back` and
+  `ux_who_19_the_strip_says_what_else_was_fixed_and_one_undo_puts_all_back`.
 - **UX-WHO-4** `shipped` Info → This sentence shows the source-check reason for
   the sentence under the cursor and lets the person ask AI to recheck only that
   sentence. Ordinary page prose has no inline Source check interruption.

@@ -6563,6 +6563,8 @@ mod page_draft_command_tests {
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum UpdatePageOutcome {
     Saved {
+        #[serde(rename = "sourcesPutBack", skip_serializing_if = "Option::is_none")]
+        sources_put_back: Option<serde_json::Value>,
         /// Present only when the save carried `confirm_basis`.
         #[serde(rename = "basisConfirm", skip_serializing_if = "Option::is_none")]
         basis_confirm: Option<wenlan_types::page_basis::BasisConfirmOutcome>,
@@ -6627,6 +6629,9 @@ fn map_page_update_result(
 ) -> Result<UpdatePageOutcome, String> {
     match result {
         Ok(response) if response.ok => Ok(UpdatePageOutcome::Saved {
+            sources_put_back: response
+                .sources_put_back
+                .map(|report| serde_json::to_value(report).expect("source report serializes")),
             basis_confirm: response.basis_confirm,
             skipped_tools: response.skipped_tools,
         }),
@@ -6779,6 +6784,7 @@ mod update_page_outcome_tests {
     #[test]
     fn successful_page_write_maps_to_saved() {
         let result = map_page_update_result(Ok(responses::ManualPageWriteResponse {
+            sources_put_back: None,
             ok: true,
             projection_status: responses::PageProjectionStatus::Synced,
             projection_error: None,
@@ -6789,6 +6795,7 @@ mod update_page_outcome_tests {
         assert_eq!(
             result,
             Ok(UpdatePageOutcome::Saved {
+                sources_put_back: None,
                 basis_confirm: None,
                 skipped_tools: Vec::new(),
             })
@@ -6804,6 +6811,7 @@ mod update_page_outcome_tests {
             BasisConfirmOutcome::NotSaved,
         ] {
             let result = map_page_update_result(Ok(responses::ManualPageWriteResponse {
+                sources_put_back: None,
                 ok: true,
                 projection_status: responses::PageProjectionStatus::Synced,
                 projection_error: None,
@@ -6813,6 +6821,7 @@ mod update_page_outcome_tests {
             assert_eq!(
                 result,
                 Ok(UpdatePageOutcome::Saved {
+                    sources_put_back: None,
                     basis_confirm: Some(outcome),
                     skipped_tools: Vec::new(),
                 })
@@ -6823,12 +6832,14 @@ mod update_page_outcome_tests {
     #[test]
     fn the_saved_outcome_serializes_with_camel_case_basis_confirm_only_when_present() {
         let plain = serde_json::to_value(UpdatePageOutcome::Saved {
+            sources_put_back: None,
             basis_confirm: None,
             skipped_tools: Vec::new(),
         })
         .unwrap();
         assert_eq!(plain, serde_json::json!({ "outcome": "saved" }));
         let confirmed = serde_json::to_value(UpdatePageOutcome::Saved {
+            sources_put_back: None,
             basis_confirm: Some(wenlan_types::page_basis::BasisConfirmOutcome::MovedOn),
             skipped_tools: Vec::new(),
         })
@@ -6838,6 +6849,7 @@ mod update_page_outcome_tests {
             serde_json::json!({ "outcome": "saved", "basisConfirm": "moved_on" })
         );
         let skipped = serde_json::to_value(UpdatePageOutcome::Saved {
+            sources_put_back: None,
             basis_confirm: None,
             skipped_tools: vec![wenlan_types::personal_rules::SkippedTool {
                 tool: "codexcli".into(),
@@ -6950,6 +6962,24 @@ pub async fn fix_page_range(
     client
         .post_json_as_person(&fix_page_range_path(&id, tool.as_deref()), &request)
         .await
+}
+
+/// Fix now, second half: correct the memory or page the fixed sentence came from.
+#[tauri::command]
+pub async fn fix_page_source(
+    state: tauri::State<'_, State>,
+    id: String,
+    request: requests::FixSourceRequest,
+    tool: Option<String>,
+) -> Result<responses::FixSourceReport, String> {
+    let client = daemon_client(&state).await;
+    client
+        .post_json_as_person(&fix_source_path(&id, tool.as_deref()), &request)
+        .await
+}
+
+fn fix_source_path(id: &str, tool: Option<&str>) -> String {
+    fix_page_range_path(id, tool).replacen("/fix", "/fix/source", 1)
 }
 
 /// The fix route for page `id`, saying which tool the box named, so the

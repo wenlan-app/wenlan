@@ -174,6 +174,7 @@ export class TauriMockRuntime {
   private pagesInChat = true;
   private pagesInChatBesideModel = false;
   private projectionFailureIssued = false;
+  private fixSourcePending: Promise<void> | undefined;
 
   constructor(
     private readonly fixture: SpacesNavigationFixture,
@@ -252,7 +253,13 @@ export class TauriMockRuntime {
       return { ...activity, state: this.backgroundAiEnabled ? activity.state : "off" };
     }
     const delay = this.delays[command];
-    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    if (command === "fix_page_source") {
+      const pending = new Promise<void>((resolve) => setTimeout(resolve, delay ?? 0));
+      this.fixSourcePending = pending;
+      await pending;
+      if (this.fixSourcePending === pending) this.fixSourcePending = undefined;
+    } else if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    if (command === "update_page" && optionalValue(args, "restoredFrom") !== undefined) await this.fixSourcePending;
 
     if (this.skills.supports(command)) return this.skills.invoke(command, args as Record<string, unknown> | undefined);
     if (this.research.supports(command)) return this.research.invoke(command, args, this.spaces, this.pages, (this.fixture.documents ?? []).map(document => document.file), this.refinements);
@@ -479,6 +486,8 @@ export class TauriMockRuntime {
       case "rename_page": return this.renamePage(args);
       case "update_page": return this.updatePage(args);
       case "fix_page_range": return this.fixPageRange(args);
+      case "fix_page_source":
+        return this.pageScenario.fixSource ?? { corrected: [], left: [], pages_to_check: [] };
       case "get_fix_tool": {
         const answers = this.pageScenario.fixToolAnswers;
         if (answers?.length) return answers[Math.min(this.fixToolAsked++, answers.length - 1)];
@@ -827,9 +836,8 @@ export class TauriMockRuntime {
             this.pages,
           )
         : undefined;
-    const outcome: UpdatePageOutcome = basisConfirm
-      ? { outcome: "saved", basisConfirm }
-      : { outcome: "saved" };
+    const sourcesPutBack = optionalValue(args, "restoredFrom") !== undefined ? { left: [...(this.pageScenario.undoFixSourceLeft ?? [])], left_may_be_incomplete: false } : undefined;
+    const outcome: UpdatePageOutcome = { outcome: "saved", ...(basisConfirm ? { basisConfirm } : {}), ...(sourcesPutBack ? { sourcesPutBack } : {}) };
     this.updatePageReceipts.set(receiptKey, {
       input: structuredClone(input),
       outcome: structuredClone(outcome),

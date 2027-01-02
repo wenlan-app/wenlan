@@ -8,7 +8,8 @@
 
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
-use wenlan_types::requests::FixPageRangeRequest;
+use wenlan_types::requests::{FixPageRangeRequest, FixSourceRequest};
+use wenlan_types::responses::{FixSourceItem, FixSourceReport};
 
 use crate::client::{FixRefusal, WenlanClient};
 use crate::output::ResolvedFormat;
@@ -68,6 +69,18 @@ pub async fn run(
         Err(refusal) => bail!("{}", terminal_message(&refusal, &id, tool)),
     };
     let by = tool_name(fixed.tool.as_deref().or(tool).unwrap_or("claude-code"));
+    // The page is right already; where the words came from follows. If that
+    // fails, the fix stands and the reply says so.
+    eprintln!("Checking where this came from…");
+    let req = FixSourceRequest {
+        version: fixed.version,
+        start,
+        was: text.to_string(),
+        now: fixed.replacement.clone(),
+        note: note.to_string(),
+    };
+    let source = client.fix_page_source_as_person(&id, &req, sent).await.ok();
+    let source_lines = source_lines(source.as_ref());
     let (before, after) = lines_around(&current.content, start, end, &fixed.replacement);
     let undo = format!(
         "wenlan undo {}",
@@ -83,15 +96,69 @@ pub async fn run(
             "replacement": fixed.replacement,
             "tool": fixed.tool.as_deref().or(tool),
             "undo": undo,
+            "source": source,
         }))?,
         ResolvedFormat::Table => format!(
-            "Fixed \"{}\" with {by}.\nBefore: {before}\nAfter:  {after}\nUndo:   {undo}{}",
+            "Fixed \"{}\" with {by}.\nBefore: {before}\nAfter:  {after}\n{}Undo:   {undo}{}",
             super::skills::one_line(&current.title),
+            source_lines,
             super::receipt::opener(client.base_url())
                 .command_context()
                 .unwrap_or_default()
         ),
     })
+}
+
+/// What was fixed where the words came from, a line each; as the strip above
+/// a fixed sentence says it in the app (`fixSource.ts`).
+fn source_lines(report: Option<&FixSourceReport>) -> String {
+    let Some(report) = report else {
+        return "Couldn't check where this came from, so it may still say the old thing.\n".into();
+    };
+    let mut lines = String::new();
+    if !report.corrected.is_empty() {
+        lines += &format!(
+            "Also fixed where it came from: {}\n",
+            source_names(&report.corrected)
+        );
+    }
+    match report.pages_to_check.len() {
+        0 => {}
+        1 => lines += "1 other page that may say the same is checked next.\n",
+        n => lines += &format!("{n} other pages that may say the same are checked next.\n"),
+    }
+    let left: Vec<_> = report
+        .left
+        .iter()
+        .filter(|source| source.why.as_deref() != Some("never_said_it"))
+        .cloned()
+        .collect();
+    if !left.is_empty() {
+        lines += &format!(
+            "Left as is, so it still says the old thing: {}\n",
+            source_names(&left)
+        );
+    }
+    lines
+}
+
+pub(crate) fn source_names(sources: &[FixSourceItem]) -> String {
+    let mut names: Vec<String> = sources
+        .iter()
+        .filter(|source| !source.title.trim().is_empty())
+        .map(|source| {
+            // A memory's title is often a whole sentence: no second full stop.
+            let title = super::skills::one_line(&source.title);
+            format!("\"{}\"", title.trim_end_matches(['.', '。']))
+        })
+        .collect();
+    // A source that is gone or can't be read has no title to show.
+    match sources.len() - names.len() {
+        0 => {}
+        1 => names.push("1 source without a name".into()),
+        n => names.push(format!("{n} sources without a name")),
+    }
+    names.join(", ")
 }
 
 /// The page with this title among the person's own pages, topic pages left
@@ -269,10 +336,22 @@ mod tests {
             read("active"),
             status("codex"),
             json!({"version": 5, "replacement": "March", "tool": "codex"}).to_string(),
+            json!({"corrected": [], "left": [], "pages_to_check": []}).to_string(),
         ];
         let (said, seen) = fix(answers, "Atlas", "Marhc", ResolvedFormat::Table).await;
         let code = wenlan_types::undo::undo_code("page", "page_atlas", 5);
-        let context = &seen[4];
+        // The source is asked about after the page, as the person too.
+        assert!(
+            seen[4].starts_with("post /api/pages/page_atlas/fix/source"),
+            "{}",
+            seen[4]
+        );
+        assert!(
+            seen[4].contains("x-wenlan-caller: person\r\n"),
+            "{}",
+            seen[4]
+        );
+        let context = &seen[5];
         assert!(context.contains("WENLAN_HOST"), "{context}");
         assert_eq!(
             said.unwrap(),
