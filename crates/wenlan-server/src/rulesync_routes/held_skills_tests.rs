@@ -45,6 +45,118 @@ fn shipped_brief(target: &str) -> AdoptedSkill {
 }
 
 #[test]
+fn obsolete_builtin_copy_reads_current_plugin() {
+    let f = crate::rulesync_routes::tests::Fixture::new();
+    f.adopt_from_plan();
+    std::fs::create_dir_all(f.setup.home.join(".claude")).unwrap();
+    std::fs::write(
+        f.setup.home.join(".claude/settings.json"),
+        r#"{"enabledPlugins":{"wenlan@7xuanlu-wenlan":true}}"#,
+    )
+    .unwrap();
+    let mut old = shipped_brief("musecode");
+    old.locations.insert(
+        "musecode".into(),
+        BTreeSet::from([PathBuf::from(".config/muse/skills/brief")]),
+    );
+    assert!(super::super::share::is_old_wenlan_copy(&old));
+    let mut held = held_skills(
+        &[old],
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+    held.iter_mut()
+        .find(|skill| skill.summary.name == "brief")
+        .unwrap()
+        .summary
+        .description = Some("Old brief".into());
+    add_observed_wenlan_skills(&f.setup.home, None, None, &["claudecode"], &mut held);
+    let skill = held
+        .iter()
+        .find(|skill| skill.summary.name == "brief")
+        .unwrap();
+    assert_eq!(
+        read_one(&held, "brief", None).unwrap().text,
+        include_str!("../../../../plugin/skills/brief/SKILL.md")
+    );
+    assert_ne!(skill.summary.description.as_deref(), Some("Old brief"));
+}
+
+#[test]
+fn modified_builtin_copy_keeps_adopted_text_and_extra_files() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join(".claude")).unwrap();
+    std::fs::write(
+        home.path().join(".claude/settings.json"),
+        r#"{"enabledPlugins":{"wenlan@7xuanlu-wenlan":true}}"#,
+    )
+    .unwrap();
+    let mut old = shipped_brief("musecode");
+    old.files
+        .get_mut(Path::new("SKILL.md"))
+        .unwrap()
+        .extend_from_slice(b"\nPersonal addition.\n");
+    let mut held = held_skills(
+        &[old],
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+    add_observed_wenlan_skills(home.path(), None, None, &["claudecode"], &mut held);
+    assert!(read_one(&held, "brief", None)
+        .unwrap()
+        .text
+        .contains("Personal addition."));
+
+    let mut with_extra = shipped_brief("musecode");
+    with_extra
+        .files
+        .insert(PathBuf::from("notes.md"), b"My notes".to_vec());
+    let mut held = held_skills(
+        &[with_extra],
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+    add_observed_wenlan_skills(home.path(), None, None, &["claudecode"], &mut held);
+    assert_eq!(
+        read_one(&held, "brief", Some("notes.md")).unwrap().text,
+        "My notes"
+    );
+}
+
+#[test]
+fn marker_only_builtin_copy_keeps_adopted_text() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join(".config/muse/skills/wenlan-brief");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("SKILL.md"), "stale").unwrap();
+    std::fs::write(folder.join(".wenlan-managed"), "0123456789abcdef").unwrap();
+    let mut old = adopted(
+        "brief",
+        false,
+        &["musecode"],
+        &skill_md("brief", "Adopted text"),
+    );
+    old.files.insert(
+        PathBuf::from(".wenlan-managed"),
+        b"0123456789abcdef".to_vec(),
+    );
+    let mut held = held_skills(
+        &[old],
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+    add_observed_wenlan_skills(home.path(), None, None, &["musecode"], &mut held);
+    assert!(read_one(&held, "brief", None)
+        .unwrap()
+        .text
+        .contains("Adopted text"));
+}
+
+#[test]
 fn ux_skill_42_canonical_named_copy_does_not_hide_personal_skill() {
     let mut own = adopted("brief", true, &["musecode"], &skill_md("brief", "Wenlan"));
     own.files.insert(

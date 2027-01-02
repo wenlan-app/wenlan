@@ -656,11 +656,24 @@ async fn remove_in(
         request.shared,
         request.expected_folders,
     );
+    let obsolete_copy_version = request.obsolete_copy_version;
     if !crate::rulesync_routes::is_skill_name(&name) {
         return Err(remove_error(RegistryError::NotFound));
     }
     let _one_at_a_time = SKILLS_CHANGE_LOCK.lock().await;
     on_disk(move || {
+        if let Some(version) = obsolete_copy_version {
+            if tool.is_some() || shared || expected_folders.as_ref().is_none_or(|folders| !folders.is_empty()) {
+                return Err(ServerError::Conflict("Refresh the skill preview before removing it.".into()));
+            }
+            if !matches!(delivery, Delivery::Rulesync(Some(_))) {
+                return Err(ServerError::Conflict("This Wenlan cannot remove that old copy.".into()));
+            }
+            let setup = crate::rulesync_routes::Setup::system_read_only().map_err(internal)?;
+            return setup.remove_obsolete_builtin(&root, &name, &version)
+                .map_err(removal_error)?
+                .ok_or_else(|| remove_error(RegistryError::NotFound));
+        }
         let mut kept = Vec::new();
         let folders = match delivery {
             Delivery::Legacy(_) if tool.is_some() => {
@@ -841,15 +854,25 @@ async fn preview_remove_in(
     }
     let (root, delivery) = (world.root.clone(), world.delivery.clone());
     let (name, tool) = (request.name, request.tool);
-    let folders = on_disk(move || match delivery {
+    let (folders, obsolete_copy_version) = on_disk(move || match delivery {
         Delivery::Rulesync(Some(_)) => {
-            let setup = crate::rulesync_routes::Setup::system().map_err(internal)?;
-            Ok::<_, ServerError>(
+            let setup = crate::rulesync_routes::Setup::system_read_only().map_err(internal)?;
+            let obsolete = if tool.is_none() {
+                // A failed eligibility check never authorizes the special removal.
+                setup.preview_obsolete_builtin(&root, &name).ok().flatten()
+            } else {
+                None
+            };
+            if obsolete.is_some() {
+                return Ok((Vec::new(), obsolete));
+            }
+            Ok::<_, ServerError>((
                 setup
                     .preview_remove_skill(&root, &name, tool.as_deref())
                     .map_err(removal_error)?
                     .unwrap_or_default(),
-            )
+                obsolete,
+            ))
         }
         Delivery::Legacy(tools) => {
             if tool.is_some() {
@@ -857,12 +880,15 @@ async fn preview_remove_in(
                     "Removing a skill from one tool needs Wenlan's personal rules.".into(),
                 ));
             }
-            Ok(legacy_skill_folders(&root, &tools, &name)
-                .into_iter()
-                .map(|path| path.display().to_string())
-                .collect())
+            Ok((
+                legacy_skill_folders(&root, &tools, &name)
+                    .into_iter()
+                    .map(|path| path.display().to_string())
+                    .collect(),
+                None,
+            ))
         }
-        Delivery::Rulesync(None) => Ok(Vec::new()),
+        Delivery::Rulesync(None) => Ok((Vec::new(), None)),
     })
     .await??;
     let shared = folders.iter().any(|folder| {
@@ -870,7 +896,11 @@ async fn preview_remove_in(
             parent.ends_with(Path::new(wenlan_core::skill_locations::AGENT_SKILLS_DIR))
         })
     });
-    Ok(SkillRemovePreview { folders, shared })
+    Ok(SkillRemovePreview {
+        folders,
+        shared,
+        obsolete_copy_version,
+    })
 }
 
 fn legacy_skill_folders(root: &Path, tools: &[PathBuf], name: &str) -> Vec<PathBuf> {

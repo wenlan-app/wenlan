@@ -183,7 +183,7 @@ pub(super) fn listed_adopted_name(skill: &AdoptedSkill) -> String {
     skill.name.clone()
 }
 
-fn canonical_wenlan_name(name: &str) -> Option<&'static str> {
+pub(super) fn canonical_wenlan_name(name: &str) -> Option<&'static str> {
     let mut candidate = name;
     loop {
         if let Some(owned) = WENLAN_OWN_SKILLS
@@ -233,34 +233,39 @@ fn add_observed_wenlan_skills(
 ) {
     let default_codex_home = home.join(".codex");
     for (name, text) in WENLAN_OWN_SKILL_SOURCES {
-        if skills.iter().any(|skill| {
+        let existing = skills.iter().position(|skill| {
             skill.wenlan_owned && canonical_wenlan_name(&skill.summary.name) == Some(*name)
-        }) {
-            continue;
-        }
+        });
         let mut listed_name = (*name).to_owned();
-        while skills.iter().any(|skill| skill.summary.name == listed_name) {
+        while existing.is_none() && skills.iter().any(|skill| skill.summary.name == listed_name) {
             listed_name = format!("wenlan-{listed_name}");
         }
-        let observed = managed.iter().any(|target_id| {
-            let regular_copy = PERSONAL_TARGETS
-                .iter()
-                .find(|target| target.id == *target_id)
-                .is_some_and(|target| has_managed_wenlan_copy(home, target, name));
-            let kimi_copy = wenlan_bundle_copy_name(name).is_some_and(|copy| {
-                kimi_skill_roots(home, config_dir, target_id)
-                    .iter()
-                    .any(|root| {
-                        let folder = root.join(&copy);
-                        folder.join("SKILL.md").is_file()
-                            && folder.join(".wenlan-managed").is_file()
-                    })
-            });
+        if let Some(index) = existing {
+            listed_name = skills[index].summary.name.clone();
+        }
+        let plugin_observed = managed.iter().any(|target_id| {
             plugin_enabled_at(home, codex_home.unwrap_or(&default_codex_home), target_id)
-                || regular_copy
-                || kimi_copy
         });
-        if !observed {
+        let observed = plugin_observed
+            || managed.iter().any(|target_id| {
+                let regular_copy = PERSONAL_TARGETS
+                    .iter()
+                    .find(|target| target.id == *target_id)
+                    .is_some_and(|target| has_managed_wenlan_copy(home, target, name));
+                let kimi_copy = wenlan_bundle_copy_name(name).is_some_and(|copy| {
+                    kimi_skill_roots(home, config_dir, target_id)
+                        .iter()
+                        .any(|root| {
+                            let folder = root.join(&copy);
+                            folder.join("SKILL.md").is_file()
+                                && folder.join(".wenlan-managed").is_file()
+                        })
+                });
+                regular_copy || kimi_copy
+            });
+        if !observed
+            || existing.is_some_and(|index| !plugin_observed || !skills[index].exact_builtin_copy)
+        {
             continue;
         }
         let mut files = BTreeMap::from([(PathBuf::from("SKILL.md"), text.as_bytes().to_vec())]);
@@ -282,13 +287,17 @@ fn add_observed_wenlan_skills(
             None,
             false,
         ) {
-            skills.push(skill);
+            if let Some(index) = existing {
+                skills[index] = skill;
+            } else {
+                skills.push(skill);
+            }
         }
     }
     skills.sort_by(|left, right| left.summary.name.cmp(&right.summary.name));
 }
 
-fn plugin_enabled_at(home: &Path, codex_home: &Path, target: &str) -> bool {
+pub(super) fn plugin_enabled_at(home: &Path, codex_home: &Path, target: &str) -> bool {
     match target {
         "claudecode" => std::fs::read(home.join(".claude/settings.json"))
             .ok()
@@ -321,6 +330,7 @@ pub(super) struct HeldSkill {
     pub(super) summary: HeldSkillSummary,
     bytes: BTreeMap<String, Vec<u8>>,
     wenlan_owned: bool,
+    exact_builtin_copy: bool,
 }
 
 /// Merge the three stores. A name is listed once: the personal setup wins,
@@ -676,6 +686,9 @@ fn one_skill(
     owned: bool,
 ) -> Option<HeldSkill> {
     let wenlan_owned = store == HeldSkillStore::Builtin || owned;
+    let exact_builtin_copy = wenlan_owned
+        && canonical_wenlan_name(&name)
+            .is_some_and(|canonical| super::skill_remove::is_exact_builtin_copy(canonical, &files));
     let bytes: BTreeMap<String, Vec<u8>> = files
         .into_iter()
         .filter_map(|(path, bytes)| listed_path(&path).map(|path| (path, bytes)))
@@ -714,6 +727,7 @@ fn one_skill(
         },
         bytes,
         wenlan_owned,
+        exact_builtin_copy,
     })
 }
 
@@ -751,6 +765,7 @@ fn withheld_skill(
         },
         bytes: BTreeMap::new(),
         wenlan_owned: false,
+        exact_builtin_copy: false,
     }
 }
 

@@ -78,6 +78,34 @@ fn validate_adopted_skill_locations(skill: &AdoptedSkill) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn is_exact_builtin_copy(name: &str, files: &SkillFiles) -> bool {
+    // The legacy digests are the plugin at public commit 5a7b097ba0 after
+    // its two deterministic adapter substitutions. Only exact copies qualify.
+    let (current, legacy) = match name {
+        "brief" => (
+            include_bytes!("../../../../plugin/skills/brief/SKILL.md").as_slice(),
+            "471ed8cfdb0f9443be96855156d511d7db626c0998cf2043f9cf5a69177a6b14",
+        ),
+        "capture" => (
+            include_bytes!("../../../../plugin/skills/capture/SKILL.md").as_slice(),
+            "0b9e2016b8a3c2d06f763a99434b1d3fd270c22319cfd2c77d24ba60ee9fc8f5",
+        ),
+        "handoff" => (
+            include_bytes!("../../../../plugin/skills/handoff/SKILL.md").as_slice(),
+            "8b6762c5bf884f39f5317f9ec2eabb6d363f64e6bae78c85e6e1c860d2b87299",
+        ),
+        "recall" => (
+            include_bytes!("../../../../plugin/skills/recall/SKILL.md").as_slice(),
+            "8251da3bc7f787527f46d4d081adcbd46e8cba4d5b143b5504deffe41914cc55",
+        ),
+        _ => return false,
+    };
+    files.len() == 1
+        && files.get(Path::new("SKILL.md")).is_some_and(|bytes| {
+            bytes == current || format!("{:x}", Sha256::digest(bytes)) == legacy
+        })
+}
+
 /// A removal Wenlan refused before it took anything away. The words are for
 /// the person.
 #[derive(Debug)]
@@ -1420,6 +1448,104 @@ fn is_rule(kind: &Kind) -> bool {
 }
 
 impl Setup {
+    fn obsolete_builtin_version_locked(
+        &self,
+        registry_root: &Path,
+        manifest: &Manifest,
+        name: &str,
+    ) -> Result<Option<String>> {
+        let conflicts = |names: &BTreeSet<String>| {
+            names
+                .iter()
+                .any(|candidate| super::held_skills::canonical_wenlan_name(candidate) == Some(name))
+        };
+        let isolated =
+            std::env::var_os("WENLAN_DEV_STATE_DIR").is_some_and(|path| !path.is_empty());
+        let codex_home = (!isolated)
+            .then(|| std::env::var_os("CODEX_HOME"))
+            .flatten()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.home.join(".codex"));
+        if super::held_skills::canonical_wenlan_name(name) != Some(name)
+            || !PERSONAL_TARGETS.iter().any(|target| {
+                super::active_skill_target(&self.home, manifest, target)
+                    && super::held_skills::plugin_enabled_at(&self.home, &codex_home, target.id)
+            })
+            || !manifest.pending.is_empty()
+            || !manifest.stages.is_empty()
+            || !manifest.extension_paths.is_empty()
+            || !manifest.recovery_issues.is_empty()
+            || manifest.rule_share.is_some()
+            || manifest.personal_rule_journal.is_some()
+            || manifest.settings_batch.is_some()
+            || !manifest.keys.intents.is_empty()
+            || !manifest.keys.writes.is_empty()
+            || conflicts(&rulesync_registry::kept_skill_names(&self.data)?)
+            || conflicts(&rulesync_registry::with_sources_lock(|| {
+                let mut names = skill_registry::held_personal_names(registry_root)?;
+                names.extend(
+                    skill_registry::list_installed(registry_root)
+                        .into_iter()
+                        .map(|skill| skill.name),
+                );
+                Ok::<_, anyhow::Error>(names)
+            })??)
+        {
+            return Ok(None);
+        }
+        let matches: Vec<_> = manifest
+            .master
+            .skills
+            .iter()
+            .filter(|skill| super::held_skills::canonical_wenlan_name(&skill.name) == Some(name))
+            .collect();
+        let [skill] = matches.as_slice() else {
+            return Ok(None);
+        };
+        if skill.name != name
+            || skill.shared
+            || skill.upstream.is_some()
+            || skill.files.len() != 1
+            || !skill.files.contains_key(Path::new("SKILL.md"))
+            || !is_exact_builtin_copy(name, &skill.files)
+        {
+            return Ok(None);
+        }
+        validate_adopted_skill_locations(skill)?;
+        let home = self.home_files()?;
+        let folders = skill
+            .locations
+            .values()
+            .flatten()
+            .cloned()
+            .chain(
+                PERSONAL_TARGETS
+                    .iter()
+                    .flat_map(|target| target.skill_roots().map(|root| Path::new(root).join(name))),
+            )
+            .collect::<BTreeSet<_>>();
+        for folder in folders {
+            if !matches!(home.read(&folder, true)?, Snapshot::Absent) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(skill)?)
+        )))
+    }
+
+    pub(crate) fn preview_obsolete_builtin(
+        &self,
+        registry_root: &Path,
+        name: &str,
+    ) -> Result<Option<String>> {
+        let _lock = self.lock()?;
+        let Some(manifest) = self.load()?.filter(|manifest| manifest.adopted) else {
+            return Ok(None);
+        };
+        self.obsolete_builtin_version_locked(registry_root, &manifest, name)
+    }
     fn removed_root(&self) -> Result<FileRoot> {
         Ok(self.data_files()?.with_private_directories())
     }
@@ -2230,6 +2356,25 @@ impl Setup {
         include_shared: bool,
         expected_folders: Option<&[String]>,
     ) -> Result<Option<SkillRemoveResponse>> {
+        self.remove_adopted_skill_checked(name, include_shared, expected_folders, None)
+    }
+
+    pub(crate) fn remove_obsolete_builtin(
+        &self,
+        registry_root: &Path,
+        name: &str,
+        version: &str,
+    ) -> Result<Option<SkillRemoveResponse>> {
+        self.remove_adopted_skill_checked(name, false, Some(&[]), Some((registry_root, version)))
+    }
+
+    fn remove_adopted_skill_checked(
+        &self,
+        name: &str,
+        include_shared: bool,
+        expected_folders: Option<&[String]>,
+        obsolete: Option<(&Path, &str)>,
+    ) -> Result<Option<SkillRemoveResponse>> {
         if !is_skill_name(name) || !self.data.try_exists()? {
             return Ok(None);
         }
@@ -2255,7 +2400,19 @@ impl Setup {
             validate_adopted_skill_locations(skill)?;
         }
         let home = self.home_files()?;
-        self.recover(&home, &mut manifest)?;
+        if let Some((registry_root, version)) = obsolete {
+            if self
+                .obsolete_builtin_version_locked(registry_root, &manifest, name)?
+                .as_deref()
+                != Some(version)
+            {
+                return refuse(format!(
+                    "{name} changed since the preview. Refresh and try again."
+                ));
+            }
+        } else {
+            self.recover(&home, &mut manifest)?;
+        }
         let skills: Vec<AdoptedSkill> = manifest
             .master
             .skills
@@ -4300,6 +4457,121 @@ mod tests {
             fs::create_dir_all(f.setup.home.join(folder)).unwrap();
             f.write(&format!("{folder}/SKILL.md"), SKILL);
         })
+    }
+
+    #[test]
+    fn obsolete_builtin_removal_rechecks_record_and_live_folders() {
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude")).unwrap();
+        f.adopt_from_plan();
+        f.write(
+            ".claude/settings.json",
+            r#"{"enabledPlugins":{"wenlan@7xuanlu-wenlan":true}}"#,
+        );
+        let old = AdoptedSkill {
+            name: "brief".into(),
+            shared: false,
+            targets: BTreeSet::from(["claudecode".into()]),
+            locations: BTreeMap::from([(
+                "claudecode".into(),
+                BTreeSet::from([PathBuf::from(".claude/skills/brief")]),
+            )]),
+            files: BTreeMap::from([(
+                PathBuf::from("SKILL.md"),
+                include_bytes!("../../../../plugin/skills/brief/SKILL.md").to_vec(),
+            )]),
+            upstream: None,
+        };
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        manifest.master.skills = vec![old.clone()];
+        f.setup.save(&manifest).unwrap();
+        let registry = f.setup.data.join("registry");
+        let version = f
+            .setup
+            .preview_obsolete_builtin(&registry, "brief")
+            .unwrap()
+            .unwrap();
+
+        manifest
+            .extension_paths
+            .insert(PathBuf::from(".claude/pending"));
+        f.setup.save(&manifest).unwrap();
+        assert!(f
+            .setup
+            .preview_obsolete_builtin(&registry, "brief")
+            .unwrap()
+            .is_none());
+        assert!(f
+            .setup
+            .remove_obsolete_builtin(&registry, "brief", &version)
+            .is_err());
+        assert!(f
+            .setup
+            .load()
+            .unwrap()
+            .unwrap()
+            .extension_paths
+            .contains(Path::new(".claude/pending")));
+        manifest.extension_paths.clear();
+        f.setup.save(&manifest).unwrap();
+
+        manifest.master.skills[0]
+            .files
+            .get_mut(Path::new("SKILL.md"))
+            .unwrap()
+            .extend_from_slice(b"\nPersonal replacement\n");
+        f.setup.save(&manifest).unwrap();
+        assert!(f
+            .setup
+            .remove_obsolete_builtin(&registry, "brief", &version)
+            .is_err());
+        assert_eq!(
+            f.setup.load().unwrap().unwrap().master.skills,
+            manifest.master.skills
+        );
+
+        manifest.master.skills = vec![old.clone()];
+        f.setup.save(&manifest).unwrap();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/brief")).unwrap();
+        f.write(".claude/skills/brief/SKILL.md", "Personal replacement");
+        assert!(f
+            .setup
+            .remove_obsolete_builtin(&registry, "brief", &version)
+            .is_err());
+        assert_eq!(
+            f.text(".claude/skills/brief/SKILL.md"),
+            "Personal replacement"
+        );
+        fs::rename(
+            f.setup.home.join(".claude/skills/brief"),
+            f.setup.home.join("preserved-personal-brief"),
+        )
+        .unwrap();
+
+        manifest.master.skills.push(AdoptedSkill {
+            files: BTreeMap::from([(PathBuf::from("SKILL.md"), b"Personal".to_vec())]),
+            ..old
+        });
+        f.setup.save(&manifest).unwrap();
+        assert!(f
+            .setup
+            .remove_obsolete_builtin(&registry, "brief", &version)
+            .is_err());
+        assert_eq!(f.setup.load().unwrap().unwrap().master.skills.len(), 2);
+        manifest.master.skills.pop();
+        f.setup.save(&manifest).unwrap();
+        let removed = f
+            .setup
+            .remove_obsolete_builtin(&registry, "brief", &version)
+            .unwrap()
+            .unwrap();
+        assert!(removed.folders.is_empty());
+        assert!(f.setup.load().unwrap().unwrap().master.skills.is_empty());
+        assert!(f.setup.home.join(".claude/settings.json").is_file());
+        assert_eq!(
+            f.text("preserved-personal-brief/SKILL.md"),
+            "Personal replacement"
+        );
     }
 
     fn remove_adopted(f: &Fixture, name: &str) -> Result<Option<SkillRemoveResponse>> {

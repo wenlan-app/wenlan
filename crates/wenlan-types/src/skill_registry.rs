@@ -240,6 +240,9 @@ pub struct SkillRemovePreview {
     pub folders: Vec<String>,
     /// At least one candidate lives in the shared `~/.agents/skills` root.
     pub shared: bool,
+    /// Version of an obsolete adopted built-in, when it alone can be removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub obsolete_copy_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -284,6 +287,8 @@ pub struct SkillRemoveRequest {
     /// match the live candidates when the removal starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_folders: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub obsolete_copy_version: Option<String>,
 }
 
 /// Share a skill held in one personal tool with the other enabled tools.

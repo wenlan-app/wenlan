@@ -218,6 +218,7 @@ async fn rulesync_registry_keeps_checked_sources_without_the_legacy_writer() {
             tool: None,
             shared: false,
             expected_folders: None,
+            obsolete_copy_version: None,
         },
     )
     .await
@@ -460,6 +461,7 @@ async fn install_then_list_then_remove() {
             tool: None,
             shared: false,
             expected_folders: Some(expected_folders),
+            obsolete_copy_version: None,
         },
     )
     .await
@@ -481,6 +483,7 @@ async fn install_then_list_then_remove() {
                 tool: None,
                 shared: false,
                 expected_folders: Some(Vec::new()),
+                obsolete_copy_version: None,
             },
         )
         .await,
@@ -816,6 +819,7 @@ async fn ux_skill_13_an_ai_tool_cannot_install_take_in_or_remove_a_skill() {
                 tool: None,
                 shared: false,
                 expected_folders: None,
+                obsolete_copy_version: None,
             },
         )
         .await;
@@ -1013,6 +1017,7 @@ async fn ux_skill_13_no_change_is_accepted_while_wenlan_listens_beyond_this_comp
             tool: None,
             shared: false,
             expected_folders: None,
+            obsolete_copy_version: None,
         },
     )
     .await;
@@ -1171,6 +1176,7 @@ async fn ux_skill_42_an_ai_tool_cannot_remove_a_skill_from_a_tool() {
                     tool,
                     shared: false,
                     expected_folders: None,
+                    obsolete_copy_version: None,
                 },
             )
             .await;
