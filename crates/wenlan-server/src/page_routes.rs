@@ -2910,9 +2910,16 @@ pub async fn handle_update_page(
     PageResponse<wenlan_types::responses::ManualPageWriteResponse, MemberManualWrite>,
     ServerError,
 > {
-    tokio::spawn(async move { update_page(state, header_space, actor, id, headers, wire).await })
-        .await
-        .map_err(|error| ServerError::Internal(error.to_string()))?
+    tokio::spawn(Box::pin(update_page(
+        state,
+        header_space,
+        actor,
+        id,
+        headers,
+        wire,
+    )))
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
 }
 
 async fn update_page(
@@ -2988,7 +2995,8 @@ async fn update_page(
     // confirmed in this save's own transaction and only if the basis is still
     // at that version, so a save made any other way never confirms. A person's
     // save marks nothing: marks are an agent's statement of what it read.
-    let write = wenlan_core::post_write::page_write(
+    // Boxed: unboxed, this nests deep enough to overflow a 2 MB worker stack.
+    let write = Box::pin(wenlan_core::post_write::page_write(
         &db,
         wenlan_core::post_write::PageWrite::UpdatePreservingSources {
             page_id: &id,
@@ -3036,7 +3044,7 @@ async fn update_page(
                 summary: None,
             },
         },
-    );
+    ));
     let ((result, rule_edit), sources_put_back) = fix::source::restore(
         &db,
         &id,

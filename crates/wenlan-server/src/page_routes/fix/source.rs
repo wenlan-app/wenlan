@@ -99,7 +99,11 @@ pub(in crate::page_routes) async fn restore<T>(
         ..Default::default()
     };
     for undo_id in undo_ids {
-        match source_correction::undo_source_correction(db, &undo_id, root).await {
+        match Box::pin(source_correction::undo_source_correction(
+            db, &undo_id, root,
+        ))
+        .await
+        {
             Ok(undone) => {
                 report.left.extend(left(undone.left));
                 report.left_may_be_incomplete |= undone.left_may_be_incomplete;
