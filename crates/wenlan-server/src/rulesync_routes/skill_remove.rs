@@ -4542,7 +4542,11 @@ mod tests {
             f.text(".claude/skills/brief/SKILL.md"),
             "Personal replacement"
         );
-        fs::remove_dir_all(f.setup.home.join(".claude/skills/brief")).unwrap();
+        fs::rename(
+            f.setup.home.join(".claude/skills/brief"),
+            f.setup.home.join("preserved-personal-brief"),
+        )
+        .unwrap();
 
         manifest.master.skills.push(AdoptedSkill {
             files: BTreeMap::from([(PathBuf::from("SKILL.md"), b"Personal".to_vec())]),
@@ -4564,6 +4568,10 @@ mod tests {
         assert!(removed.folders.is_empty());
         assert!(f.setup.load().unwrap().unwrap().master.skills.is_empty());
         assert!(f.setup.home.join(".claude/settings.json").is_file());
+        assert_eq!(
+            f.text("preserved-personal-brief/SKILL.md"),
+            "Personal replacement"
+        );
     }
 
     fn remove_adopted(f: &Fixture, name: &str) -> Result<Option<SkillRemoveResponse>> {
