@@ -204,6 +204,31 @@ async fn query_brief_preserves_empty_states() {
 }
 
 #[tokio::test]
+async fn query_topic_returns_scoped_hits_before_the_first_handoff() {
+    let mock = MockServer::start().await;
+    let mut payload = brief();
+    payload.state = wenlan_types::BriefReadState::BriefNotCreated;
+    payload.brief = None;
+    Mock::given(method("POST"))
+        .and(path("/api/brief"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(payload))
+        .mount(&mock)
+        .await;
+    let result = server(&mock, TransportMode::Http, ToolProfile::QueryOnly)
+        .brief_impl(brief_params())
+        .await
+        .unwrap();
+    assert_output(
+        &result,
+        json!({
+            "state":"brief_not_created", "space":"fixture", "brief":null,
+            "related_context":{"query":"evidence", "results":[expected_hit()]},
+            "code_basis_pending":null, "getting_started":null
+        }),
+    );
+}
+
+#[tokio::test]
 async fn query_brief_carries_a_new_users_next_step() {
     let mock = MockServer::start().await;
     let mut payload = serde_json::to_value(brief()).unwrap();

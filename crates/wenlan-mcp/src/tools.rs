@@ -5776,11 +5776,7 @@ impl WenlanMcpServer {
                 output
             }
         };
-        if let Some(related) = response
-            .related_context
-            .as_ref()
-            .filter(|_| response.state != wenlan_types::BriefReadState::SpaceNotResolved)
-        {
+        if let Some(related) = response.scoped_context() {
             let results_json = if related.results.is_empty() {
                 "none".to_string()
             } else {
@@ -10299,7 +10295,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Read the current Space Brief when resuming project work or when the user asks to catch up. Every item returns its one-line text and id; AI-facing details are omitted unless `item` names that id or a topic uniquely matches an open item. Omit `topic` to return only the Brief, or provide it to append separately labeled related context from the same Space, even before a Brief exists. Reads never create or mutate a Brief; the first handoff update can create it.",
+        description = "Catch up on project work. Omit `topic` for the Brief alone (one line and id per item). A topic adds saved context from the same Space even before the first handoff, plus details if one open item matches. Pass `item` for that id's details instead. Reads never create or change a Brief.",
         annotations(
             title = "Brief",
             read_only_hint = true,
@@ -12210,7 +12206,7 @@ const BRIEF_GETTING_STARTED: &str = "While the library is new, brief also return
 /// Web-write keeps the query-only wording except where it forbids saving.
 fn query_surface_description(name: &str, allows_writes: bool) -> String {
     let text: &str = match name {
-                    "brief" => "Read an existing Space Brief to catch up on project work. Omit topic for the Brief alone, or provide a topic for separately labeled related context from the same Space, even before a Brief exists, and details of one unambiguous matching open item. Returns the resolution state, Space, optional Brief summary and active/backlog items, and optional related context. This tool does not create or update a Brief; report missing or unresolved context without inventing it.",
+                    "brief" => "Catch up on project work. Omit topic for the Brief alone. A topic adds related context from the same Space even before the first handoff, plus details if one open item matches. Returns the state, Space and any Brief and results. Report missing or unresolved context without inventing it. Reads never create or change a Brief.",
                     "recall" => "Use this when the user asks to retrieve a saved fact, decision, lesson, or reference within the authorized Space. Do not use for general knowledge unrelated to the library, saving or changing memories, installing software, starting a daemon, or configuring a connection. Searching for setup instructions is not a substitute for performing a requested installation. Provide a natural-language query and omit memory_type by default; do not infer its stored tag from words in the title or query, and use that filter only when the user explicitly requests it or the stored classification is known. You may set a result limit or request reranking. If an inferred optional filter returns no results, retry without that inferred filter in the same authorized Space; never remove an explicit user filter or broaden Space. Returns matching memories and supplemental pages with source IDs, titles, content, the day each was last changed, and archive and pending-review status. `waiting_for_update` marks a page whose sources changed since it was written, or with a sentence that waits for the user's answer: trust a memory that disagrees with it, whichever day is later, and say so if you rely on the page. When citing a result, cite its returned human-readable title; its source_id is an opaque tool identifier that may contain a local path, so do not use the source_id as the citation label and do not invent a URL for it. Preserve and reuse exact IDs verbatim for follow-up calls. Search records the query and accessed memory IDs in local activity history; it does not rewrite stored knowledge.",
                     "get_page_sources" => "Look up the supporting sources for an existing knowledge page using its opaque page_id. Returns the page ID and available linked sources with source IDs, titles, content, and archive and pending-review status. Sources whose memory is unavailable are omitted, including their identifiers; do not invent missing evidence or infer why it is unavailable. When citing a source, cite its returned human-readable title; its source_id is an opaque tool identifier that may contain a local path, so do not use the source_id as the citation label and do not invent a URL for it. Preserve and reuse exact IDs verbatim for follow-up calls. This tool does not create, refresh, edit, or delete pages or sources.",
                     "read_space_rules" => "Read approved rules for the resolved Space, with source page titles and rule ids. Empty means disabled or not accepted.",

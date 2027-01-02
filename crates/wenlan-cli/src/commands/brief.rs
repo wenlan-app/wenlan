@@ -219,7 +219,7 @@ fn format_brief(response: &BriefReadResponse, plain: &BriefPlainView, all: bool)
                  tool to hand off (/handoff in Claude Code, $wenlan handoff in Codex); that creates it.\n",
                 response.space.as_deref().unwrap_or("unknown")
             );
-            format_related_context(&mut output, response.related_context.as_ref());
+            format_related_context(&mut output, response.scoped_context());
             output
         },
         BriefReadState::Ready => response
@@ -292,8 +292,11 @@ fn format_ready_brief(
     plain: &BriefPlainView,
     all: bool,
 ) -> String {
+    let related = response.scoped_context();
     if all {
-        return format_ready_brief_body(brief, response.related_context.as_ref(), plain);
+        let mut output = format_ready_brief_body(brief, related, plain);
+        format_related_context(&mut output, related);
+        return output;
     }
     // The newest few, as the web's "Working on" lists them; the rest is one flag away.
     let mut active: Vec<BriefItem> = brief.active.clone();
@@ -316,16 +319,17 @@ fn format_ready_brief(
         backlog,
         ..brief.clone()
     };
-    let output = format_ready_brief_body(&short, response.related_context.as_ref(), plain);
-    if hidden == 0 {
-        return output;
+    let mut output = format_ready_brief_body(&short, related, plain);
+    if hidden > 0 {
+        if let Some(body) = output.strip_suffix("\nBacklog\n  (none)\n") {
+            output.truncate(body.len());
+        }
+        output.push_str(&format!(
+            "\n{hidden} more: `wenlan brief --all` shows them all.\n"
+        ));
     }
-    let more = format!("\n{hidden} more: `wenlan brief --all` shows them all.\n");
-    if output.contains("\nBacklog\n  (none)\n") {
-        output.replacen("\nBacklog\n  (none)\n", &more, 1)
-    } else {
-        format!("{output}{more}")
-    }
+    format_related_context(&mut output, related);
+    output
 }
 
 /// Items the short Brief lists: the number the web's "Working on" lists
@@ -372,7 +376,6 @@ fn format_ready_brief_body(
         related_context.is_some(),
     );
 
-    format_related_context(&mut output, related_context);
     output
 }
 

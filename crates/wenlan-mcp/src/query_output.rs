@@ -629,9 +629,8 @@ pub fn project_brief(
         }
     };
 
-    let related_context = (response.state != BriefReadState::SpaceNotResolved)
-        .then_some(response.related_context.as_ref())
-        .flatten()
+    let related_context = response
+        .scoped_context()
         .map(|related| QueryRelatedContext {
             query: related.query.clone(),
             results: related
