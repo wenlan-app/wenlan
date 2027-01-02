@@ -746,6 +746,11 @@ pub struct RulesReviewList {
     /// never counted with what needs the person; each can be undone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub applied: Vec<AppliedChangeLine>,
+    /// Rules Wenlan took out more than 7 days ago that nobody put back: no
+    /// news, so not in `applied`, but the Rules page still marks them "Not
+    /// sent to your tools" and offers their Undo (UX-SKILL-51).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held_back: Vec<AppliedChangeLine>,
     /// Skills the person removed lately. Each can be undone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<SkillRemovedLine>,

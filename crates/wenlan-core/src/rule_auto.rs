@@ -32,6 +32,9 @@ pub const AI_RULES_MEMORY: &str = "ai-rules:";
 /// How many changes are kept for the result line and for Undo.
 pub const KEEP_CHANGES: usize = 50;
 
+/// How many held changes are kept for Undo.
+pub const MOST_HELD_CHANGES: usize = 1_000;
+
 /// How long a change shows as a result line, in seconds (7 days).
 pub const SHOWN_FOR_SECS: i64 = 7 * 24 * 60 * 60;
 
@@ -309,14 +312,29 @@ pub fn may_reword(line: &AutoLine, origin: Option<&PersonalRuleOrigin>) -> bool 
     line.wenlan_worded && !line.person_made && !origin_is_the_persons(origin)
 }
 
-/// Keep active holds and the newest other changes, up to [`KEEP_CHANGES`].
-pub fn trimmed(mut changes: Vec<AutoChange>) -> Vec<AutoChange> {
-    let mut drop = changes.len().saturating_sub(KEEP_CHANGES);
+/// Keep the newest held and other changes within their separate limits.
+pub fn trimmed(mut changes: Vec<AutoChange>, shared: &BTreeSet<String>) -> Vec<AutoChange> {
+    let held = |change: &AutoChange| {
+        change.state == AutoState::Applied
+            && (change.target == AutoTarget::SpaceLines
+                || (change.op == AutoOp::Remove
+                    && !matches!(change.target, AutoTarget::AiRules { .. })
+                    && change
+                        .lines
+                        .iter()
+                        .any(|line| !shared.contains(&normalized(&line.text)))))
+    };
+    let held_count = changes.iter().filter(|change| held(change)).count();
+    let mut drop_held = held_count.saturating_sub(MOST_HELD_CHANGES);
+    let mut drop_other = (changes.len() - held_count).saturating_sub(KEEP_CHANGES);
     changes.retain(|change| {
-        if drop > 0
-            && !(change.target == AutoTarget::SpaceLines && change.state == AutoState::Applied)
-        {
-            drop -= 1;
+        let drop = if held(change) {
+            &mut drop_held
+        } else {
+            &mut drop_other
+        };
+        if *drop > 0 {
+            *drop -= 1;
             false
         } else {
             true
@@ -344,19 +362,25 @@ mod tests {
             skipped_tools: Vec::new(),
         };
         let mut changes = vec![hold.clone()];
-        changes.extend((0..KEEP_CHANGES).map(|i| AutoChange {
+        changes.extend((0..=KEEP_CHANGES).map(|i| AutoChange {
             id: i.to_string(),
             target: AutoTarget::Shared,
             ..hold.clone()
         }));
-        let kept = trimmed(changes);
-        assert_eq!(kept.len(), KEEP_CHANGES);
+        let kept = trimmed(changes, &BTreeSet::new());
+        assert_eq!(kept.len(), KEEP_CHANGES + 1);
         assert_eq!(kept[0], hold);
         assert_eq!(kept[1].id, "1");
-        assert_eq!(
-            trimmed(vec![hold; KEEP_CHANGES + 1]).len(),
-            KEEP_CHANGES + 1
-        );
+        let holds = (0..=MOST_HELD_CHANGES)
+            .map(|i| AutoChange {
+                id: i.to_string(),
+                ..hold.clone()
+            })
+            .collect();
+        let kept = trimmed(holds, &BTreeSet::new());
+        assert_eq!(kept.len(), MOST_HELD_CHANGES);
+        assert_eq!(kept[0].id, "1");
+        assert_eq!(kept.last().unwrap().id, MOST_HELD_CHANGES.to_string());
     }
 
     fn line(text: &str) -> AutoLine {
