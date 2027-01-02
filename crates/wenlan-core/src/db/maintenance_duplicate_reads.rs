@@ -11,26 +11,70 @@ pub(crate) struct NearDuplicatePairRead {
     pub(crate) right_embedding: Vec<f32>,
     pub(crate) left_fallback_sources: Vec<String>,
     pub(crate) right_fallback_sources: Vec<String>,
+    pub(crate) left_sources_valid: bool,
+    pub(crate) right_sources_valid: bool,
     pub(crate) eligible: bool,
 }
 
 pub(crate) struct NearDuplicateSliceReader<'db> {
-    conn: tokio::sync::MutexGuard<'db, libsql::Connection>,
+    conn: DuplicateConnection<'db>,
+}
+
+enum DuplicateConnection<'a> {
+    Locked(tokio::sync::MutexGuard<'a, libsql::Connection>),
+    Borrowed(&'a libsql::Connection),
+}
+
+impl DuplicateConnection<'_> {
+    fn get(&self) -> &libsql::Connection {
+        match self {
+            Self::Locked(conn) => conn,
+            Self::Borrowed(conn) => conn,
+        }
+    }
 }
 
 impl MemoryDB {
     pub(crate) async fn begin_near_duplicate_slice_reader(&self) -> NearDuplicateSliceReader<'_> {
         NearDuplicateSliceReader {
-            conn: self.conn.lock().await,
+            conn: DuplicateConnection::Locked(self.conn.lock().await),
         }
     }
 }
 
 impl NearDuplicateSliceReader<'_> {
+    pub(super) fn on_connection(conn: &libsql::Connection) -> NearDuplicateSliceReader<'_> {
+        NearDuplicateSliceReader {
+            conn: DuplicateConnection::Borrowed(conn),
+        }
+    }
+
     pub(crate) async fn scan_near_duplicate_slice(
         &self,
         cursor: Option<(&str, &str)>,
         pair_read_limit: usize,
+    ) -> Result<Vec<NearDuplicatePairRead>, WenlanError> {
+        self.read_pairs(cursor, pair_read_limit, None).await
+    }
+
+    pub(crate) async fn read_pair(
+        &self,
+        left: &str,
+        right: &str,
+    ) -> Result<Vec<NearDuplicatePairRead>, WenlanError> {
+        let (left, right) = if left < right {
+            (left, right)
+        } else {
+            (right, left)
+        };
+        self.read_pairs(None, 1, Some((left, right))).await
+    }
+
+    async fn read_pairs(
+        &self,
+        cursor: Option<(&str, &str)>,
+        pair_read_limit: usize,
+        pair: Option<(&str, &str)>,
     ) -> Result<Vec<NearDuplicatePairRead>, WenlanError> {
         let mut sql = String::from(
             "SELECT a.id, b.id, a.embedding, b.embedding, \
@@ -50,6 +94,11 @@ impl NearDuplicateSliceReader<'_> {
              WHERE 1 = 1",
         );
         let mut bind = Vec::<libsql::Value>::new();
+        if let Some((left, right)) = pair {
+            sql.push_str(" AND a.id = ? AND b.id = ?");
+            bind.push(libsql::Value::Text(left.to_owned()));
+            bind.push(libsql::Value::Text(right.to_owned()));
+        }
         if let Some((left_id, right_id)) = cursor {
             sql.push_str(" AND (a.id > ? OR (a.id = ? AND b.id > ?))");
             bind.push(libsql::Value::Text(left_id.to_owned()));
@@ -61,6 +110,7 @@ impl NearDuplicateSliceReader<'_> {
 
         let mut rows = self
             .conn
+            .get()
             .query(&sql, libsql::params_from_iter(bind))
             .await
             .map_err(|error| WenlanError::VectorDb(format!("bounded Page pair scan: {error}")))?;
@@ -81,16 +131,26 @@ impl NearDuplicateSliceReader<'_> {
                 row.get::<String>(index)
                     .ok()
                     .and_then(|json| serde_json::from_str::<Vec<String>>(&json).ok())
-                    .unwrap_or_default()
             };
+            let left_sources = decode_sources(4);
+            let right_sources = decode_sources(5);
             pair_rows.push(NearDuplicatePairRead {
-                left_id: row.get::<String>(0).unwrap_or_default(),
-                right_id: row.get::<String>(1).unwrap_or_default(),
+                left_id: row
+                    .get::<String>(0)
+                    .map_err(|e| WenlanError::VectorDb(e.to_string()))?,
+                right_id: row
+                    .get::<String>(1)
+                    .map_err(|e| WenlanError::VectorDb(e.to_string()))?,
                 left_embedding: decode_embedding(2),
                 right_embedding: decode_embedding(3),
-                left_fallback_sources: decode_sources(4),
-                right_fallback_sources: decode_sources(5),
-                eligible: row.get::<i64>(6).unwrap_or(0) != 0,
+                left_sources_valid: left_sources.is_some(),
+                right_sources_valid: right_sources.is_some(),
+                left_fallback_sources: left_sources.unwrap_or_default(),
+                right_fallback_sources: right_sources.unwrap_or_default(),
+                eligible: row
+                    .get::<i64>(6)
+                    .map_err(|e| WenlanError::VectorDb(e.to_string()))?
+                    != 0,
             });
         }
         drop(rows);
@@ -107,6 +167,7 @@ impl NearDuplicateSliceReader<'_> {
     ) -> Result<Vec<String>, WenlanError> {
         let mut source_rows = self
             .conn
+            .get()
             .query(
                 "SELECT dst_id FROM edges \
                  WHERE edge_type = 'cites' AND valid_until IS NULL AND dst_kind = 'memory' \
@@ -122,7 +183,10 @@ impl NearDuplicateSliceReader<'_> {
         while let Some(row) = source_rows.next().await.map_err(|error| {
             WenlanError::VectorDb(format!("bounded Page source row for '{page_id}': {error}"))
         })? {
-            source_ids.push(row.get::<String>(0).unwrap_or_default());
+            source_ids.push(
+                row.get::<String>(0)
+                    .map_err(|e| WenlanError::VectorDb(e.to_string()))?,
+            );
         }
         Ok(source_ids)
     }

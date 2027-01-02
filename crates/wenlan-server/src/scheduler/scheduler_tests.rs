@@ -372,6 +372,31 @@ fn maintenance_round_cursor_rotates_a_paused_stage_behind_the_rest() {
 }
 
 #[test]
+fn cleanup_card_emission_ends_both_cleanup_stages_for_the_round() {
+    use wenlan_core::maintenance::MaintenanceStage;
+    let mut round = AutomaticMaintenanceRound::new(Some(MaintenanceStage::RetroReview));
+    round.complete_stage(
+        MaintenanceStage::RetroReview,
+        AutomaticMaintenanceOutcome {
+            progressed: true,
+            more: true,
+            paused: true,
+            cleanup_card_emitted: true,
+            ..AutomaticMaintenanceOutcome::default()
+        },
+    );
+    assert!(!round
+        .remaining_stages()
+        .contains(&MaintenanceStage::RetroReview));
+    assert!(!round
+        .remaining_stages()
+        .contains(&MaintenanceStage::NearDuplicate));
+    assert!(round
+        .remaining_stages()
+        .contains(&MaintenanceStage::OrphanInventory));
+}
+
+#[test]
 fn maintenance_successful_more_stage_rotates_to_tail() {
     let stage = wenlan_core::maintenance::MaintenanceStage::NearDuplicate;
     let mut round = AutomaticMaintenanceRound::new(Some(stage));

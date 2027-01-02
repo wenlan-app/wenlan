@@ -21,12 +21,34 @@ use crate::synthesis::distill::{
 // mutation. v2 deliberately starts a fresh keyset pass on upgrade.
 const MAINTENANCE_STALE_CURSOR_KEY: &str = "maintenance_stale_page_cursor_v2";
 const AUTOMATIC_RETRO_CURSOR_KEY: &str = "automatic_maintenance_retro_cursor_v1";
+#[cfg(test)]
 const AUTOMATIC_RETRO_COMPLETE_KEY: &str = "automatic_maintenance_retro_complete_v1";
 const AUTOMATIC_NEAR_DUPLICATE_CURSOR_KEY: &str = "automatic_maintenance_near_duplicate_cursor_v1";
 const AUTOMATIC_CROSS_SPACE_CURSOR_KEY: &str = "automatic_maintenance_cross_space_cursor_v1";
 const AUTOMATIC_DISCOVERY_SEED_BUDGET: usize = 8;
 const AUTOMATIC_DISCOVERY_NEIGHBOR_BUDGET: usize = 64;
-const STUB_PAGE_SOURCE_FLOOR: usize = 3;
+pub(crate) const STUB_PAGE_SOURCE_FLOOR: usize = 3;
+
+/// Whether one pair still matches by the rule that first found it. `None` when it can't tell.
+pub(crate) async fn page_pair_still_matches(
+    reader: &crate::db::NearDuplicateSliceReader<'_>,
+    left: &str,
+    right: &str,
+    threshold: f64,
+) -> Result<Option<bool>, WenlanError> {
+    let pairs = reader.read_pair(left, right).await?;
+    if pairs.is_empty() || !pairs[0].eligible {
+        return Ok(Some(false));
+    }
+    let result = duplicates::evaluate_near_duplicate_slice(reader, pairs, threshold).await?;
+    Ok(if result.candidate.is_some() {
+        Some(true)
+    } else if result.undecidable {
+        None
+    } else {
+        Some(false)
+    })
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MaintenanceStage {
@@ -162,20 +184,23 @@ pub async fn run_maintenance_stage_slice(
     let mut retryable = false;
     let mut paused = false;
 
+    if matches!(
+        stage,
+        MaintenanceStage::RetroReview | MaintenanceStage::NearDuplicate
+    ) {
+        db.set_app_metadata(
+            "cleanup_page_match_threshold",
+            &config.page_match_threshold.to_string(),
+        )
+        .await?;
+        db.recheck_cleanup_card(config.page_match_threshold).await?;
+    }
     match stage {
         MaintenanceStage::RetroReview => {
             if db.has_pending_retro_review().await? {
                 paused = true;
                 result.retro_paused = true;
-            } else if db
-                .get_app_metadata(AUTOMATIC_RETRO_COMPLETE_KEY)
-                .await?
-                .as_deref()
-                != Some("1")
-            {
-                // The automatic retro lane audits one machine Page at a time.
-                // Near-duplicate history belongs to the following recurring
-                // stage, so this one-time backfill does not repeat that scan.
+            } else {
                 let cursor = db
                     .get_app_metadata(AUTOMATIC_RETRO_CURSOR_KEY)
                     .await?
@@ -211,8 +236,7 @@ pub async fn run_maintenance_stage_slice(
                         .await?;
                 }
                 if !more {
-                    db.set_app_metadata(AUTOMATIC_RETRO_COMPLETE_KEY, "1")
-                        .await?;
+                    db.set_app_metadata(AUTOMATIC_RETRO_CURSOR_KEY, "").await?;
                 }
             }
         }
@@ -257,7 +281,8 @@ pub async fn run_maintenance_stage_slice(
                     );
                 }
                 if let Some(pair) = slice.candidate.as_ref() {
-                    let emitted = emit_page_merge_card(db, pair).await?;
+                    let emitted =
+                        emit_page_merge_card(db, pair, config.page_match_threshold).await?;
                     result.merge_cards_emitted = usize::from(emitted);
                     paused = emitted;
                 }
@@ -481,14 +506,13 @@ pub(crate) async fn emit_keep_or_archive_card(
     page_id: &str,
     source_count: usize,
 ) -> Result<bool, WenlanError> {
-    let id = keep_or_archive_card_id(page_id);
-    if db.get_refinement_proposal(&id).await?.is_some() {
-        return Ok(false);
-    }
+    let mut id = keep_or_archive_card_id(page_id);
     let legacy_id = legacy_keep_or_archive_card_id(page_id);
-    if let Some(proposal) = db.get_refinement_proposal(&legacy_id).await? {
-        if proposal.source_ids.as_slice() == [page_id] {
-            return Ok(false);
+    if db.get_refinement_proposal(&id).await?.is_none() {
+        if let Some(proposal) = db.get_refinement_proposal(&legacy_id).await? {
+            if proposal.source_ids.as_slice() == [page_id] {
+                id = legacy_id;
+            }
         }
     }
 
@@ -498,36 +522,33 @@ pub(crate) async fn emit_keep_or_archive_card(
         "allowed_actions": ["dismiss", "accept"],
     })
     .to_string();
-    db.insert_refinement_proposal(
+    db.put_cleanup_review(
         &id,
         "page_keep_or_archive",
         &[page_id.to_string()],
-        Some(&payload),
+        &payload,
         1.0,
     )
-    .await?;
-    db.resolve_refinement_if_open(&id, "awaiting_review")
-        .await?;
-    Ok(true)
+    .await
 }
 
 async fn emit_page_merge_card(
     db: &MemoryDB,
     pair: &duplicates::NearDuplicatePair,
+    threshold: f64,
 ) -> Result<bool, WenlanError> {
-    let id = page_merge_card_id(&pair.left_id, &pair.right_id);
-    if db.get_refinement_proposal(&id).await?.is_some() {
-        return Ok(false);
-    }
+    let mut id = page_merge_card_id(&pair.left_id, &pair.right_id);
     let legacy_id = legacy_page_merge_card_id(&pair.left_id, &pair.right_id);
-    if let Some(proposal) = db.get_refinement_proposal(&legacy_id).await? {
-        let same_pair = proposal.source_ids.len() == 2
-            && proposal
-                .source_ids
-                .iter()
-                .all(|id| id == &pair.left_id || id == &pair.right_id);
-        if same_pair {
-            return Ok(false);
+    if db.get_refinement_proposal(&id).await?.is_none() {
+        if let Some(proposal) = db.get_refinement_proposal(&legacy_id).await? {
+            let same_pair = proposal.source_ids.len() == 2
+                && proposal
+                    .source_ids
+                    .iter()
+                    .all(|id| id == &pair.left_id || id == &pair.right_id);
+            if same_pair {
+                id = legacy_id;
+            }
         }
     }
     let Some(order) = page_merge_order::order_survivor(db, &pair.left_id, &pair.right_id).await?
@@ -543,23 +564,21 @@ async fn emit_page_merge_card(
         "similarity": pair.similarity,
         "source_overlap": pair.source_overlap,
         "source_overlap_ratio": pair.source_overlap_ratio,
+        "page_match_threshold": threshold,
     })
     .to_string();
     let confidence = pair
         .similarity
         .unwrap_or(pair.source_overlap_ratio)
         .clamp(0.0, 1.0);
-    db.insert_refinement_proposal(
+    db.put_cleanup_review(
         &id,
         "page_merge",
         &[survivor_id, absorbed_id],
-        Some(&payload),
+        &payload,
         confidence,
     )
-    .await?;
-    db.resolve_refinement_if_open(&id, "awaiting_review")
-        .await?;
-    Ok(true)
+    .await
 }
 
 fn page_merge_card_id(left: &str, right: &str) -> String {
@@ -804,6 +823,457 @@ mod tests {
             max_unlinked_cluster_size: 20,
             max_grouped_cluster_size: 20,
         }
+    }
+
+    #[tokio::test]
+    async fn ux_review_1_a_closed_card_returns_when_its_reason_does() {
+        let (db, _db_dir) = new_test_db().await;
+        insert_distilled_test_page(&db, "reopen_a", "first", &[]).await;
+        insert_distilled_test_page(&db, "reopen_b", "second", &[]).await;
+        let pair = duplicates::NearDuplicatePair {
+            left_id: "reopen_a".into(),
+            right_id: "reopen_b".into(),
+            similarity: Some(0.9),
+            source_overlap: 2,
+            source_overlap_ratio: 0.8,
+        };
+        assert!(emit_keep_or_archive_card(&db, "reopen_a", 1).await.unwrap());
+        assert!(emit_page_merge_card(&db, &pair, 0.85).await.unwrap());
+        let keep_id = keep_or_archive_card_id("reopen_a");
+        let merge_id = page_merge_card_id("reopen_a", "reopen_b");
+        for id in [&keep_id, &merge_id] {
+            db.resolve_refinement_if_open(id, "superseded")
+                .await
+                .unwrap();
+        }
+        assert!(emit_keep_or_archive_card(&db, "reopen_a", 2).await.unwrap());
+        let mut new_pair = pair.clone();
+        new_pair.source_overlap = 3;
+        assert!(emit_page_merge_card(&db, &new_pair, 0.85).await.unwrap());
+        for (id, field, value) in [
+            (&keep_id, "source_count", 2),
+            (&merge_id, "source_overlap", 3),
+        ] {
+            let proposal = db.get_refinement_proposal(id).await.unwrap().unwrap();
+            assert_eq!(proposal.status, "awaiting_review");
+            let payload: serde_json::Value =
+                serde_json::from_str(proposal.payload.as_deref().unwrap()).unwrap();
+            assert_eq!(payload[field].as_u64(), Some(value));
+            db.resolve_refinement_if_open(id, "dismissed")
+                .await
+                .unwrap();
+        }
+        assert!(!emit_keep_or_archive_card(&db, "reopen_a", 1).await.unwrap());
+        assert!(!emit_page_merge_card(&db, &pair, 0.85).await.unwrap());
+
+        insert_distilled_test_page(&db, "reappears", "body", &[]).await;
+        emit_keep_or_archive_card(&db, "reappears", 0)
+            .await
+            .unwrap();
+        db.test_primary_session()
+            .await
+            .execute(
+                "UPDATE pages SET source_memory_ids = '[\"a\",\"b\",\"c\"]' WHERE id = 'reappears'",
+                (),
+            )
+            .await
+            .unwrap();
+        db.recheck_cleanup_card(0.85).await.unwrap();
+        let id = keep_or_archive_card_id("reappears");
+        assert_eq!(
+            db.get_refinement_proposal(&id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            "superseded"
+        );
+        db.test_primary_session()
+            .await
+            .execute(
+                "UPDATE pages SET source_memory_ids = '[]' WHERE id = 'reappears'",
+                (),
+            )
+            .await
+            .unwrap();
+        db.set_app_metadata(AUTOMATIC_RETRO_COMPLETE_KEY, "1")
+            .await
+            .unwrap();
+        let report = run_maintenance_stage_slice(
+            &db,
+            None,
+            &PromptRegistry::default(),
+            &config(),
+            None,
+            MaintenanceStage::RetroReview,
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.result.retro_cards_emitted, 1);
+        assert_eq!(
+            db.get_refinement_proposal(&id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            "awaiting_review"
+        );
+    }
+
+    #[tokio::test]
+    async fn ux_review_1_a_cleanup_card_goes_when_the_page_has_enough_sources() {
+        let (db, _dir) = new_test_db().await;
+        insert_distilled_test_page(&db, "enough", "body", &[]).await;
+        emit_keep_or_archive_card(&db, "enough", 0).await.unwrap();
+        db.test_primary_session()
+            .await
+            .execute(
+                "UPDATE pages SET source_memory_ids = '[\"a\",\"b\",\"c\"]' WHERE id = 'enough'",
+                (),
+            )
+            .await
+            .unwrap();
+        db.recheck_cleanup_card(0.85).await.unwrap();
+        assert_eq!(
+            db.get_refinement_proposal(&keep_or_archive_card_id("enough"))
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            "superseded"
+        );
+    }
+
+    #[tokio::test]
+    async fn ux_review_1_a_merge_card_goes_when_the_pages_no_longer_match() {
+        let (db, _dir) = new_test_db().await;
+        insert_distilled_test_page(&db, "merge_a", "body", &[]).await;
+        insert_distilled_test_page(&db, "merge_b", "body", &[]).await;
+        let pair = duplicates::NearDuplicatePair {
+            left_id: "merge_a".into(),
+            right_id: "merge_b".into(),
+            similarity: Some(1.0),
+            source_overlap: 0,
+            source_overlap_ratio: 0.0,
+        };
+        emit_page_merge_card(&db, &pair, 0.85).await.unwrap();
+        let conn = db.test_primary_session().await;
+        conn.execute(
+            "UPDATE pages SET embedding = vector32(?1) WHERE id = 'merge_a'",
+            libsql::params![vec_to_sql(&unit_vec(0))],
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "UPDATE pages SET embedding = vector32(?1) WHERE id = 'merge_b'",
+            libsql::params![vec_to_sql(&unit_vec(1))],
+        )
+        .await
+        .unwrap();
+        drop(conn);
+        db.recheck_cleanup_card(0.85).await.unwrap();
+        assert_eq!(
+            db.get_refinement_proposal(&page_merge_card_id("merge_a", "merge_b"))
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            "superseded"
+        );
+    }
+
+    #[tokio::test]
+    async fn ux_review_1_an_outdated_accept_changes_nothing() {
+        let (db, _dir) = new_test_db().await;
+        for id in ["keep", "left", "right"] {
+            insert_distilled_test_page(&db, id, "body", &[]).await;
+        }
+        emit_keep_or_archive_card(&db, "keep", 0).await.unwrap();
+        let pair = duplicates::NearDuplicatePair {
+            left_id: "left".into(),
+            right_id: "right".into(),
+            similarity: Some(1.0),
+            source_overlap: 0,
+            source_overlap_ratio: 0.0,
+        };
+        emit_page_merge_card(&db, &pair, 0.85).await.unwrap();
+        let conn = db.test_primary_session().await;
+        conn.execute("UPDATE pages SET user_edited = 1 WHERE id = 'keep'", ())
+            .await
+            .unwrap();
+        conn.execute(
+            "UPDATE pages SET workspace = 'elsewhere', space = 'elsewhere' WHERE id = 'right'",
+            (),
+        )
+        .await
+        .unwrap();
+        drop(conn);
+        let mut before = Vec::new();
+        for id in ["keep", "left", "right"] {
+            let page = db.get_page(id).await.unwrap().unwrap();
+            before.push((page.version, page.content, page.source_memory_ids));
+        }
+        for id in [
+            keep_or_archive_card_id("keep"),
+            page_merge_card_id("left", "right"),
+        ] {
+            let outcome = crate::synthesis::refinement_queue::apply_refinement(&db, &id, "test")
+                .await
+                .unwrap();
+            assert!(outcome.action_applied.ends_with("card was closed."));
+            assert_eq!(
+                db.get_refinement_proposal(&id)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .status,
+                "superseded"
+            );
+        }
+        for (index, id) in ["keep", "left", "right"].into_iter().enumerate() {
+            let page = db.get_page(id).await.unwrap().unwrap();
+            assert_eq!(page.status, "active");
+            assert_eq!(
+                (page.version, page.content, page.source_memory_ids),
+                before[index]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn ux_review_1_accept_when_match_cannot_be_judged() {
+        let (db, _dir) = new_test_db().await;
+        for id in ["unknown_left", "unknown_right"] {
+            insert_distilled_test_page(&db, id, "body", &[]).await;
+        }
+        db.put_cleanup_review(
+            &page_merge_card_id("unknown_left", "unknown_right"),
+            "page_merge",
+            &["unknown_left".into(), "unknown_right".into()],
+            r#"{"page_match_threshold":0.85}"#,
+            1.0,
+        )
+        .await
+        .unwrap();
+        assert!(db
+            .accept_page_merge(
+                &page_merge_card_id("unknown_left", "unknown_right"),
+                "unknown_left",
+                "unknown_right"
+            )
+            .await
+            .unwrap());
+        assert_eq!(
+            db.get_page("unknown_right").await.unwrap().unwrap().status,
+            "archived"
+        );
+    }
+
+    #[tokio::test]
+    async fn ux_review_1_accept_merge_without_a_threshold() {
+        let (db, _dir) = new_test_db().await;
+        for id in ["no_threshold_left", "no_threshold_right"] {
+            insert_distilled_test_page(&db, id, "body", &[]).await;
+        }
+        let id = page_merge_card_id("no_threshold_left", "no_threshold_right");
+        db.put_cleanup_review(
+            &id,
+            "page_merge",
+            &["no_threshold_left".into(), "no_threshold_right".into()],
+            "{}",
+            1.0,
+        )
+        .await
+        .unwrap();
+        let conn = db.test_primary_session().await;
+        conn.execute(
+            "DELETE FROM app_metadata WHERE key = 'cleanup_page_match_threshold'",
+            (),
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "UPDATE pages SET embedding = vector32(?1) WHERE id = 'no_threshold_left'",
+            libsql::params![vec_to_sql(&unit_vec(0))],
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "UPDATE pages SET embedding = vector32(?1) WHERE id = 'no_threshold_right'",
+            libsql::params![vec_to_sql(&unit_vec(1))],
+        )
+        .await
+        .unwrap();
+        drop(conn);
+        assert!(db
+            .accept_page_merge(&id, "no_threshold_left", "no_threshold_right")
+            .await
+            .unwrap());
+        assert_eq!(
+            db.get_refinement_proposal(&id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            "resolved"
+        );
+        assert_eq!(
+            db.get_page("no_threshold_right")
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            "archived"
+        );
+    }
+
+    #[tokio::test]
+    async fn ux_review_1_accept_check_error_changes_no_page() {
+        let (db, _dir) = new_test_db().await;
+        for id in ["error_keep", "error_left", "error_right"] {
+            insert_distilled_test_page(&db, id, "body", &[]).await;
+        }
+        emit_keep_or_archive_card(&db, "error_keep", 0)
+            .await
+            .unwrap();
+        db.put_cleanup_review(
+            &page_merge_card_id("error_left", "error_right"),
+            "page_merge",
+            &["error_left".into(), "error_right".into()],
+            "{}",
+            1.0,
+        )
+        .await
+        .unwrap();
+        let mut before = Vec::new();
+        for id in ["error_keep", "error_left", "error_right"] {
+            let page = db.get_page(id).await.unwrap().unwrap();
+            before.push((
+                page.status,
+                page.version,
+                page.content,
+                page.source_memory_ids,
+            ));
+        }
+        let conn = db.test_primary_session().await;
+        conn.execute("DROP TABLE app_metadata", ()).await.unwrap();
+        drop(conn);
+        assert!(db
+            .accept_keep_or_archive(&keep_or_archive_card_id("error_keep"), "error_keep")
+            .await
+            .is_err());
+        assert!(db
+            .accept_page_merge(
+                &page_merge_card_id("error_left", "error_right"),
+                "error_left",
+                "error_right"
+            )
+            .await
+            .is_err());
+        for (index, id) in ["error_keep", "error_left", "error_right"]
+            .into_iter()
+            .enumerate()
+        {
+            let page = db.get_page(id).await.unwrap().unwrap();
+            assert_eq!(
+                (
+                    page.status,
+                    page.version,
+                    page.content,
+                    page.source_memory_ids
+                ),
+                before[index]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn ux_review_1_a_new_duplicate_is_found_while_old_cards_wait() {
+        let (db, _dir) = new_test_db().await;
+        for n in 0..9 {
+            db.put_cleanup_review(&format!("waiting-{n}"), "page_merge", &[], "{}", 1.0)
+                .await
+                .unwrap();
+        }
+        for id in ["source_a", "source_b"] {
+            store_test_memory(&db, id, "shared source").await;
+        }
+        for id in ["duplicate_a", "duplicate_b"] {
+            insert_distilled_test_page(&db, id, "body", &["source_a", "source_b"]).await;
+        }
+        let report = run_maintenance_stage_slice(
+            &db,
+            None,
+            &PromptRegistry::default(),
+            &config(),
+            None,
+            MaintenanceStage::NearDuplicate,
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.result.merge_cards_emitted, 1);
+        assert!(db.has_pending_retro_review().await.unwrap());
+        let report = run_maintenance_stage_slice(
+            &db,
+            None,
+            &PromptRegistry::default(),
+            &config(),
+            None,
+            MaintenanceStage::NearDuplicate,
+        )
+        .await
+        .unwrap();
+        assert!(report.paused);
+        assert_eq!(report.result.merge_cards_emitted, 0);
+    }
+
+    #[tokio::test]
+    async fn ux_review_1_a_card_it_cannot_judge_stays() {
+        let (db, _dir) = new_test_db().await;
+        for id in ["unknown_a", "unknown_b"] {
+            insert_distilled_test_page(&db, id, "body", &[]).await;
+        }
+        let pair = duplicates::NearDuplicatePair {
+            left_id: "unknown_a".into(),
+            right_id: "unknown_b".into(),
+            similarity: Some(1.0),
+            source_overlap: 0,
+            source_overlap_ratio: 0.0,
+        };
+        emit_page_merge_card(&db, &pair, 0.85).await.unwrap();
+        db.test_primary_session()
+            .await
+            .execute(
+                "UPDATE pages SET embedding = NULL WHERE id IN ('unknown_a', 'unknown_b')",
+                (),
+            )
+            .await
+            .unwrap();
+        insert_distilled_test_page(&db, "later", "body", &[]).await;
+        emit_keep_or_archive_card(&db, "later", 0).await.unwrap();
+        db.test_primary_session()
+            .await
+            .execute("UPDATE pages SET user_edited = 1 WHERE id = 'later'", ())
+            .await
+            .unwrap();
+        db.recheck_cleanup_card(0.85).await.unwrap();
+        assert_eq!(
+            db.get_refinement_proposal(&page_merge_card_id("unknown_a", "unknown_b"))
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            "awaiting_review"
+        );
+        db.recheck_cleanup_card(0.85).await.unwrap();
+        assert_eq!(
+            db.get_refinement_proposal(&keep_or_archive_card_id("later"))
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            "superseded"
+        );
     }
 
     fn discovery_config() -> MaintenanceTickConfig {
@@ -1118,8 +1588,7 @@ mod tests {
         let mut retro_config = config();
         retro_config.page_match_threshold = 1.0;
 
-        // Only one review card may be open at a time, so the near-duplicate
-        // pair is carded first and dismissed before the retro lane runs.
+        // Card and dismiss the pair before checking the retro lane.
         let near_duplicate = run_maintenance_stage_slice(
             &db,
             None,
@@ -1538,6 +2007,17 @@ mod tests {
         db.insert_refinement_proposal("open-retro-control", "page_merge", &no_sources, None, 1.0)
             .await
             .unwrap();
+        for n in 0..9 {
+            db.insert_refinement_proposal(
+                &format!("open-retro-{n}"),
+                "page_merge",
+                &no_sources,
+                None,
+                1.0,
+            )
+            .await
+            .unwrap();
+        }
 
         let retro = run_maintenance_stage_slice(
             &db,

@@ -41,9 +41,13 @@ async fn retro_probe_matches_only_open_retro_actions() {
             assert!(!db.has_pending_retro_review().await.unwrap());
 
             insert_queue_row(&db, "matching-open", action, status).await;
+            assert!(!db.has_pending_retro_review().await.unwrap());
+            for n in 0..9 {
+                insert_queue_row(&db, &format!("matching-open-{n}"), action, status).await;
+            }
             assert!(
                 db.has_pending_retro_review().await.unwrap(),
-                "{action}/{status} must block retro maintenance"
+                "ten {action}/{status} cards must block retro maintenance"
             );
         }
     }

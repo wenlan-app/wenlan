@@ -60558,7 +60558,7 @@ impl MemoryDB {
         proposal_id: &str,
         survivor_id: &str,
         absorbed_id: &str,
-    ) -> Result<(), WenlanError> {
+    ) -> Result<bool, WenlanError> {
         if survivor_id == absorbed_id {
             return Err(WenlanError::Validation(
                 "page_merge requires two distinct page ids".into(),
@@ -60573,7 +60573,12 @@ impl MemoryDB {
             .await
             .map_err(|e| WenlanError::VectorDb(format!("accept_page_merge begin: {e}")))?;
 
-        let result: Result<(), WenlanError> = async {
+        let result: Result<bool, WenlanError> = async {
+            let ids = vec![survivor_id.to_string(), absorbed_id.to_string()];
+            if Self::cleanup_card_outdated_on(&conn, proposal_id, "page_merge", &ids).await? {
+                Self::supersede_cleanup_card_on(&conn, proposal_id).await?;
+                return Ok(false);
+            }
             let survivor = Self::page_merge_row(&conn, survivor_id).await?;
             let absorbed = Self::page_merge_row(&conn, absorbed_id).await?;
             if survivor.status != "active" {
@@ -60997,22 +61002,56 @@ impl MemoryDB {
                 )));
             }
 
-            Ok(())
+            Ok(true)
         }
         .await;
 
         match result {
-            Ok(()) => {
+            Ok(applied) => {
                 commit_or_rollback(&conn)
                     .await
                     .map_err(|e| WenlanError::VectorDb(format!("accept_page_merge commit: {e}")))?;
+                Ok(applied)
             }
             Err(e) => {
                 let _ = conn.execute("ROLLBACK", ()).await;
-                return Err(e);
+                Err(e)
             }
-        };
-        Ok(())
+        }
+    }
+
+    pub(crate) async fn accept_keep_or_archive(
+        &self,
+        proposal_id: &str,
+        page_id: &str,
+    ) -> Result<bool, WenlanError> {
+        let conn = self.conn.lock().await;
+        conn.execute("BEGIN", ())
+            .await
+            .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+        let result: Result<bool, WenlanError> = async {
+            let ids = vec![page_id.to_string()];
+            if Self::cleanup_card_outdated_on(&conn, proposal_id, "page_keep_or_archive", &ids).await? {
+                Self::supersede_cleanup_card_on(&conn, proposal_id).await?;
+                return Ok(false);
+            }
+            Self::archive_page_on_conn(&conn, page_id, None).await?;
+            let changed = conn.execute("UPDATE refinement_queue SET status = 'resolved', resolved_at = datetime('now') WHERE id = ?1 AND action = 'page_keep_or_archive' AND status IN ('pending', 'awaiting_review')", libsql::params![proposal_id]).await.map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+            if changed != 1 { return Err(WenlanError::Conflict("This review card has already closed.".into())); }
+            Ok(true)
+        }.await;
+        match result {
+            Ok(applied) => {
+                commit_or_rollback(&conn)
+                    .await
+                    .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+                Ok(applied)
+            }
+            Err(e) => {
+                let _ = conn.execute("ROLLBACK", ()).await;
+                Err(e)
+            }
+        }
     }
 
     async fn page_merge_row(
