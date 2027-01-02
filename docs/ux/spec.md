@@ -1066,12 +1066,12 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   to start, with the same words and the same ways in as the desktop app's
   welcome: a folder or Obsidian vault, past AI chats, an empty page, and the
   example pages as the small link. It stands where "Open a page" stood, beside
-  the sidebar, on a library of your own that holds no page and no source. It
-  goes by itself once there is one, and nothing has to be closed. An empty page
-  opens the editor, past chats opens the steps for bringing an export in, the
-  example opens the example pages. A browser cannot pick a folder on your
-  computer, so that way shows the one command that adds it,
-  `wenlan sources add <folder>`. The line about which AI tool writes the
+  the sidebar, on a library of your own with no page, archived ones included,
+  and no source. It goes by itself once there is one, and nothing has to be
+  closed. An empty page opens the editor, past chats opens the steps for
+  bringing an export in, the example opens the example pages. A browser cannot
+  pick a folder on your computer, so that way shows the one command that adds
+  it, `wenlan sources add <folder>`. The line about which AI tool writes the
   pages is left out, because a browser cannot see the tools on the computer. A
   team's side and a team member's browser never show it. Until the library has
   been read, and when reading it fails, the welcome does not show. After a

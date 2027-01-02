@@ -23,7 +23,7 @@ import { HomeSpaces } from "./HomeSpaces";
 import { HomeNightLines } from "./HomeNightLines";
 import { useExperiment } from "../../../lib/experiments";
 import { useDaemonStartupPhase } from "../../../lib/daemonStartup";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ARCHIVED_PAGES_QUERY_KEY, EXPLICIT_BROWSE_QUERY_POLICY, isKnowledgePage, listAllArchivedPagesExplicitBrowse } from "./listAllPages";
 import "./archivedNotes.css";
 import { useShares } from "../sharing/sharing";
@@ -90,6 +90,7 @@ export function PagesOverview({
   onNoHome,
 }: PagesOverviewProps) {
   const web = isWebBuild();
+  const queryClient = useQueryClient();
   const { t } = useTranslation();
   const { pages, empty, ready, failed } = useLibraryInventory();
   // On a team's side home is this same home, laid out the same: that team's
@@ -104,7 +105,6 @@ export function PagesOverview({
   const memberSpaces = isTeamMemberMode()
     ? [...new Set(pages.map((page) => page.space).filter((space): space is string => !!space))].sort()
     : [];
-  const sources = useQuery({ queryKey: ["registeredSources"], queryFn: listRegisteredSources, enabled: web && !team && !teamAccess.member, retry: false });
   const [showFolderCommand, setShowFolderCommand] = useState(false);
   const checklist = useGettingStartedState();
   const [adding, setAdding] = useState<false | "menu" | "folder" | "chats">(false);
@@ -163,16 +163,32 @@ export function PagesOverview({
   // sentences, once, as an overlay.
   const example = useExampleWikiActive();
   // The way back to archived pages shows only when there is one to go back to.
+  const archiveEnabled = !!onBrowseArchived && !example && !team && daemonReady;
   const archived = useQuery({
     queryKey: ARCHIVED_PAGES_QUERY_KEY,
     queryFn: listAllArchivedPagesExplicitBrowse,
     ...EXPLICIT_BROWSE_QUERY_POLICY,
-    enabled: !!onBrowseArchived && !example && !team && daemonReady,
+    enabled: archiveEnabled,
   });
   const browserWelcomeEligible = web && !team && !teamAccess.member && !isTeamMemberMode() && !example && !!onSeeExample;
-  const browserWelcome = browserWelcomeEligible && ready && !failed && empty && sources.isSuccess && sources.data.length === 0;
-  const browserWelcomePending = browserWelcomeEligible && !failed && !sources.isError && ((!ready && pages.length === 0) || (empty && sources.isPending));
   const hasArchived = !example && !team && (archived.data ?? []).some(isKnowledgePage);
+  const welcomeReady = browserWelcomeEligible && daemonReady && ready && !failed && empty
+    && !hasArchived && (!archiveEnabled || archived.isSuccess);
+  const sources = useQuery({
+    queryKey: ["registeredSources"], queryFn: listRegisteredSources, enabled: web && !team && !teamAccess.member, retry: false,
+    refetchInterval: (query) => welcomeReady && query.state.status === "success" && query.state.data?.length === 0 ? 5000 : false,
+  });
+  const browserWelcome = welcomeReady && sources.isSuccess && sources.data.length === 0;
+  const browserWelcomePending = browserWelcomeEligible && !failed && !sources.isError && !(archiveEnabled && archived.isError)
+    && ((!ready && pages.length === 0) || (empty && (sources.isPending || (archiveEnabled && archived.isPending))));
+  useEffect(() => {
+    if (!welcomeReady || !browserWelcome) return;
+    const timer = setInterval(() => {
+      void queryClient.invalidateQueries({ queryKey: ["pages", "active"] });
+      void queryClient.invalidateQueries({ queryKey: ["pages", "draft"] });
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [browserWelcome, welcomeReady, queryClient]);
   const everyday = !example && gettingStarted !== null && checklist.loaded && checklist.newLibrary && !checklist.visible && writePages.tool
     ? <EverydayUse tool={writePages.tool} />
     : null;

@@ -633,7 +633,7 @@ describe("UX-HOME-10 browser first open", () => {
     vi.mocked(listPagesExplicitBrowse).mockReset().mockResolvedValue([]);
     vi.mocked(listRegisteredSources).mockReset().mockResolvedValue([]);
   });
-  afterEach(() => { setExampleWikiActive(false); vi.unstubAllGlobals(); });
+  afterEach(() => { setExampleWikiActive(false); vi.unstubAllGlobals(); window.history.replaceState({}, "", "/"); });
 
   it("waits for both reads and falls back if either fails", async () => {
     let finishPages!: (value: Page[]) => void;
@@ -696,11 +696,43 @@ describe("UX-HOME-10 browser first open", () => {
     pick.mockRestore();
   });
 
-  it("goes away as soon as a source is registered", async () => {
-    const { queryClient } = renderOverview({ onSeeExample: vi.fn() });
-    expect(await screen.findByTestId("browser-welcome")).toBeInTheDocument();
-    act(() => queryClient.setQueryData(["registeredSources"], [{ id: "source" }]));
-    await waitFor(() => expect(screen.queryByTestId("browser-welcome")).not.toBeInTheDocument());
+  it.each(["source", "page"])("goes away when a %s appears on a later read", async (kind) => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 10, 9, 12, 0, 0));
+    try {
+      const view = renderOverview({ onSeeExample: vi.fn() });
+      expect(await screen.findByTestId("browser-welcome")).toBeInTheDocument();
+      if (kind === "source") vi.mocked(listRegisteredSources).mockResolvedValue([{ id: "source" }] as never);
+      else vi.mocked(listPagesExplicitBrowse).mockImplementation(async (status) => status === "active" ? [page()] : []);
+      await act(async () => { await vi.advanceTimersByTimeAsync(4900); });
+      expect(screen.getByTestId("browser-welcome")).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      await waitFor(() => expect(screen.queryByTestId("browser-welcome")).not.toBeInTheDocument());
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2026, 10, 9, 12, 0, 0));
+    }
+  });
+
+  it("waits for archived pages, and falls back for archived pages or a failed read", async () => {
+    for (const result of ["archived", "failed"]) {
+      let finish!: (value: Page[]) => void;
+      let fail!: (error: Error) => void;
+      vi.mocked(listPagesExplicitBrowse).mockImplementation((status) => status === "archived"
+        ? new Promise((resolve, reject) => { finish = resolve; fail = reject; }) : Promise.resolve([]));
+      const view = renderOverview({ onSeeExample: vi.fn(), onBrowseArchived: vi.fn() });
+      await waitFor(() => expect(view.queryClient.getQueryState(["pages", "active"])?.status).toBe("success"));
+      await waitFor(() => expect(view.queryClient.getQueryState(["registeredSources"])?.status).toBe("success"));
+      expect(screen.queryByTestId("browser-welcome")).not.toBeInTheDocument();
+      expect(screen.queryByText("Open a page")).not.toBeInTheDocument();
+      await act(async () => result === "archived" ? finish([page({ status: "archived" })]) : fail(new Error("failed")));
+      expect(await screen.findByText("Open a page")).toBeInTheDocument();
+      expect(screen.queryByTestId("browser-welcome")).not.toBeInTheDocument();
+      view.unmount();
+    }
   });
 
   it("UX-HOME-10 keeps the welcome while pages, drafts and sources refetch", async () => {
@@ -719,7 +751,7 @@ describe("UX-HOME-10 browser first open", () => {
     expect(screen.getByTestId("browser-welcome")).toBeInTheDocument();
   });
 
-  it.each(["page", "source", "example", "team", "member", "pages loading", "sources loading", "pages failed", "sources failed"])("does not show for %s", async (condition) => {
+  it.each(["page", "source", "example", "team", "member", "member mode", "desktop", "pages loading", "sources loading", "pages failed", "sources failed"])("does not show for %s", async (condition) => {
     if (condition === "example") setExampleWikiActive(true);
     if (condition === "page") vi.mocked(listPagesExplicitBrowse).mockResolvedValue([page()]);
     if (condition === "source") vi.mocked(listRegisteredSources).mockResolvedValue([{ id: "source" }] as never);
@@ -727,13 +759,17 @@ describe("UX-HOME-10 browser first open", () => {
     if (condition === "sources loading") vi.mocked(listRegisteredSources).mockReturnValue(new Promise(() => {}));
     if (condition === "pages failed") vi.mocked(listPagesExplicitBrowse).mockRejectedValue(new Error("failed"));
     if (condition === "sources failed") vi.mocked(listRegisteredSources).mockRejectedValue(new Error("failed"));
+    if (condition === "desktop") vi.stubGlobal("__WENLAN_WEB__", false);
+    if (condition === "member mode") window.history.pushState({}, "", "/app");
     const group = { key: "team:t1", team: { id: "t1", name: "Acme" }, hosted: false, owner: false, host: "https://team.example.com", shares: [] };
     const scope: ScopeState | undefined = condition === "team" ? {
       teams: [group], team: group, setScope: () => undefined, teamSpaces: new Set(),
       teamWritable: [], inScope: () => true,
     } : undefined;
     const memberAccess = condition === "member" ? teamAccessFor({ member_id: "m", name: "A", spaces: [] }) : undefined;
-    const { queryClient } = renderOverview({ onSeeExample: vi.fn(), scope, memberAccess });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    if (["team", "member", "member mode", "desktop"].includes(condition)) queryClient.setQueryData(["registeredSources"], []);
+    renderOverview({ onSeeExample: vi.fn(), scope, memberAccess, queryClient });
     if (condition !== "pages loading") await waitFor(() => expect(queryClient.getQueryState(["pages", "active"])?.fetchStatus).toBe("idle"));
     if (condition === "source" || condition === "sources failed") await waitFor(() => expect(queryClient.getQueryState(["registeredSources"])?.fetchStatus).toBe("idle"));
     expect(screen.queryByTestId("browser-welcome")).not.toBeInTheDocument();
