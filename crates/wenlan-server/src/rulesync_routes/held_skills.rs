@@ -1068,12 +1068,12 @@ fn place_on_disk_at(
     managed.iter().map(|target| (*target).to_owned()).collect()
 }
 
-fn kept_tool_names(
+fn kept_tool_reason(
     home: &Path,
     manifest: &super::Manifest,
     tools: &[wenlan_types::rulesync_skill::SavedSkillTool],
-) -> Vec<&'static str> {
-    tools
+) -> String {
+    let names: Vec<&str> = tools
         .iter()
         .filter(|tool| {
             !PERSONAL_TARGETS.iter().any(|target| {
@@ -1081,7 +1081,15 @@ fn kept_tool_names(
             })
         })
         .map(|tool| tool.display_name())
-        .collect()
+        .collect();
+    let tools = match names.as_slice() {
+        [] => {
+            return "Wenlan cannot find the folders of the tools you chose for this skill.".into()
+        }
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    format!("You chose to keep this skill only in {tools}.")
 }
 
 /// The reason each tile states, after where its skill is on disk is known:
@@ -1118,21 +1126,13 @@ pub(super) fn stated_reasons(
         // Set when the reason already names every tool the skill is left
         // out of: the skip line below would say it twice.
         let mut named_left_out = false;
-        let kept_names = kept_for
-            .get(&summary.name)
-            .map_or_else(Vec::new, |tools| kept_tool_names(home, manifest, tools));
         if manifest.skill_keep_only.contains(&summary.name) {
             summary.reason = summary
                 .only_tool
                 .as_ref()
                 .map(|tool| format!("You chose to keep this skill only in {tool}."));
-        } else if !summary.shared && !kept_names.is_empty() {
-            let tools = match kept_names.as_slice() {
-                [] => continue,
-                [one] => (*one).to_owned(),
-                [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-            };
-            summary.reason = Some(format!("You chose to keep this skill only in {tools}."));
+        } else if let Some(tools) = kept_for.get(&summary.name).filter(|_| !summary.shared) {
+            summary.reason = Some(kept_tool_reason(home, manifest, tools));
         } else if summary.shared {
             // In every tool: a reason saved before it got there (a saved
             // skill of that name copied it, say) is stale.

@@ -2593,7 +2593,7 @@ fn regression_held_and_removed_absent_keep_own_tool_is_not_a_skill_holder() {
 }
 
 #[test]
-fn regression_held_and_removed_kept_tool_names_exclude_only_absent_tool() {
+fn regression_held_and_removed_kept_tool_reason_excludes_only_absent_tool() {
     use wenlan_types::rulesync_skill::SavedSkillTool::{ClaudeCode, MuseCode};
     let f = crate::rulesync_routes::tests::Fixture::new();
     f.adopt_from_plan();
@@ -2603,13 +2603,16 @@ fn regression_held_and_removed_kept_tool_names_exclude_only_absent_tool() {
         .kept_own_rule_files
         .insert("musecode".into());
     assert_eq!(
-        kept_tool_names(&f.setup.home, &manifest, &[ClaudeCode, MuseCode]),
-        ["Claude Code"]
+        kept_tool_reason(&f.setup.home, &manifest, &[ClaudeCode, MuseCode]),
+        "You chose to keep this skill only in Claude Code."
     );
-    assert!(kept_tool_names(&f.setup.home, &manifest, &[MuseCode]).is_empty());
+    assert_eq!(
+        kept_tool_reason(&f.setup.home, &manifest, &[MuseCode]),
+        "Wenlan cannot find the folders of the tools you chose for this skill."
+    );
     manifest.master.kept_own_rule_files.remove("musecode");
     assert_eq!(
-        kept_tool_names(&f.setup.home, &manifest, &[MuseCode]),
-        ["Muse Code"]
+        kept_tool_reason(&f.setup.home, &manifest, &[MuseCode]),
+        "You chose to keep this skill only in Muse Code."
     );
 }
