@@ -826,68 +826,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ux_review_1_an_accepted_revision_leaves_the_page_up_to_date() {
-        let (db, _db_dir) = new_test_db().await;
-        store_test_memory(&db, "revision_source", "Changed source").await;
-        insert_distilled_test_page(&db, "revision_page", "Old page", &["revision_source"]).await;
-        db.set_page_stale("revision_page", "source_updated")
-            .await
-            .unwrap();
-        let page = db.get_page("revision_page").await.unwrap().unwrap();
-        let revision = db.get_page_source_revision("revision_page").await.unwrap();
-        let card = crate::post_write::stage_page_revision_card(
-            &db,
-            &page,
-            "Page from the changed source",
-            &["revision_source".to_string()],
-            revision,
-            "page_growth",
-            None,
-        )
-        .await
-        .unwrap();
-        let card_id = card.revision_card_id.as_deref().unwrap();
-        crate::post_write::accept_pending_revision(&db, card_id, "test-agent")
-            .await
-            .unwrap();
-        assert_eq!(
-            db.get_page_stale_reason("revision_page").await.unwrap(),
-            None
-        );
-        db.set_page_stale("revision_page", "source_updated")
-            .await
-            .unwrap();
-        let page = db.get_page("revision_page").await.unwrap().unwrap();
-        let revision = db.get_page_source_revision("revision_page").await.unwrap();
-        let next = crate::post_write::stage_page_revision_card(
-            &db,
-            &page,
-            "Another revision",
-            &["revision_source".to_string()],
-            revision,
-            "page_growth",
-            None,
-        )
-        .await
-        .unwrap();
-        db.set_page_stale("revision_page", "source_updated")
-            .await
-            .unwrap();
-        assert!(crate::post_write::accept_pending_revision(
-            &db,
-            next.revision_card_id.as_deref().unwrap(),
-            "test-agent"
-        )
-        .await
-        .is_err());
-        assert!(db
-            .get_page_stale_reason("revision_page")
-            .await
-            .unwrap()
-            .is_some());
-    }
-
-    #[tokio::test]
     async fn ux_review_1_a_closed_card_returns_when_its_reason_does() {
         let (db, _db_dir) = new_test_db().await;
         insert_distilled_test_page(&db, "reopen_a", "first", &[]).await;
@@ -1097,6 +1035,153 @@ mod tests {
             assert_eq!(page.status, "active");
             assert_eq!(
                 (page.version, page.content, page.source_memory_ids),
+                before[index]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn ux_review_1_accept_when_match_cannot_be_judged() {
+        let (db, _dir) = new_test_db().await;
+        for id in ["unknown_left", "unknown_right"] {
+            insert_distilled_test_page(&db, id, "body", &[]).await;
+        }
+        db.put_cleanup_review(
+            &page_merge_card_id("unknown_left", "unknown_right"),
+            "page_merge",
+            &["unknown_left".into(), "unknown_right".into()],
+            r#"{"page_match_threshold":0.85}"#,
+            1.0,
+        )
+        .await
+        .unwrap();
+        assert!(db
+            .accept_page_merge(
+                &page_merge_card_id("unknown_left", "unknown_right"),
+                "unknown_left",
+                "unknown_right"
+            )
+            .await
+            .unwrap());
+        assert_eq!(
+            db.get_page("unknown_right").await.unwrap().unwrap().status,
+            "archived"
+        );
+    }
+
+    #[tokio::test]
+    async fn ux_review_1_accept_merge_without_a_threshold() {
+        let (db, _dir) = new_test_db().await;
+        for id in ["no_threshold_left", "no_threshold_right"] {
+            insert_distilled_test_page(&db, id, "body", &[]).await;
+        }
+        let id = page_merge_card_id("no_threshold_left", "no_threshold_right");
+        db.put_cleanup_review(
+            &id,
+            "page_merge",
+            &["no_threshold_left".into(), "no_threshold_right".into()],
+            "{}",
+            1.0,
+        )
+        .await
+        .unwrap();
+        let conn = db.test_primary_session().await;
+        conn.execute(
+            "DELETE FROM app_metadata WHERE key = 'cleanup_page_match_threshold'",
+            (),
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "UPDATE pages SET embedding = vector32(?1) WHERE id = 'no_threshold_left'",
+            libsql::params![vec_to_sql(&unit_vec(0))],
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "UPDATE pages SET embedding = vector32(?1) WHERE id = 'no_threshold_right'",
+            libsql::params![vec_to_sql(&unit_vec(1))],
+        )
+        .await
+        .unwrap();
+        drop(conn);
+        assert!(db
+            .accept_page_merge(&id, "no_threshold_left", "no_threshold_right")
+            .await
+            .unwrap());
+        assert_eq!(
+            db.get_refinement_proposal(&id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            "resolved"
+        );
+        assert_eq!(
+            db.get_page("no_threshold_right")
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            "archived"
+        );
+    }
+
+    #[tokio::test]
+    async fn ux_review_1_accept_check_error_changes_no_page() {
+        let (db, _dir) = new_test_db().await;
+        for id in ["error_keep", "error_left", "error_right"] {
+            insert_distilled_test_page(&db, id, "body", &[]).await;
+        }
+        emit_keep_or_archive_card(&db, "error_keep", 0)
+            .await
+            .unwrap();
+        db.put_cleanup_review(
+            &page_merge_card_id("error_left", "error_right"),
+            "page_merge",
+            &["error_left".into(), "error_right".into()],
+            "{}",
+            1.0,
+        )
+        .await
+        .unwrap();
+        let mut before = Vec::new();
+        for id in ["error_keep", "error_left", "error_right"] {
+            let page = db.get_page(id).await.unwrap().unwrap();
+            before.push((
+                page.status,
+                page.version,
+                page.content,
+                page.source_memory_ids,
+            ));
+        }
+        let conn = db.test_primary_session().await;
+        conn.execute("DROP TABLE app_metadata", ()).await.unwrap();
+        drop(conn);
+        assert!(db
+            .accept_keep_or_archive(&keep_or_archive_card_id("error_keep"), "error_keep")
+            .await
+            .is_err());
+        assert!(db
+            .accept_page_merge(
+                &page_merge_card_id("error_left", "error_right"),
+                "error_left",
+                "error_right"
+            )
+            .await
+            .is_err());
+        for (index, id) in ["error_keep", "error_left", "error_right"]
+            .into_iter()
+            .enumerate()
+        {
+            let page = db.get_page(id).await.unwrap().unwrap();
+            assert_eq!(
+                (
+                    page.status,
+                    page.version,
+                    page.content,
+                    page.source_memory_ids
+                ),
                 before[index]
             );
         }

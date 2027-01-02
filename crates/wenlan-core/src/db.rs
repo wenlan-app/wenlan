@@ -59621,19 +59621,6 @@ impl MemoryDB {
             }
         }
 
-        if consume_revision_id.is_some() {
-            if let Some(revision) = expected_source_revision {
-                if let Err(error) = conn.execute(
-                    "UPDATE pages SET stale_reason = NULL, refresh_blocked_reason = NULL, sources_updated_count = 0 \
-                     WHERE id = ?1 AND COALESCE(source_revision, 0) = ?2",
-                    libsql::params![id, revision + 1],
-                ).await {
-                    let _ = conn.execute("ROLLBACK", ()).await;
-                    return Err(WenlanError::VectorDb(format!("accept revision staleness: {error}")));
-                }
-            }
-        }
-
         // Append the immutable history row for the version this write produced.
         if let Err(e) =
             Self::append_page_history_with_minor(&conn, id, link_reason, now_ts, basis.minor).await

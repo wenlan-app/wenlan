@@ -8,9 +8,12 @@ async fn cleanup_reason_on(
     conn: &libsql::Connection,
     action: &str,
     ids: &[String],
-    threshold: f64,
+    threshold: Option<f64>,
 ) -> Result<Option<bool>, WenlanError> {
     if action == "page_merge" {
+        let Some(threshold) = threshold else {
+            return Ok(None);
+        };
         let (Some(left), Some(right)) = (ids.first(), ids.get(1)) else {
             return Ok(None);
         };
@@ -94,31 +97,31 @@ impl MemoryDB {
         let fallback_threshold = payload
             .as_deref()
             .and_then(|p| serde_json::from_str::<serde_json::Value>(p).ok())
-            .and_then(|p| p.get("page_match_threshold").and_then(|v| v.as_f64()))
-            .unwrap_or_else(|| crate::tuning::DistillationConfig::default().page_match_threshold);
-        let mut rows = match conn
+            .and_then(|p| p.get("page_match_threshold").and_then(|v| v.as_f64()));
+        let mut rows = conn
             .query(
                 "SELECT value FROM app_metadata WHERE key = 'cleanup_page_match_threshold'",
                 (),
             )
             .await
+            .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+        let threshold = match rows
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(e.to_string()))?
         {
-            Ok(rows) => rows,
-            Err(_) => return Ok(false),
-        };
-        let threshold = match rows.next().await {
-            Ok(Some(row)) => row
+            Some(row) => row
                 .get::<String>(0)
-                .ok()
-                .and_then(|value| value.parse::<f64>().ok())
-                .unwrap_or(fallback_threshold),
-            Ok(None) => fallback_threshold,
-            Err(_) => return Ok(false),
-        };
+                .map_err(|e| WenlanError::VectorDb(e.to_string()))?
+                .parse::<f64>()
+                .ok(),
+            None => None,
+        }
+        .or(fallback_threshold);
         drop(rows);
         Ok(matches!(
-            cleanup_reason_on(conn, action, ids, threshold).await,
-            Ok(Some(false))
+            cleanup_reason_on(conn, action, ids, threshold).await?,
+            Some(false)
         ))
     }
 
@@ -169,7 +172,7 @@ impl MemoryDB {
         let result: Result<(), WenlanError> = async {
             conn.execute("INSERT INTO app_metadata (key, value) VALUES ('cleanup_review_cursor', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value", libsql::params![cursor.to_string()]).await.map_err(|e| WenlanError::VectorDb(e.to_string()))?;
             if let Ok(ids) = serde_json::from_str::<Vec<String>>(&source_ids) {
-                if matches!(cleanup_reason_on(&conn, &action, &ids, threshold).await, Ok(Some(false))) {
+                if matches!(cleanup_reason_on(&conn, &action, &ids, Some(threshold)).await, Ok(Some(false))) {
                     conn.execute("UPDATE refinement_queue SET status = 'superseded', resolved_at = datetime('now') WHERE id = ?1 AND action = ?2 AND source_ids = ?3 AND status IN ('pending', 'awaiting_review')", libsql::params![id, action, source_ids]).await.map_err(|e| WenlanError::VectorDb(e.to_string()))?;
                 }
             }
