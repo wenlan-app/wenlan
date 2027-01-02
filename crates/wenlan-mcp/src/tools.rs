@@ -4978,7 +4978,7 @@ impl WenlanMcpServer {
                 let pages = if list.total == 1 {
                     "this page may still say the old decision and is"
                 } else {
-                    "these pages may still say the old decision and are"
+                    "some of these pages may still say the old decision and are"
                 };
                 text.replace(
                     "If not, mention it only when the user asks, and never ask them to run it.",
@@ -22380,7 +22380,7 @@ mod tests {
             ),
             (
                 "work",
-                "these pages may still say the old decision and are checked",
+                "some of these pages may still say the old decision and are checked",
             ),
         ] {
             for _ in 0..2 {
