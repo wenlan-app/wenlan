@@ -40,6 +40,16 @@ async function open(pages: Page[], startDrafts: Page[] = []) {
   return { client, wenlan, shown, inPages, inDrafts, end: () => { stop(); leave.forEach((go) => go()); client.clear(); } };
 }
 
+it("UX-SAVE-4 the first page arriving elsewhere fills an empty Pages list", async () => {
+  const { wenlan, inPages, end } = await open([]);
+  expect(inPages()).toEqual([]);
+  wenlan.pages = [page("soup")];
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(inPages()).toEqual(["soup"]);
+  expect(wenlan.asked).toBe(1);
+  end();
+});
+
 it("UX-SAVE-4 an open window lists a page that arrived, drops one deleted elsewhere, and leaves the open page alone", async () => {
   const { wenlan, shown, inPages, end } = await open([page("soup")]);
   await vi.advanceTimersByTimeAsync(20_000);

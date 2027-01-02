@@ -23,7 +23,7 @@ import { HomeSpaces } from "./HomeSpaces";
 import { HomeNightLines } from "./HomeNightLines";
 import { useExperiment } from "../../../lib/experiments";
 import { useDaemonStartupPhase } from "../../../lib/daemonStartup";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { ARCHIVED_PAGES_QUERY_KEY, EXPLICIT_BROWSE_QUERY_POLICY, isKnowledgePage, listAllArchivedPagesExplicitBrowse } from "./listAllPages";
 import "./archivedNotes.css";
 import { useShares } from "../sharing/sharing";
@@ -90,7 +90,6 @@ export function PagesOverview({
   onNoHome,
 }: PagesOverviewProps) {
   const web = isWebBuild();
-  const queryClient = useQueryClient();
   const { t } = useTranslation();
   const { pages, empty, ready, failed } = useLibraryInventory();
   // On a team's side home is this same home, laid out the same: that team's
@@ -181,14 +180,6 @@ export function PagesOverview({
   const browserWelcome = welcomeReady && sources.isSuccess && sources.data.length === 0;
   const browserWelcomePending = browserWelcomeEligible && !failed && !sources.isError && !(archiveEnabled && archived.isError)
     && ((!ready && pages.length === 0) || (empty && (sources.isPending || (archiveEnabled && archived.isPending))));
-  useEffect(() => {
-    if (!welcomeReady || !browserWelcome) return;
-    const timer = setInterval(() => {
-      void queryClient.invalidateQueries({ queryKey: ["pages", "active"] });
-      void queryClient.invalidateQueries({ queryKey: ["pages", "draft"] });
-    }, 5000);
-    return () => clearInterval(timer);
-  }, [browserWelcome, welcomeReady, queryClient]);
   const everyday = !example && gettingStarted !== null && checklist.loaded && checklist.newLibrary && !checklist.visible && writePages.tool
     ? <EverydayUse tool={writePages.tool} />
     : null;

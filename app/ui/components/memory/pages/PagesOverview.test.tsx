@@ -696,15 +696,14 @@ describe("UX-HOME-10 browser first open", () => {
     pick.mockRestore();
   });
 
-  it.each(["source", "page"])("goes away when a %s appears on a later read", async (kind) => {
+  it("goes away when a source appears on a later read", async () => {
     vi.useRealTimers();
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date(2026, 10, 9, 12, 0, 0));
     try {
       const view = renderOverview({ onSeeExample: vi.fn() });
       expect(await screen.findByTestId("browser-welcome")).toBeInTheDocument();
-      if (kind === "source") vi.mocked(listRegisteredSources).mockResolvedValue([{ id: "source" }] as never);
-      else vi.mocked(listPagesExplicitBrowse).mockImplementation(async (status) => status === "active" ? [page()] : []);
+      vi.mocked(listRegisteredSources).mockResolvedValue([{ id: "source" }] as never);
       await act(async () => { await vi.advanceTimersByTimeAsync(4900); });
       expect(screen.getByTestId("browser-welcome")).toBeInTheDocument();
       await act(async () => { await vi.advanceTimersByTimeAsync(200); });
