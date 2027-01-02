@@ -166,7 +166,6 @@ def contract_violations(
         "github.event.workflow_run.event == 'push'",
         "(github.event.workflow_run.head_branch == 'main' || "
         "github.event.workflow_run.head_branch == 'release')",
-        '--line "${{ github.event.workflow_run.head_branch }}"',
         "github.event.workflow_run.conclusion == 'success'",
         "Verify observed main CI identity",
         ".path == \".github/workflows/ci.yml\"",
@@ -174,6 +173,19 @@ def contract_violations(
     ]:
         if marker not in route:
             violations.append(f"release-please main route omits {marker!r}")
+    receipt = named_step_body(route, "Consume the exact main CI promotion receipt")
+    for variable, field, argument in [
+        ("OBSERVED_HEAD_SHA", "head_sha", "--sha"),
+        ("OBSERVED_LINE", "head_branch", "--line"),
+        ("OBSERVED_RUN_ID", "id", "--main-run-id"),
+        ("OBSERVED_RUN_ATTEMPT", "run_attempt", "--main-run-attempt"),
+    ]:
+        for marker in [
+            f"{variable}: ${{{{ github.event.workflow_run.{field} }}}}",
+            f'{argument} "${variable}"',
+        ]:
+            if marker not in receipt:
+                violations.append(f"release-please receipt step omits {marker!r}")
     for workflow, label, trusted_ref in [
         (fast_maintenance, "fast", "${{ github.sha }}"),
     ]:
