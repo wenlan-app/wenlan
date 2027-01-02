@@ -1797,6 +1797,11 @@ pub struct MemoryWholeResponse {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub open_question: bool,
     pub note: Option<ToolNote>,
+    /// Every tool that reported this memory, its first author included, as
+    /// in [`MemoryDetailResponse::also_from`]. Empty when no other tool's
+    /// own note matched it, and always empty while it is on hold.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_from: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

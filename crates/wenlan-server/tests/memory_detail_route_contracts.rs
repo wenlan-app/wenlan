@@ -706,3 +706,58 @@ async fn ux_find_11_a_question_the_person_asked_comes_back_as_one() {
         assert_eq!((status, whole.open_question), (StatusCode::OK, asked));
     }
 }
+
+#[tokio::test]
+async fn ux_mem_19_a_memory_on_hold_names_no_tool() {
+    let (router, _tmp, db) = common::test_app_no_gate().await;
+    common::insert_memory(
+        &db,
+        "held-origin",
+        "A memory two tools noted.",
+        "memory",
+        Some("claude-code-memory"),
+        None,
+        false,
+        100,
+    )
+    .await;
+    db.set_ai_memory_decided(
+        "codex\tproject\tone",
+        "memory.md",
+        &wenlan_core::db::ai_memory_import::Decided::Same {
+            id: "held-origin".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let uri = "/api/memory/held-origin/whole";
+    let (_, whole): (StatusCode, wenlan_types::responses::MemoryWholeResponse) =
+        request_typed(&router, Method::GET, uri, None).await;
+    assert_eq!(whole.also_from, ["claude-code", "codex"]);
+
+    db.hold_memory("held-origin", "A tool disagrees", 100)
+        .await
+        .unwrap();
+    let (_, kept): (StatusCode, wenlan_types::responses::MemoryWholeResponse) =
+        request_typed(&router, Method::GET, uri, None).await;
+    assert!(kept.memory.is_none() && kept.also_from.is_empty());
+    // The person still reads their own memory, and it names no tool either.
+    let response = router
+        .clone()
+        .oneshot(
+            common::person_request()
+                .method(Method::GET)
+                .uri(uri)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 256 * 1024)
+        .await
+        .unwrap();
+    let whole: wenlan_types::responses::MemoryWholeResponse =
+        serde_json::from_slice(&body).unwrap();
+    assert!(whole.memory.is_some() && whole.also_from.is_empty());
+}

@@ -98,6 +98,7 @@ pub async fn handle_get_memory_whole(
                 on_hold: Some(reason.clone()),
                 open_question: false,
                 note: None,
+                also_from: Vec::new(),
             }));
         }
     }
@@ -116,11 +117,21 @@ pub async fn handle_get_memory_whole(
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?
         .is_empty();
+    // Only once the caller may read the memory, and never on hold: the
+    // person reading their own held memory names no tool either.
+    let also_from = if memory.on_hold.is_none() {
+        db.ai_memory_also_from(&id)
+            .await
+            .map_err(|e| ServerError::Internal(e.to_string()))?
+    } else {
+        Vec::new()
+    };
     Ok(Json(MemoryWholeResponse {
         memory: Some(memory),
         on_hold: None,
         open_question,
         note,
+        also_from,
     }))
 }
 

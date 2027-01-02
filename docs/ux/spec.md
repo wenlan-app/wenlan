@@ -3290,6 +3290,21 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_mem_17_only_a_name_taken_from_the_text_follows_an_edit`,
   `the_persons_own_correction_settles_a_hold_and_a_tools_does_not` and
   `ux_mem_17_a_memory_in_no_space_is_found_without_an_internal_id`.
+- **UX-MEM-18** `shipped` A page with more source links than one rewrite
+  takes names the way that still works: when the person asks, their AI tool
+  updates it with the distill tool and force=true, with a model chosen for
+  pages, or the person chooses "Update from sources" in Wenlan. Proposed by
+  the agents, not yet confirmed by Qi-Xuan. Tests
+  `ux_mem_18_a_page_with_too_many_links_names_the_way_to_update_it` and
+  `ux_mem_18_a_forced_update_takes_a_page_over_the_limit`.
+- **UX-MEM-19** `shipped` Reading one memory on this computer ends by saying
+  which AI tool saved it and when it last changed, and whose own notes say
+  the same; what is not known is left out. Over a network connection the
+  answer stays as it was, and a memory on hold names no tool. Proposed by
+  the agents, not yet confirmed by Qi-Xuan. Tests
+  `ux_mem_19_reading_a_memory_says_who_saved_it_and_when`,
+  `ux_mem_19_over_a_network_the_answer_stays_as_it_was` and
+  `ux_mem_19_a_memory_on_hold_names_no_tool`.
 
 ## Sharing pages with a team
 
