@@ -1075,22 +1075,56 @@ fn bounded_support(
     ))
 }
 
-/// Normalize raw LLM marker output: `[ 1 ]` -> `[1]`, `[1,3]` -> `[1][3]`.
-pub(crate) fn normalize_markers(body: &str) -> String {
-    let normalized = RE_SPACED_MARKER.replace_all(body, "[$1]");
+/// The stretches of `body` that are code. Brackets there are part of the code:
+/// `ports = [80, 443]` is no list of sources.
+fn code_ranges(body: &str) -> Vec<std::ops::Range<usize>> {
+    use pulldown_cmark::{Event, Options, Parser, Tag};
+    Parser::new_ext(body, Options::ENABLE_TABLES)
+        .into_offset_iter()
+        .filter_map(|(event, range)| {
+            matches!(event, Event::Code(_) | Event::Start(Tag::CodeBlock(_))).then_some(range)
+        })
+        .collect()
+}
 
-    RE_COMMA_MARKER
-        .replace_all(&normalized, |caps: &regex::Captures| {
-            caps[1]
-                .split(',')
-                .map(|n| format!("[{}]", n.trim()))
-                .collect::<String>()
+/// `body` with each match of `marker` outside code replaced.
+fn replace_outside_code(
+    body: &str,
+    marker: &Regex,
+    mut replace: impl FnMut(&regex::Captures) -> String,
+) -> String {
+    if !marker.is_match(body) {
+        return body.to_string();
+    }
+    let code = code_ranges(body);
+    marker
+        .replace_all(body, |caps: &regex::Captures| {
+            let at = caps.get(0).expect("group 0 always present");
+            if code.iter().any(|range| range.contains(&at.start())) {
+                at.as_str().to_string()
+            } else {
+                replace(caps)
+            }
         })
         .into_owned()
 }
 
+/// Normalize raw LLM marker output: `[ 1 ]` -> `[1]`, `[1,3]` -> `[1][3]`.
+/// Code stays as it is.
+pub(crate) fn normalize_markers(body: &str) -> String {
+    let normalized =
+        replace_outside_code(body, &RE_SPACED_MARKER, |caps| format!("[{}]", &caps[1]));
+    replace_outside_code(&normalized, &RE_COMMA_MARKER, |caps| {
+        caps[1]
+            .split(',')
+            .map(|n| format!("[{}]", n.trim()))
+            .collect()
+    })
+}
+
 /// Strip out-of-range markers (index 0 or > sources.len()), counting each
-/// removal into `stripped`. Returns the cleaned body.
+/// removal into `stripped`. Returns the cleaned body. A single number in code
+/// goes too: every `[n]` of a stored page has its citation record.
 fn strip_out_of_range(body: &str, num_sources: usize, stripped: &mut usize) -> String {
     let mut out = String::with_capacity(body.len());
     let mut last_end = 0;
@@ -1107,6 +1141,13 @@ fn strip_out_of_range(body: &str, num_sources: usize, stripped: &mut usize) -> S
     }
     out.push_str(&body[last_end..]);
     out
+}
+
+/// [`normalize_markers`] and [`strip_out_of_range`]. A marker that goes can end
+/// a code block (`~~~[9]`), so the ones that go are taken out first.
+fn clean_markers(body: &str, num_sources: usize, stripped: &mut usize) -> String {
+    let body = strip_out_of_range(body, num_sources, stripped);
+    strip_out_of_range(&normalize_markers(&body), num_sources, stripped)
 }
 
 /// Normalize markers, strip out-of-range ones, then score every remaining
@@ -1148,9 +1189,8 @@ fn process_with_chunks(
     chunks: &MemoryChunks,
     window_long_sources: bool,
 ) -> (String, Vec<PageCitation>, CitationStats) {
-    let normalized = normalize_markers(body);
     let mut stripped = 0usize;
-    let clean_body = strip_out_of_range(&normalized, sources.len(), &mut stripped);
+    let clean_body = clean_markers(body, sources.len(), &mut stripped);
 
     let mut bare_body = String::with_capacity(clean_body.len());
     let mut marker_positions: Vec<(u32, usize)> = Vec::new();
@@ -2284,7 +2324,7 @@ pub async fn check_write_citations_keeping(
         let Some(current) = &current else {
             return Err(WenlanError::Validation(refusal));
         };
-        let clean = strip_out_of_range(&normalize_markers(content), source_ids.len(), &mut 0);
+        let clean = clean_markers(content, source_ids.len(), &mut 0);
         let carry = carry_unchanged_citations(&clean, current, source_ids);
         let mut blocked = Vec::new();
         for position in unread {
@@ -3479,6 +3519,28 @@ mod tests {
         assert!(out.contains("[1]"));
         assert_eq!(cites.len(), 1);
         assert_eq!(stats.stripped, 1);
+    }
+
+    #[test]
+    fn ux_who_8_a_list_of_numbers_in_code_is_no_list_of_sources() {
+        let body = "Ports are open.[1, 2] See `[3, 4]` there.\n\n\
+                    ```toml\nports = [80, 443]  # nginx\nfirst = [ 80 ]\n```\n\nStill open.[ 2 ]";
+        let sources = [1, 2].map(|index| NumberedSource {
+            index,
+            source_kind: "memory".into(),
+            locator: format!("mem_{index}"),
+            text: "Ports are open.".into(),
+        });
+        let (clean, cites, _) = process_citation_output(body, &sources);
+        let kept = body.replace("[1, 2]", "[1][2]").replace("[ 2 ]", "[2]");
+        assert_eq!(clean, kept);
+        assert!(citations_line_up(&clean, &cites));
+        assert_eq!(cites.len(), 3);
+        // Without its mark the fence closes, and the list is one of sources.
+        let (clean, cites, _) =
+            process_citation_output("~~~\ncode\n~~~[9]\n\nPorts are open.[1, 2]", &sources);
+        assert_eq!(clean, "~~~\ncode\n~~~\n\nPorts are open.[1][2]");
+        assert!(citations_line_up(&clean, &cites));
     }
 
     #[test]

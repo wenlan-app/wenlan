@@ -1552,6 +1552,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   text. Such a write is refused and the page stays as it was; damage already
   there is reported each night, and nothing is repaired until you approve it.
   原文：「都同意，請根據這去解決根本問題」（2026-11-08，回覆信任檢查清單：AI 寫入不能把頁弄壞；已經壞的每晚列出來，等你同意才修）
+  Proposed by the agents, not yet confirmed by Qi-Xuan. A list of numbers
+  in code, like `[80, 443]`, is part of the code and stays as written. Test
+  `ux_who_8_a_list_of_numbers_in_code_is_no_list_of_sources`.
 - **UX-WHO-9** `shipped` A citation's card opens with one line: whether
   Wenlan checked that the cited source supports the sentence, and who wrote
   the sentence, naming the AI tool where its name was kept ("Written by
