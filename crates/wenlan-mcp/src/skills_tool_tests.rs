@@ -1152,7 +1152,7 @@ async fn opened_instructions(server: &WenlanMcpServer) -> String {
         .await
 }
 
-const POINTER: &str = "Use read_personal_rules to read the person's own working rules.";
+const POINTER: &str = "Call read_personal_rules. Use read_skill for matching skills.";
 
 fn first_line(text: &str) -> &str {
     text.lines().next().unwrap_or_default()
@@ -1189,6 +1189,12 @@ fn ux_skill_49_the_first_line_is_one_short_line() {
         assert!(line.chars().count() <= OWNER_FIRST_LINE_MAX_CHARS, "{line}");
         assert!(line.contains("read_personal_rules"));
         assert!(line.contains("summarized"));
+        assert!(
+            line.contains("read_skill")
+                && line.contains("matching skills")
+                && line.contains("Before answering"),
+            "{line}"
+        );
     }
 }
 
@@ -1219,6 +1225,9 @@ async fn ux_skill_49_other_connections_never_get_the_rules_in_their_instructions
         let after = opened_instructions(remote).await;
         assert_eq!(before, after, "{label}");
         assert!(!after.contains("Private rule."), "{label}");
+        if label != "stdio" {
+            assert!(!first_line(&after).contains("read_skill"), "{label}");
+        }
     }
     std::env::set_var("WENLAN_SPACE", "Design");
     crate::lock_state::init_from_env();
@@ -1254,7 +1263,7 @@ async fn ux_skill_49_a_daemon_that_cannot_give_the_rules_sends_the_ai_to_read_th
             after,
             format!(
                 "{OWNER_RULES_READ_LINE}\n\n{}",
-                before.replacen(&format!(" {POINTER}"), "", 1)
+                before.strip_prefix(&format!("{POINTER}\n\n")).unwrap()
             ),
             "{label}"
         );
@@ -1274,6 +1283,7 @@ async fn ux_skill_49_a_daemon_that_cannot_give_the_rules_sends_the_ai_to_read_th
     let before = web.get_info().instructions.unwrap();
     assert_eq!(opened_instructions(&web).await, before);
     assert!(before.contains(POINTER));
+    assert_eq!(first_line(&before), POINTER);
 }
 
 /// The rules ride only when the whole instructions fit what Claude Code keeps
