@@ -719,6 +719,21 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
     what is open, the next step. A finished line leaves the list and stays findable. A
     summary older than the newest lines is replaced too. The person sees at most one
     short line about it.
+  - **Old lines leave the Brief.** Decided by Qi-Xuan, 2027-01-02 04:56Z: "Yes, build it
+    and clean the old lines", on the sketch with these points. A line the AI tool marks
+    finished goes to Done at once; what is still open gets its own line first. A line
+    unchanged for 14 days goes to Earlier, which never calls it done (14 days is a guess,
+    looked at again two weeks after it ships). A line the person wrote, or one that waits
+    for the person, never leaves because of its age. A handoff is shown the open lines
+    that name the same pull request or branch, and closes or corrects those. Nothing is
+    deleted: both lists keep text and details, search finds a line with its day, each has
+    "Bring back", and a new change brings a line back by itself. The lines already there
+    get one pass, tried on a copy first, then as one step with one Undo.
+    Checks, none built yet: `ux_hand_18_a_finished_line_goes_to_done_and_is_found`,
+    `ux_hand_18_a_quiet_line_goes_to_earlier_and_comes_back`,
+    `ux_hand_18_a_line_that_waits_for_the_person_stays`,
+    `ux_hand_18_a_handoff_sees_lines_about_the_same_work`,
+    `ux_hand_18_the_first_pass_has_one_undo`.
   - **Missed decisions.** Decided by Qi-Xuan, 2027-01-01 19:26Z: "yes" to "Should its
     reminder also save missed decisions?" Decisions are still saved when they are made.
     The same reminder also asks for any decision the person settled in this chat that is
@@ -733,7 +748,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
     stays missed.
   - **What it leaves alone.** It changes no page, rule or skill. Pages follow a
     changed decision on their own way (UX-HAND-7, UX-HAND-9, UX-HAND-17). It touches no
-    line of another chat and writes nothing into a team Space.
+    line of another chat, except one about the same pull request or branch, and writes
+    nothing into a team Space.
     When no AI could sum up a chat, Wenlan keeps the start of the chat itself as details;
     those are marked as the chat's own words, so they can stay on the computer
     (UX-ANYWHERE-31).
