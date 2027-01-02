@@ -1,6 +1,6 @@
 {
   "name": "wenlan",
-  "version": "0.24.10+codex",
+  "version": "0.24.11+codex",
   "description": "Tell one agent, and the others know it. Wenlan remembers your decisions, keeps docs current with sources, and syncs rules and skills to your agents. Open source, and works with your existing Obsidian vault.",
   "author": {
     "name": "Qi-Xuan Lu",
