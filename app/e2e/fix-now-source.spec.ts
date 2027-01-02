@@ -80,12 +80,16 @@ for (const width of [390, 1280]) {
   });
 }
 
-test("ux_who_19_undo_waits_for_an_unfinished_source_correction", async ({ page }) => {
-  const mock = await fixLine(page, { delay: 2500 });
+test("ux_who_19_undo_before_the_source_answers_still_puts_the_source_back", async ({ page }) => {
+  const mock = await fixLine(page, { delay: 2500, undoLeft: [{ ...MEMORY, why: "changed_since" }] });
   await page.getByTestId("fix-now-undo").click();
   await expect(page.locator(".cm-line", { hasText: REPLY })).toBeVisible();
   await expect.poll(() => called(mock, "update_page").filter((call) => (call.args as { restoredFrom?: number }).restoredFrom === 3).length).toBe(1);
-  await expect(page.getByText("Couldn't put this text back", { exact: false })).toBeVisible();
+  await expect(page.locator(".cm-line", { hasText: LINE })).toBeVisible();
+  await expect(page.getByText("this couldn't be put back: “Offsite is Monday, north building”")).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(page.getByText("Also fixed where it came from")).toHaveCount(0);
+  expect(called(mock, "update_page").filter((call) => (call.args as { restoredFrom?: number }).restoredFrom === 3)).toHaveLength(1);
 });
 
 test("ux_who_19_typed_past_before_the_source_answers_it_is_told_once_with_undo", async ({ page }) => {

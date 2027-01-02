@@ -1394,24 +1394,26 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   sentence came from a memory or another Wenlan page that says the same wrong
   thing, that source is corrected too, and other pages that use it are checked
   next. The page says what else was fixed, and one Undo puts all of it back.
-  Putting the page back before a fix also puts that fix's sources back when
-  the person asks, and names anything left and why. An AI tool can put the
-  page back and is told which sources remain as they were. A stopped correction
-  is found before the page or its sources are changed.
+  If Undo is pressed while the source is still being corrected, it waits for
+  the correction and then puts everything back. Putting the page back before a
+  fix also puts that fix's sources back and names anything left and why. An AI
+  tool can put the page back and is told which sources stay as they are.
   Your own files, imported texts and old chats are left as they are, and the
   page says that they still say the old thing. If the source could not be
   corrected, the fix on the page stands and the page says so. If Wenlan was
-  stopped halfway, Undo changes nothing, names what to look at and says that
-  this may not be all, so pages that use these should be looked at too. The app
-  and the terminal say that after Undo, also when there is nothing to name
-  (proposed by the agents, not yet confirmed by Qi-Xuan).
+  stopped halfway, the page still goes back and what can be recognised goes
+  back. The person is told what stayed, that other things may have changed,
+  and to look at pages that use them (proposed by the agents, not yet confirmed
+  by Qi-Xuan).
   Qi-Xuan, 2026-12-31: "The source like memories, file, page, and many more can
   be fixed quickly", then "yes" to this behaviour (that the fix stands when
   its source could not be corrected is the agents' own addition).
   Tests: `ux_who_19_the_memory_behind_the_sentence_is_corrected_and_one_undo_brings_it_back`,
   `ux_who_19_source_page_is_corrected_and_undone_exactly`,
   `ux_who_19_one_undo_puts_back_the_other_pages`,
-  `ux_who_19_an_undo_after_a_stop_says_the_list_may_not_be_all` and
+  `ux_who_19_an_undo_after_a_stop_says_the_list_may_not_be_all`,
+  `ux_who_19_undo_before_the_source_answers_still_puts_the_source_back`,
+  `ux_who_19_undo_prints_what_is_saved_after_everything_went_back` and
   `ux_who_19_the_strip_says_what_else_was_fixed_and_one_undo_puts_all_back`.
 - **UX-WHO-4** `shipped` Info → This sentence shows the source-check reason for
   the sentence under the cursor and lets the person ask AI to recheck only that

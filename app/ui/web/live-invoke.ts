@@ -1399,11 +1399,8 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     } catch (error) {
       if (!(error instanceof HttpError)) throw error;
       if (error.status === 409) {
-        let sourcesPutBack;
-        try { const body = JSON.parse(error.body); if (Array.isArray(body.left)) sourcesPutBack = body; } catch { /* The conflict has no source report. */ }
         return {
           outcome: "conflict",
-          ...(sourcesPutBack ? { sourcesPutBack } : {}),
           message: pageUpdateErrorMessage(
             error,
             "This page changed elsewhere.",

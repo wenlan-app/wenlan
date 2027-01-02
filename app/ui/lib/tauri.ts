@@ -5989,7 +5989,7 @@ export type UpdatePageOutcome =
       reportedVersion: string;
       requiredFloor: string;
     }
-  | { outcome: "conflict"; message: string; sourcesPutBack?: UndoFixSourceReport }
+  | { outcome: "conflict"; message: string }
   | {
       outcome: "failure";
       kind: UpdatePageFailureKind;

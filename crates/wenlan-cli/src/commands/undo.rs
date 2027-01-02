@@ -664,7 +664,8 @@ async fn undo(
                 bail!("\"{}\" changed again just now, so nothing was undone. Run `wenlan undo` to see what can be undone.", one_line(&name));
             };
             use std::io::IsTerminal;
-            let (said, source) = if super::person_way::is_the_persons(caller)
+            let arguments = serde_json::json!({ "page_id": id, "version": earlier, "expected_version": version });
+            let said = if super::person_way::is_the_persons(caller)
                 && super::page_tools::confirm_is_the_persons(
                     client.names_an_agent() || client.session().is_some(),
                     std::io::stdin().is_terminal(),
@@ -673,60 +674,18 @@ async fn undo(
                 && client.is_local()
                 && client.person_key().await.is_some()
             {
-                let text = now
-                    .history
-                    .iter()
-                    .find(|item| {
-                        item.version == Some(earlier) && item.kind != PageHistoryKind::SourceUpdate
-                    })
-                    .and_then(|item| item.text.as_ref())
-                    .ok_or_else(|| {
-                        anyhow::anyhow!(
-                            "Wenlan did not keep the earlier text, so nothing was undone."
-                        )
-                    })?;
-                let path = format!(
-                    "/api/memory/{}/update-page",
-                    crate::client::page_id_in_path(id)?
-                );
-                let request = serde_json::json!({
-                    "content": text, "source_memory_ids": [], "expected_version": version,
-                    "caller_id": "wenlan-cli", "operation_id": uuid::Uuid::new_v4().to_string(),
-                    "restored_from": earlier
-                });
-                let saved = client.put_back_page(&path, &request).await?;
-                ensure!(saved.ok, "Nothing was undone.");
-                let source = match saved.sources_put_back {
-                    Some(source) if !source.left.is_empty() => format!(
-                        "warning: The page is back as it was, but this couldn't be put back: {}{}\n",
-                        super::fix::source_names(&source.left),
-                        if source.left_may_be_incomplete { ". Wenlan was stopped during the fix, so this may not be all. Check pages that use it too." } else { "" }
-                    ),
-                    Some(source) if source.left_may_be_incomplete => "warning: The page is back as it was. Wenlan was stopped during the fix, so something else may have changed too. Check pages that say the same.\n".into(),
-                    _ => String::new(),
-                };
-                (format!("Restored version {earlier} of page {id}\n"), source)
+                super::person_way::call("restore_page_version", &arguments)
             } else {
-                let said = Session::start_for_pages(caller)?.call_text(
-                    "restore_page_version",
-                    serde_json::json!({ "page_id": id, "version": earlier, "expected_version": version }),
-                )?;
-                ensure!(said.starts_with("Restored version "), "{said}");
-                let by_ai = now.history.iter().any(|item| {
-                    item.version == Some(*version)
-                        && item.edited_by.as_deref() == Some("agent_refresh")
-                });
-                let source = if by_ai {
-                    "warning: Only the page was put back. If Fix now also changed where the words came from, that stays changed.\n".into()
-                } else {
-                    String::new()
-                };
-                (said, source)
-            };
+                Session::start_for_pages(caller)?.call_text("restore_page_version", arguments)
+            }
+            .map_err(page_undo_error)?;
+            if said.contains("\ngated: true") {
+                bail!("This change is waiting for you to accept it on the page.");
+            }
+            ensure!(said.starts_with("Restored version "), "{said}");
+            let warnings = super::page_tools::warnings_in(&said);
             let mut item = receipt(UpdatedKind::Page, name, put_back, Some(OpenItem::Page(id)));
             item.scope = Some(format!("version {earlier}"));
-            let mut warnings = super::page_tools::warnings_in(&said);
-            warnings.push_str(&source);
             (Some(item), warnings)
         }
         Change::ArchivedPage { id, version } => {
@@ -937,6 +896,23 @@ fn day(at: i64) -> String {
         .unwrap_or_default()
 }
 
+fn page_undo_error(error: anyhow::Error) -> anyhow::Error {
+    if error
+        .downcast_ref::<super::tool::ToolAnswerError>()
+        .is_some_and(|answer| answer.no_clear_answer)
+        || error.downcast_ref::<std::io::Error>().is_some()
+        || error
+            .downcast_ref::<reqwest::Error>()
+            .is_some_and(|error| error.is_connect() || error.is_timeout() || error.is_body())
+    {
+        anyhow::anyhow!(
+            "The connection dropped before Wenlan answered. Look at the page before you try again."
+        )
+    } else {
+        error
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -946,6 +922,18 @@ mod tests {
     fn undo_refusal_names_the_cause() {
         assert_eq!(confirm_undo_person(true, false, true, "abc").unwrap_err().to_string(), "This undo works only when you run it in a terminal. Run `wenlan undo abc` again without a pipe or redirect.");
         assert!(confirm_undo_person(false, true, true, "abc").unwrap_err().to_string().starts_with("Only you can undo this change. Run `wenlan undo abc` from your own terminal outside an AI session."));
+    }
+
+    #[test]
+    fn page_undo_reports_a_lost_answer() {
+        let error = super::super::tool::ToolAnswerError {
+            text: "timeout".into(),
+            no_clear_answer: true,
+        };
+        assert_eq!(
+            page_undo_error(error.into()).to_string(),
+            "The connection dropped before Wenlan answered. Look at the page before you try again."
+        );
     }
 
     fn item(version: i64, kind: &str, text: bool, from: Option<i64>) -> PageHistoryItem {

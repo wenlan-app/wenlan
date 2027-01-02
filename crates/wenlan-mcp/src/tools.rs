@@ -7929,7 +7929,17 @@ impl WenlanMcpServer {
                         restore_version_refusal(&reason, &page_id, version).unwrap_or_default();
                     return Ok(CallToolResult::error(vec![ContentBlock::text(text)]));
                 }
-                Err(e) => return Ok(tool_error(e, "restore_page_version")),
+                Err(e) => {
+                    let no_answer = matches!(e, WenlanError::NoAnswer);
+                    let mut result = tool_error(e, "restore_page_version");
+                    if no_answer {
+                        result
+                            .meta
+                            .get_or_insert_with(Default::default)
+                            .insert("wenlan/no-answer".into(), true.into());
+                    }
+                    return Ok(result);
+                }
             };
         let restored_from = resp.restored_from;
         // The page may already read like that version: nothing was put back.

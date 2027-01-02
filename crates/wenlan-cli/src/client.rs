@@ -1730,29 +1730,6 @@ impl WenlanClient {
             .context("this Wenlan can't correct sources yet")
     }
 
-    pub(crate) async fn put_back_page(
-        &self,
-        path: &str,
-        request: &serde_json::Value,
-    ) -> Result<wenlan_types::responses::ManualPageWriteResponse> {
-        let url = format!("{}{path}", self.base_url);
-        let request = self
-            .page_request(reqwest::Method::POST, path)
-            .await?
-            .json(request);
-        let response = self.send(request, &format!("POST {url} failed")).await?;
-        if response.status() == reqwest::StatusCode::CONFLICT {
-            let body = response.text().await.unwrap_or_default();
-            if let Ok(report) =
-                serde_json::from_str::<wenlan_types::responses::SourcesPutBackReport>(&body)
-            {
-                anyhow::bail!("Nothing was changed. The source correction is still unfinished. Try again after it finishes. {}", crate::commands::fix::source_names(&report.left));
-            }
-            anyhow::bail!("Nothing was changed. The page changed; run `wenlan undo` again.");
-        }
-        Ok(ensure_ok(response, &url).await?.json().await?)
-    }
-
     async fn fix_source_as_person<T: serde::de::DeserializeOwned>(
         &self,
         id: &str,
@@ -3768,7 +3745,7 @@ pub(crate) struct FixRefusal {
 }
 
 /// A page id that is safe in a URL path.
-pub(crate) fn page_id_in_path(id: &str) -> Result<&str> {
+fn page_id_in_path(id: &str) -> Result<&str> {
     anyhow::ensure!(
         !id.is_empty()
             && id

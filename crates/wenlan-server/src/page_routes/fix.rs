@@ -425,6 +425,7 @@ pub(super) async fn fix_with(
         None,
         true,
         Some(kept),
+        false,
     )
     .await;
     let (outcome, write) = match result {

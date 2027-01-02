@@ -397,6 +397,36 @@ async fn ux_who_2_an_undo_leaves_every_sentence_with_its_writer() {
         assert_eq!(after.content, mine.content, "locked: {locked}");
         assert_eq!(writers().await, before, "locked: {locked}");
     }
+    for locked in [false, true] {
+        let (router, _tmp, db) = common::test_app_no_gate().await;
+        let id = page_with_my_line(&router, &db).await;
+        let before = db.get_page(&id).await.unwrap().unwrap();
+        db.update_page_content(
+            &id,
+            &before.content.replace(MY_LINE, "A different sentence."),
+            &SOURCES,
+            "manual_edit",
+        )
+        .await
+        .unwrap();
+        db.set_page_review_required(&id, locked).await.unwrap();
+        let now = db.get_page(&id).await.unwrap().unwrap();
+        let (status, body) = restore(
+            &router,
+            &id,
+            json!({"version": before.version, "expected_version": now.version}),
+            Caller::Person,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let after = db.get_page(&id).await.unwrap().unwrap();
+        if locked {
+            assert_eq!(after.content, now.content, "{body}");
+            assert!(body["write"]["revision_card_id"].is_string(), "{body}");
+        } else {
+            assert_eq!(after.content, before.content, "{body}");
+        }
+    }
 }
 
 #[tokio::test]

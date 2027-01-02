@@ -29,83 +29,116 @@ fn undo_key(id: &str, version: i64) -> String {
     format!("fix_source_undo:{id}:{version}")
 }
 
-pub(in crate::page_routes) struct RestoreSources {
-    _guard: tokio::sync::OwnedMutexGuard<()>,
-    undo_ids: Vec<String>,
-    remaining: SourcesPutBackReport,
-    person: bool,
-}
-
-pub(in crate::page_routes) async fn prepare_restore(
+pub(in crate::page_routes) async fn restore<T>(
     db: &wenlan_core::db::MemoryDB,
     id: &str,
     from: Option<i64>,
-    current: i64,
-    person: bool,
-) -> Result<Option<RestoreSources>, ServerError> {
-    let Some(from) = from.filter(|version| *version < current) else {
-        return Ok(None);
+    headers: &HeaderMap,
+    private: bool,
+    root: Option<&std::path::Path>,
+    write: impl std::future::Future<
+        Output = Result<(wenlan_core::post_write::WriteOutcome, T), ServerError>,
+    >,
+) -> Result<(T, Option<SourcesPutBackReport>), ServerError> {
+    let Some(from) = from else {
+        return write.await.map(|(_, result)| (result, None));
     };
-    let guard = page_lock(id).lock_owned().await;
+    let _guard = page_lock(id).lock_owned().await;
+    let current = db
+        .get_page(id)
+        .await?
+        .ok_or_else(|| ServerError::NotFound("page not found".into()))?
+        .version;
+    let person = private && is_local_person(headers);
     let mut undo_ids = Vec::new();
     let mut remaining = SourcesPutBackReport::default();
-    for version in (from + 1..=current).rev() {
-        let Some(undo_id) = db.get_app_metadata(&undo_key(id, version)).await? else {
-            continue;
-        };
-        let report = source_correction::source_correction_remaining(db, &undo_id).await?;
-        let mut items = left(report.left);
-        if !person && !report.left_may_be_incomplete {
-            for item in &mut items {
-                item.why = Some("needs_the_person".into());
+    for version in (from..current).rev().map(|version| version + 1) {
+        let checked = async {
+            if let Some(undo_id) = db.get_app_metadata(&undo_key(id, version)).await? {
+                undo_ids.push(undo_id.clone());
+                if !person {
+                    let report =
+                        source_correction::source_correction_remaining(db, &undo_id).await?;
+                    let mut items = left(report.left);
+                    if !report.left_may_be_incomplete {
+                        for item in &mut items {
+                            item.why = Some("needs_the_person".into());
+                        }
+                    }
+                    remaining.left.extend(items);
+                    remaining.left_may_be_incomplete |= report.left_may_be_incomplete;
+                }
+            }
+            anyhow::Ok(())
+        }
+        .await;
+        if let Err(error) = checked {
+            tracing::warn!(%error, "sources could not be checked");
+            remaining.left_may_be_incomplete = true;
+        }
+    }
+    let (outcome, result) = write.await?;
+    if outcome != wenlan_core::post_write::WriteOutcome::Wrote {
+        return Ok((result, None));
+    }
+    if undo_ids.is_empty() {
+        return Ok((
+            result,
+            remaining.left_may_be_incomplete.then_some(remaining),
+        ));
+    }
+    if !person {
+        return Ok((result, Some(remaining)));
+    }
+    let mut report = SourcesPutBackReport {
+        left_may_be_incomplete: remaining.left_may_be_incomplete,
+        ..Default::default()
+    };
+    for undo_id in undo_ids {
+        match source_correction::undo_source_correction(db, &undo_id, root).await {
+            Ok(undone) => {
+                report.left.extend(left(undone.left));
+                report.left_may_be_incomplete |= undone.left_may_be_incomplete;
+            }
+            Err(error) => {
+                tracing::warn!(%error, "sources could not be put back");
+                report.left_may_be_incomplete = true;
             }
         }
-        remaining.left.extend(items);
-        remaining.left_may_be_incomplete |= report.left_may_be_incomplete;
-        undo_ids.push(undo_id);
     }
-    if remaining.left_may_be_incomplete {
-        return Err(ServerError::Structured {
-            status: axum::http::StatusCode::CONFLICT,
-            body: serde_json::to_value(&remaining)
-                .map_err(|e| ServerError::Internal(e.to_string()))?,
-        });
-    }
-    Ok(Some(RestoreSources {
-        _guard: guard,
-        undo_ids,
-        remaining,
-        person,
-    }))
+    Ok((result, Some(report)))
 }
 
-impl RestoreSources {
-    pub(in crate::page_routes) async fn finish(
-        self,
-        db: &wenlan_core::db::MemoryDB,
-        root: Option<&std::path::Path>,
-    ) -> Option<SourcesPutBackReport> {
-        if self.undo_ids.is_empty() {
-            return None;
-        }
-        if !self.person {
-            return Some(self.remaining);
-        }
-        let mut report = SourcesPutBackReport::default();
-        for undo_id in self.undo_ids {
-            match source_correction::undo_source_correction(db, &undo_id, root).await {
-                Ok(undone) => {
-                    report.left.extend(left(undone.left));
-                    report.left_may_be_incomplete |= undone.left_may_be_incomplete;
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "sources could not be put back");
-                    report.left_may_be_incomplete = true;
-                }
-            }
-        }
-        Some(report)
+pub(in crate::page_routes) fn restore_warning(report: &SourcesPutBackReport) -> Option<String> {
+    if report.left.is_empty() {
+        return report.left_may_be_incomplete.then(|| "The page is back as it was. Wenlan was stopped during the fix, so something else may have changed too. Check pages that say the same.".into());
     }
+    let names = report
+        .left
+        .iter()
+        .map(|item| {
+            let name = if item.title.is_empty() {
+                &item.id
+            } else {
+                &item.title
+            };
+            let why = if item.why.as_deref() == Some("needs_the_person") {
+                "only the person can put it back"
+            } else {
+                "it changed or could not be put back"
+            };
+            format!("\"{}\" ({why})", name.trim_end_matches(['.', '。']))
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let suffix = if report.left_may_be_incomplete {
+        ". Wenlan was stopped during the fix, so this may not be all. Check pages that use it too."
+    } else {
+        ""
+    };
+    Some(format!(
+        "The page is back as it was, but this couldn't be put back: {names}{suffix}"
+    ))
 }
 
 /// POST /api/pages/{id}/fix/source

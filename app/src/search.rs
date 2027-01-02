@@ -6578,8 +6578,6 @@ pub enum UpdatePageOutcome {
         required_floor: String,
     },
     Conflict {
-        #[serde(rename = "sourcesPutBack", skip_serializing_if = "Option::is_none")]
-        sources_put_back: Option<serde_json::Value>,
         message: String,
     },
     Failure {
@@ -6645,16 +6643,7 @@ fn map_page_update_result(
         Err(crate::api::PageUpdateRequestError::Http { status, body }) => {
             let message = page_update_error_message(status, &body);
             if status == 409 {
-                let sources_put_back =
-                    serde_json::from_str::<responses::SourcesPutBackReport>(&body)
-                        .ok()
-                        .map(|report| {
-                            serde_json::to_value(report).expect("source report serializes")
-                        });
-                return Ok(UpdatePageOutcome::Conflict {
-                    message,
-                    sources_put_back,
-                });
+                return Ok(UpdatePageOutcome::Conflict { message });
             }
 
             let kind = match status {
@@ -6886,7 +6875,6 @@ mod update_page_outcome_tests {
         assert_eq!(
             result,
             Ok(UpdatePageOutcome::Conflict {
-                sources_put_back: None,
                 message: "expected version 7, found 8".to_string(),
             })
         );

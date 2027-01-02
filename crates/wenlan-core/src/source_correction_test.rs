@@ -679,38 +679,50 @@ async fn page_is_left(db: &MemoryDB, why: LeftReason) {
 
 #[tokio::test]
 async fn ux_who_19_source_page_is_corrected_and_undone_exactly() {
-    let (db, _dir) = test_db().await;
-    page_citing(&db, "base-page", BEFORE, None).await;
-    page_based_on(&db, "user-page", "base-page").await;
-    let report = correct_at_source(&db, request("base-page"), &model(REPLY), None)
-        .await
-        .unwrap();
-    assert!(report.left.is_empty(), "{:?}", report.left);
-    assert_eq!(report.corrected[0].kind, "page");
-    assert_eq!(report.corrected[0].id, "base-page");
-    assert_eq!(report.corrected[0].was, "blue kite");
-    assert_eq!(report.corrected[0].now, "green kite");
-    assert_eq!(report.page_version, None);
-    let to_check: Vec<_> = report.pages_to_check.iter().map(|p| &p.id).collect();
-    assert_eq!(to_check, ["user-page"]);
-    let corrected = db.get_page("base-page").await.unwrap().unwrap();
-    assert_eq!(corrected.content, AFTER);
+    for unfinished in [false, true] {
+        let (db, _dir) = test_db().await;
+        page_citing(&db, "base-page", BEFORE, None).await;
+        page_based_on(&db, "user-page", "base-page").await;
+        let report = correct_at_source(&db, request("base-page"), &model(REPLY), None)
+            .await
+            .unwrap();
+        assert!(report.left.is_empty(), "{:?}", report.left);
+        assert_eq!(report.corrected[0].kind, "page");
+        assert_eq!(report.corrected[0].id, "base-page");
+        assert_eq!(report.corrected[0].was, "blue kite");
+        assert_eq!(report.corrected[0].now, "green kite");
+        assert_eq!(report.page_version, None);
+        let to_check: Vec<_> = report.pages_to_check.iter().map(|p| &p.id).collect();
+        assert_eq!(to_check, ["user-page"]);
+        let corrected = db.get_page("base-page").await.unwrap().unwrap();
+        assert_eq!(corrected.content, AFTER);
 
-    let undo = undo_source_correction(&db, &report.undo_id, None)
-        .await
-        .unwrap();
-    assert!(undo.left.is_empty(), "{:?}", undo.left);
-    assert_eq!(undo.put_back[0].id, "base-page");
-    let back = db.get_page("base-page").await.unwrap().unwrap();
-    assert_eq!(back.content, BEFORE);
-    assert!(back.version > corrected.version);
+        if unfinished {
+            let mut receipt = db
+                .correction_receipt(&report.undo_id)
+                .await
+                .unwrap()
+                .unwrap();
+            receipt.finished = false;
+            db.save_correction_receipt(&receipt).await.unwrap();
+        }
+        let undo = undo_source_correction(&db, &report.undo_id, None)
+            .await
+            .unwrap();
+        assert_eq!(undo.left_may_be_incomplete, unfinished);
+        assert!(undo.left.is_empty(), "{:?}", undo.left);
+        assert_eq!(undo.put_back[0].id, "base-page");
+        let back = db.get_page("base-page").await.unwrap().unwrap();
+        assert_eq!(back.content, BEFORE);
+        assert!(back.version > corrected.version);
 
-    let again = undo_source_correction(&db, &report.undo_id, None)
-        .await
-        .unwrap();
-    assert!(again.put_back.is_empty() && again.left.is_empty());
-    let still = db.get_page("base-page").await.unwrap().unwrap();
-    assert_eq!(still.version, back.version);
+        let again = undo_source_correction(&db, &report.undo_id, None)
+            .await
+            .unwrap();
+        assert!(again.put_back.is_empty() && again.left.is_empty());
+        let still = db.get_page("base-page").await.unwrap().unwrap();
+        assert_eq!(still.version, back.version);
+    }
 }
 
 #[tokio::test]
@@ -962,7 +974,7 @@ async fn ux_who_19_undo_works_after_the_page_got_a_new_name() {
 }
 
 #[tokio::test]
-async fn ux_who_19_undo_changes_nothing_of_a_correction_that_was_stopped() {
+async fn ux_who_19_undo_restores_recognisable_sources_after_a_stop() {
     let (db, _dir) = test_db().await;
     let report = corrected_with_two_pages(&db).await;
     let memory = report.corrected[0].id.clone();
@@ -970,9 +982,19 @@ async fn ux_who_19_undo_changes_nothing_of_a_correction_that_was_stopped() {
     let page = db.get_page("base-page").await.unwrap().unwrap();
     save_text(&db, &page, AFTER.into()).await;
     // Wenlan stopped while it saved the page, before it knew how that ended.
+    save(&db, "memory", "unlinked", AFTER).await;
     let mut receipt = db.correction_receipt(&report.undo_id).await.unwrap();
     let stopped = receipt.as_mut().unwrap();
     stopped.finished = false;
+    let mut missing = stopped.entries[0].clone();
+    missing.new_id = "never-saved".into();
+    missing.state = "started".into();
+    stopped.entries.insert(0, missing);
+    let mut unlinked = stopped.entries[1].clone();
+    unlinked.new_id = "unlinked".into();
+    unlinked.new_digest = super::digest(AFTER);
+    unlinked.state = "started".into();
+    stopped.entries.push(unlinked);
     stopped.pages.push(super::PageEntry {
         id: page.id,
         old_version: page.version,
@@ -985,17 +1007,13 @@ async fn ux_who_19_undo_changes_nothing_of_a_correction_that_was_stopped() {
     let undo = undo_source_correction(&db, &report.undo_id, None)
         .await
         .unwrap();
-    assert!(undo.put_back.is_empty());
     assert!(undo.left_may_be_incomplete);
-    assert!(undo.left.iter().all(|left| left.why == LeftReason::Stopped));
-    let named: Vec<&str> = undo.left.iter().map(|left| left.id.as_str()).collect();
-    for id in ["base-page", "first-page", "second-page"] {
-        assert!(named.contains(&id), "{id} is not in {named:?}");
-    }
     assert_eq!(text_of(&db, "base-page").await, AFTER);
-    assert!(db.memory_stands(&memory).await.unwrap());
+    assert!(undo.left.iter().any(|left| left.id == "base-page"));
+    assert!(!db.memory_stands(&memory).await.unwrap());
+    assert!(db.memory_stands("kite").await.unwrap());
+    assert!(!db.memory_stands("unlinked").await.unwrap());
 
-    // Stopped before it noted anything: nothing to name, and that is said too.
     stopped.entries.clear();
     stopped.pages.clear();
     db.save_correction_receipt(stopped).await.unwrap();
@@ -1004,6 +1022,10 @@ async fn ux_who_19_undo_changes_nothing_of_a_correction_that_was_stopped() {
         .unwrap();
     assert!(undo.put_back.is_empty() && undo.left.is_empty());
     assert!(undo.left_may_be_incomplete);
+    let missing = undo_source_correction(&db, "no-receipt", None)
+        .await
+        .unwrap();
+    assert!(missing.left.is_empty() && missing.left_may_be_incomplete);
 }
 
 #[tokio::test]

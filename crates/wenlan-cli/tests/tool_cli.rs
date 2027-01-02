@@ -273,6 +273,45 @@ fn page_restore_receipt_shows_the_saved_page() {
 }
 
 #[test]
+fn ux_who_19_undo_prints_what_is_saved_after_everything_went_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mcp = stand_in(
+        dir.path(),
+        &[text(
+            "Restored version 1 of page page_a\nwarning: What is saved now: Atlas ships Monday.",
+        )],
+    );
+    let edit = |version: i64| {
+        json!({"kind":"ai_edit", "at":1_800_000_000 + version,
+        "version":version, "edited_by":"agent_refresh", "text":format!("Text {version}")})
+    };
+    let revisions = json!({"page_id":"page_a", "current_version":2, "user_edited":false,
+        "entries":[], "history":[edit(2), edit(1)]})
+    .to_string();
+    let (host, _requests) = common::spawn_stub(vec![
+        ("GET /api/health", json!({"status":"ok", "db_initialized":true, "version":"test", "data_root":dir.path()}).to_string()),
+        ("GET /api/pages/recent-changes?limit=100", json!([{"page_id":"page_a", "title":"Atlas", "change_kind":"revised", "changed_at_ms":1_800_000_002_000_i64}]).to_string()),
+        ("GET /api/pages/page_a/revisions?include=text", revisions.clone()),
+        ("GET /api/pages/page_a/revisions?include=text", revisions),
+        ("GET /api/activities?actions=forget,memory_restore", json!({"activities":[]}).to_string()),
+        ("GET /api/rules/setup/review?with_also=true", "{}".into()),
+    ]);
+    let code = wenlan_types::undo::undo_code("page", "page_a", 2);
+    let mut command = cli(&mcp);
+    common::outside_ai_tools(&mut command);
+    command
+        .env("WENLAN_HOST", host)
+        .env("WENLAN_DATA_DIR", dir.path())
+        .args(["undo", &code])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "What is saved now: Atlas ships Monday.",
+        ));
+    assert_eq!(calls(dir.path())[0]["name"], "restore_page_version");
+}
+
+#[test]
 fn pages_write_on_an_existing_page_keeps_its_sources_and_version() {
     let dir = tempfile::tempdir().unwrap();
     let mut reply = text("Refreshed page page_a\nwarning: Source missing.\nsentence_proposals: 1 (waiting)\nedits_not_applied: 1 (kept)\n- kept \"old\"; you wanted \"new\"; waits for the person as proposal sp_1\nnext_step: Review.");
@@ -923,7 +962,13 @@ fn ux_who_19_piped_page_undo_leaves_sources_for_a_terminal() {
     const KEY: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("person.key"), KEY).unwrap();
-    let mcp = stand_in(dir.path(), &[text("Restored version 1")]);
+    let warning = "The page is back as it was, but this couldn't be put back: \"Atlas ships Monday\" (only the person can put it back)";
+    let mcp = stand_in(
+        dir.path(),
+        &[text(&format!(
+            "Restored version 1 of page page_a\nwarning: {warning}"
+        ))],
+    );
     let edit = |version: i64| {
         json!({"kind": "ai_edit", "at": 1_800_000_000 + version,
         "version": version, "edited_by": "agent_refresh", "text": format!("Text {version}")})
@@ -971,7 +1016,7 @@ fn ux_who_19_piped_page_undo_leaves_sources_for_a_terminal() {
     );
     let said = String::from_utf8_lossy(&output.stdout).to_string()
         + &String::from_utf8_lossy(&output.stderr);
-    assert!(said.contains("Only the page was put back."), "{said}");
+    assert!(said.contains(warning), "{said}");
 }
 
 /// Run with no terminal at all, as a program does, a page request is not the
