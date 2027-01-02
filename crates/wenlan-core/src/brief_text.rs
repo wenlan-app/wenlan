@@ -26,6 +26,42 @@ fn is_cjk(c: char) -> bool {
     matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}')
 }
 
+/// Select one unambiguous open item matching every topic term.
+pub fn topic_item<'a>(
+    brief: &'a wenlan_types::Brief,
+    topic: Option<&str>,
+) -> Option<&'a wenlan_types::BriefItem> {
+    fn terms(text: &str) -> Vec<String> {
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect()
+    }
+    let query = terms(topic?);
+    if query.is_empty() {
+        return None;
+    }
+    let mut matches = brief.active.iter().chain(&brief.backlog).filter(|item| {
+        let mut words = terms(&item.text);
+        words.extend(terms(item.details.as_deref().unwrap_or_default()));
+        query.iter().all(|term| {
+            words.iter().any(|word| {
+                if term.chars().all(is_cjk) && term.chars().count() >= 2 {
+                    word.contains(term)
+                } else {
+                    word == term
+                }
+            })
+        })
+    });
+    let item = matches.next()?;
+    if matches.next().is_some() {
+        None
+    } else {
+        Some(item)
+    }
+}
+
 fn is_hex_id(token: &str) -> bool {
     (7..=40).contains(&token.len())
         && token.chars().all(|c| c.is_ascii_hexdigit())

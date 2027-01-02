@@ -46,17 +46,24 @@ pub(crate) fn newest_first<'a>(
     sorted
 }
 
-/// The item the caller asked for by id, from either list.
+/// Pin the requested id or the single topic match selected by the daemon.
 pub(crate) fn asked_item<'a>(
     brief: &'a wenlan_types::brief::Brief,
     id: Option<&str>,
 ) -> Option<&'a wenlan_types::BriefItem> {
-    let id = id?;
-    brief
-        .active
-        .iter()
-        .chain(&brief.backlog)
-        .find(|item| item.id == id)
+    let mut items = brief.active.iter().chain(&brief.backlog);
+    match id {
+        Some(id) => items.find(|item| item.id == id),
+        None => {
+            let mut matches = items.filter(|item| item.details.is_some());
+            let item = matches.next();
+            if matches.next().is_none() {
+                item
+            } else {
+                None
+            }
+        }
+    }
 }
 
 /// Brief limits, shared with the full profile in tools.rs.
@@ -622,8 +629,8 @@ pub fn project_brief(
         }
     };
 
-    let related_context = matches!(response.state, BriefReadState::Ready)
-        .then(|| response.related_context.as_ref())
+    let related_context = (response.state != BriefReadState::SpaceNotResolved)
+        .then_some(response.related_context.as_ref())
         .flatten()
         .map(|related| QueryRelatedContext {
             query: related.query.clone(),

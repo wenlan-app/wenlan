@@ -205,6 +205,81 @@ async fn topic_keeps_the_complete_brief_and_recalls_only_inside_the_same_space()
 }
 
 #[tokio::test]
+async fn ux_hand_18_topic_finds_saved_context_and_item_details() {
+    let (app, _temp, db) = fixture().await;
+    for space in ["work", "other"] {
+        db.create_space(space, None, false).await.unwrap();
+        db.upsert_documents(vec![RawDocument {
+            source: "memory".into(),
+            source_id: format!("{space}-export"),
+            title: format!("{space} Harbour export"),
+            content: format!("Harbour export {space} decision"),
+            last_modified: 1,
+            confirmed: Some(true),
+            space: Some(space.into()),
+            ..Default::default()
+        }])
+        .await
+        .unwrap();
+    }
+    let (_, body) = json_request(
+        app.clone(),
+        Method::POST,
+        serde_json::json!({"space":"work", "topic":"Harbour export"}),
+        None,
+    )
+    .await;
+    let response: BriefReadResponse = serde_json::from_value(body).unwrap();
+    assert_eq!(response.state, BriefReadState::BriefNotCreated);
+    let hits = response.related_context.unwrap().results;
+    assert!(hits.iter().any(|hit| hit.source_id == "work-export"));
+    assert!(!hits.iter().any(|hit| hit.source_id == "other-export"));
+    assert!(db.get_brief_by_space_name("work").await.unwrap().is_none());
+
+    let encoding = "Use UTF-16LE and preserve original column order";
+    for (op, line, details) in [
+        ("task", "Finish Harbour export", encoding),
+        ("short", "港口匯出規則", "UTF-8"),
+    ] {
+        let mut task = update("work", op, line);
+        task["mutations"][0]["details"] = serde_json::json!(details);
+        let (status, _) = handoff_request(app.clone(), task).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    for (topic, item, expected) in [
+        ("Harbour export", None, Some(encoding)),
+        ("UTF-16LE original column order", None, Some(encoding)),
+        ("匯出", None, Some("UTF-8")),
+        ("UTF-8", None, Some("UTF-8")),
+        ("UTF", None, None), // ambiguous
+        ("Harbour exports", None, None),
+        ("Harbour export", Some("unknown"), None),
+        ("   ", None, None),
+        ("!!!", None, None),
+    ] {
+        let (_, body) = json_request(
+            app.clone(),
+            Method::POST,
+            serde_json::json!({"space":"work", "topic":topic, "item":item}),
+            None,
+        )
+        .await;
+        let response: BriefReadResponse = serde_json::from_value(body).unwrap();
+        let brief = response.brief.unwrap();
+        let details: Vec<_> = brief
+            .active
+            .iter()
+            .filter_map(|i| i.details.as_deref())
+            .collect();
+        assert_eq!(
+            details,
+            expected.as_slice(),
+            "topic {topic:?}, item {item:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn explicit_then_header_then_default_choose_the_brief_space() {
     let (app, _temp, db) = fixture().await;
     for (index, space) in ["default", "header", "explicit"].iter().enumerate() {

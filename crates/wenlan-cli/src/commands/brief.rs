@@ -213,11 +213,15 @@ fn format_brief(response: &BriefReadResponse, plain: &BriefPlainView, all: bool)
              Elsewhere, `wenlan spaces list` shows yours and `wenlan --space <NAME> brief` reads one.\n"
                 .into()
         }
-        BriefReadState::BriefNotCreated => format!(
-            "No Brief exists for Space '{}' yet. When you finish a piece of work, ask your AI \
-             tool to hand off (/handoff in Claude Code, $wenlan handoff in Codex); that creates it.\n",
-            response.space.as_deref().unwrap_or("unknown")
-        ),
+        BriefReadState::BriefNotCreated => {
+            let mut output = format!(
+                "No Brief exists for Space '{}' yet. When you finish a piece of work, ask your AI \
+                 tool to hand off (/handoff in Claude Code, $wenlan handoff in Codex); that creates it.\n",
+                response.space.as_deref().unwrap_or("unknown")
+            );
+            format_related_context(&mut output, response.related_context.as_ref());
+            output
+        },
         BriefReadState::Ready => response
             .brief
             .as_ref()
@@ -294,22 +298,34 @@ fn format_ready_brief(
     // The newest few, as the web's "Working on" lists them; the rest is one flag away.
     let mut active: Vec<BriefItem> = brief.active.clone();
     active.sort_by_key(|item| std::cmp::Reverse(item.updated_at.max(item.added_at)));
-    let hidden = active.len().saturating_sub(SHORT_LISTED) + brief.backlog.len();
-    active.truncate(SHORT_LISTED);
+    // Keep the one topic match even if it falls outside the short list.
+    let mut index = 0;
+    active.retain(|item| {
+        index += 1;
+        index <= SHORT_LISTED || item.details.is_some()
+    });
+    let backlog: Vec<_> = brief
+        .backlog
+        .iter()
+        .filter(|item| item.details.is_some())
+        .cloned()
+        .collect();
+    let hidden = brief.active.len() + brief.backlog.len() - active.len() - backlog.len();
     let short = Brief {
         active,
-        backlog: Vec::new(),
+        backlog,
         ..brief.clone()
     };
     let output = format_ready_brief_body(&short, response.related_context.as_ref(), plain);
     if hidden == 0 {
         return output;
     }
-    output.replacen(
-        "\nBacklog\n  (none)\n",
-        &format!("\n{hidden} more: `wenlan brief --all` shows them all.\n"),
-        1,
-    )
+    let more = format!("\n{hidden} more: `wenlan brief --all` shows them all.\n");
+    if output.contains("\nBacklog\n  (none)\n") {
+        output.replacen("\nBacklog\n  (none)\n", &more, 1)
+    } else {
+        format!("{output}{more}")
+    }
 }
 
 /// Items the short Brief lists: the number the web's "Working on" lists
@@ -341,9 +357,29 @@ fn format_ready_brief_body(
             output.push('\n');
         }
     }
-    format_items(&mut output, "Active", &brief.active, plain);
-    format_items(&mut output, "Backlog", &brief.backlog, plain);
+    format_items(
+        &mut output,
+        "Active",
+        &brief.active,
+        plain,
+        related_context.is_some(),
+    );
+    format_items(
+        &mut output,
+        "Backlog",
+        &brief.backlog,
+        plain,
+        related_context.is_some(),
+    );
 
+    format_related_context(&mut output, related_context);
+    output
+}
+
+fn format_related_context(
+    output: &mut String,
+    related_context: Option<&wenlan_types::BriefRelatedContext>,
+) {
     if let Some(related) = related_context {
         output.push_str(&format!("\nRelated Context: {}\n", related.query));
         if related.results.is_empty() {
@@ -360,13 +396,15 @@ fn format_ready_brief_body(
                     result.score,
                     super::asked(result)
                 ));
+                if !result.content.trim().is_empty() && result.content.trim() != title {
+                    output.push_str(&format!("    {}\n", truncate(result.content.trim(), 600)));
+                }
             }
         }
         if related.words_only {
             output.push_str(&format!("\n{}\n", wenlan_types::responses::WORDS_ONLY_NOTE));
         }
     }
-    output
 }
 
 /// The cleaned text; the raw text when cleaning leaves nothing.
@@ -379,7 +417,13 @@ fn clean_or_raw(text: &str) -> String {
     }
 }
 
-fn format_items(output: &mut String, heading: &str, items: &[BriefItem], plain: &BriefPlainView) {
+fn format_items(
+    output: &mut String,
+    heading: &str,
+    items: &[BriefItem],
+    plain: &BriefPlainView,
+    show_details: bool,
+) {
     output.push_str(&format!("\n{heading}\n"));
     if items.is_empty() {
         output.push_str("  (none)\n");
@@ -404,6 +448,9 @@ fn format_items(output: &mut String, heading: &str, items: &[BriefItem], plain: 
             output.push_str(" [filled in by Wenlan, not confirmed]");
         }
         output.push('\n');
+        if let Some(details) = item.details.as_deref().filter(|_| show_details) {
+            output.push_str(&format!("    Details: {details}\n"));
+        }
     }
 }
 
@@ -500,6 +547,49 @@ mod tests {
             "score": 0.9
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn topic_context_and_details_are_visible_in_human_brief() {
+        let related = BriefRelatedContext {
+            query: "Harbour export".into(),
+            results: vec![result()],
+            words_only: false,
+        };
+        let mut response = BriefReadResponse {
+            state: BriefReadState::BriefNotCreated,
+            space: Some("work".into()),
+            brief: None,
+            related_context: Some(related),
+            code_basis_pending: None,
+            code_basis_pending_explained: false,
+            getting_started: None,
+        };
+        let text = format_brief(&response, &BriefPlainView::default(), false);
+        assert!(text.contains("related memory"), "{text}");
+        response.state = BriefReadState::Ready;
+        response.brief = Some(Brief {
+            space_id: "s".into(),
+            space: "work".into(),
+            last_session_summary: String::new(),
+            last_handoff_at: None,
+            version: 1,
+            active: vec![],
+            backlog: vec![BriefItem {
+                id: "old".into(),
+                text: "Harbour export".into(),
+                details: Some("UTF-16LE".into()),
+                state: BriefItemState::Backlog,
+                added_at: 1,
+                updated_at: 0,
+                gate: None,
+                version: 1,
+                confirmed: true,
+                filled_by_wenlan: false,
+            }],
+        });
+        let text = format_brief(&response, &BriefPlainView::default(), false);
+        assert!(text.contains("UTF-16LE"), "{text}");
     }
 
     #[test]
