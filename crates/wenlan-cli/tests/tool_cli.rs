@@ -929,11 +929,11 @@ fn in_the_persons_terminal_undo_puts_a_stopped_page_back() {
         ),
         ("GET /api/rules/setup/review?with_also=true", "{}".into()),
         (
-            "POST /api/memory/page_a/update-page",
+            "POST /api/pages/page_a/restore-version",
             theirs(
-                json!({"ok": true, "projection_status": "synced", "sources_put_back": {"left": [
-                {"kind": "memory", "id": "mem_a", "title": "Atlas ships Monday.", "why": "stopped"}
-            ], "left_may_be_incomplete": false}}),
+                json!({"restored_from": 1, "write": {"ok": true, "write_outcome": "wrote", "warnings": [
+                    "The page is back as it was, but this couldn't be put back: \"Atlas ships Monday\" (it changed or could not be put back)"
+                ]}}),
             ),
         ),
     ]);
@@ -947,7 +947,7 @@ fn in_the_persons_terminal_undo_puts_a_stopped_page_back() {
     assert!(
         calls
             .iter()
-            .any(|line| line == "POST /api/memory/page_a/update-page"),
+            .any(|line| line == "POST /api/pages/page_a/restore-version"),
         "{calls:?}"
     );
     assert!(said.contains("Atlas ships Monday"), "{said}");
