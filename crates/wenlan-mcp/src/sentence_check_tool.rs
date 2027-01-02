@@ -171,11 +171,11 @@ fn check_text(check: &SentenceCheck) -> String {
             AiMemorySessionState::Question | AiMemorySessionState::Waiting
         ),
     ));
-    if matches!(check.state, AiMemorySessionState::Question)
-        && check.question.is_some()
-        && check.waits.is_empty()
+    if check.waits.is_empty()
+        && (matches!(check.state, AiMemorySessionState::Unfinished)
+            || (matches!(check.state, AiMemorySessionState::Question) && check.question.is_some()))
     {
-        parts.push("If you stop before this is answered, tell the user in one short line that some pages may still say the old decision and are checked in a later conversation, and never ask them to run anything.".into());
+        parts.push("If you stop here, tell the user in one short line that some pages may not have this change yet, and never ask them to run anything.".into());
     }
     parts.push(next);
     parts.join("\n\n")
@@ -287,13 +287,19 @@ mod tests {
             still_said: Vec::new(),
             checked: Vec::new(),
         };
-        let sentence = "If you stop before this is answered, tell the user in one short line that some pages may still say the old decision and are checked in a later conversation, and never ask them to run anything.";
+        let sentence = "If you stop here, tell the user in one short line that some pages may not have this change yet, and never ask them to run anything.";
         assert!(check_text(&check).contains(sentence));
         check.waits.push(WaitingPage {
             page_id: "page_1".into(),
             title: "Plan".into(),
             tried: false,
         });
+        assert!(!check_text(&check).contains(sentence));
+        check.state = AiMemorySessionState::Unfinished;
+        assert!(!check_text(&check).contains(sentence));
+        check.waits.clear();
+        assert!(check_text(&check).contains(sentence));
+        check.state = AiMemorySessionState::Done;
         assert!(!check_text(&check).contains(sentence));
     }
 

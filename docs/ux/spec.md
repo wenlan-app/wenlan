@@ -834,8 +834,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_hand_9_a_page_changed_twice_has_one_way_back` and
   `ux_hand_9_a_check_names_each_page_it_changed_and_the_way_back`.
   Proposed by the agents, not yet confirmed by Qi-Xuan: When a saved replacement
-  leaves pages waiting in a local conversation, it says they may still have the old
-  decision and will be checked later. If a check stops at an unanswered question,
+  leaves pages waiting in a local conversation, it says some pages may not have the
+  change yet. If a check stops at an unanswered question or unfinished,
   it says the same (`ux_hand_9_a_saved_change_says_which_pages_still_wait`,
   `ux_hand_9_a_check_left_halfway_is_said`).
   原文："Sounds good, so eli5 the chmages"（2026-12-26 03:43Z，回答：I'd build it and use that test to judge it. OK to start?）；"I like the idea, so keep going"（2026-12-26 03:46Z，看過開關怎麼分工之後）

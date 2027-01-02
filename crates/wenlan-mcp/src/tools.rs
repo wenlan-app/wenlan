@@ -4975,14 +4975,9 @@ impl WenlanMcpServer {
         let replaced = replaced && self.transport != TransportMode::Http;
         let waiting = steep_waiting_text(list.total, &self.transport).map(|text| {
             if replaced {
-                let pages = if list.total == 1 {
-                    "this page may still say the old decision and is"
-                } else {
-                    "some of these pages may still say the old decision and are"
-                };
                 text.replace(
                     "If not, mention it only when the user asks, and never ask them to run it.",
-                    &format!("If not, say in one short line that {pages} checked in a later conversation, and never ask them to run it."),
+                    "If not, say in one short line that some pages may not have this change yet, and never ask them to run it.",
                 )
             } else {
                 text
@@ -22373,20 +22368,10 @@ mod tests {
             "claude".into(),
             None,
         );
-        for (space, expected) in [
-            (
-                "one",
-                "this page may still say the old decision and is checked",
-            ),
-            (
-                "work",
-                "some of these pages may still say the old decision and are checked",
-            ),
-        ] {
+        for space in ["one", "work"] {
             for _ in 0..2 {
                 let text = text_of(&local.capture_impl(params(space, true)).await.unwrap());
-                assert!(text.contains(expected), "{text}");
-                assert!(text.contains("never ask them to run it"), "{text}");
+                assert!(text.contains("If not, say in one short line that some pages may not have this change yet, and never ask them to run it."), "{text}");
             }
         }
         let ordinary = WenlanMcpServer::new(
@@ -22415,7 +22400,7 @@ mod tests {
                 text.contains("A local AI tool or automatic steep brings them up to date."),
                 "{text}"
             );
-            assert!(!text.contains("old decision"), "{text}");
+            assert!(!text.contains("may not have this change yet"), "{text}");
         }
     }
 
