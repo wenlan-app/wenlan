@@ -525,6 +525,8 @@ jobs:
               - 'scripts/check-agents-budget.test.py'
               - 'scripts/pr_body_check.py'
               - 'scripts/pr_body_check.test.py'
+              - '.githooks/commit-msg'
+              - 'scripts/commit-msg.test.sh'
               - 'scripts/real_use.py'
               - 'scripts/real_use.test.py'
               - 'scripts/findings.py'
@@ -3531,6 +3533,7 @@ jobs:
       - name: PR description check
         run: |
           python3 scripts/pr_body_check.test.py
+          bash scripts/commit-msg.test.sh
           python3 scripts/real_use.test.py
           python3 scripts/findings.test.py
           python3 scripts/person_agent_check.test.py

@@ -29,6 +29,9 @@ pub struct ImportChatExportResponse {
     /// `originals/` with its own page.
     #[serde(default)]
     pub originals_kept: usize,
+    /// Chats whose files could not all be kept; their text is in.
+    #[serde(default)]
+    pub originals_failed: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

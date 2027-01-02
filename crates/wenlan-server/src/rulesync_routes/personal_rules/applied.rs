@@ -84,7 +84,14 @@ impl AutoUpdate {
                 }
             }
         }
-        manifest.auto_changes = rule_auto::trimmed(std::mem::take(&mut manifest.auto_changes));
+        let shared = manifest
+            .master
+            .shared
+            .lines()
+            .map(rule_auto::text_of)
+            .collect();
+        manifest.auto_changes =
+            rule_auto::trimmed(std::mem::take(&mut manifest.auto_changes), &shared);
     }
 }
 
@@ -834,13 +841,34 @@ impl Setup {
                         .collect(),
                 )
             }
-            AutoOp::Remove => (
-                PageRuleSnapshot {
-                    rules: change.lines.iter().map(page_rule_of).collect(),
-                    ..Default::default()
-                },
-                BTreeSet::new(),
-            ),
+            AutoOp::Remove => {
+                let shared: BTreeSet<String> = manifest
+                    .master
+                    .shared
+                    .lines()
+                    .map(rule_auto::text_of)
+                    .collect();
+                let missing: Vec<_> = change
+                    .lines
+                    .iter()
+                    .filter(|line| {
+                        !shared.contains(&wenlan_core::skill_grow::normalized(&line.text))
+                    })
+                    .collect();
+                done.count = missing.len();
+                if missing.is_empty() {
+                    let _lock = self.lock()?;
+                    self.record_auto(undo)?;
+                    return Ok(done);
+                }
+                (
+                    PageRuleSnapshot {
+                        rules: missing.into_iter().map(page_rule_of).collect(),
+                        ..Default::default()
+                    },
+                    BTreeSet::new(),
+                )
+            }
         };
         self.change_page_rules_as(
             generated,
@@ -1749,6 +1777,35 @@ pub(in crate::rulesync_routes) fn result_lines(manifest: &Manifest) -> Vec<Appli
         .collect();
     lines.sort_by_key(|line| std::cmp::Reverse(line.at));
     lines
+}
+
+/// Changes that took rules out, no longer shown as a result line, with the
+/// rules nobody put back: they stay out of the tools until Undo, however old.
+pub(in crate::rulesync_routes) fn held_back_changes(manifest: &Manifest) -> Vec<AppliedChangeLine> {
+    let at = now();
+    let shared: BTreeSet<String> = manifest
+        .master
+        .shared
+        .lines()
+        .map(rule_auto::text_of)
+        .collect();
+    manifest
+        .auto_changes
+        .iter()
+        .rev()
+        .filter(|change| {
+            change.state == AutoState::Applied
+                && !change.shown(at)
+                && kind_of(change) == AppliedChangeKind::TakenOut
+        })
+        .filter_map(|change| {
+            let mut change = change.clone();
+            change
+                .lines
+                .retain(|line| !shared.contains(&wenlan_core::skill_grow::normalized(&line.text)));
+            (!change.lines.is_empty()).then(|| line_of(&change))
+        })
+        .collect()
 }
 
 /// What `GET /api/rules/personal/applied` answers.

@@ -411,6 +411,7 @@ async fn ingest_chat_export(
         conversations_left_out: result.conversations_left_out,
         memories_stored: result.memories_stored,
         originals_kept: result.originals_kept,
+        originals_failed: result.originals_failed,
     }))
 }
 

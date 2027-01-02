@@ -3202,8 +3202,13 @@ pub(super) fn validate_personal_metadata(manifest: &Manifest) -> Result<()> {
                 .auto_changes
                 .iter()
                 .filter(|change| {
-                    !(change.target == wenlan_core::rule_auto::AutoTarget::SpaceLines
-                        && change.state == wenlan_core::rule_auto::AutoState::Applied)
+                    change.state != wenlan_core::rule_auto::AutoState::Applied
+                        || (change.target != wenlan_core::rule_auto::AutoTarget::SpaceLines
+                            && (change.op != wenlan_core::rule_auto::AutoOp::Remove
+                                || matches!(
+                                    change.target,
+                                    wenlan_core::rule_auto::AutoTarget::AiRules { .. }
+                                )))
                 })
                 .count()
                 <= wenlan_core::rule_auto::KEEP_CHANGES

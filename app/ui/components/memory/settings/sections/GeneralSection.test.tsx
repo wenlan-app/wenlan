@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import GeneralSection from "./GeneralSection";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   exportPagesAsOkf,
   getOpenIn,
+  getIndexStatus,
   getKnowledgePath,
   getTelemetryStatus,
   isRunAtLoginEnabled,
@@ -27,6 +28,7 @@ vi.mock("../../../../lib/tauri", async () => {
   isOkfExportDaemonTooOld: actual.isOkfExportDaemonTooOld,
   exportPagesAsOkf: vi.fn(),
   getKnowledgePath: vi.fn(),
+  getIndexStatus: vi.fn(),
   openFile: vi.fn(),
   getProfile: vi.fn(() =>
     Promise.resolve({
@@ -76,8 +78,25 @@ function renderGeneralSection() {
   };
 }
 
+/** The daemon's status as the app hands it over, with no backup failure
+ *  unless the test names one. */
+function indexStatus(daily_backup?: { last_taken_at?: number; failure: string }) {
+  return {
+    is_running: true,
+    files_indexed: 0,
+    files_total: 0,
+    last_error: null,
+    sources_connected: [],
+    reranker: { state: "disabled" } as const,
+    reranker_light: { state: "disabled" } as const,
+    reranker_mode: "off",
+    ...(daily_backup ? { daily_backup } : {}),
+  };
+}
+
 beforeEach(() => {
   vi.mocked(getKnowledgePath).mockResolvedValue("/Users/test/Wenlan/pages");
+  vi.mocked(getIndexStatus).mockResolvedValue(indexStatus());
   vi.mocked(openFile).mockResolvedValue(undefined);
 });
 
@@ -124,6 +143,106 @@ describe("GeneralSection page storage location", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open folder" }));
     expect(await screen.findByText("Finder unavailable")).toBeInTheDocument();
     unmount();
+  });
+});
+
+describe("GeneralSection daily backup", () => {
+  it("UX-CLI-22: settings says that the last daily backup failed, and why", async () => {
+    const takenAt = 1_798_632_000;
+    vi.mocked(getIndexStatus).mockResolvedValue(
+      indexStatus({ last_taken_at: takenAt, failure: "not enough free disk space" }),
+    );
+    const first = renderGeneralSection();
+    const date = new Date(takenAt * 1000).toLocaleDateString("en", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+    const line = await screen.findByText(
+      `The last daily backup failed (not enough free disk space). Newest backup: ${date}.`,
+    );
+    // Where the library's folder is shown, not a row of its own.
+    expect(line.closest(".settings-row")?.textContent).toContain("/Users/test/Wenlan/pages");
+    first.unmount();
+
+    vi.mocked(getIndexStatus).mockResolvedValue(indexStatus({ failure: "the library was busy" }));
+    const second = renderGeneralSection();
+    expect(
+      await screen.findByText("The last daily backup failed (the library was busy). There is none yet."),
+    ).toBeInTheDocument();
+    second.unmount();
+
+    // No field: the last try worked, or the daemon predates it. Nothing is
+    // said either way, once the status really has been read.
+    vi.mocked(getIndexStatus).mockResolvedValue(indexStatus());
+    const third = renderGeneralSection();
+    expect(await screen.findByText("/Users/test/Wenlan/pages")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(third.queryClient.getQueryState(["indexStatus"])?.status).toBe("success"),
+    );
+    expect(screen.queryByText(/last daily backup failed/)).not.toBeInTheDocument();
+    third.unmount();
+
+    // A status that can't be read says nothing about backups either.
+    vi.mocked(getIndexStatus).mockRejectedValue(new Error("daemon unavailable"));
+    const fourth = renderGeneralSection();
+    expect(await screen.findByText("/Users/test/Wenlan/pages")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(fourth.queryClient.getQueryState(["indexStatus"])?.status).toBe("error"),
+    );
+    expect(screen.queryByText(/last daily backup failed/)).not.toBeInTheDocument();
+    fourth.unmount();
+  });
+
+  it("UX-CLI-22: a page left open shows a new failure, and takes away one that is over", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderGeneralSection();
+      expect(await screen.findByText("/Users/test/Wenlan/pages")).toBeInTheDocument();
+      expect(screen.queryByText(/last daily backup failed/)).not.toBeInTheDocument();
+
+      vi.mocked(getIndexStatus).mockResolvedValue(indexStatus({ failure: "the library was busy" }));
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(await screen.findByText(/last daily backup failed/)).toBeInTheDocument();
+
+      vi.mocked(getIndexStatus).mockResolvedValue(indexStatus());
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      await waitFor(() =>
+        expect(screen.queryByText(/last daily backup failed/)).not.toBeInTheDocument(),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("UX-CLI-22: a page left open shows a new failure while offline", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { queryClient } = renderGeneralSection();
+      await waitFor(() => expect(queryClient.getQueryState(["indexStatus"])?.status).toBe("success"));
+      expect(screen.queryByText(/last daily backup failed/)).not.toBeInTheDocument();
+      onlineManager.setOnline(false);
+      vi.mocked(getIndexStatus).mockResolvedValue(indexStatus({ failure: "the library was busy" }));
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(await screen.findByText(/last daily backup failed/)).toBeInTheDocument();
+    } finally {
+      onlineManager.setOnline(true);
+      vi.useRealTimers();
+    }
+  });
+
+  it("UX-CLI-22: a failed refresh hides an old failure until it can be read again", async () => {
+    const failure = indexStatus({ failure: "the library was busy" });
+    vi.mocked(getIndexStatus).mockResolvedValue(failure);
+    const { queryClient } = renderGeneralSection();
+    expect(await screen.findByText(/last daily backup failed/)).toBeInTheDocument();
+
+    vi.mocked(getIndexStatus).mockRejectedValueOnce(new Error("daemon unavailable"));
+    await act(() => queryClient.refetchQueries({ queryKey: ["indexStatus"] }));
+    await waitFor(() => expect(screen.queryByText(/last daily backup failed/)).not.toBeInTheDocument());
+
+    await act(() => queryClient.refetchQueries({ queryKey: ["indexStatus"] }));
+    expect(await screen.findByText(/last daily backup failed/)).toBeInTheDocument();
   });
 });
 

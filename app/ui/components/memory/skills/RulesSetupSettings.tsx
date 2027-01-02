@@ -41,14 +41,15 @@ interface RulesSetupSettingsProps {
   readonly onChangeOpened?: () => void;
 }
 
-/** The daemon's one sentence about a server that holds a key
+/** The daemon's one sentence about a server that may hold a key
  *  (`personal_settings.rs`, `key_notice`), in the person's language. A
  *  sentence this page does not know shows as it came. */
 function keyNotice(t: TFunction, notice: string): string {
-  const said = /^(.+) keeps its key in (.+?), so it isn't shared\. /.exec(notice);
+  const said = /^(.+) has a value in (.+?) that may be a key, so it isn't shared\.(?: Put that value in an environment variable and (?:write (\S+)|(name that variable in env_vars .+)) in its place\. Then Wenlan looks again\.)?$/.exec(notice);
   if (!said) return notice;
-  const [, name, tool] = said;
-  return t("rulesSetup.keyNotice", { name: name === "A server" ? t("rulesSetup.keyNoticeUnnamed") : name, tool, variable: "${NAME}" });
+  const [, name, tool, form, codex] = said;
+  const advice = form ? t("rulesSetup.keyNoticeWrite", { form }) : codex ? t("rulesSetup.keyNoticeCodex") : "";
+  return t("rulesSetup.keyNotice", { name: name === "A server" ? t("rulesSetup.keyNoticeUnnamed") : name, tool }) + advice;
 }
 
 export function RulesSetupSettings({ onSkills = false, menuSlot, onOpenPageId, onOpenSkills, openChange, onChangeOpened, skillSearch }: RulesSetupSettingsProps = {}) {
@@ -249,7 +250,7 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
   const [undone, setUndone] = useState(0);
   const focused = useCallback(() => setFocusTool(null), []);
   const list = <>
-    <RulesAppliedLine lines={rulesPage ? reviewData?.applied ?? [] : []} setAside={onSkills ? reviewData?.set_aside ?? [] : []}
+    <RulesAppliedLine lines={rulesPage ? reviewData?.applied ?? [] : []} heldBack={rulesPage ? reviewData?.held_back ?? [] : []} setAside={onSkills ? reviewData?.set_aside ?? [] : []}
       onUndone={() => setUndone((count) => count + 1)} />
     <RulesNeedYou rows={rows} review={reviewData} focusTool={focusTool} onFocused={focused} openChange={rulesPage ? openChange : null} onChangeOpened={onChangeOpened}
       onOpenPage={onOpenPageId ?? (() => undefined)} skillTools={skillHold?.tools} clearNote={undone} />

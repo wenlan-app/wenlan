@@ -372,6 +372,99 @@ async fn ux_thing_1_a_left_out_chore_that_grows_into_work_is_offered_again() {
     assert_eq!(pending[0].title, "Release 0.21");
 }
 
+/// A diagram this conversation's AI kept.
+fn diagram_of(conv: &FoundConversation, now: i64) -> crate::db::originals::OriginalRecord {
+    crate::db::originals::OriginalRecord {
+        page_id: "page_diagram".into(),
+        vendor: conv.tool.clone(),
+        conversation_id: conv.external_id.clone(),
+        artifact_id: "diagram".into(),
+        kind: "svg".into(),
+        title: Some("Release flow".into()),
+        file_path: "originals/claude-code/drew/diagram.svg".into(),
+        conversation_url: String::new(),
+        written_at: None,
+        imported_at: now,
+        replaces: None,
+    }
+}
+
+/// The grouping model may leave out a small chore, but never one whose AI
+/// kept a diagram: it gets a thing of its own, once.
+#[tokio::test]
+async fn ux_art_4_a_left_out_conversation_that_kept_a_diagram_gets_its_own_thing() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    let drew = found("drew", now - 7_200);
+    for (conv, title) in [
+        (&drew, "Release flow diagram"),
+        (&found("chore", now - 3_600), "Merge check"),
+    ] {
+        db.record_conversation_label(conv, &work(title, "Done"), None)
+            .await
+            .unwrap();
+    }
+    db.insert_original(&diagram_of(&drew, now)).await.unwrap();
+
+    let pending = db.intake_pending(50).await.unwrap();
+    let grouping = Grouping {
+        left_out: vec![0, 1],
+        ..Default::default()
+    };
+    assert_eq!(
+        db.apply_intake_grouping(&pending, &[], &grouping)
+            .await
+            .unwrap(),
+        1
+    );
+    let own = db.session_things(&pending[0].session_id).await.unwrap();
+    assert_eq!(own.len(), 1);
+    assert_eq!(own[0].title.as_deref(), Some("Release flow diagram"));
+    assert!(db
+        .session_things(&pending[1].session_id)
+        .await
+        .unwrap()
+        .is_empty());
+
+    // It goes on and is read again: it is not offered, so no second thing.
+    let mut later = drew.clone();
+    later.last_at = now;
+    db.record_conversation_label(&later, &work("Release flow diagram", "Redrawn"), None)
+        .await
+        .unwrap();
+    assert!(db.intake_pending(50).await.unwrap().is_empty());
+}
+
+/// A diagram kept after the conversation was left out brings it back to be
+/// given a thing.
+#[tokio::test]
+async fn ux_art_4_a_diagram_kept_later_brings_its_conversation_back() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    let drew = found("drew", now - 3_600);
+    db.record_conversation_label(&drew, &work("Release flow", "Talked"), None)
+        .await
+        .unwrap();
+    let pending = db.intake_pending(50).await.unwrap();
+    let left_out = Grouping {
+        left_out: vec![0],
+        ..Default::default()
+    };
+    db.apply_intake_grouping(&pending, &[], &left_out)
+        .await
+        .unwrap();
+    assert!(db.intake_pending(50).await.unwrap().is_empty());
+
+    db.insert_original(&diagram_of(&drew, now)).await.unwrap();
+    let pending = db.intake_pending(50).await.unwrap();
+    assert_eq!(pending.len(), 1);
+    db.apply_intake_grouping(&pending, &[], &left_out)
+        .await
+        .unwrap();
+    let own = db.session_things(&pending[0].session_id).await.unwrap();
+    assert_eq!(own[0].title.as_deref(), Some("Release flow"));
+}
+
 #[tokio::test]
 async fn ux_thing_1_grouping_never_overrides_the_person_or_places_a_conversation_twice() {
     let (db, _dir) = test_db().await;

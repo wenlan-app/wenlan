@@ -192,6 +192,7 @@ export default function SourceContainer({ location, search, filter, lens, onSear
     onError: (error) => {
       console.warn("[sources] refresh failed", error);
       toast(t("sourceContainer.refreshFailed"));
+      return queryClient.invalidateQueries({ queryKey: ["registeredSources"] });
     },
   });
 

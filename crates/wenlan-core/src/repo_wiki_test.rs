@@ -312,6 +312,36 @@ fn candidates_name_repositories_with_code_pages_most_first() {
 }
 
 #[test]
+fn ux_space_6_a_repository_tied_to_a_renamed_space_follows_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, clone) = repo_with_origin(dir.path());
+    let data = dir.path().join("data");
+    let store = data.join(STORE_FILE);
+    follow_renamed_space_in(&data, "site", "web").unwrap();
+    assert!(!store.exists(), "nothing was tied");
+    let was = bind_at(&store, "site", &clone, None, None).unwrap();
+    follow_renamed_space_in(&data, "site", "web").unwrap();
+    assert!(binding_at(&store, "site").unwrap().is_none());
+    let now = binding_at(&store, "web").unwrap().unwrap();
+    assert_eq!((now.repo_root, now.folder), (was.repo_root, was.folder));
+}
+
+#[test]
+fn renamed_space_without_repository_drops_destination_binding() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, clone) = repo_with_origin(dir.path());
+    let data = dir.path().join("data");
+    let store = data.join(STORE_FILE);
+    bind_at(&store, "web", &clone, None, None).unwrap();
+    bind_at(&store, "other", &clone, None, None).unwrap();
+
+    follow_renamed_space_in(&data, "site", "web").unwrap();
+
+    assert!(binding_at(&store, "web").unwrap().is_none());
+    assert!(binding_at(&store, "other").unwrap().is_some());
+}
+
+#[test]
 fn bind_stores_the_top_level_and_keeps_daily_when_not_named() {
     let dir = tempfile::tempdir().unwrap();
     let (_, clone) = repo_with_origin(dir.path());

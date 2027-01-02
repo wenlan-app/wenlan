@@ -71,6 +71,8 @@ pub mod reason {
     pub const UNDO: &str = "undo";
     /// A writer linked the memory to a shown topic and made it the main one.
     pub const LINKED: &str = "linked";
+    /// The main topic was merged into another one.
+    pub const MERGED: &str = "merged";
 }
 
 /// SQL that is true when the topic of link `o` is shown: its entity page is

@@ -1263,6 +1263,281 @@ fn space_lines_kept_off_the_tools_are_one_change_and_undo_lifts_the_hold() {
     assert!(applied::result_lines(&after).is_empty());
 }
 
+/// After 7 days a removal is no news to the terminal or an AI tool, but the
+/// Rules page still gets it, with the id its Undo takes, until it is undone.
+#[test]
+fn ux_skill_51_rules_still_held_back_after_seven_days_keep_their_undo() {
+    let f = page_rules_moved_fixture();
+    let line = |text: &str| auto_line(&page_rule(text, "reading", 2), &Evidence::default());
+    assert!(f
+        .setup
+        .hold_back_blocking(vec![line("Read widely."), line("Take notes.")])
+        .unwrap());
+    let mut stored = manifest(&f);
+    assert!(applied::held_back_changes(&stored).is_empty(), "still news");
+    stored.auto_changes.last_mut().unwrap().at -= wenlan_core::rule_auto::SHOWN_FOR_SECS;
+    f.setup.save(&stored).unwrap();
+
+    assert!(applied::result_lines(&stored).is_empty());
+    assert!(applied::changes_of(&stored).changes.is_empty());
+    let held = applied::held_back_changes(&stored);
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].texts, ["Read widely.", "Take notes."]);
+    let mut read = wenlan_types::rulesync::RulesReviewList {
+        held_back: held.clone(),
+        ..Default::default()
+    };
+    crate::rulesync_routes::review_list::for_an_ai_tool(&mut read);
+    assert!(
+        read.held_back.is_empty(),
+        "an AI tool's list ends at 7 days"
+    );
+
+    // A rule that is back in the shared rules is no longer held back.
+    let mut put_back = stored.clone();
+    put_back.master.shared = "- Read widely.\n".into();
+    assert_eq!(
+        applied::held_back_changes(&put_back)[0].texts,
+        ["Take notes."]
+    );
+
+    f.setup
+        .undo_applied_blocking(
+            &held[0].id,
+            &crate::skill_grow::tfl(&["One rule.".to_string()]),
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    assert!(f.setup.held_back_lines().unwrap().is_empty());
+    assert!(applied::held_back_changes(&manifest(&f)).is_empty());
+}
+
+#[test]
+fn ux_skill_51_a_new_change_stays_while_many_rules_are_held_back() {
+    let f = page_rules_moved_fixture();
+    let mut stored = manifest(&f);
+    stored.auto_changes = (0..60)
+        .map(|i| wenlan_core::rule_auto::AutoChange {
+            id: format!("{i:032x}"),
+            at: 0,
+            caller: AutoCaller::Cleanup,
+            op: AutoOp::Remove,
+            target: AutoTarget::SpaceLines,
+            lines: Vec::new(),
+            state: AutoState::Applied,
+            said_yes: false,
+            skipped_tools: Vec::new(),
+        })
+        .collect();
+    f.setup.save(&stored).unwrap();
+    let AutoOutcome::Applied { id, .. } = add(&f, vec![page_rule("New line.", "new", 1)], None)
+    else {
+        panic!("not applied");
+    };
+    assert!(manifest(&f)
+        .auto_changes
+        .iter()
+        .any(|change| change.id == id));
+    assert_eq!(undo(&f, &id).unwrap().count, 1);
+    assert!(!shared(&f).contains("New line."));
+}
+
+#[test]
+fn ux_skill_51_more_held_back_rules_than_the_limit_can_still_be_saved() {
+    use wenlan_core::rule_auto::{AutoChange, KEEP_CHANGES, MOST_HELD_CHANGES};
+    let f = page_rules_moved_fixture();
+    let mut stored = manifest(&f);
+    stored.auto_changes = (0..MOST_HELD_CHANGES + 2)
+        .map(|i| AutoChange {
+            id: format!("{i:032x}"),
+            at: 0,
+            caller: AutoCaller::Cleanup,
+            op: AutoOp::Remove,
+            target: AutoTarget::SpaceLines,
+            lines: Vec::new(),
+            state: AutoState::Applied,
+            said_yes: false,
+            skipped_tools: Vec::new(),
+        })
+        .collect();
+    stored
+        .auto_changes
+        .extend((0..KEEP_CHANGES + 1).map(|i| AutoChange {
+            id: format!("{:032x}", MOST_HELD_CHANGES + 2 + i),
+            at: 0,
+            caller: AutoCaller::Cleanup,
+            op: AutoOp::Add,
+            target: AutoTarget::Shared,
+            lines: Vec::new(),
+            state: AutoState::Applied,
+            said_yes: false,
+            skipped_tools: Vec::new(),
+        }));
+    applied::AutoUpdate {
+        by_wenlan: true,
+        from_library: false,
+        record: None,
+        undo: None,
+        undo_kept: BTreeSet::new(),
+    }
+    .commit(&mut stored);
+    f.setup.save(&stored).unwrap();
+    let loaded = manifest(&f);
+    assert_eq!(loaded.auto_changes.len(), MOST_HELD_CHANGES + KEEP_CHANGES);
+    assert!(!loaded
+        .auto_changes
+        .iter()
+        .any(|change| change.id == format!("{:032x}", 0)));
+    assert!(loaded
+        .auto_changes
+        .iter()
+        .any(|change| change.id == format!("{:032x}", MOST_HELD_CHANGES + 1)));
+}
+
+#[test]
+fn ux_skill_51_a_large_older_file_still_reads_and_the_next_save_trims_it() {
+    use wenlan_core::rule_auto::{AutoChange, KEEP_CHANGES, MOST_HELD_CHANGES};
+    let f = page_rules_moved_fixture();
+    let change = |i: usize, op, target| AutoChange {
+        id: format!("{i:032x}"),
+        at: 0,
+        caller: AutoCaller::Cleanup,
+        op,
+        target,
+        lines: Vec::new(),
+        state: AutoState::Applied,
+        said_yes: false,
+        skipped_tools: Vec::new(),
+    };
+    let held = MOST_HELD_CHANGES + 2;
+    let mut changes: Vec<_> = (0..held)
+        .map(|i| change(i, AutoOp::Remove, AutoTarget::SpaceLines))
+        .collect();
+    changes.extend((held..held + KEEP_CHANGES).map(|i| change(i, AutoOp::Add, AutoTarget::Shared)));
+    let path = f.setup.data.join(super::super::super::storage::MANIFEST);
+    let mut file: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    file["state"]["auto_changes"] = serde_json::to_value(&changes).unwrap();
+    std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+
+    let mut loaded = manifest(&f);
+    assert_eq!(loaded.auto_changes.len(), held + KEEP_CHANGES);
+    applied::AutoUpdate {
+        by_wenlan: true,
+        from_library: false,
+        record: Some(change(held + KEEP_CHANGES, AutoOp::Add, AutoTarget::Shared)),
+        undo: None,
+        undo_kept: BTreeSet::new(),
+    }
+    .commit(&mut loaded);
+    f.setup.save(&loaded).unwrap();
+    let saved = manifest(&f);
+    let ids: Vec<_> = saved.auto_changes.iter().map(|change| &change.id).collect();
+    assert_eq!(ids.len(), MOST_HELD_CHANGES + KEEP_CHANGES);
+    for i in 2..held {
+        assert!(ids.contains(&&format!("{i:032x}")));
+    }
+    for i in held + 1..=held + KEEP_CHANGES {
+        assert!(ids.contains(&&format!("{i:032x}")));
+    }
+}
+
+#[test]
+fn ux_skill_51_undo_puts_back_only_the_rules_still_missing() {
+    let f = page_rules_moved_fixture();
+    let rules: Vec<_> = (0..6)
+        .map(|i| page_rule(&format!("Restored line {i}."), "page-b", i + 1))
+        .collect();
+    add(&f, rules.clone(), None);
+    let AutoOutcome::Applied { id, .. } = remove(&f, &rules) else {
+        panic!("not removed");
+    };
+    let before = manifest(&f);
+    let mut edited = before.clone();
+    edited
+        .master
+        .shared
+        .push_str("- Restored line 0.\n- Restored line 1.\n");
+    super::super::checkpoint_master_change(&f.setup, &mut edited, before, true).unwrap();
+    for i in 0..2 {
+        assert_eq!(
+            origin_of_shared_line(&f, &format!("Restored line {i}."))
+                .author
+                .as_deref(),
+            Some("person")
+        );
+    }
+    assert_eq!(undo(&f, &id).unwrap().count, 4);
+    for i in 0..6 {
+        assert_eq!(
+            shared(&f).matches(&format!("Restored line {i}.")).count(),
+            1
+        );
+    }
+    for i in 0..2 {
+        assert_eq!(
+            origin_of_shared_line(&f, &format!("Restored line {i}."))
+                .author
+                .as_deref(),
+            Some("person")
+        );
+    }
+}
+
+#[test]
+fn ux_skill_51_a_held_back_rule_keeps_its_mark_after_many_newer_changes() {
+    let f = adopted_fixture();
+    let generated = vec!["Twice said.".to_string()];
+    f.sync_generated(&generated);
+    let tool_lines = crate::skill_grow::ToolFileLines::from_lines(generated);
+    let snapshot = PageRuleSnapshot {
+        rules: vec![page_rule("Twice said.", "page-a", 1)],
+        ..Default::default()
+    };
+    let outcome = f
+        .setup
+        .cleanup_blocking(
+            &tool_lines,
+            snapshot,
+            &[Evidence::default()],
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    assert_eq!(outcome.taken_out, 1);
+    let mut stored = manifest(&f);
+    stored.auto_changes[0].at -= wenlan_core::rule_auto::SHOWN_FOR_SECS;
+    let old = stored.auto_changes[0].clone();
+    f.setup.save(&stored).unwrap();
+    for i in 0..51 {
+        let mut newer = old.clone();
+        newer.id = format!("{i:032x}");
+        newer.op = AutoOp::Add;
+        f.setup
+            .record_auto(applied::AutoUpdate {
+                by_wenlan: true,
+                from_library: false,
+                record: Some(newer),
+                undo: None,
+                undo_kept: BTreeSet::new(),
+            })
+            .unwrap();
+    }
+    let stored = manifest(&f);
+    assert_eq!(
+        stored.auto_changes.len(),
+        wenlan_core::rule_auto::KEEP_CHANGES + 1
+    );
+    let held = applied::held_back_changes(&stored);
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].id, old.id);
+    assert_eq!(held[0].texts, ["Twice said."]);
+    f.setup
+        .undo_applied_blocking(&old.id, &tool_lines, &fixture_rule_renderer)
+        .unwrap();
+    assert!(applied::held_back_changes(&manifest(&f)).is_empty());
+    assert!(shared(&f).contains("Twice said."));
+}
+
 /// Without an adopted setup to hold the record, nothing is claimed as held:
 /// the caller keeps those lines off the page instead of hiding them.
 #[test]

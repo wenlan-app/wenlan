@@ -514,11 +514,11 @@ pub struct SharingStay {
 }
 
 impl SharingStay {
-    pub const KEY_GUIDANCE: &'static str =
-        "Put the key in an environment variable and refer to it as ${NAME}; then it's shared to the tools that can read an environment reference.";
+    /// What every refusal for a possible key says.
+    pub const MAY_BE_A_KEY: &'static str = "that may be a key, so it isn't shared.";
 
     pub fn is_key_refusal(&self) -> bool {
-        self.reason.ends_with(Self::KEY_GUIDANCE)
+        self.reason.contains(Self::MAY_BE_A_KEY)
     }
 }
 
@@ -746,6 +746,11 @@ pub struct RulesReviewList {
     /// never counted with what needs the person; each can be undone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub applied: Vec<AppliedChangeLine>,
+    /// Rules Wenlan took out more than 7 days ago that nobody put back: no
+    /// news, so not in `applied`, but the Rules page still marks them "Not
+    /// sent to your tools" and offers their Undo (UX-SKILL-51).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held_back: Vec<AppliedChangeLine>,
     /// Skills the person removed lately. Each can be undone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<SkillRemovedLine>,

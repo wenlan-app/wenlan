@@ -1490,6 +1490,7 @@ async fn sync_source_with_client<C: ZoteroApi>(
         waiting_files: None,
         skipped_files,
         left_out: None,
+        unavailable: None,
     })
 }
 

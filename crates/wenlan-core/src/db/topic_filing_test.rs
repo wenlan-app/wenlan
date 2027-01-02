@@ -435,6 +435,34 @@ async fn ux_graph_8_a_topic_that_comes_back_by_itself_brings_its_memories_back()
     );
 }
 
+#[tokio::test]
+async fn ux_graph_8_merging_topics_records_every_memory_it_moves() {
+    let (db, _dir) = test_db().await;
+    let alpha = topic(&db, "Alpha").await;
+    let beta = topic(&db, "Beta").await;
+    for (id, entity) in [("moved", &beta), ("stays", &alpha)] {
+        add_memory(&db, id, "body").await;
+        db.update_memory_entity_id_as(id, entity, "test")
+            .await
+            .unwrap();
+    }
+
+    db.merge_entities(&alpha, &beta).await.unwrap();
+
+    assert_eq!(
+        db.get_memory_entity_id("moved").await.unwrap(),
+        Some(alpha.clone())
+    );
+    let changes = db.memory_topic_changes("moved").await.unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].old_entity_id, Some(beta));
+    assert_eq!(changes[0].new_entity_id, Some(alpha));
+    assert_eq!(changes[0].writer, writer::MERGE);
+    assert_eq!(changes[0].reason, reason::MERGED);
+    assert!(changes[0].created_at > 0);
+    assert!(db.memory_topic_changes("stays").await.unwrap().is_empty());
+}
+
 /// A topic linked to so many memories that it is a hub.
 async fn hub_topic(db: &MemoryDB) -> String {
     let hub = topic(db, "Hubtopic").await;
@@ -448,6 +476,25 @@ async fn hub_topic(db: &MemoryDB) -> String {
         .unwrap();
     }
     hub
+}
+
+#[tokio::test]
+async fn ux_graph_8_linking_the_hub_never_makes_it_the_main_topic() {
+    let (db, _dir) = test_db().await;
+    let hub = hub_topic(&db).await;
+    add_memory(&db, "m1", "Hubtopic").await;
+
+    // A route or capture naming the hub directly.
+    db.update_memory_entity_id_as("m1", &hub, writer::LINK_ENTITY_ROUTE)
+        .await
+        .unwrap();
+
+    assert_eq!(db.get_memory_entity_id("m1").await.unwrap(), None);
+    assert_eq!(
+        links_of(&db, "m1").await,
+        vec![(hub, writer::LINK_ENTITY_ROUTE.to_string())],
+        "the link is kept"
+    );
 }
 
 #[tokio::test]

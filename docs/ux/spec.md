@@ -2898,7 +2898,8 @@ Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問
   or a diagram you keep building on, it keeps it in Wenlan without being asked.
   Throwaway sketches are not kept. A text drawing (ASCII) counts. A
   conversation that kept a diagram always goes into a thing, so the diagram
-  shows under it.
+  shows under it, also when it kept it after the conversation was left out
+  (test `ux_art_4_a_diagram_kept_later_brings_its_conversation_back`).
   原文：有用的图自己存：画出计划、流程、架构，或你接着用的图，AI 自己存；随手小草图不存。eli5 的 ASCII 图也算。（2026-11-08 22:26）
 
 ## Material cards on a page
@@ -3081,6 +3082,42 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   has each one. Search shows no saves. With nothing saved it says "No pages yet". No count.
   Approved by the maintainer from a picture of it: "Yes for all" (2026-12-29 07:20Z).
   Test `UX-SPACE-5 a Space with no page yet shows what was saved in it`.
+- **UX-SPACE-7** `planned` When you ask an AI tool to change a Space, it does it there
+  and then, and so does the terminal. You are not sent to the app.
+  - It renames a Space. Its pages, memories, folders, repository and skills follow, and the description stays. An empty
+    name, or one another Space has in any capitals, is refused and nothing changes.
+  - It gives a Space a description, changes or clears it, also while making the Space.
+  - It moves all of one Space into another: every page, drafts too, and every memory, all of them or
+    none. The old Space stays, empty, with its name, description and settings, until you
+    delete it. When both Spaces have pages with the same title, nothing moves and the
+    answer names them.
+  It does only what you asked for. The answer says in one line what changed, with how many pages and
+  memories moved. After a new name or description it gives the old one, so you can ask for it back.
+  After a move it gives the `wenlan undo CODE` line of `UX-CLI-19`, which you run, never an AI
+  tool. That takes back just what the move brought and is still there, as it reads now, never what the
+  other Space had before or got since. It works until the old Space is deleted or renamed, and
+  then says why it can't. Deleting a Space stays your own yes.
+  A Space that is shared with anyone, or waits to be, is left alone by an AI tool, also when it
+  runs the terminal command: no new name or description, and nothing moves into or out of it. The answer says so and that you can do
+  it in Wenlan or type it in your own terminal. An AI tool limited to one Space, or connected from the web, can do none of this.
+  Tests to come: `ux_space_7_a_rename_keeps_the_description`,
+  `ux_space_7_a_move_takes_pages_and_memories`,
+  `ux_space_7_two_pages_with_one_title_stop_the_move`,
+  `ux_space_7_undo_takes_back_only_what_the_move_brought` and
+  `ux_space_7_an_ai_tool_leaves_a_shared_space_alone`.
+  Asked for by the maintainer with an AI tool's answer that it could not turn the Space
+  "twitter" into one for all social accounts: "That we can't rename a space, and more"
+  (2027-01-01 21:27Z). The list, Undo and the limits are proposed by the agents, not yet
+  confirmed by Qi-Xuan.
+
+- **UX-SPACE-6** `shipped` A renamed Space takes along what names it: its pages and memories, the
+  folders and repositories on this computer that are tied to it (`spaces.toml`, `wenlan init`), the
+  sources that file into it, and the skills kept for it, in the AI tools too. So nothing has to be set up again. It is the same when the person renames it in Wenlan,
+  renames its folder, or a teammate renames a Space they share.
+  Tests: `ux_space_6_skills_kept_for_a_renamed_space_follow_it`,
+  `ux_space_6_folders_tied_to_a_renamed_space_follow_it`,
+  `ux_space_6_a_repository_tied_to_a_renamed_space_follows_it`,
+  `ux_space_6_everything_that_names_a_renamed_space_follows_in_one_call`.
 
 ## Memories shared across your AI tools
 
@@ -5505,12 +5542,17 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   confirms sharing. A server with environment references remains shareable;
   Wenlan translates and checks each reference for the destination tool.
   Each surface shows one line per refused server:
-  "<server> keeps its key in <tool>, so it isn't shared. Put the key in an
-  environment variable and refer to it as ${NAME}; then it's shared to the
-  tools that can read an environment reference." Use "A server" when the
+  "<server> has a value in <tool> that may be a key, so it isn't shared. Put that
+  value in an environment variable and write ${NAME} in its place. Then Wenlan looks
+  again." What to write is said in the way that tool itself takes, because Codex,
+  Cursor and OpenCode don't read ${NAME}
+  (`ux_skill_27_the_advice_is_a_form_the_tool_itself_takes`). For a tool whose
+  references Wenlan doesn't read, the line ends after its first sentence.
+  Wenlan can't tell a key from another value there, so it never says there is
+  one. Use "A server" when the
   name is unsafe to display. Wenlan's own entry never gets this line, also
   with a value of the person's in it. On the web Rules page those lines sit under one
-  short line, "2 servers with a key stay in their own tool", which opens to
+  short line, "2 servers that may hold a key stay in their own tool", which opens to
   show them.
 
   Existing key-copy receipts remain available. Status compares each old copy
@@ -6674,6 +6716,12 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   tiles say "Not sent to your tools". No AI tool reads them from that page
   until Undo.
   Tests `ux_skill_51_a_line_wenlan_applies_is_recorded_as_wenlan_not_person`,
+  `ux_skill_51_a_held_back_rule_keeps_its_mark_after_many_newer_changes`,
+  `ux_skill_51_a_new_change_stays_while_many_rules_are_held_back`,
+  `ux_skill_51_more_held_back_rules_than_the_limit_can_still_be_saved`,
+  `ux_skill_51_a_large_older_file_still_reads_and_the_next_save_trims_it`,
+  `ux_skill_51_undo_puts_back_only_the_rules_still_missing`,
+  `ux_skill_51_rules_still_held_back_after_seven_days_keep_their_undo`,
   `person_written_or_confirmed_line_is_never_removed_or_reworded`,
   `ux_skill_51_lines_from_pages_moved_earlier_are_judged_once_more`,
   `repeat_covered_by_persons_line_adds_nothing`,
@@ -8352,8 +8400,8 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   exact change has an undo today: a page an AI tool or the terminal updated, an
   archived page, a forgotten memory, a removed skill, a rule an AI tool
   changed. New items, waiting changes, page text
-  the person asked for in their own words (UX-WHO-2), a rename, a move to another
-  Space, a waiting change the person accepted, and changes without an undo show no such line
+  the person asked for in their own words (UX-WHO-2), a rename, a page's move to another
+  Space (a whole Space's move will have one, UX-SPACE-7), a waiting change the person accepted, and changes without an undo show no such line
   (a link Wenlan updated after a rename is new text, so it has one). `wenlan undo CODE` runs the undo
   the item already had, with its questions and person-only checks, and prints a
   receipt ("page put back"). The code is made from the item and the change;
@@ -8447,7 +8495,9 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   pushes out the whole ones. When all rules, all skills or all added files are gone, the
   newest copy that has them stays too. One file deleted among others that stay is kept
   for the seven backups, no longer. `wenlan status` names the last one, and why the last
-  try failed when it did. Tests
+  try failed when it did. Settings says it too while the last try has failed, with the reason and the day of the
+  newest backup, where it shows the library's folder, and says nothing about backups when it worked. A page left open
+  follows within a minute. When Wenlan can't be read at that moment, Settings says nothing about backups, because an old failure is not shown as today's. Tests
   `ux_cli_22_a_damaged_library_comes_back_whole_and_the_restore_can_be_undone`,
   `going_back_keeps_which_tools_are_on_and_can_be_undone`,
   `going_back_keeps_what_the_person_stopped_wenlan_from_reading`,
@@ -8459,7 +8509,11 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   `ux_cli_22_a_file_added_in_the_app_comes_back`,
   `ux_cli_22_added_files_are_copied_after_the_database`,
   `the_list_says_what_there_is_and_how_to_go_back`,
-  `ux_cli_22_the_backup_holds_the_teams_pages`.
+  `ux_cli_22_the_backup_holds_the_teams_pages`,
+  `cleanup_failure_does_not_note_a_failed_backup`,
+  `UX-CLI-22: settings says that the last daily backup failed, and why`,
+  `UX-CLI-22: a page left open shows a new failure while offline`,
+  `UX-CLI-22: a failed refresh hides an old failure until it can be read again`.
   原文：card "Yes, in this order"（2026-12-24），item 3 "A daily backup you can
   restore: one copy a day, and one step to go back".
 
@@ -8504,6 +8558,19 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   out and that restoring them and importing again brings them in. A note file
   that is renamed or moved counts as a new note, so its text comes in again.
   Proposed by the agents, not yet confirmed by Qi-Xuan.
+- **UX-ADD-8** `shipped` Wenlan says "Synced" or "Imported" only for what came
+  in. A source whose folder is missing, can't be read or is Wenlan's own export
+  is an error with the reason, in the terminal a failure, in Settings a short
+  message, and for one that follows changes a row that says it couldn't be synced, and what Wenlan took from it before stays. An
+  import says how many chats came in without all their files. Joining a team says
+  how many pages were edited here too, where the team's version was taken and the
+  person's is in the page's history or on a page of its own, and how many could not be
+  taken yet.
+  Proposed by an agent (2027-01-01), not yet settled by the maintainer. Tests
+  `UX-ADD-8 a folder that is gone is not shown as synced`,
+  `UX-ADD-8 says when a chat came in without all its files`,
+  `UX-ADD-8 joining a team says what did not come in` and
+  `ux_add_8_joining_a_team_says_what_did_not_come_in`.
 
 ## Signing in to sync
 
@@ -8559,7 +8626,8 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   on two computers come together. When an AI tool made one of two edits of the
   same page, the newest one is shown, the other stays in the revision history of
   the computer it was made on, and the page says so there once, with a button
-  that opens it. Signing out leaves every page here and on
+  that opens it against the page as it is now, so that everything only that
+  version has is marked. Signing out leaves every page here and on
   GitHub. When the same person signs in again here, the library comes back to
   the same repository by itself, unless they had stopped it, also when GitHub
   cannot be reached just then or Wenlan restarts. While it waits, Settings and
@@ -8702,12 +8770,16 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   Activity's "ready for review" count (also in Settings and Diagnostics). On the
   Review screen, each chip counts exactly the rows its filter shows, "All" is
   the sum of the chips, and the header is the "All" number. Pages counts the
-  page decisions, the pages whose sources changed (all of them, with the true
-  total from the daemon, not only the first ten listed) and the notes whose
-  source note or code changed. Each section heading counts only its own rows.
+  page decisions and the notes whose source note or code changed. Pages that are
+  only out of date are nobody's decision (UX-HAND-16) and count nowhere: one
+  quiet line under the decisions says how many there are, with the true total
+  from the daemon ("54 pages may be out of date."), and Show opens the list,
+  where a page can still be updated. Nothing else to decide reads as all caught
+  up, also when that line is there. That they count nowhere is proposed by the
+  agents, shown to Qi-Xuan as a picture on 2027-01-01. Test
+  `ux_review_2_pages_only_out_of_date_are_one_line_and_not_counted`. Each section heading counts only its own rows.
   A "+" shows only when a total is genuinely unknown. Known gap, not yet equal
-  with Activity: pages to refresh and notes whose code changed count in Review
-  only (the first comes from a distill run the Review screen starts, the second
+  with Activity: notes whose code changed count in Review only (that
   re-reads the files behind every code basis and depends on the everyday model,
   so Activity cannot count them without doing that work on every refresh). The
   AI-tool listing (`list_refinements`) lists only the proposals waiting for a
@@ -8715,7 +8787,7 @@ that could not be run is `unchecked`, never a pass. 7 is built already. "First" 
   source or code, or pages to refresh, and it leaves what Wenlan found out
   unless `action` names it. There is no terminal listing of the queue and no
   sidebar count. The dialog's "3 of N" counts only the items the dialog walks
-  (decisions and pages to refresh), so it is lower than "All" by the notes with
+  (the decisions; opened from the out-of-date list, that list), so it is lower than "All" by the notes with
   a changed source or code, which are decided on the note.
   Summary of the maintainer's 2026-12-09 ask (not his words): the same number
   everywhere on one screen.

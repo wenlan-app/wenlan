@@ -132,6 +132,18 @@ describe("ImportFlow", () => {
     vi.restoreAllMocks();
   });
 
+  it("UX-ADD-8 says when a chat came in without all its files", async () => {
+    (open as ReturnType<typeof vi.fn>).mockResolvedValue("/tmp/export.zip");
+    mockImportChatExport.mockResolvedValue({
+      import_id: "imp_1", vendor: "claude", conversations_total: 3,
+      conversations_new: 3, conversations_updated: 0, conversations_skipped_existing: 0,
+      originals_failed: 2, memories_stored: 9,
+    });
+    const { getByRole, getByText } = render(<ImportFlow />);
+    await act(async () => { getByRole("button", { name: /choose file/i }).click(); await vi.advanceTimersByTimeAsync(50); });
+    expect(getByText("3 conversations imported from claude · 2 conversations came in without all their files")).toBeTruthy();
+  });
+
   it("never shows the number of an import that was already running as its own", async () => {
     (open as ReturnType<typeof vi.fn>).mockResolvedValue("/tmp/export.zip");
     mockImportChatExport.mockReturnValue(new Promise(() => {}));

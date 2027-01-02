@@ -158,6 +158,10 @@ fn init_run_again_changes_nothing() {
             "GET /api/spaces/acme-api/wiki/repo",
             binding("acme-api", &top(&repo)),
         ),
+        (
+            "GET /api/spaces/acme-api/wiki/repo",
+            binding("acme-api", &top(&repo)),
+        ),
         ("GET /api/agents", "[]".to_string()),
     ]);
 
@@ -327,6 +331,10 @@ fn ux_cli_5_status_shows_the_space_and_repository_of_this_folder() {
             "GET /api/spaces/acme-api/wiki/repo",
             binding("acme-api", &top(&repo)),
         ),
+        (
+            "GET /api/spaces/acme-api/wiki/repo",
+            binding("acme-api", &top(&repo)),
+        ),
     ]);
 
     let (_ok, stdout, _stderr) = run(&host, &repo, &home, &["status"]);
@@ -350,6 +358,7 @@ fn ux_cli_7_status_in_a_repository_with_no_space_names_no_setup() {
         STATUS_CALL,
         STATUS_CALL,
         ("GET /api/spaces", json!([space("other")]).to_string()),
+        ("GET /api/spaces/other/wiki/repo", "null".to_string()),
     ]);
 
     let (_ok, stdout, _stderr) = run(&host, &repo, &home, &["status"]);

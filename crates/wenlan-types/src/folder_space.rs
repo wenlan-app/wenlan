@@ -106,6 +106,28 @@ pub fn mappings(config: &Path, home: Option<&Path>) -> Vec<(PathBuf, String)> {
         .collect()
 }
 
+/// `body`, a `spaces.toml`, with the Space `from` named `to`; `None` when no
+/// line names it. Every other line stays as the person wrote it. A name with
+/// a quotation mark can't be read from this file, so `to` must have none.
+pub fn with_renamed_space(body: &str, from: &str, to: &str) -> Option<String> {
+    let named = to.replace('\\', r"\\");
+    let mut renamed = false;
+    let lines: Vec<String> = body
+        .split_inclusive('\n')
+        .map(|line| {
+            if parse_toml_string(line.trim(), "space").as_deref() != Some(from) {
+                return line.to_string();
+            }
+            let (Some(open), Some(close)) = (line.find('"'), line.rfind('"')) else {
+                return line.to_string();
+            };
+            renamed = true;
+            format!("{}{named}{}", &line[..=open], &line[close..])
+        })
+        .collect();
+    renamed.then(|| lines.concat())
+}
+
 fn parse_toml_string(line: &str, key: &str) -> Option<String> {
     let rest = line.strip_prefix(key)?.trim_start();
     let rest = rest.strip_prefix('=')?.trim();
@@ -119,6 +141,17 @@ fn parse_toml_string(line: &str, key: &str) -> Option<String> {
         value.to_string()
     };
     (!value.is_empty()).then_some(value)
+}
+
+#[cfg(test)]
+#[test]
+fn ux_space_6_folders_tied_to_a_renamed_space_follow_it() {
+    let body = "# Mine, \"Trips\" too\r\n[[mapping]]\r\nprefix = \"~/Trips\"\r\n  space  = \"Trips\"\r\n\n[[mapping]]\nprefix = \"~/work\"\nspace = \"Work\"";
+    assert_eq!(
+        with_renamed_space(body, "Trips", r"Journeys\2027").unwrap(),
+        body.replace("  space  = \"Trips\"", r#"  space  = "Journeys\\2027""#)
+    );
+    assert!(with_renamed_space(body, "Home", "House").is_none());
 }
 
 /// Run `git` in `cwd`, without a console window flashing on Windows.

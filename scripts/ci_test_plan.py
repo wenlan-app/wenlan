@@ -170,6 +170,8 @@ PLUGIN_JOB_FILES = {
 DOCS_JOB_PREFIXES = ("docs",)
 DOCS_JOB_FILES = {
     "LICENSE",
+    ".githooks/commit-msg",
+    "scripts/commit-msg.test.sh",
     "scripts/check-readme-translations.py",
     "scripts/check-readme-translations.test.sh",
     "scripts/update-readme-eval.py",

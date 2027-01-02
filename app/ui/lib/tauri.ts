@@ -145,6 +145,15 @@ export interface IndexStatus {
   reranker: RerankerStatus;
   reranker_light: RerankerStatus;
   reranker_mode: string;
+  /** Only when the last daily backup failed; missing otherwise. */
+  daily_backup?: DailyBackupStatus | null;
+}
+
+export interface DailyBackupStatus {
+  /** Unix seconds of the newest daily backup, when there is one. */
+  last_taken_at?: number | null;
+  /** Why the last try made no backup, as the daemon kept it. */
+  failure: string;
 }
 
 export type RerankerStatus =
@@ -1510,6 +1519,8 @@ export interface RulesReviewList {
   sent?: ToolChangeSentLine[];
   /** Rules Wenlan added or took out by itself (UX-SKILL-51): one quiet line each with Undo, never a row. */
   applied?: AppliedChangeLine[];
+  /** Rules Wenlan took out more than 7 days ago that nobody put back: for the "Not sent to your tools" mark and its Undo. */
+  held_back?: AppliedChangeLine[];
   /** Outdated skill suggestions Wenlan set aside (UX-SKILL-50): each is told once on Skills. */
   set_aside?: SetAsideSkillSuggestion[];
   /** Skills the person removed lately: each can be undone. */
@@ -6882,6 +6893,8 @@ export interface ImportChatExportResponse {
   conversations_unreadable?: number;
   conversations_skipped_existing: number;
   conversations_left_out?: number;
+  /** Chats whose files could not all be kept; their text is in. */
+  originals_failed?: number;
   memories_stored: number;
 }
 

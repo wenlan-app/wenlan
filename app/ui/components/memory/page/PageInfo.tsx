@@ -175,11 +175,14 @@ export default function PageInfo({
   const [showAllRevisions, setShowAllRevisions] = useState(false);
   const visibleRows = showAllSources ? rows : rows.slice(0, SOURCES_SHOWN);
   const [openHistoryItem, setOpenHistoryItem] = useState<PageHistoryItem | null>(null);
+  // Set while the window shows the edit that another one replaced.
+  const [againstNow, setAgainstNow] = useState<number | undefined>(undefined);
   // Daemon order varies; newest change is what the panel is opened for.
   const historyDesc = historyRows(history, revisions);
   const visibleHistory = showAllRevisions
     ? historyDesc
     : historyDesc.slice(0, REVISIONS_SHOWN);
+  const newestVersion = revisions.length > 0 ? Math.max(...revisions.map(({ version }) => version)) : undefined;
   // A version asked for by number opens even when the list leaves it out (a rename).
   const versionToOpen = openVersion == null
     ? undefined
@@ -188,8 +191,11 @@ export default function PageInfo({
   useEffect(() => {
     if (!versionToOpen) return;
     setOpenHistoryItem(versionToOpen);
+    // What only this edit has is what the person looks for, whoever saved it
+    // last, so it is shown against the page as it is now.
+    setAgainstNow(newestVersion);
     onOpenedVersion?.();
-  }, [versionToOpen, onOpenedVersion]);
+  }, [versionToOpen, newestVersion, onOpenedVersion]);
   // Saves folded into one change count once, as the list shows them.
   const revisionCount = historyDesc.filter((item) => item.kind !== "source_update").length;
   const entryByVersion = new Map(revisions.map((entry) => [entry.version, entry]));
@@ -363,7 +369,7 @@ export default function PageInfo({
                         className="note-revision-open"
                         aria-label={t("pageHistory.open", { change: label })}
                         disabled={!currentPageId}
-                        onClick={() => setOpenHistoryItem(item)}
+                        onClick={() => { setAgainstNow(undefined); setOpenHistoryItem(item); }}
                       >
                         <span className="note-revision-meta">
                           {item.kind !== "source_update" && item.version != null && (
@@ -618,6 +624,8 @@ export default function PageInfo({
         <HistoryChangeDialog
           pageId={currentPageId}
           item={openHistoryItem}
+          againstNow={againstNow}
+          title={againstNow == null ? undefined : t("pageHistory.fromHere")}
           shares={shares}
           onClose={() => setOpenHistoryItem(null)}
           // A team member puts text back only in a Space they can edit; a

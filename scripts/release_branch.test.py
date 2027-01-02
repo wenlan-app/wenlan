@@ -12,6 +12,8 @@ from unittest import mock
 
 import release_branch as rb
 
+COMMIT_MSG_HOOK = Path(__file__).resolve().parent.parent / ".githooks/commit-msg"
+
 RULES = [
     {"type": "merge_queue"},
     {"type": "required_status_checks", "parameters": {
@@ -184,7 +186,13 @@ class BranchTests(unittest.TestCase):
     def test_return_gives_main_the_version_and_keeps_what_main_got_meanwhile(self):
         self.on("main", "feat: later (#8)", {"later.txt": "x\n"})
         self.release()
-        self.assertEqual(rb.main(["return"]), 0)
+        hook = Path(".git/hooks/commit-msg")
+        hook.write_bytes(COMMIT_MSG_HOOK.read_bytes())
+        hook.chmod(0o755)
+        with mock.patch.dict(os.environ):
+            os.environ.pop("WENLAN_ALLOW_NO_BUILDER", None)
+            self.assertEqual(rb.main(["return"]), 0)
+        self.assertIn("Built-by: automation", self.sh("git", "log", "-1", "--format=%B").splitlines())
         self.assertEqual(self.sh("git", "rev-parse", "HEAD^"), self.sh("git", "rev-parse", "origin/main"))
         self.assertEqual(Path("version.txt").read_text(), "1.0.1\n")
         self.assertEqual(Path("Cargo.toml").read_text(), "version = 1.0.1\n")
